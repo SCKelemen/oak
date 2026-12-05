@@ -132,14 +132,15 @@ entries, and the freeze keeps its questions in the register of §6.
 What to do, and in which order, is §5.
 
 **Since the inventory.** Everything above is the state at `98c4b0fb3`.
-By `b41f5678`, in the morning of 2026-12-05, with a row in §8 for
+By `30e22f3b7`, at noon of 2026-12-05, with a row in §8 for
 each change that landed:
 
 - **Wrong verdicts and wrong values were found in twenty-five classes
   on 2026-12-01, in five more on 2026-12-02, in nine on 2026-12-03,
-  in four in the night after, in eighteen on the day of 2026-12-04
-  and in fourteen in the night after that:
-  seventy-five. Fifty-nine are closed,
+  in four in the night after, in eighteen on the day of 2026-12-04,
+  in fourteen in the night after that and in four on the morning
+  of 2026-12-05:
+  seventy-nine. Sixty-four are closed,
   and the verified miscompile is closed for the built program. Three
   are open in the prover and wait on the owner's word for branches of
   the prover session: the provers' half of the program's own `Result`,
@@ -2113,28 +2114,86 @@ each change that landed:
   two trap witnesses, which still draw from the fixed set; and
   edges for a span's contents and a record's leaves.
   Since the morning of 2026-12-05 what that paragraph names has
-  landed but for the native lane's list, and the work is the ten
-  classes of the night that are open, with what was found beside
-  them. Pushed for the next chain, each merged with the tip or
-  to be: the derive's reading of a builtin's name (#1390), the
-  TLA+ module's (#1391), the interpreter's callees with the
-  checker's record of an instance of a body (#1394), the
-  interpreter's index place (#1396), the first change for the C
-  library's macros (#1393), the module pass's reading of a
-  builtin's name (#1395, which its own agent found incomplete
-  for a name inside a function type, a value parameter's kind
-  and a record type in place, and is completing), and a refusal
-  of a value of type `()` where a compiled lane would need
-  storage (#1392: 29 of 102 generated programs passed `oak vet`
-  and were built by no lane; Q79). Made and not pushed: the
-  compiler's own calls kept from the program's refinements, with
-  the native lane's reader of a guard by its name; the Metal
-  runner held to the language version it states. In work: the
-  names a pass declares, and a `try` in a package that is not
-  the root, with a list of every reader after the module pass
-  that looks a name up by its source spelling.
-  **Waiting on the owner's word**: twelve branches of the prover
-  session, with the three older classes of the prover, the half of
+  landed but for the native lane's list, and at noon seven more
+  with it: the first change for the C library's macros (#1393: a
+  call through a value is written with its callee in parentheses,
+  and every header is included before the program's first line),
+  the stages behind the checker reading a call as the checker
+  bound it, with the record of an instance of a body (#1394: the
+  sixty-seventh class), the interpreter's index place (#1396: the
+  seventy-third), the derive's reading of a builtin's name (#1390:
+  the seventieth), the protocol's and its TLA+ module's (#1391:
+  the sixty-fifth), the module pass's (#1395: the seventy-fourth)
+  and the refusal of a value of type `()` where a compiled lane
+  would need storage (#1392; Q79). The sixty-sixth is half closed:
+  a name of the program that is an object-like macro of a header
+  still stops the C compiler or, where the macro is another plain
+  identifier, makes two variables one; its second change is in
+  work.
+  **Four classes were found that morning**, each run by the fix
+  effort on the tip. The instance of a generic package is not
+  hygienic (the seventy-sixth): an argument spelled like a
+  parameter of the package, like a member of it, like a type
+  parameter of a function inside it or like a field of one of its
+  records is read as that name, so that `g[T, U]` imported at
+  `[U, T]` reads the importer's `T`, and `g[Item]` reads the
+  package's own `Item`; no unusual name is needed, and the same
+  package written out for its argument gives another value on
+  every lane. Two arguments whose spellings join to one text are
+  one instance (the seventy-eighth: `g[Box[u8]]` and `g[Box_u8]`).
+  Beside them a generic package cannot be instantiated from a
+  package that is not the root, at an imported type, or by another
+  generic package: of 465 rows of its agent's table, each beside
+  the package written out for its argument, 328 are refused where
+  the twin is accepted and 13 are accepted with another value. A
+  declaration of the root is seen by the text of every other
+  package, the library's included (the seventy-seventh): a
+  refinement of the root under a builtin type's name takes the
+  calls of that name in an imported package, which then traps
+  where the same refinement under a name of its own gives the
+  package's value, and a type of the root named like a parameter
+  or a local of a library function (`dst`, `value`, `key`,
+  `item`) refuses the program at a line of the library. And a
+  value parameter is given a value its kind cannot hold (the
+  seventy-ninth): a type application and the name of a generic
+  function as a value do not ask the kind, so `Buf[300]` under
+  `[N: u8]` is a type of 300 bytes on every lane, and the check a
+  call makes reads a literal of 2^63 and above by its two's
+  complement, so that a signed kind takes it and `u64` refuses a
+  value it can hold; of 4,026 rows of its agent's table 785 take a
+  value outside the kind.
+  In the next chain: the compiler's own calls kept from the
+  program's refinements (#1398), with the native lane's reader of
+  a call bound to a builtin (#1400); the Metal runner held to the
+  language version it states (#1401); the inputs of a trap witness
+  (#1403); a `try` in a package that is not the root (#1404: 474
+  of 1,041 placed modules are told another verdict than the same
+  text as one file). Made and in their gates: the generic
+  package's instance, resolved once in the importer's scope and
+  carried as a marked name (491 of 501 rows as their twins); the
+  value argument held to its kind by one function that every site
+  asks; a variant of a type that is another type keeping its
+  written name in a package (#1402, whose own whole run of the
+  compiler's tests found a sixth reader of that name in the
+  checker); the names a pass declares; `oak test` saying a line
+  for each declaration that reads as a test and is not registered.
+  In work: the source inliner, which copies a helper with its
+  declaration of a function into another body, so that a build
+  refuses or stops on an internal error where `oak vet` accepts
+  (23 of 150 rows), with the rule against shadowing in a generic
+  function of a body; a build reading the expanded program where
+  `oak vet` reads the written one (a loop whose step is a call of
+  a leaf helper is refused by `oak vet` under the strict profile
+  and accepted by a build); the root's declarations seen by other
+  packages; a derive's `Ordering` taken as the smallest name among
+  every package's; a protocol and a literals declaration, which
+  are no members of their package; the diagnostics that carry no
+  place; the commands that refuse a whole module because it holds
+  a generic package.
+  **Waiting on the owner's word**: thirteen branches of the prover
+  session (the thirteenth names a theorem of a nested module or of
+  an imported package as its source does), with the three older
+  classes of the prover, the half of
   the forty-fifth class that is in `prove/`, the fifty-second,
   the second face of the sixty-second,
   a stack overflow of `oak prove` for a refinement named like its
@@ -2147,20 +2206,7 @@ each change that landed:
   ones, and the default mode refutes a false theorem with a
   counterexample that does not falsify it; with its branches
   every mode is right on its twelve variants.
-  **Not assigned**: the source inliner copying a helper with its
-  declaration of a generic function into a function that the
-  generic function calls, so that `oak vet` accepts and every
-  build stops (`OAK-D0101`); the rule against shadowing, which is
-  not applied in a generic function without a constraint declared
-  in a body; a derive's `Ordering` taken as the smallest name
-  among every package's; a protocol and a literals declaration,
-  which are no members of their package (their names stand flat
-  in the program, and an importer names a package's projections
-  with no qualifier); the reserved-spelling check on a generic
-  package's instance, which refuses a type of any package but the
-  root as if the source spelled its internal name; the variant of
-  a type that is another type, which the module pass renames with
-  the type's name; a test of the tree that starts an emulator in
+  **Not assigned**: a test of the tree that starts an emulator in
   no group of its own under a limit the test process holds; `oak
   build --metal` writing its file before the build's check
   refuses the program; the emitted C of a package that imports a
@@ -3162,8 +3208,8 @@ replaces both with counts on every commit.
 Decisions only the owner can make, with the review's recommendation.
 Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
 because the answer is a rule of the language. Q38 to Q47 came out of the
-inventory of 2026-12-01, and Q48 to Q77 out of the fixes and the
-findings of the same day and the three after it. Their recommendations are the fix effort's and the inventories',
+inventory of 2026-12-01, and Q48 to Q84 out of the fixes and the
+findings of the same day and the four after it. Their recommendations are the fix effort's and the inventories',
 not the review's.
 
 The table below is the part of the register that has a number in this
@@ -3292,6 +3338,11 @@ Q43, Q48 and Q59.
 | Q77 | What type the operands of an operator are checked at. The checker gives the left operand the type the operator's position expects, and no chapter says so: under a `u64`, `(c ? n | m) + m` with `u32` names is a `u64` sum and `m + (c ? n | m)` a `u32` sum, and `^(c ? n | m)` is a 64-bit complement where `^n` is a 32-bit one. Every lane follows the checker's record since #1366, and the Metal realization since #1373. | Write the rule in `25-type-inference.md` as the checker has it, or make it symmetric; either way one sentence, since three lanes each had their own reading until the checker's record was asked. |
 | Q78 | What a `Bool` is in memory, which row F8 leaves open ("one byte or unspecified"; decision 5 of the `dogfood.md` inventory recommends one byte, written in `40-records.md` §6). Today `size_of[Bool]()` answers 4, and the emitted C holds the compiler's layout model to the size of its enumeration. Metal's `bool` is one byte, and a kernel that takes a buffer of `Bool` read the host's memory at that size (the sixty-first class). `71-codecs.md` gives it one byte on the wire, and `92-ffi.md` gives the C interface a type of its own for C's `_Bool` (`c.Bool`) beside it; no chapter gives the size of a `Bool` in an array, a record or a buffer handed to a device. The repair in work has the device read what the layout model says. | Decide F8 before a kernel's buffer of `Bool` is promised: one byte, which moves the C realization's arrays and records of `Bool` and the device with them, or the realization's own, which the kernels chapter then states at the boundary. |
 | Q79 | Whether `()` has a placement on the compiled lanes. `20-types.md` §2 says Unit has exactly one value; no chapter says which positions hold one. Today a payload and a result of type `()` are built (a member that is not there), a binding and a field are refused under the compiled-lane check (`OAK-C0302`, `OAK-R0305`) while both provers decide the program, and a parameter passed `oak vet` and stopped in the C compiler. Of 125 generated programs with the refusal that is pushed (#1392): 13 build, 89 are refused by `oak vet` and every build while both provers decide them, 23 are refused by every command. | Decide whether `()` is a value of no bytes that a parameter, a binding, a field and an element can hold, as a payload of it already is, or a type no name stores; the first is a placement on every lane, the second is what #1392 makes every command say. |
+| Q80 | Whether a test may stand in a module nested in a test file. `110-testing.md` says that only top-level functions of `*_test.oak` files register tests. `oak test` passed over a `Test…` function in a nested module, in a body or in a file that is no test file without a word, so that a test that asserts false passed the run, and a theorem of such a module was not counted. No test of the tree or the library stands so (484 of 484 at the top level of a test file). The change that is made prints a line with the place for each and keeps the status. | Keep the rule and the line. If the line proves easy to miss, refuse under the strict profile. |
+| Q81 | Whether there is to be a benchmark kind. `oak test` has six prefixes and none for a benchmark; a function named `Benchmark…` is passed over, and the chapter says now that the six are the whole list. | Decide with row T5. Until then nothing is registered and the chapter says so. |
+| Q82 | What a generic package may be given and may hold, from the change that makes its instance mean one thing. (1) Whether a generic package may hand its own parameter on to another (`import(…)[U]` inside `package h[U]`): `83-modules.md` §6.7 is silent, it is refused in every importer (`OAK-M0302`), and 46 rows of the change's table wait on it. (2) Whether the abstract type of a sealed import may be an argument, and whether the instance then sees through it. (3) Whether a member, a local or a function's type parameter of the package may be spelled like the package's own parameter: it is accepted, and a member so named takes the parameter's uses, so that the program gives the member's size where a reader expects the argument's; a generic function refuses the same forms as a limit of its copy (`OAK-T1007`). (4) Whether `never` and `any` are arguments: today only beside a declaration of the importer under the name, which they then do not name. (5) What a method declared on the parameter is where the argument is a builtin type. | (1) Allow it: an instance is a concrete package, and the argument of its import is then its own. (2) Refuse until the sealing rule says what an instance sees. (3) Refuse, as a generic function does. (4) Name them among the primitive types of §6.7, or stop a declaration from opening the door. (5) Refuse until `10-syntax.md` §13 settles a method on a type that is no sum type. |
+| Q83 | Whether a value parameter of a signed kind can be given a value below zero. No form of an argument writes one: a negative literal is a syntax error in a type expression and a constant of the program is no argument, so `[N: i8]` holds 0 to 127 and nothing else. `20-types.md` §11.0 says that this is not settled. | Decide with Q4. A negative literal and a constant of the program as arguments are additive. |
+| Q84 | Whether a package may declare a name that the spliced standard library declares. `83-modules.md` §9 says that a user declaration colliding with a bootstrap export is rejected (`OAK-T1003`); §3.4 puts a declaration of the package before a name of the prelude. The root's declaration is refused and every other package's is accepted and hides the library's in its own text: 5,688 of 8,168 generated programs, a type, a function or a variable under one of 948 names in six placements, among them a package that does not import the library and stands in a build whose root does. No program gives another value than under a name of its own. A selective import that binds such a name is accepted too. Refusing it in every package is one function and refuses no target of the tree; it makes every name the library has, and every name it gains, one that no package of such a build may declare. Allowing it in every package makes the root a package like any other, which is one way to close the seventy-seventh class. | Decide with Q7 and Q74. The agent that counted it recommends the refusal, as §9 reads. The cost of the refusal grows with every name the library adds. |
 
 ## 7. Risks
 
@@ -3653,3 +3704,10 @@ of this note gives the counts.
 | A13, A22, G10, G12 | Not in the review (the sixty-eighth class; D70 of the library's requests) | A builtin's name is read as the builtin by every reader of the layout: the layout model, the size limit, a size query, a match's binder, the launch arguments, a zeroed global, the order of emitted definitions and the checker's own cycle search. Of 3,887 rows of its agent's table 1,274 were not as the checker reads them. 69 programs that were accepted are refused and 129 that were refused are accepted; a refinement of a builtin under its own name stays refused, since the default prover overflows its stack on it. | #1386 | the same chain; the landing recheck ran four packages whole and eleven tests of the `compiler` package |
 | A22, G10 | Not in the review (found by the chain of eight: an audit of the tree) | The rewrite of an operator that the program binds to a function records on the call it writes what the checker resolved, so that no call but one in an arm the checker does not check reaches a stage without a binding. No emitted C of the tree moves. | #1389 | the same chain; the audit that failed the chain before passes with the case that tripped it |
 | A13, A22, G10 | Not in the review (the sixtieth, sixty-first, sixty-fourth and sixty-ninth classes) | The Metal realization of a kernel writes every name the program chose under the emitter's prefix (the device rejected 1,625 of 6,848 rows that `oak vet` accepts and rejects none), reads the host's layout for what crosses, reads a call as the checker bound it, and hands a span back at the length it was handed. The 227 kernels of the tree are the same text token for token once the prefix is taken off. | #1387 | the same chain; the tip's tree after it is the chain's last tree |
+| A22, G12 | Not in the review (the first half of the sixty-sixth class; D73 of the library's requests) | A call through a value is written with its callee in parentheses, so that a function-like macro of a C header under the same spelling does not take it, and every header of a unit is included before the first line that comes from the program. Of 358,453 cells of its agent's table on one host 99 built with another value, each through a call; none does. A name that is an object-like macro of a header still stops the C compiler or makes two variables one, which is the second change. | #1393 | chain of seven on `523e42326`: its whole run of the compiler's tests failed three tests and nothing else (two that held the older text of such a call, and the counters' baseline for #1394), each repaired on its branch; every landing ran the three on its own merged tree |
+| A22, G10 | Not in the review (the sixty-seventh class; D76) | The stages between the checker and the emitters, and the interpreter, read what a call is from the checker's record (71 places, 31 of them unsafe), and the record of a call of a constrained instance of a body is made from the instance. 368 of 41,790 rows of its agent's table differed from the twin that the binding names; none does. | #1394 | the same chain; the counters' baseline moves with it (a sixth of the scope steps of one input is saved) |
+| A22, G13 | Not in the review (the seventy-third class; D84) | The interpreter reads an index expression as the checker read it (an element, a field or a variant), so that a value under a type's name is the value. `oak prove` refuted a theorem that the built program satisfies, in both modes, on 319 of 676 rows of its agent's table. | #1396 | the same chain; re-run by the fix effort: refuted before, decided after |
+| A22, G10 | Not in the review (the seventieth class; D80) | A derive asks the checker's reading for a name written alone, so that a declaration under a builtin type's name is no way past a derive's rules. 97 of 1,192 rows were accepted where the same program under another name is refused, and built a function that compares nothing. | #1390 | the same chain; re-run by the fix effort: 7 before, refused as its twin after |
+| A22, G10 | Not in the review (the sixty-fifth class; D75) | A protocol's shape check, its TLA+ module and configuration and the typed-command derive read a written type as the checker does. The module of 131 of 528 rows was another machine's, and 50 rows were accepted where their reading is refused. | #1391 | the same chain |
+| A22, G10 | Not in the review (the seventy-fourth class; D85) | The module pass leaves a builtin type's name the builtin where a type stands, in a package as in one file, and the checker finds a declaration that reaches its own builtin name in a package. Of 11,545 rows of its agent's table 6,838 are emitted as their twin and 4,705 refused as it; in each placement but the root 1,187 were refused beside an accepted twin and 547 accepted beside a refused one. | #1395 | the same chain |
+| A13, G12 | Not in the review (found beside the sixty-eighth class; D78; Q79) | A value of type `()` is refused where a compiled lane would need storage for it: a parameter, the value a match inspects, an argument that only statements can make. 40 of 125 rows passed `oak vet` and were built by no lane. Nothing that was built is refused. | #1392 | the same chain; the tip's tree after it is the chain's last tree but for two test files and the counters' baseline |
