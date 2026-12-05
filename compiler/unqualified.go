@@ -252,6 +252,121 @@ func typeSlots(v reflect.Value, visit func(reflect.Value)) {
 	}
 }
 
+// builtinTypesWrittenAlone collects the identifiers of a file that spell a
+// builtin type and stand alone where a type stands. Such a name is the
+// builtin type, whatever the program declares under it
+// (docs/spec/20-types.md section 11.0c): the checker asks its builtin
+// types before the declarations in scope. In a package that is not the
+// root, and in a file that imports a name or opens a package, the names
+// of declarations are rewritten before the checker reads them
+// (elaborate), and the walk that rewrites them is handed an identifier
+// without its place. It took a field written `u8` beside the package's
+// `u8: type = u16 where value > 5` for the declaration, so that the field
+// held 300 where the same declarations in one file are refused (requests
+// note, D85). The walk asks this set first and leaves its identifiers as
+// they are written.
+//
+// A type stands, by the node's place and without the checker: in the type
+// of a parameter and of a variable, in the result of a function and of a
+// function literal, in an interface method's types, and in the payloads,
+// results and field types of a type declaration (typeSlots); and wherever
+// the parser read an array type or a type application (`[2]u8{ ... }`,
+// `same[u8](x)`, `size_of[u8]()`), which it records on the node
+// (ast.IndexExpression.TypeForm). Inside such an expression the element
+// of an array type and the arguments of an application stand alone. The
+// base of an application does not: beside `u8[T]: type = struct { v: T }`,
+// `u8[u16]` is the declared record to the checker. The length of an array
+// type is a constant and no type. A name that is called (`u8(x)`), the
+// name of a record literal (`u8 { a: 1 }`) and the left of a member
+// access (`u8.Second(3)`) are the declaration's own constructors, and
+// are not in the set.
+//
+// One place the parser cannot tell: a single bracket after an expression
+// is a subscript and a type argument alike (`a[i]`, `same[u8](x)`,
+// `size_of[u8]()`). The second set holds an identifier that spells a
+// builtin type and is the whole of such a bracket. Where the name in
+// scope is a type, it is no value that could index anything, so the
+// identifier is a type argument and the builtin; where it is a function
+// or a binding, the identifier is that value. The walk decides by the
+// kind of the member, which it knows.
+//
+// The third set holds an identifier that spells a builtin type and is
+// called (`u8(x)`). A call of a refinement's name is the refinement's
+// construction in every scope (section 12 of that chapter); beside any
+// other declaration of the name the checker finds nothing to construct
+// and takes the builtin's conversion. So the walk renames a called name
+// to the declaration in scope where that is a refinement, or a function,
+// and leaves it where the declaration is a type that is no refinement.
+func builtinTypesWrittenAlone(program *ast.Program) (alone, bracketed, called map[*ast.Identifier]bool) {
+	alone, bracketed, called = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
+	var mark func(expr ast.Expression)
+	mark = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			if e != nil && typechecker.BuiltinType(e.Value) {
+				alone[e] = true
+			}
+		case *ast.IndexExpression:
+			if e == nil || e.Dot {
+				return
+			}
+			switch e.TypeForm {
+			case ast.IndexArrayType:
+				mark(e.Left)
+			case ast.IndexGenericType:
+				// `F[A][B]` is the parser's spelling of `F[A, B]`: the
+				// inner node holds the base and the first argument.
+				if inner, nested := e.Left.(*ast.IndexExpression); nested {
+					mark(inner)
+				}
+				mark(e.Index)
+			}
+		}
+	}
+	typeSlots(reflect.ValueOf(program), func(slot reflect.Value) {
+		if !slot.IsValid() || !slot.CanInterface() {
+			return
+		}
+		switch written := slot.Interface().(type) {
+		case ast.Expression:
+			mark(written)
+		case []*ast.ADTVariant:
+			for _, variant := range written {
+				if variant == nil {
+					continue
+				}
+				mark(variant.Payload)
+				mark(variant.Result)
+				if shape, isShape := variant.Literal.(*ast.RecordLiteral); isShape && shape != nil {
+					for _, field := range shape.FieldOrder {
+						mark(field.Value)
+					}
+				}
+			}
+		}
+	})
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
+		if call, isCall := slot.Interface().(*ast.InvocationExpression); isCall && call != nil {
+			if callee, isName := call.Function.(*ast.Identifier); isName && callee != nil && typechecker.BuiltinType(callee.Value) {
+				called[callee] = true
+			}
+			return
+		}
+		written, isIndex := slot.Interface().(*ast.IndexExpression)
+		if !isIndex || written == nil || written.Dot {
+			return
+		}
+		if written.TypeForm != ast.IndexValue {
+			mark(written)
+			return
+		}
+		if argument, isName := written.Index.(*ast.Identifier); isName && argument != nil && typechecker.BuiltinType(argument.Value) {
+			bracketed[argument] = true
+		}
+	}}).walk(reflect.ValueOf(program), false)
+	return alone, bracketed, called
+}
+
 // typeParameterNames collects every type and constant parameter name of the
 // program: inside its declaration such a name is a binding, not a reference.
 func typeParameterNames(program *ast.Program) map[string]bool {
