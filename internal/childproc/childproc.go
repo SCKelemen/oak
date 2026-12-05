@@ -12,6 +12,10 @@
 //     functions run. The scratch files the package recorded are removed.
 //     The process exits with 128 plus the signal's number, the status a
 //     shell reports for a command the signal killed.
+//   - A signal the process was started ignoring stays ignored
+//     (StartedIgnoring): a shell without job control starts a command of
+//     the background ignoring SIGINT, and nohup starts its command ignoring
+//     SIGHUP. Such a signal is not among the ones HandleSignals takes.
 //   - Exit ends the process the same way with a status of the caller's
 //     choosing, for a time limit.
 //   - Children also end when the process dies in a way it cannot act on
@@ -102,6 +106,40 @@ var (
 // number bounds a path that cannot be removed at all, and a command that
 // keeps writing.
 const sweepPasses = 4
+
+// ignoredAtStart holds the signals of endSignals that the process was
+// started ignoring. It is read here, while the package is initialized,
+// and nowhere else: os/signal reports a signal as ignored only until
+// something notes it, since Notify installs a handler and the signal is
+// then taken, and the command-line library notes SIGINT and SIGTERM for
+// every command before the command runs.
+//
+// The runtime leaves two signals ignored that a program was started
+// ignoring, SIGHUP and SIGINT, and those are the two this can hold. It
+// takes SIGTERM whatever the process was started with, and nothing tells
+// a program that it was to ignore that one.
+var ignoredAtStart = func() map[os.Signal]bool {
+	ignored := map[os.Signal]bool{}
+	for _, sig := range endSignals {
+		if signal.Ignored(sig) {
+			ignored[sig] = true
+		}
+	}
+	return ignored
+}()
+
+// StartedIgnoring reports whether the process was started ignoring sig,
+// one of the signals a command ends on (docs/spec/115-tooling.md section
+// 1, "A signal the command was started ignoring"). Such a signal stays
+// ignored for the life of the process:
+// nothing of oak notes it, so nothing acts on it, the programs the
+// process starts are started ignoring it as well, and none is sent it.
+// HandleSignals and the session ask here which signals to take, and the
+// command's entry point asks before it hands the process to the
+// command-line library, whose own entry point would note SIGINT.
+func StartedIgnoring(sig os.Signal) bool {
+	return ignoredAtStart[sig]
+}
 
 // child is one running program.
 type child struct {
@@ -375,14 +413,15 @@ func (s *supervisor) await(left func() int, changed <-chan struct{}, limit time.
 // the process is ending the function does not return, and nothing deferred
 // before it would run.
 //
-// A signal that is ignored when HandleSignals is first called (SIGHUP
-// under nohup) stays ignored.
+// A signal the process was started ignoring (SIGINT in the background of
+// a shell, SIGHUP under nohup) stays ignored: it is not among the ones
+// this takes (StartedIgnoring).
 func HandleSignals() (returned func()) {
 	s := super
 	s.handle.Do(func() {
 		var handled []os.Signal
 		for _, sig := range endSignals {
-			if !signal.Ignored(sig) {
+			if !StartedIgnoring(sig) {
 				handled = append(handled, sig)
 			}
 		}

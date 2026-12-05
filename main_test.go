@@ -733,9 +733,16 @@ func TestProveVerificationExample(t *testing.T) {
 // (repl_cli_test.go). The counters test runs it as `oak env`, a process
 // that has compiled nothing (stats_cli_test.go). The test of the programs
 // a command starts runs it as `oak protocol` too
-// (outside_supervisor_cli_test.go).
+// (outside_supervisor_cli_test.go). The table of the signals a command is
+// started ignoring runs it as every command, and so names it in the
+// process's environment instead of by its first argument (standsInEnv,
+// signals_at_start_cli_test.go).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove" || os.Args[1] == "test" || os.Args[1] == "repl" || os.Args[1] == "env" || os.Args[1] == "protocol") {
+	// A test may start the command with a signal ignored or at its
+	// default: the process gives itself those dispositions and starts
+	// again in its own place (signal_dispositions_test.go).
+	startWithSignals()
+	if os.Getenv(standsInEnv) != "" || len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove" || os.Args[1] == "test" || os.Args[1] == "repl" || os.Args[1] == "env" || os.Args[1] == "protocol") {
 		// A test may hold the command where it makes a scratch path
 		// (scratch_hold_test.go).
 		installScratchHold()

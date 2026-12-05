@@ -127,8 +127,7 @@ signal to every program it started and kills what is still running half a
 second later, or at once when a second signal arrives; it removes its
 scratch files and directories; and it exits with 128 plus the signal's
 number, the status a shell reports for a command the signal killed: 130
-for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A signal the command was
-started ignoring (SIGHUP under `nohup`) stays ignored. A program oak runs
+for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A program oak runs
 on its own behalf gets a session of its own, so the signal reaches its
 whole process group (a compiler driver's subprocesses) and the terminal's
 signals and job control do not reach it. The program of `oak run` stays in
@@ -139,6 +138,22 @@ started are killed all the same, by a watchdog process (`oak
 --ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
 files stay. The watchdog starts once a program has run for a quarter of a
 second.
+
+**A signal the command was started ignoring.** A SIGINT or a SIGHUP that a
+command was started ignoring stays ignored for the life of the command. A
+shell without job control starts a command of the background ignoring
+SIGINT, so that the terminal's interrupt key ends what is in the
+foreground and nothing else (an `oak build` that a script puts in the
+background), and `nohup` starts its command ignoring SIGHUP. Such a
+command does not end on that signal; the programs it starts are started
+ignoring it as well, and oak sends it to none of them; and the command's
+exit status is the one it has without the signal. That is so for every
+command of oak: the six above, the session, and the commands that start
+no program. A second, different signal is not ignored with it: a command
+that goes on after the SIGINT it was started ignoring ends on SIGTERM with
+143. SIGTERM itself ends a command whatever it was started with, since the
+language runtime oak is built with replaces that disposition before the
+program runs.
 
 **What an ended command leaves.** Of its scratch, nothing, wherever the
 signal or the limit finds it: while it waits for a program, or in its own
@@ -196,6 +211,17 @@ printed its report; SIGHUP killed it and left the program. It takes the
 three signals now as the other commands do, with the statuses it had, and
 prints nothing after one. A removal of the sweep that a late write made
 fail was not made again, and the directory stayed with the file in it.
+
+Found beside those rows. A command that was started ignoring SIGINT
+ended on it: at once and with 130 where it is one of the six or a session,
+and with 130 once it had returned where it is any other, whose own status
+that replaced. The command-line library notes SIGINT and SIGTERM for
+every command before the command runs, and a signal that is noted is no
+longer ignored; oak asked after that whether the signal was ignored, and
+was told that it was not. What the process was started ignoring is now
+read once, before anything has noted a signal, and asked there; and a
+process that was started ignoring SIGINT does not enter through the
+library's entry point, which would note it.
 
 A process group is ended as a whole. Where the system can miss a process
 that is being forked while its group is signaled (Darwin does; Linux

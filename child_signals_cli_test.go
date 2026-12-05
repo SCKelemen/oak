@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // The oak command and the programs it starts, under signals
@@ -111,8 +113,28 @@ type oakProcess struct {
 	seen map[int]string
 }
 
+// An oakStart says how a command is started where a test needs more than
+// startOak gives it.
+type oakStart struct {
+	// signals names the signals the command is started ignoring and those
+	// it is started with at their default, for the command alone
+	// (startSignalsEnv). Empty, the command has what the test process has.
+	signals string
+	// errors, when set, is the command's standard error, which the test
+	// then does not read.
+	errors *os.File
+}
+
 // startOak runs `oak args...` with env added to the environment.
 func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProcess {
+	t.Helper()
+	return startOakAs(t, oakStart{}, tmp, env, args...)
+}
+
+// startOakAs runs `oak args...` as how says, with env added to the
+// environment. The process is the oak command whatever its command line
+// is (standsInEnv).
+func startOakAs(t *testing.T, how oakStart, tmp string, env []string, args ...string) *oakProcess {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -122,10 +144,35 @@ func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProces
 	for _, name := range p.entries() {
 		p.before[name] = true
 	}
+	if how.signals == "" {
+		// A command of a test is started with SIGINT and SIGHUP at their
+		// default whatever the test process was started with. Under
+		// nohup, or in the background of a shell, the command would be
+		// started ignoring one of them and would be right not to end on
+		// it (docs/spec/115-tooling.md section 1, "A signal the command
+		// was started ignoring"); the rows that end a command by that
+		// signal run there all the same.
+		var defaults []string
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+			if childproc.StartedIgnoring(sig) {
+				defaults = append(defaults, strconv.Itoa(int(sig)))
+				t.Logf("this process was started ignoring %s: the command is started with it at its default", sig)
+			}
+		}
+		if len(defaults) != 0 {
+			how.signals = "default=" + strings.Join(defaults, ",")
+		}
+	}
 	p.cmd = exec.Command(executable, args...)
-	p.cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp), env...)
+	p.cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp, standsInEnv+"=1"), env...)
+	if how.signals != "" {
+		p.cmd.Env = append(p.cmd.Env, startSignalsEnv+"="+how.signals)
+	}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Stderr = &p.stderr
+	if how.errors != nil {
+		p.cmd.Stderr = how.errors
+	}
 	// Pipes of the test's own: Wait then closes nothing a reader still
 	// needs, and standard input stays open for as long as the test holds it.
 	stdin, stdinWrite, err := os.Pipe()

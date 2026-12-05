@@ -431,9 +431,6 @@ func TestProgramEndsWithTheCommandThatStartedIt(t *testing.T) {
 	for _, place := range outsidePlaces {
 		for _, c := range endings {
 			t.Run(fmt.Sprintf("%s/%s", place.name(), c.sig), func(t *testing.T) {
-				// A signal that this process ignores, as under nohup, the
-				// command ignores as well.
-				skipIgnored(t, c.sig)
 				if place.needs != nil {
 					if reason := place.needs(); reason != "" {
 						t.Skip(reason)
