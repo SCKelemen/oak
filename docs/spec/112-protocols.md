@@ -205,11 +205,20 @@ moves with `name_next`; an illegal step is a bug in the caller and traps like
 any failed assertion.
 
 The projections' parameters are `state`, `step` and `data` (`handle` in
-§2b, `m` in §2c); their locals carry the `oak_` prefix (`oak_done`,
-`oak_result`, `oak_record`, `oak_from_i_k`, `oak_d`), which no payload may
-take (§1), so a guard that names its payload always reads the argument and
-never a generated binder. Every projected name of every protocol in the
-program is collected before any is appended (§1).
+§2b, `m` in §2c), and their locals are `oak_done`, `oak_result`,
+`oak_record` and `oak_from_i_k`. Those are the generator's names for them.
+In the program each but `data` is a binder under the compiler's spelling
+(`83-modules.md` §7), which no program can write: a declaration of the
+program under one of the names is a declaration like any other, and a
+guard or an effect, which is the program's text, reads what the program
+declares and never a variable of a projection. An effect that names
+`oak_record` names nothing (`OAK-T1001`). `data` and the payload of a step
+are the names a guard and an effect are meant to read, and keep their
+spelling; the theorems of guard exclusivity (§1) quantify over the record
+as `data` and over the payload under its name. The rule that a payload
+may not be spelled `state`, `step`, `data`, `handle`, `m` or with the
+`oak_` prefix (§1) stands as it was. Every projected name of every
+protocol in the program is collected before any is appended (§1).
 
 The projections call builtins of their own: `u32(n)` for a typed constant
 and an index, `assert` for the legality of a step in `name_next`, `len`

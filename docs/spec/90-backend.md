@@ -2029,7 +2029,16 @@ lifted literals (`oak_0lit_<n>`), functions declared inside a body
 the pointer types of function-typed elements and results
 (`oak_0fnptr_u8_to_u8`, §9) and methods (`oak_6Handle_merge`, §13) use the
 same device, and the underscore after the zero keeps the escape apart from
-them. The spellings the emitter may define are
+them. So does a variable the compiler declared (`83-modules.md` §7): its
+Oak spelling begins with a digit already, and it is written after `oak_`
+as it stands, `oak_0gen_src` for a parameter of generated text and
+`oak_0host_lane` for the lane counter of a kernel's host form. A variable
+of the program never has such a spelling, plain or escaped, since one
+that begins with `oak_` is written `oak_id_<name>`.
+`go run ./tools/cbinders <before> <after>` holds two emitted C texts, or
+two directories of them, to being one text but for these variables: the
+check of a change that respells them. The spellings the emitter may
+define are
 
 - the helpers and built-in types with a fixed name: `assert`, `store`,
   `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
@@ -3622,7 +3631,9 @@ does not have.
 | The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
 | The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |
 | The return lowering (`10-syntax.md` §2e) | The statements after a guard, into the arm that falls through. | A binding whose spelling another binding of the body shares takes `return__binding_<n>`. A function declared in those statements is read like any other: its name and its parameters are bindings, and the names its body reads are uses. |
-| Derivation (`83-modules.md` §6.6) | The parameters and locals of a generated helper, into the package. | One that the program declares a function or a binding under takes `__drv_<name>`. |
+| Generated text: a derive, a codec, the projections of a protocol, a literal set (`83-modules.md` §6.6, §7) | The parameters, locals and arm binders of the generated functions, into the package; and the program's guards, effects, initial values and predicates, into those functions. | Every binder the generator makes up takes `0gen_<name>`, with the identifiers the generator wrote that mean it. The program's identifiers are not respelled, and find what the program declares; the binders they are meant to read (a payload, the element of a quantifier form, `data`) keep their spelling. |
+| The host form of a kernel (`56-kernels.md` §2a) | A lane counter, a per-lane copy of each local that lives across a barrier and a per-lane temporary for each shuffle, into the kernel's body, after the check. | Each takes `0host_<name>`; the kernel's own names are left. |
+| A session (`83-modules.md` §10) | The binding an expression is the initial value of, into the session's source. | It takes `0repl_value` where the file is parsed; the expression is the session's text. |
 | Deferred statements (`10-syntax.md` §4b) | The statement, to the end of its block and before each `break` that leaves the block. | Not held to the rule; see below. |
 
 **The check.** The rule does not rest on the rewrites being right. The
