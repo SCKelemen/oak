@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // An effect, read in order (docs/spec/112-protocols.md section 1; library
@@ -33,6 +34,17 @@ import (
 // effect stored is the stored expression; a read of `f[j]` after `f[i] =
 // e` is `j == i ? e | f[j]`; a local of the effect is its value.
 //
+// Two things keep such an expression the one the statement evaluates:
+//
+//   - its type. A store gives its value the type of its place: a literal
+//     takes it, and a value of a narrower type is widened to it. Where the
+//     read stood there is no such place, so the value is written there as
+//     the construction of the place's type (typed).
+//   - when it is evaluated. A statement of the effect is evaluated under
+//     the line's guard, so what it stored is too: the bound of an index
+//     that reads it stands after the guard, where the bound of an index
+//     over the record before the effect stands in front (lineGuard).
+//
 // The reading is the one the program has: whether the language means the
 // statements of an effect in order or at once is not decided, and nothing
 // here decides it (the chapter says so).
@@ -44,10 +56,11 @@ type effectStore struct {
 	value  ast.Expression
 }
 
-// effectRefusal is something of an effect that a line cannot say in front
-// of its guard.
+// effectRefusal is an index of an effect that a line cannot bound in its
+// guard: where it stands, the index as the effect writes it, and why.
 type effectRefusal struct {
 	node    ast.Node
+	index   string
 	message string
 }
 
@@ -96,9 +109,23 @@ type effectReader struct {
 	// there is one the effect may not make.
 	branch int
 	// index is the index of a data path the reader stands in, nil outside
-	// one.
-	index ast.Expression
-	seen  map[string]bool
+	// one, and indexText is that index as the effect writes it.
+	index     ast.Expression
+	indexText string
+	seen      map[string]bool
+	// localTypes are the types the effect declares its locals with, nil
+	// for a local declared without one.
+	localTypes map[string]ast.Expression
+	// reads counts the reads the reader has written as something else:
+	// what a statement before them stored, or the value of a local.
+	reads int
+	// placed counts the values written where a read stood that have their
+	// type from the place they were given at, and no construction that
+	// says it (typed). placedAs is the last of them, and told is the count
+	// at the last index that was refused for one.
+	placed   int
+	placedAs string
+	told     int
 }
 
 // readEffect reads the effect of a line in order.
@@ -107,7 +134,7 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 	if line == nil || line.Effects == nil {
 		return out
 	}
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, bound: map[string]string{}, functions: map[string]bool{}, seen: map[string]bool{}}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, bound: map[string]string{}, functions: map[string]bool{}, seen: map[string]bool{}}
 	for _, stmt := range line.Effects.Statements {
 		r.statement(stmt)
 	}
@@ -151,6 +178,7 @@ func (r *effectReader) statement(stmt ast.Statement) {
 			}
 			return
 		}
+		r.localTypes[n.Name.Value] = n.Type
 		r.locals[n.Name.Value] = r.rewrite(n.Value)
 	case *ast.AssignmentStatement:
 		if _, isLocal := r.locals[nameOf(n.Name)]; !isLocal || r.branch > 0 {
@@ -286,12 +314,13 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	case *ast.Identifier:
 		if kind, isBound := r.bound[n.Value]; isBound {
 			if r.index != nil {
-				r.refuse(r.index, "names %s, which %s binds", n.Value, kind)
+				r.refuse("names %s, which %s binds", n.Value, kind)
 			}
 			return n
 		}
 		if value, isLocal := r.locals[n.Value]; isLocal {
-			return cloneExpression(value)
+			r.reads++
+			return r.typed(cloneExpression(value), r.localTypes[n.Value], n.Value)
 		}
 		return n
 	case *ast.IndexExpression:
@@ -306,7 +335,7 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	case *ast.InvocationExpression:
 		if callee, named := n.Function.(*ast.Identifier); named {
 			if r.functions[callee.Value] && r.index != nil {
-				r.refuse(r.index, "calls %s, which the effect declares", callee.Value)
+				r.refuse("calls %s, which the effect declares", callee.Value)
 			}
 		} else {
 			n.Function = r.visit(n.Function)
@@ -414,16 +443,29 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 		if n.Dot {
 			continue
 		}
-		outer := r.index
-		r.index = n.Index
+		outer, outerText := r.index, r.indexText
+		r.index, r.indexText = n.Index, n.Index.String()
+		reads, placed := r.reads, r.placed
 		n.Index = r.visit(n.Index)
-		r.index = outer
+		if placed < r.told {
+			// An index inside this one was refused for it already.
+			placed = r.told
+		}
+		// An index that is a constant is bounded where the declaration is
+		// read, and written nowhere else: its type is no one's question.
+		if _, constant := literalIndex(n.Index); r.placed > placed && !constant {
+			r.refuse("reads %s", r.placedAs)
+			r.told = r.placed
+		}
+		use := dataIndex{index: n.Index, inOrder: r.reads > reads, written: r.index, writtenAs: r.indexText}
+		r.index, r.indexText = outer, outerText
 		indexes = append(indexes, n.Index)
 		if length, _, isArray := arrayShape(r.m.dataPathType(n.Left)); isArray {
+			use.length = length
 			key := fmt.Sprintf("%s<%d", n.Index.String(), length)
 			if !r.seen[key] {
 				r.seen[key] = true
-				r.out.indexes = append(r.out.indexes, dataIndex{index: n.Index, length: length})
+				r.out.indexes = append(r.out.indexes, use)
 			}
 		}
 	}
@@ -440,7 +482,8 @@ func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []a
 				r.refuseRead(path, shape)
 				return path
 			}
-			result = r.choose(indexes, part.indexes, cloneExpression(part.value), result)
+			r.reads++
+			result = r.choose(indexes, part.indexes, r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), result)
 		case under(shape, part.shape) || under(part.shape, shape):
 			// A store of the whole that the path reads a part of, or a
 			// store into what the path reads whole.
@@ -475,8 +518,83 @@ func (r *effectReader) choose(read, stored []ast.Expression, then, otherwise ast
 	return r.s.cond(r.s.and(conditions...), then, otherwise)
 }
 
-func (r *effectReader) refuse(node ast.Node, format string, args ...interface{}) {
-	r.out.refusals = append(r.out.refusals, effectRefusal{node: node, message: fmt.Sprintf(format, args...)})
+// refuse refuses the index the reader stands in.
+func (r *effectReader) refuse(format string, args ...interface{}) {
+	r.out.refusals = append(r.out.refusals, effectRefusal{node: r.index, index: r.indexText, message: fmt.Sprintf(format, args...)})
+}
+
+// typed is a value written where a read of a place of type typ stood: a
+// path of the record, or a local of the effect (typ is nil for a local
+// declared without a type). The value was given to the place, and the
+// place gave it its type: a literal took the place's, and a value of a
+// narrower type was widened to it. Where the read stood nothing does
+// that, so:
+//
+//   - for a builtin type with a construction that every lane lowers, the
+//     value is written as the construction, `u32(v)`: the builtin's,
+//     whatever the program declares under the name (docs/spec/20-types.md
+//     section 11.0c);
+//   - a Bool and a string are written as they are, since a place of
+//     either is given no other type;
+//   - any other value is written as it is where it says its type itself,
+//     and is counted where it does not (placed), with what it stands for:
+//     an index cannot read it (pathIndexes).
+func (r *effectReader) typed(value, typ ast.Expression, what string) ast.Expression {
+	if name, named := typ.(*ast.Identifier); named && typechecker.BuiltinType(name.Value) {
+		_, unlowered := typechecker.BuiltinWithoutLowering(name.Value)
+		switch {
+		case typechecker.ConstructorTypeName(name.Value) && !unlowered:
+			return r.s.conv(name.Value, value)
+		case name.Value == "Bool" || name.Value == "string":
+			return value
+		case r.isOfType(value, name.Value):
+			return value
+		}
+	} else if saysItsType(value) {
+		return value
+	}
+	r.placed++
+	r.placedAs = fmt.Sprintf("%s, and the value a statement before it gives it (%s) has its type from where it is given", what, value.String())
+	return value
+}
+
+// isOfType reports a value that is of the builtin type name by what it
+// reads: a path of the record declared with the type, or arithmetic over
+// one.
+func (r *effectReader) isOfType(e ast.Expression, name string) bool {
+	switch n := e.(type) {
+	case *ast.IndexExpression:
+		typ, named := r.m.dataPathType(n).(*ast.Identifier)
+		return named && typ.Value == name
+	case *ast.PrefixExpression:
+		return n.Operator == "-" && r.isOfType(n.Right, name)
+	case *ast.InfixExpression:
+		switch n.Operator {
+		case "+", "-", "*", "/", "%":
+			return r.isOfType(n.Left, name) || r.isOfType(n.Right, name)
+		}
+	}
+	return false
+}
+
+// saysItsType reports a value whose type is its own wherever it stands: a
+// name, a path, a call, a comparison, arithmetic over one of them. The
+// type of a literal is given by its place, and so is that of a
+// conditional or a block over literals.
+func saysItsType(e ast.Expression) bool {
+	switch n := e.(type) {
+	case *ast.Identifier, *ast.IndexExpression, *ast.InvocationExpression:
+		return true
+	case *ast.PrefixExpression:
+		return n.Operator == "!" || saysItsType(n.Right)
+	case *ast.InfixExpression:
+		switch n.Operator {
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+			return true
+		}
+		return saysItsType(n.Left) || saysItsType(n.Right)
+	}
+	return false
 }
 
 // refuseRead refuses an index that reads a path whose value the reading
@@ -484,7 +602,7 @@ func (r *effectReader) refuse(node ast.Node, format string, args ...interface{})
 // as a whole and read in part.
 func (r *effectReader) refuseRead(path *ast.IndexExpression, shape string) {
 	if r.index != nil {
-		r.refuse(r.index, "reads %s, which a statement before it stores in a way the line's guard cannot say (in a branch, or as a whole and in part)", shape)
+		r.refuse("reads %s, which a statement before it stores in a way the line's guard cannot say (in a branch, or as a whole and in part)", shape)
 	} else if r.out.unreadable == "" {
 		r.out.unreadable = shape
 	}

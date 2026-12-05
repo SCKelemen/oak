@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // ProtocolTLA renders the TLA+ module of one declaration, or the shape
@@ -941,6 +942,12 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 	case *ast.InvocationExpression:
 		fn, ok := n.Function.(*ast.Identifier)
 		if ok && conversionNames[fn.Value] && len(n.Arguments) == 1 {
+			return tlaExpr(n.Arguments[0], env)
+		}
+		if ok && n.Written == ast.CallIntrinsic && typechecker.ConstructorTypeName(fn.Value) && len(n.Arguments) == 1 {
+			// The construction that the reading of an effect writes around
+			// a value it puts where a read stood (readEffect): it says the
+			// type the store gave the value, and the module has no widths.
 			return tlaExpr(n.Arguments[0], env)
 		}
 		if form, field, sub, binder, pred, isQuantifier := quantifierCallFull(n); isQuantifier && field != "" {

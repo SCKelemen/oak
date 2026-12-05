@@ -878,7 +878,13 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 		reader := newSynth(helperContext(decl.Name.Token.SemanticContext, m.name+"Effect"), generatedFor(decl.Name, "protocol %s", m.name))
 		reading := m.readEffect(reader, t)
 		for _, use := range append(m.dataIndexes(t.Guard), reading.indexes...) {
-			if value, isLiteral := literalIndex(use.index); isLiteral && value >= use.length {
+			value, isLiteral := literalIndex(use.index)
+			switch {
+			case !isLiteral || value < use.length:
+			case use.inOrder:
+				report(CodeProtocolShape, use.written, "transition %s: index %d is out of range for a field of %d elements: the index %s is %d as the statements before it leave it", t.Name.Value, value, use.length, use.writtenAs, value)
+				ok = false
+			default:
 				report(CodeProtocolShape, use.index, "transition %s: index %d is out of range for a field of %d elements", t.Name.Value, value, use.length)
 				ok = false
 			}
@@ -887,7 +893,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 		// the effect (lineGuard). An index that names what an arm or a
 		// function of the effect binds has no bound that can stand there.
 		for _, refusal := range reading.refusals {
-			report(CodeProtocolShape, refusal.node, "transition %s: the index %s of the effect %s; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard", t.Name.Value, refusal.node.String(), refusal.message)
+			report(CodeProtocolShape, refusal.node, "transition %s: the index %s of the effect %s; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard", t.Name.Value, refusal.index, refusal.message)
 			ok = false
 		}
 		if t.Guard != nil {
@@ -994,6 +1000,14 @@ func reservedPayloadName(name string) bool {
 type dataIndex struct {
 	index  ast.Expression
 	length int64
+	// inOrder marks an index of an effect that reads what a statement
+	// before it stored or declared (readEffect): the index is evaluated
+	// where the statement is, under the line's guard. written is then the
+	// index where the effect writes it, and writtenAs its text there:
+	// index itself is what the reading made of it.
+	inOrder   bool
+	written   ast.Node
+	writtenAs string
 }
 
 // dataIndexes collects every index into an array data path in the given
@@ -1122,9 +1136,12 @@ func literalIndex(e ast.Expression) (int64, bool) {
 // A bound says what the line will index. The guard is evaluated before
 // the effect, so the bound of an index of the effect is written over the
 // record before the effect, with what the statements before the index
-// stored (readEffect, compiler/protocol_effect.go). And the bound of an
-// index that an arm of the guard binds stands at the head of that arm,
-// where its name means what the index reads.
+// stored (readEffect, compiler/protocol_effect.go). Such a bound holds an
+// expression of the effect, which the effect evaluates under the guard:
+// it stands after the guard, so that a guard that keeps a statement from
+// trapping keeps the bound from it too. And the bound of an index that
+// an arm of the guard binds stands at the head of that arm, where its
+// name means what the index reads.
 func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.Expression {
 	var terms []ast.Expression
 	seen := map[string]bool{}
@@ -1145,14 +1162,20 @@ func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.
 			}
 		}
 	}
+	var inOrder []ast.Expression
 	for _, use := range m.readEffect(s, line).indexes {
-		if term := bound(use); term != nil {
+		switch term := bound(use); {
+		case term == nil:
+		case use.inOrder:
+			inOrder = append(inOrder, term)
+		default:
 			terms = append(terms, term)
 		}
 	}
 	if guard != nil {
 		terms = append(terms, guard)
 	}
+	terms = append(terms, inOrder...)
 	if len(terms) == 0 {
 		return nil
 	}
