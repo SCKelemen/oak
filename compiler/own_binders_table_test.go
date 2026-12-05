@@ -47,8 +47,9 @@ import (
 // refused at a parameter `dst` of the library, and beside a binding under
 // `dst` the source inliner leaves a call of the library in place and the
 // binding is no longer emitted as a constant, for one value. Those are the
-// import's rows (road map decision Q74), the same with no generated text
-// in the program, and TestALibrarysOwnTextIsReadBySpelling holds them, so
+// import's rows (library request D94; road map decision Q74), the same
+// with no generated text in the program, and
+// TestALibrarysOwnTextIsReadBySpelling holds them, so
 // that the day they are repaired these bases take the other ways.
 var ownBinderBases = []struct {
 	name, text string
@@ -574,7 +575,8 @@ func differsButForOwnNames(named, twin []string, names []string) string {
 // TestALibrarysOwnTextIsReadBySpelling holds the rows the table above
 // leaves out for a base that imports the standard library, in a program
 // that asks for no generated text: they are rows of the library's own
-// text. When one of them is repaired this test fails, and the bases that
+// text, which a declaration of the root is seen from (library request
+// D94). When one of them is repaired this test fails, and the bases that
 // import then take the ways and the comparison they are left without.
 func TestALibrarysOwnTextIsReadBySpelling(t *testing.T) {
 	const program = "import(std)\nmain: (): i32 = 0\n"
