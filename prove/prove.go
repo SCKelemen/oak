@@ -1147,6 +1147,60 @@ func (c *CrossCheck) atInput(name string, input map[string]uint64) (Result, bool
 	return r, true
 }
 
+// HoldsAtOakInput reports whether the interpreter finds the named
+// theorem's claim true at the input the Oak solver's refutation names
+// (oakInput): such a refutation names no counterexample. Agreeing
+// verdicts do not check the input. The Oak side reads the source with a
+// parser and serializer of its own, and a reading unlike the checker's
+// refuted `x <= 5 || u8(x) < 256`, beside a refinement declared as u8, at
+// x = 6, where the claim holds, while the interpreter refuted it at 256.
+// Over a domain the Go decider does not take and the interpreter cannot
+// enumerate, nothing else checks the refutation: a true claim over a u32
+// was refuted at x = 0 there, the Oak side reading a method of a binding
+// named arm64 as the instruction. False where the interpreter cannot
+// evaluate the theorem at the input (atInput): a trap or an evaluation
+// that depends on which NaN an operation yields leaves the refutation as
+// it stands.
+func (c *CrossCheck) HoldsAtOakInput(name string, v SolverVerdict, problems []asm.Problem) bool {
+	input, named := oakInput(v, problems)
+	if !named {
+		return false
+	}
+	held, evaluated := c.atInput(name, input)
+	return evaluated && held.Status == Decided
+}
+
+// oakInput is the input an Oak solver's refutation names, by parameter
+// name as atInput takes one, every unset bit zero. A refutation the Oak
+// lowering produced or enumerated (SolverVerdict.Lowered) names it by its
+// leaves, as leafCounterexample prints them; a quantifier's binder and a
+// fresh symbol name no parameter. One over a problem the Go lowering
+// exported names it by that problem's parameters (asm.Problem.Params).
+func oakInput(v SolverVerdict, problems []asm.Problem) (map[string]uint64, bool) {
+	if !v.Lowered {
+		if v.Winner < 0 || v.Winner >= len(problems) {
+			return nil, false
+		}
+		return problems[v.Winner].Params(v.Vars), true
+	}
+	input := make(map[string]uint64, len(v.LeafNames))
+	for _, name := range v.LeafNames {
+		if !strings.Contains(name, "@q") {
+			input[name] = 0
+		}
+	}
+	for _, lb := range v.Vars {
+		if lb&(leafMentioned|leafSigned|leafFloat) != 0 {
+			continue
+		}
+		leaf, bit := int(lb/64), lb%64
+		if leaf < len(v.LeafNames) && !strings.Contains(v.LeafNames[leaf], "@q") {
+			input[v.LeafNames[leaf]] |= uint64(1) << bit
+		}
+	}
+	return input, true
+}
+
 // scalarObject is the interpreter's value of a parameter's bits, as
 // scalarCase reads one back: an integer of its type, a signed one
 // sign-extended, or a Bool. A refined type's membership is the domain's

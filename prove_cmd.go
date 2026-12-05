@@ -294,18 +294,24 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		byName := map[string]prove.SolverVerdict{}
+		problems := map[string][]asm.Problem{}
 		for i, name := range names {
 			byName[name] = verdicts[i]
+			problems[name] = theorems[i].Problems
 		}
 		// One setup of the Go checks for every theorem of the file
 		// (prove.CrossCheck): per theorem it cost the whole file each time.
 		checks := prove.NewCrossCheck(model)
 		results = prove.ResolvePending(results, byName, func(name string) (prove.Result, bool) { return checks.Decision(name, "") }, func(name string) (prove.Result, bool) { return checks.Witness(name) })
 		if *cross == "go" {
+			// What the Oak solver said of each row it settled, before the
+			// checks below add to it.
+			oakDetails := map[int]string{}
 			for i, r := range results {
 				if _, oak := byName[r.Name]; !oak || !(strings.Contains(r.Detail, "the Oak solver") || strings.Contains(r.Detail, "decided in Oak") || strings.Contains(r.Detail, "enumerated in Oak")) || (r.Status != prove.Decided && r.Status != prove.Refuted) {
 					continue
 				}
+				oakDetails[i] = r.Detail
 				loweredInOak := strings.Contains(r.Detail, "lowered and decided in Oak")
 				if strings.Contains(r.Detail, "enumerated in Oak") {
 					// The exhaustive rung ran in Oak: the Go interpreter's
@@ -357,6 +363,24 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 					results[i].Status = prove.Open
 					results[i].Detail = fmt.Sprintf("the Go decider disagrees with the Oak solver: Go %s (%s), Oak %s (%s)", fromGo.Status, fromGo.Detail, r.Status, r.Detail)
 				}
+			}
+			// A refutation names its input, and the checks above compare
+			// verdicts only, or stand aside where the Go decider does not
+			// take the theorem. So every refutation still standing is held
+			// to the interpreter at its input, as the Go witness pass's is
+			// (prove.CrossCheck.Witness): where the claim holds there, the
+			// theorem is open with the Oak solver's reading.
+			for i, detail := range oakDetails {
+				r := results[i]
+				if r.Status != prove.Refuted || !checks.HoldsAtOakInput(r.Name, byName[r.Name], problems[r.Name]) {
+					continue
+				}
+				engine := "solver"
+				if strings.Contains(detail, "enumerated in Oak") {
+					engine = "enumeration"
+				}
+				results[i].Status = prove.Open
+				results[i].Detail = fmt.Sprintf("the Go interpreter disagrees with the Oak %s: Oak gives %s, and the interpreter finds the claim true there", engine, detail)
 			}
 		}
 	}

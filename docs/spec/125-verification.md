@@ -1187,8 +1187,18 @@ records as `the Go decider agrees`; a difference makes the row `open`
 naming both. For a theorem the Oak lowering decided the row says `lowered and
 decided in Oak`, and the Go lowering and decider must reach the same
 verdict (`the Go lowering and decider agree`; the node counts are each
-lowering's own). `--solver go` keeps the bit-level rung with the Go decider
-alone; `--cross none` skips proof-decision comparison, never source validation.
+lowering's own). Agreeing verdicts do not check a refutation's input, and
+where the Go decider does not take a theorem whose domain is too wide to
+enumerate (`the Go decider does not take it`) nothing else does: so every
+refutation from the Oak solver that still stands is held to the
+interpreter at the input it names, as the Go witness pass's are. Where the
+claim holds there the row is `open`, naming the Oak solver's reading (`the
+Go interpreter disagrees with the Oak enumeration: Oak gives …, and the
+interpreter finds the claim true there`); a trap at the input, a parameter
+that is not an integer or a `Bool`, or an evaluation that depends on which
+NaN an operation yields leaves the refutation as it stands. `--solver go`
+keeps the bit-level rung with the Go decider alone; `--cross none` skips
+proof-decision comparison, never source validation.
 Every mode first passes the Go compiler frontend’s syntax, type, borrowing,
 and discipline gates. Go frontend validation is a current dependency; a
 complete checked-source validator in Oak remains follow-on work. Invalid
