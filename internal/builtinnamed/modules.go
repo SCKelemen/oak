@@ -1,0 +1,230 @@
+package builtinnamed
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The module rows are the table of library request D85: a type declared
+// under the name of a builtin type, and a text that writes the name alone
+// where a type stands, placed in a module five ways. Written alone where
+// a type stands the name is the builtin type, whatever the program
+// declares under it (docs/spec/20-types.md section 11.0c), and a call of
+// a refinement's name is the refinement's construction in every scope
+// (section 12). The first table holds every stage behind the checker to
+// that in one file. In a module the names of a package are rewritten
+// before the checker reads them (docs/spec/83-modules.md section 3), and
+// a row of this table holds that the rewriting leaves the rule as it is:
+// one text means one thing wherever it stands.
+//
+// The pass that rewrites a package's names took every identifier spelled
+// like a declaration of the package, or like a name it imports, for that
+// declaration. In a package that is not the root, and in a root that
+// imports the name, a field written `u8` beside `u8: type = u16 where
+// value > 5` held 300; the same declarations in one file are refused,
+// since 300 is no u8.
+
+// ModulePath is the module every row of the module table is written in.
+const ModulePath = "example.com/d85"
+
+// The placements of a row's text in a module.
+const (
+	// SingleFile is the root package as one file that declares the type
+	// and writes the name: the reading every other placement is held to.
+	SingleFile = "single-file"
+	// RootDeclares is the same root beside a second package that writes
+	// the builtin's name in a function of its own.
+	RootDeclares = "root-declares"
+	// InPackage is a package that is not the root, which declares the
+	// type and writes the name; the root calls it.
+	InPackage = "package"
+	// Selective is a root that imports the name from the package that
+	// declares the type (`{ u8, one } := import(...)`) and writes it.
+	Selective = "selective"
+	// Opened is a root that opens that package (`open import(...)`).
+	Opened = "open"
+)
+
+// Called is the form of a row that calls the name: the construction of a
+// refinement, which is the declaration's in every placement.
+const Called = "called"
+
+// ModulePlacements lists the placements in the order of the table.
+func ModulePlacements() []string {
+	return []string{SingleFile, RootDeclares, InPackage, Selective, Opened}
+}
+
+// ModulePlacementDescriptions says what each placement is.
+var ModulePlacementDescriptions = map[string]string{
+	SingleFile:   "the root package, one file, which declares the type and writes the name",
+	RootDeclares: "the root package, which declares the type and writes the name, beside a second package that writes the builtin's name",
+	InPackage:    "a package that is not the root, which declares the type and writes the name",
+	Selective:    "the root package, which imports the name from the package that declares the type and writes it",
+	Opened:       "the root package, which opens the package that declares the type and writes the name",
+}
+
+// ModuleKinds lists the kinds of declaration of the module table.
+func ModuleKinds() []string { return []string{Alias, Refinement, Struct, Sum} }
+
+// ModuleRow is one row of the module table.
+type ModuleRow struct {
+	Name                                      string
+	Kind, Spelling, Position, Form, Placement string
+	// Base is the type the row's declaration is made of.
+	Base string
+	// Named is the module with the declaration under the builtin's
+	// spelling and Twin the same module with the declaration under a name
+	// of its own (Own): a file's path in the module and its text. A row
+	// written for the builtin (AsBuiltin) uses the declaration nowhere,
+	// and its twin renames the declaration alone; a row that calls the
+	// name (Called) is its twin with the name replaced.
+	Named, Twin map[string]string
+	// Value says that the module's main returns a number (a size), where
+	// the other rows return 42 when the value read back is the one stored.
+	Value bool
+}
+
+// low writes a row's small value as 3, which a refinement `where value >
+// 5` leaves out: beside one, a text that means the builtin and a text
+// that means the refinement part at the first value the row stores.
+func low(text string) string { return strings.ReplaceAll(text, "7", "3") }
+
+// moduleBody is a row's text without its declaration: the declarations
+// the position needs, `row`, the theorem over it, and `main`. declared is
+// the name the declaration stands under, which a row that calls the name
+// writes and no other row does.
+func moduleBody(kind string, s Spelling, position, form, declared string) (body string, value, ok bool) {
+	if form == Called {
+		// Only a refinement is constructed by a call of its name.
+		if kind != Refinement || position != "conversion" {
+			return "", false, false
+		}
+		same := func(e string) string { return holds(kind, declared, e, s.Big) }
+		return conversion(declared, s.Base, s.Big, same), false, true
+	}
+	same := func(e string) string { return low(s.Same(e)) }
+	if position == "conversion" {
+		// Beside a refinement the call is the construction: the row of
+		// the form Called. Beside the other kinds it is the builtin's
+		// conversion in one file.
+		if s.NoConversion || kind == Refinement {
+			return "", false, false
+		}
+		return conversion(s.Name, s.Name, low(s.Small), same), false, true
+	}
+	return program(s.Name, "", position, s.Name, low(s.Small), same)
+}
+
+// moduleMain splits a row's text at its last line, `main: (): i32 = ...`.
+func moduleMain(body string) (rest, result string) {
+	const head = "main: (): i32 = "
+	at := strings.LastIndex(body, head)
+	if at < 0 {
+		panic("builtinnamed: a row without a main")
+	}
+	return body[:at], strings.TrimSuffix(body[at+len(head):], "\n")
+}
+
+// module places a row's text. declared is the name the declaration stands
+// under and decl its line.
+func module(placement string, s Spelling, declared, decl, body string) map[string]string {
+	files := map[string]string{"oak.mod": "module " + ModulePath + "\noak 0.1.0\n"}
+	rest, result := moduleMain(body)
+	switch placement {
+	case SingleFile:
+		files["main.oak"] = "package main\n\n" + decl + body
+	case RootDeclares:
+		// The second package writes the builtin's name in a signature of
+		// its own, and the root sends a value of the builtin through it.
+		files["other/other.oak"] = fmt.Sprintf("package other\n\npub echo: (x: %s): %s = x\n", s.Name, s.Name)
+		files["main.oak"] = "package main\n\nimport(\"" + ModulePath + "/other\")\n\n" + decl + rest +
+			"inner: (): i32 = " + result + "\n" +
+			fmt.Sprintf("main: (): i32 {\n  v: %s = %s\n  w: %s = other.echo(v)\n  (%s) ? inner() | 9\n}\n", s.Name, low(s.Small), s.Name, low(s.Same("w")))
+	case InPackage:
+		files["m/m.oak"] = "package m\n\npub " + decl + rest + "pub run: (): i32 = " + result + "\n"
+		files["main.oak"] = "package main\n\nimport(\"" + ModulePath + "/m\")\n\nmain: (): i32 = m.run()\n"
+	case Selective, Opened:
+		files["m/m.oak"] = "package m\n\npub " + decl + "pub one: (): i32 = 1\n"
+		imported := "{ " + declared + ", one } := import(\"" + ModulePath + "/m\")"
+		if placement == Opened {
+			imported = "open import(\"" + ModulePath + "/m\")"
+		}
+		files["main.oak"] = "package main\n\n" + imported + "\n\n" + rest +
+			"inner: (): i32 = " + result + "\nmain: (): i32 = one() == 1 ? inner() | 9\n"
+	default:
+		panic("builtinnamed: no module placement " + placement)
+	}
+	return files
+}
+
+// ModuleRows lists the module table: each kind of declaration under each
+// spelling, a text that writes the spelling in each position of the first
+// table, and each placement of the text in a module.
+func ModuleRows() []ModuleRow {
+	var rows []ModuleRow
+	for _, placement := range ModulePlacements() {
+		for _, kind := range ModuleKinds() {
+			for _, s := range Spellings() {
+				own := Own(s.Name)
+				for _, position := range Positions() {
+					for _, form := range []string{AsBuiltin, Called} {
+						named, value, ok := moduleBody(kind, s, position, form, s.Name)
+						if !ok {
+							continue
+						}
+						twin, _, _ := moduleBody(kind, s, position, form, own)
+						rows = append(rows, ModuleRow{
+							Name: strings.Join([]string{placement, kind, s.Name, position, form}, "."),
+							Kind: kind, Spelling: s.Name, Position: position, Form: form, Placement: placement, Base: s.Base,
+							Named: module(placement, s, s.Name, declaration(kind, s.Name, s.Base), named),
+							Twin:  module(placement, s, own, declaration(kind, own, s.Base), twin),
+							Value: value,
+						})
+					}
+				}
+			}
+		}
+	}
+	return rows
+}
+
+// ModuleCycleRows lists the rows of a declaration that reaches its own
+// builtin name, in each placement: a refinement that writes its own name
+// as its base (`u8: type = u8 where value > 5`), and two refinements
+// under each other's names. In one file the search for a type that holds
+// itself follows a builtin's name inside a declaration under a builtin's
+// name, and refuses both (OAK-T0902; docs/spec/20-types.md section
+// 11.0c). A row holds that every placement refuses them so: the twin,
+// under names of its own, holds itself by any reading.
+func ModuleCycleRows() []ModuleRow {
+	var rows []ModuleRow
+	const body = "main: (): i32 = 42\n"
+	for _, placement := range ModulePlacements() {
+		for _, s := range Spellings() {
+			other := "u16"
+			if s.Name == "u16" {
+				other = "u32"
+			}
+			own, second := Own(s.Name), "Q"+strings.Repeat("w", len(other)-1)
+			texts := map[string][2]string{
+				"self-base": {
+					fmt.Sprintf("%s: type = %s where value > 5\n", s.Name, s.Name),
+					fmt.Sprintf("%s: type = %s where value > 5\n", own, own),
+				},
+				"mutual-base": {
+					fmt.Sprintf("%s: type = %s where value > 5\n%s: type = %s where value > 5\n", s.Name, other, other, s.Name),
+					fmt.Sprintf("%s: type = %s where value > 5\n%s: type = %s where value > 5\n", own, second, second, own),
+				},
+			}
+			for _, position := range []string{"self-base", "mutual-base"} {
+				rows = append(rows, ModuleRow{
+					Name: strings.Join([]string{placement, Refinement, s.Name, position, AsDeclared}, "."),
+					Kind: Refinement, Spelling: s.Name, Position: position, Form: AsDeclared, Placement: placement, Base: s.Name,
+					Named: module(placement, s, s.Name, texts[position][0], body),
+					Twin:  module(placement, s, own, texts[position][1], body),
+				})
+			}
+		}
+	}
+	return rows
+}
