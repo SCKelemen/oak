@@ -33,6 +33,14 @@ package compiler
 // An extern binding of the program's own packages is not the host's: it
 // names the export, by the export's label (codegen, emitExternPrototype).
 //
+// A test build has one more text. The harness of `oak test` stands before
+// and after the unit in one C file and calls the host by name: fork, poll,
+// waitpid. `export("fork")` with the library's types, in a package whose
+// one test passes, had the test reported as failing
+// (harness:missing-result): the harness's fork was the program's function.
+// The unit does not hold that text, so the runner hands it over
+// (WithHarness), and it is read as the unit is.
+//
 // `oak vet` generates no code and has no target, so it does not say this;
 // neither does it say the C stage's half of OAK-F0108
 // (checkExportInternalNames).
@@ -56,7 +64,17 @@ const CodeHostExport = "OAK-C0602"
 // quotes.
 const hostExportLine = 140
 
-func checkHostExports(root *ast.Program, unit string, tgt target.Target) error {
+// WithHarness returns a compilation whose unit a runner wraps in C text of
+// its own: the harness of `oak test`, or of its fuzzing export, which
+// shares the unit's file and calls the host by name. An export may not
+// define a function that text calls either (OAK-C0602). text is the file
+// the runner writes, without the unit.
+func (comp Compilation) WithHarness(text string) Compilation {
+	comp.harness = text
+	return comp
+}
+
+func checkHostExports(root *ast.Program, unit, harness string, tgt target.Target) error {
 	if root == nil {
 		return nil
 	}
@@ -84,11 +102,16 @@ func checkHostExports(root *ast.Program, unit string, tgt target.Target) error {
 		return nil
 	}
 	references := codegen.HostReferences(unit, symbols...)
+	var wrapped map[string]codegen.HostReference
+	if harness != "" {
+		wrapped = codegen.HostReferences(harness, symbols...)
+	}
 	var diags []*diagnostic.Diagnostic
 	for _, fn := range exports {
 		symbol, name := fn.ExportSymbol, sourceName(fn.Name.Value)
 		reference, named := references[symbol]
 		binding, bound := library[symbol]
+		call, harnessed := wrapped[symbol]
 		var d *diagnostic.Diagnostic
 		switch {
 		case named:
@@ -112,6 +135,16 @@ func checkHostExports(root *ast.Program, unit string, tgt target.Target) error {
 			d.AddNote(fmt.Sprintf("%s binds it for %s", libraryPackage(binding.Name), sourceName(binding.Name.Value)))
 			d.AddNote(fmt.Sprintf("an export defines its symbol in the program, so a call through that binding would reach %s and not the host's %s", name, symbol))
 			d.AddHelp("export the function under a symbol the generated C does not call")
+		case harnessed:
+			d = diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "compiler", CodeHostExport,
+				fmt.Sprintf("export symbol %q is a function of the host that the test harness calls", symbol))
+			more := ""
+			if call.More != 0 {
+				more = fmt.Sprintf(" (and at %d more)", call.More)
+			}
+			d.AddNote(fmt.Sprintf("the test harness, which shares the C file of a test build with the program, calls it%s: %s", more, quotedLine(call.Text)))
+			d.AddNote(fmt.Sprintf("an export defines its symbol in the program, so that call would reach %s and not the host's %s", name, symbol))
+			d.AddHelp("export the function under a symbol the test harness does not call")
 		case !tgt.Freestanding() && codegen.CCompilerCalls(symbol):
 			d = diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "compiler", CodeHostExport,
 				fmt.Sprintf("export symbol %q is a function the C compiler may call on its own", symbol))

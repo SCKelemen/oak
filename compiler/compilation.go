@@ -179,6 +179,10 @@ type Compilation struct {
 	// entry is the entry code a stage or a driver says the output carries
 	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
 	entry entryCode
+	// harness is the C text a runner wraps the unit in (WithHarness,
+	// compiler/export_host.go): the harness of `oak test`, which shares the
+	// unit's file and calls the host by name.
+	harness string
 	// topLevelStatements admits statements at the top level of the source,
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
@@ -1360,7 +1364,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		// An export may not define a function the unit names as the
 		// host's, and which those are is known now that the unit is
 		// written (export_host.go).
-		if err := checkHostExports(lowered.Root, code, comp.options.Target); err != nil {
+		if err := checkHostExports(lowered.Root, code, comp.harness, comp.options.Target); err != nil {
 			return CBuildOutput{}, err
 		}
 		out := CBuildOutput{NativeOutput: NativeOutput{C: code}, root: lowered.Root}

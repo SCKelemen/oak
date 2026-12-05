@@ -374,3 +374,29 @@ main: (): i32 {
 		t.Errorf("the export in a program that does not import the package: %v", err)
 	}
 }
+
+// A runner that wraps the unit in C text of its own hands the text over
+// (WithHarness): the harness of `oak test` calls fork, and an export under
+// it is refused as one under a function the unit calls is. The same
+// program by itself, whose unit names no fork, is emitted.
+func TestAnExportUnderAFunctionAHarnessCalls(t *testing.T) {
+	const source = "export(\"fork\") pub zq_own: (): c.Int = c.Int(i32(0))\n\nmain: (): i32 = 42\n"
+	const harness = "#include <unistd.h>\nstatic int oak_test_serve(void) {\n  pid_t pid = fork();\n  return pid < 0 ? (int)fork() : 0;\n}\n"
+	comp := New().WithSource("own.oak", source)
+	if _, err := comp.EmitCBuild().Get(); err != nil {
+		t.Fatalf("the program by itself: %v", err)
+	}
+	_, err := comp.WithHarness(harness).EmitCBuild().Get()
+	diagnostics := hostExportRefusals(t, err)
+	want := `error[OAK-C0602]: 1:20: export symbol "fork" is a function of the host that the test harness calls
+  = note: the test harness, which shares the C file of a test build with the program, calls it (and at 1 more): pid_t pid = fork();
+  = note: an export defines its symbol in the program, so that call would reach zq_own and not the host's fork
+  = help: export the function under a symbol the test harness does not call`
+	if len(diagnostics) != 1 || diagnostics[0].Rendered(nil) != want {
+		t.Errorf("the refusal reads\n%v\nwant\n%s", err, want)
+	}
+	// A harness that calls nothing the program exports changes nothing.
+	if _, err := comp.WithHarness("static void oak_test_idle(void) { abort(); }\n").EmitCBuild().Get(); err != nil {
+		t.Errorf("under a harness that does not call fork: %v", err)
+	}
+}
