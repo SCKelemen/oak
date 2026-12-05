@@ -1,0 +1,63 @@
+// A declaration of the program under the name a generator has for a
+// variable of its own text is a declaration like any other
+// (docs/spec/83-modules.md section 7). The eight declarations after the
+// protocol are spelled like the parameters and locals of the helpers of
+// `derive.hash` and `derive.equal` (`v`, `a`, `b`, `h`) and of the
+// projections of `Gate` (`state`, `step`, `oak_result`, `oak_record`);
+// main reads every one and the generated functions beside them, and
+// answers 42. Found on 2026-12-05: the program was refused in text no
+// reader can open, "parameter 'state' already declared in outer scope ...
+// in the code the compiler generated for protocol Gate", and so for `step`
+// and `oak_record`, whose function the effect's `data.held` was then read
+// against ("cannot assign a field of fn() -> u32"). The helpers of a
+// derive had a repair of their own, which renamed a variable where a clash
+// with a function or a binding was found; the projections had none. With
+// the declarations under names of their own the program gave 42.
+// finding: library-language-requests-2026-11 D83
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/declared-under-generated-binders.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Point: type = struct { x: u32, y: u16 }
+
+point_hash: (p: Point): u64 = derive.hash
+
+point_eq: (p: Point, q: Point): Bool = derive.equal
+
+Gate: protocol = {
+  data { held: u32 }
+  init { held: 7 }
+  initial Idle
+  mark(to: u32): Idle -> Busy when to < 9 then { data.held = to }
+  back: Busy -> Idle
+}
+
+v: u32 = 30
+
+a: u32 = 10
+
+b: (): u32 = 2
+
+h: u32 = 0
+
+state: (): u32 = 40
+
+step: u32 = 2
+
+oak_result: u32 = 0
+
+oak_record: (): u32 = 0
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  s = gate_next(s, data, .Mark(3))
+  one := Point { x: 7, y: 1 }
+  two := Point { x: 7, y: 2 }
+  ok: Bool = point_eq(one, one) && !point_eq(one, two) && point_hash(one) != point_hash(two) && data[0].held == 3
+  ok && v + a + b() + h + oak_result + oak_record() == 42 && state() + step == 42 ? 42 | 7
+}

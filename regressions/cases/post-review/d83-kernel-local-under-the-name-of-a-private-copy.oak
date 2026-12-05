@@ -1,0 +1,42 @@
+// A local of a kernel is the kernel's, whatever the host form of the
+// kernel calls the names it adds (docs/spec/56-kernels.md section 2a).
+// `v` lives across the barrier, so on the host each lane has a copy of it;
+// `oak_priv_v` is an array of the program's own, read in the first phase.
+// Block 0 reversed is [4 3 2 1] plus 10 * [1 2 3 4], and the program
+// answers 42. Found on 2026-12-05: the host form declared the copies under
+// the spelling `oak_priv_v`, after the checker had run, so nothing refused
+// the second declaration: the kernel stored `v` into the program's array,
+// read the copies as they were declared, and the program gave 1 under
+// `oak run` and built, where the device stores 14 (`oak test` of the
+// kernel as a Launch target: "span out element 0: device 14, host 4").
+// With a scalar under the name the C did not compile, and with a
+// threadgroup array it declared the name twice.
+// finding: library-language-requests-2026-11 D83
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/kernel-local-under-a-private-copy.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
+  tile: [4]f32 (threadgroup)
+  oak_priv_v: [4]f32 = [0.0, 0.0, 0.0, 0.0]
+  i: u32 = gid * 4 + lane(4)
+  v: f32 = 0.0
+  i < len(x) ? {
+    tile[lane(4)] = x[i]
+    v = x[i] * 10.0 + oak_priv_v[0]
+  }
+  barrier()
+  i < len(out) ? { out[i] = tile[3 - lane(4)] + v }
+}
+
+main: (): i32 = {
+  xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+  ys: [8]f32 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  g: u32 = 0
+  while g < 2 {
+    reverse_blocks(g, view(&xs), span(&ys))
+    g = g + 1
+  }
+  ys[0] == 14.0 && ys[1] == 23.0 && ys[3] == 41.0 && ys[4] == 58.0 && ys[7] == 85.0 ? 42 | 1
+}
