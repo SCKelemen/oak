@@ -198,6 +198,21 @@ func writtenRows() []writtenRow {
 		code:    "OAK-T1501",
 	})
 
+	// The kinds of a value parameter are those of a generic function's
+	// (docs/spec/20-types.md section 11.0). Any other name after the colon
+	// is a requirement the package declares, and a builtin type is none:
+	// `package g[N: Bool]` was a value parameter of a package, where a
+	// generic function is told that it names no requirement (OAK-T0101).
+	for _, kind := range []string{"Bool", "u128", "f32", "string"} {
+		rows = append(rows, writtenRow{
+			kind:    "no-argument",
+			use:     "a-value-of-the-kind-" + kind,
+			generic: map[string]string{"g/g.oak": "package g[N: " + kind + "]\n\npub probe: (): u32 = 42\n"},
+			im:      importer{imports: []string{one("3")}, run: "inst.probe()"},
+			code:    "OAK-T0101",
+		})
+	}
+
 	// A builtin type that the loader's list does not hold, beside a
 	// declaration of the importer under its name: the name written where
 	// a type stands is the builtin, so the instance is the one the root
