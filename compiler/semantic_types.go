@@ -94,7 +94,7 @@ func buildADTDefinition(declaration *ast.ADTType) (semir.Definition, error) {
 			return definition, nil
 		}
 
-		if variant.Literal == nil && variant.Payload != nil && variant.Name != nil && variant.Name.Value == declaration.Name.Value {
+		if variant.Literal == nil && variant.Payload != nil && variantNamesDeclaration(variant, declaration.Name.Value) {
 			base, err := semanticTypeName(variant.Payload)
 			if err != nil {
 				return semir.Definition{}, fmt.Errorf("alias %q: %w", declaration.Name.Value, err)

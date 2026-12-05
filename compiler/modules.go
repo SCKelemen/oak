@@ -2240,6 +2240,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		}
 	}
 	for _, file := range pkg.Files {
+		ownVariantLabels(file.Root)
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
