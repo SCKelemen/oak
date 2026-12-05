@@ -385,11 +385,15 @@ func (s *synth) keep(binder any) {
 // own gives the binders the builder made up in fn the compiler's spelling,
 // and with each the identifiers the builder wrote that mean it; what the
 // program wrote, spliced into fn, is not respelled
-// (compiler/own_binders.go has the rule and the row it comes from).
+// (compiler/own_binders.go has the rule and the row it comes from). An
+// identifier is the builder's by the mark tok puts on every token it
+// makes, which a clone of the program's syntax does not carry. The mark
+// is the token's own and not the record of what was generated, so a
+// builder that is given no record still tells the two apart.
 func (s *synth) own(fn *ast.FunctionStatement) *ast.FunctionStatement {
 	ownBinders(fn,
 		func(binder any, _ string) bool { return s.theirs[binder] },
-		func(id *ast.Identifier) bool { return s.generated == nil || id.Token.Generated != nil })
+		func(id *ast.Identifier) bool { return id.Token.Synthetic })
 	return fn
 }
 

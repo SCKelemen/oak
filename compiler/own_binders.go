@@ -32,10 +32,11 @@ import (
 // the projection's local of that name and read it: the program was
 // accepted and gave 7 where the same program with the global under a name
 // of its own gives 42 (it was refused before, OAK-T1003, the local against
-// the global). The builder stamps every token it makes (token.Generated,
-// compiler/synth.go) and a spliced clone keeps its source tokens, so the
-// two are told apart, and after the renaming a name of the program cannot
-// find a binder of the compiler: the guard reads the global, 42.
+// the global). The builder marks every token it makes
+// (token.Token.Synthetic, compiler/synth.go) and a spliced clone keeps its
+// source tokens, so the two are told apart, and after the renaming a name
+// of the program cannot find a binder of the compiler: the guard reads the
+// global, 42.
 //
 // The binders a program is meant to read keep their names, and a
 // generator says which they are where it makes them: the payload of a

@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/token"
 )
 
 // The rows of library request D83 that are no rows of the table
@@ -19,8 +21,9 @@ import (
 // names of the host form of a kernel, and the two kinds of name the change
 // leaves as they are, each held here and not by an argument.
 
-// twinRow is a program with a name of interest in it, written once with
-// the placeholder ownBinderPlace where the name stands.
+// ownBinderPlace stands, in the text of a row, where the name of interest
+// is written: the row is the text with that name there, and its twin the
+// text with a name of its own.
 const ownBinderPlace = "ZQNAME"
 
 // mainWithin is mainInTheInterpreter for a program that may not end: the
@@ -376,5 +379,43 @@ main: (): i32 {
 				t.Error("the checked program holds no helper __derive_hash_Point: the derive names its helper another way, and this test holds rows of nothing")
 			}
 		})
+	}
+}
+
+// The rule at the builder, with no generator around it: a function the
+// builder makes declares a local `oak_done` and a parameter `state`, and
+// reads both; the program's expression `oak_done && state`, parsed from
+// its text and spliced in, names neither. The builder's identifiers
+// follow their binders to the compiler's spelling and the program's keep
+// theirs, whether or not the builder was given a record of what it
+// generates: it tells its own identifiers by the mark on the token.
+func TestTheBuilderRespellsItsOwnIdentifiersOnly(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		var generated *token.Generated
+		if recorded {
+			generated = &token.Generated{What: "a row of this test"}
+		}
+		s := newSynth("row", generated)
+		program := parser.New(layout.New(scanner.New("oak_done && state"))).ParseProgram()
+		spliced, isExpression := program.Statements[0].(*ast.ExpressionStatement)
+		if len(program.Statements) != 1 || !isExpression {
+			t.Fatal("the program's expression does not parse to one expression")
+		}
+		fn := s.fn("row_next", []*ast.FunctionParameter{s.param("state", s.id("Bool")), s.programParam("data", s.id("Bool"))}, s.id("Bool"),
+			s.decl("oak_done", s.id("Bool"), s.id("state")),
+			s.expr(s.and(s.id("oak_done"), s.id("data"), cloneExpression(spliced.Expression))))
+		printed := fn.String()
+		local, parameter := ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_done"), ast.CompilerBinder(ast.BinderOfGeneratedText, "state")
+		for _, want := range []string{
+			parameter + ": Bool",            // the parameter the builder made up
+			"data: Bool",                    // the one it made under the language's name
+			local + ": Bool = " + parameter, // its local, reading its parameter
+			"(" + local + " && data)",       // its own reads follow their binders
+			"(oak_done && state)",           // the program's do not
+		} {
+			if !strings.Contains(printed, want) {
+				t.Errorf("recorded %v: the function lacks %q:\n%s", recorded, want, printed)
+			}
+		}
 	}
 }
