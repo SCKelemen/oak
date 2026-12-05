@@ -848,6 +848,19 @@ point_hash: (v: Point): u64 = derive.hash
   type checker uses (`typechecker.SubstituteTypeAST`). Anything else is
   rejected (`OAK-M0203`); a generic template itself is not derivable over,
   only its instantiations.
+- A name of a builtin type that a request writes alone is the builtin,
+  whatever the program declares under the name (`20-types.md` §11.0c): the
+  type a function is derived for, a member, a payload, an argument of an
+  instance. The checker has typed the values so, and the derive asks the
+  checker's list of those names before it asks the program's
+  declarations. So a member of a builtin type that no derive has a rule
+  for (a float, `u128`, `ptr`, `uptr`) is rejected (`OAK-M0203`) beside
+  a declaration of its name as it is without one; a request for a
+  builtin type is rejected (`OAK-M0203`) as a type that is not declared;
+  and `derive.reserved_zero` asks no member of a builtin type for a
+  check of its own. The base of a type application does not stand alone
+  and is read among the declarations, as the checker reads it: beside
+  `u8[T]: type = struct { v: T }` a function is derived for `u8[u16]`.
 - Derivation is admitted only in the package declaring the type
   (`OAK-M0204`): it reads the definition, so `pub(opaque)` types derive their
   operations at home and export them as ordinary `pub` functions.
