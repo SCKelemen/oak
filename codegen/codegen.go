@@ -7044,7 +7044,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 				cg.write("  OAK_ATOMIC_INITIALIZER_MUST_BE_ZERO_INIT;\n")
 				return
 			}
-			cg.write(fmt.Sprintf("  %s %s = 0;\n", cType, cg.cVariable(varName)))
+			cg.write(fmt.Sprintf("  %s %s%s;\n", cType, cg.cVariable(varName), cg.zeroInitializer(stmt.Type)))
 			return
 		}
 	}
@@ -7054,6 +7054,11 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		if stmt.Value != nil {
 			cg.write(" = ")
 			cg.emitExpressionFragment(stmt.Value, tc)
+		} else {
+			// Not reached by a checked program: a function value has no
+			// zero (OAK-T0801). The declarator used to stand alone here,
+			// the one declaration the backend wrote without an initializer.
+			cg.write(cg.zeroInitializer(stmt.Type))
 		}
 		cg.write(";\n")
 		return
@@ -7068,10 +7073,11 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		if info := cg.classifyContainer(stmt.Type); info.kind == containerOwnedArray {
 			cg.write(fmt.Sprintf("  %s %s", cg.parseTypeExpression(stmt.Type), cg.cVariable(varName)))
 			if stmt.Value == nil {
-				// A zero-length array has no element to zero, and one of
-				// 2^32 or more has none the C compiler counts: the wrapper
-				// takes the empty initializer ({0} names an element).
-				cg.output.WriteString(zeroArrayInitializer(cg.arrayDimensions(info)...))
+				// An array with a dimension of no elements has no element
+				// to zero, and one of 2^32 or more has none the C compiler
+				// counts: the wrapper takes the empty initializer ({0}
+				// names an element).
+				cg.output.WriteString(cg.zeroInitializer(stmt.Type))
 			} else if literal, isLiteral := stmt.Value.(*ast.ArrayLiteral); isLiteral {
 				cg.output.WriteString(" = ")
 				cg.emitArrayInitializer(literal, tc)
@@ -7129,8 +7135,8 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		// (docs/spec/20-types.md section 12.2: the zero value must satisfy
 		// every refinement it carries): a scalar is 0, a record or union
 		// the all-zero aggregate. The backend never leaves storage
-		// uninitialized.
-		cg.write(zeroInitializerFor(varType))
+		// uninitialized (zeroInitializer).
+		cg.write(cg.zeroInitializer(stmt.Type))
 	}
 
 	cg.write(";\n")
@@ -7219,8 +7225,48 @@ func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 	return reason
 }
 
-// zeroInitializerFor is the C zero of a local by its C type: `= 0` for the
-// scalar carriers, `= {0}` for a struct or union carrier.
+// zeroInitializer is the C initializer of storage declared without a value:
+// the zero of its type (docs/spec/10-syntax.md section 2). It is the one
+// function that decides it, for a global (emitGlobal, emitAtomicGlobals)
+// and for a local (emitVariableDeclaration) alike, so the two cannot be
+// written differently, and a type the backend has no case for takes the
+// initializer that is right for any C object with a first scalar member.
+//
+//   - An atomic cell is `= 0`.
+//   - A function type is `= 0`, the null pointer. No checked program
+//     declares one without a value (OAK-T0801).
+//   - An owned array is the wrapper's `{0}`, or the empty braces where a
+//     dimension has no element for `{0}` to name (zeroArrayInitializer).
+//   - Every other type goes by its C spelling (zeroInitializerFor): `= 0`
+//     for the scalar spellings it lists and for a pointer, `= {0}` for the
+//     rest, which C reads as zero for a scalar and for an aggregate alike
+//     (C99 6.7.8p11, p21). A refinement of a scalar is a typedef of its
+//     base and takes the braces.
+//
+// Before this function a global asked the syntax of its annotation and
+// took `= 0` unless the type was an index expression, `string`, or a name
+// the program declares, where a local asked the C spelling and took `{0}`
+// unless it was a scalar's. A global of a simd vector, which is a struct
+// of its lanes, and a global of the type of a sealed import, which is a
+// typedef of the package's struct, were therefore `= 0`: every build of a
+// program `oak vet` accepts stopped in the C compiler, where the same
+// declaration as a local built (docs/spec/90-backend.md section 6).
+func (cg *CodeGenerator) zeroInitializer(typeExpr ast.Expression) string {
+	if _, atomic := atomicTypeC(typeExpr); atomic {
+		return " = 0"
+	}
+	if _, isFunction := typeExpr.(*ast.FunctionTypeExpression); isFunction {
+		return " = 0"
+	}
+	if info := cg.classifyContainer(typeExpr); info.kind == containerOwnedArray {
+		return zeroArrayInitializer(cg.arrayDimensions(info)...)
+	}
+	return zeroInitializerFor(cg.parseTypeExpression(typeExpr))
+}
+
+// zeroInitializerFor is the C zero of storage by its C type: `= 0` for the
+// scalar carriers it lists, `= {0}` for a struct or union carrier and for
+// every spelling it does not list. Only zeroInitializer asks it.
 func zeroInitializerFor(cType string) string {
 	switch cType {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64", "bf16", "f8", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
