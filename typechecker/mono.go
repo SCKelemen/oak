@@ -35,6 +35,22 @@ type Instantiation struct {
 // the primitive table. An argument that has no name, an array or a view or
 // a function type, stands in it as an identifier fragment
 // (structural_atoms.go): Opt[[4]u8] is Opt_arr_u8_4.
+//
+// The name is made from the names the program gave the declaration and
+// the arguments (WrittenTypeName). A type the root declares under a name
+// the language means stands in the tree under an internal spelling
+// (ast.GivenUpName), and an instance spelled from it, `Pair_0own_len` for
+// `Pair[len]`, had that spelling in the emitted C and in the header, where
+// the same program had `oak_Pair_len` before the root gave the name up;
+// and nothing asked whether `Pair_len` was free. The tuple keeps the
+// internal spellings: they are what tells the root's type from another.
+//
+// One tuple has no customary spelling: an argument that is a type the
+// root declares under a builtin type's name. `Pair[u8]` is `Pair_u8`, and
+// that name is the builtin's instance in every text that writes the
+// application, whichever of the two the checker meets first. The root's
+// instance takes the generated spelling (modules.Specialization), with the
+// argument written as no program can write a type (rootsOwn).
 func (inst Instantiation) MangledName() string {
 	if inst.symbol != "" {
 		return inst.symbol
@@ -42,14 +58,90 @@ func (inst Instantiation) MangledName() string {
 	if len(inst.Args) == 0 {
 		return inst.ADT
 	}
-	name := inst.ADT
-	for _, arg := range inst.Args {
+	declaration, arguments, customary := inst.spelledParts()
+	if !customary {
+		return modules.Specialization(declaration, arguments)
+	}
+	name := WrittenTypeName(inst.ADT)
+	for i, arg := range inst.Args {
 		if fragment, structural := structuralAtomFragment(arg); structural {
-			arg = fragment
+			name += "_" + fragment
+			continue
 		}
-		name += "_" + arg
+		name += "_" + arguments[i]
 	}
 	return name
+}
+
+// WrittenTypeName is the name the program gave a type: of a type the root
+// declares under a name the language means, which the compiler holds
+// under an internal spelling (ast.GivenUpName), the name without it, and
+// of any other type its name. A name the compiler makes from a type's
+// name, an instance's or a generated function's, is made from this one.
+func WrittenTypeName(name string) string {
+	if written, givenUp := ast.GivenUp(name); givenUp {
+		return written
+	}
+	return name
+}
+
+// rootsOwn begins, in the generated spelling of an instance, an argument
+// that is a type the root declares under a builtin type's name: the
+// instance of `Pair` at the root's `u8` is `__oak_spec__Pair__root_du8__`,
+// which a message spells `Pair[root.u8]` (modules.DemangleText). No atom
+// holds a dot, so no other tuple has the spelling.
+const rootsOwn = "root."
+
+// spelledParts are the declaration and the arguments of the tuple as a
+// name is made of them, each under the name the program gave it, and
+// whether the tuple has a customary spelling (MangledName).
+func (inst Instantiation) spelledParts() (declaration string, arguments []string, customary bool) {
+	declaration = inst.ADT
+	if user, shadowed := ast.BuiltinShadowed(declaration); shadowed {
+		declaration = user
+	}
+	declaration = WrittenTypeName(declaration)
+	arguments = make([]string, len(inst.Args))
+	customary = true
+	for i, arg := range inst.Args {
+		spelled, plain := spelledAtom(arg)
+		arguments[i] = spelled
+		customary = customary && plain
+	}
+	return declaration, arguments, customary
+}
+
+// spelledAtom is an argument atom with every name in it as the program
+// gave it, and whether it holds no type the root declares under a builtin
+// type's name. The atom of a named type is its name, and the atom of an
+// array, a view, a span or a function type holds the names of its
+// components between the marks of structural_atoms.go.
+func spelledAtom(atom string) (spelled string, plain bool) {
+	var out strings.Builder
+	plain = true
+	name := func(text string) {
+		written, givenUp := ast.GivenUp(text)
+		switch {
+		case !givenUp:
+			out.WriteString(text)
+		case BuiltinType(written):
+			out.WriteString(rootsOwn + written)
+			plain = false
+		default:
+			out.WriteString(written)
+		}
+	}
+	start := 0
+	for at := 0; at < len(atom); at++ {
+		switch atom[at] {
+		case '[', ']', '(', ')', ',', '>':
+			name(atom[start:at])
+			out.WriteByte(atom[at])
+			start = at + 1
+		}
+	}
+	name(atom[start:])
+	return out.String(), plain
 }
 
 // ChooseName keeps the customary spelling whenever it identifies this tuple.
@@ -70,17 +162,12 @@ func (inst Instantiation) chooseName(short string, known map[string]Instantiatio
 	// The generated spelling is made from the name the program gave the
 	// declaration, as the short one is (instantiateFunctionTemplate): of a
 	// function declared under a builtin's name it holds `len`, not the
-	// internal `0fn_len`, which a message would print as it stands.
-	declaration := inst.ADT
-	if user, shadowed := ast.BuiltinShadowed(declaration); shadowed {
-		declaration = user
-	}
-	// So of a generic type the root declares under a name the language
-	// means (ast.GivenUpName).
-	if user, givenUp := ast.GivenUp(declaration); givenUp {
-		declaration = user
-	}
-	name = modules.Specialization(declaration, inst.Args)
+	// internal `0fn_len`, which a message would print as it stands. So of
+	// a generic type the root declares under a name the language means
+	// (ast.GivenUpName), and of an argument that is such a type
+	// (spelledParts).
+	declaration, arguments, _ := inst.spelledParts()
+	name = modules.Specialization(declaration, arguments)
 	previous, found = known[name]
 	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {
 		return "", false
@@ -93,8 +180,19 @@ func (inst Instantiation) chooseName(short string, known map[string]Instantiatio
 // spelling. Validation checkers adopt the same allocation choices.
 func (tc *TypeChecker) specializationName(inst Instantiation) (string, bool) {
 	short := inst.MangledName()
-	_, reserved := tc.specializationReserved[short]
-	return inst.chooseName(short, tc.specializationNames, reserved)
+	return inst.chooseName(short, tc.specializationNames, tc.spellingReserved(short))
+}
+
+// spellingReserved reports whether a declaration of the package owns the
+// customary spelling of an instance: one declared under that name, or one
+// the root declared under it and the compiler holds under an internal
+// spelling (ast.GivenUpName), whose symbol in C is the one the name gives.
+func (tc *TypeChecker) spellingReserved(short string) bool {
+	if _, reserved := tc.specializationReserved[short]; reserved {
+		return true
+	}
+	_, reserved := tc.specializationReserved[ast.GivenUpName(short)]
+	return reserved
 }
 
 func (tc *TypeChecker) registerSpecialization(name string, inst Instantiation) {

@@ -430,5 +430,8 @@ func (r *atomReader) atom() (ast.Expression, string, bool) {
 	if name == "" || strings.ContainsAny(name, "[](") {
 		return nil, "", false
 	}
-	return &ast.Identifier{Value: name}, name, true
+	// The fragment is a part of a symbol, which is made from the name the
+	// program gave the type (Instantiation.MangledName); the syntax names
+	// the type as the tree holds it.
+	return &ast.Identifier{Value: name}, WrittenTypeName(name), true
 }
