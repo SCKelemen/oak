@@ -637,7 +637,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 					fmt.Fprintf(stderr, "oak build: %v\n", err)
 					return 1
 				}
-				fmt.Fprintf(stdout, "Checked %s (library, verified)\n", dir)
+				fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
 				return 0
 			}
 			if _, err := comp.EmitC().Get(); err != nil {

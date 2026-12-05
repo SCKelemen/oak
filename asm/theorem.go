@@ -667,6 +667,16 @@ func raceOrders(lt *loweredTheorem) (Decision, bool) {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
 			defer crash.Catch(func() { results <- attempt{exceeded: true} })
+			if stop.Load() {
+				results <- attempt{exceeded: true}
+				return
+			}
+			bddRacerSem <- struct{}{}
+			defer func() { <-bddRacerSem }()
+			if stop.Load() {
+				results <- attempt{exceeded: true}
+				return
+			}
 			decision, exceeded := decideBlasted(bl, lt, lt.traps, lt.claim, lt.names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
