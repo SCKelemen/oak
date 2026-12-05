@@ -1,0 +1,36 @@
+// A generic function declared in a body, and one declared at package
+// level, whose parameters and locals have names nothing else in scope
+// has: the rule against shadowing (docs/spec/83-modules.md section 3.4)
+// refuses neither, and the program exits 42. The binder of an arm and the
+// parameter of a function literal may be spelled like a name in scope
+// (docs/spec/90-backend.md section 17) and are, here. This is the twin
+// of the cases of D82, in which one of these parameters or locals repeats
+// a name.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.nothing.template.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Opt: type = | Some: u32 | None
+
+limit: u32 = 9
+
+top[T]: (p: T, bound: u32): u32 {
+  least: u32 = 1
+  bound + least
+}
+
+f: (x: u32, n: u32): u32 {
+  g[T]: (p: T, m: u32): u32 {
+    k: u32 = 2
+    o: Opt = .Some(m)
+    step := fn(n: u32): u32 = n + 2
+    o ?
+      | .Some(x) => step(x) + k - 2
+      | .None => u32(0)
+  }
+  g(x, n) + top(x, limit)
+}
+
+main: (): i32 = f(40, 30) == 42 ? 42 | 1

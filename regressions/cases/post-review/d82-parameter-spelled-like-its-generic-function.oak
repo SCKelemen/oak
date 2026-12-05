@@ -1,0 +1,15 @@
+// The name of a function is in scope in the function, so a parameter of
+// it is not spelled like it (docs/spec/83-modules.md section 3.4): the
+// parameter `g` of `g` is refused, as it is in the same function with a
+// constraint. Found after the review: in a generic function without a
+// constraint the parameter was accepted, and the program gave 42.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.function-itself.template.oak
+// frontend: reject OAK-T1003
+f: (x: u32): u32 {
+  g[T]: (p: T, g: u32): u32 = g + 40
+  g(x, 2)
+}
+
+main: (): i32 = f(40) == 42 ? 42 | 1

@@ -1,0 +1,24 @@
+// A type that is another type has one variant, named like the type: a
+// value is made by `Ow.Ow(x)` and read by a match on `.Ow(w)`
+// (docs/spec/30-adts-patterns.md). A variant's name is a label, which no
+// package renames (docs/spec/83-modules.md section 7). Found after the
+// review: the variant shared the declaration's name with it, so in a
+// package that is not the root it took the declaration's internal name,
+// the program's labels found no variant, and the text was refused
+// (OAK-T1001, OAK-T1401) where the same declarations in one file give 42.
+// finding: library-language-requests-2026-11 D88
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+module m {
+  pub Ow: type = u16
+  pub make: (x: u16): Ow = Ow.Ow(x)
+  pub read: (v: Ow): u16 = (v ? .Ow(w) => w)
+}
+
+kept: theorem (x: u16) { m.read(m.make(x)) == x }
+
+main: (): i32 = m.read(m.make(42)) == 42 ? 42 | 7

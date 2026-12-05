@@ -40,6 +40,12 @@ package compiler
 // condition, or a function literal, and a helper that writes through a
 // span parameter is inlined only where nothing else in the statement is
 // evaluated.
+//
+// What is copied is statements, expressions and scalar locals, and no
+// declaration of a function, of a method or of a type: a helper whose body
+// declares one keeps its call (inlinableBodyWithScalarLocals). What a
+// declaration means depends on the body it stands in, and a copy stands in
+// another.
 
 import (
 	"fmt"
@@ -92,16 +98,14 @@ type inlineCandidate struct {
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
 	// names is what the scope finds for each name of the body, resolved
-	// when the helper is first expanded (moved_names.go). recorded counts
-	// the names of the body that are the package's, and functions is
-	// whether the body declares a function: 0 not yet asked, 1 yes, -1 no.
-	names     *bodyNames
-	recorded  int
-	functions int
+	// when the helper is first expanded (moved_names.go), and recorded
+	// counts the names of the body that are the package's.
+	names    *bodyNames
+	recorded int
 	// unbound are the names the body declares and also reads where its
 	// declaration of them is not in scope: above the declaration, or
-	// outside the block or the function that holds it. Such a use is not
-	// the helper's local (resolve).
+	// outside the block that holds it. Such a use is not the helper's
+	// local (resolve).
 	unbound map[string]bool
 	// valued: the body ends in an expression, which takes a call's place.
 	// A body that ends in a statement (an assignment, a declaration, an
@@ -701,10 +705,7 @@ func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate,
 		in.seams = append(in.seams, seam)
 	}
 	for _, name := range x.names {
-		in.moved.record(passInline, name.id, name.binder)
-	}
-	for _, declared := range x.declared {
-		in.moved.own(passInline, declared)
+		in.moved.record(passInline, name, nil)
 	}
 	return true
 }
@@ -791,7 +792,10 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if body == nil || body.Block == nil || len(body.Block.Statements) == 0 || body.Block.DeferredFrom > 0 {
 		return nil
 	}
-	if !discipline.DeclaredHelperShape(fn, in.functions) {
+	// The shape is judged of the helper's own statements: what a function
+	// it declares calls is no part of the judgment, and a helper that
+	// declares one is no candidate (inlinableBodyWithScalarLocals).
+	if !discipline.InlineHelperShape(fn, in.functions) {
 		return nil
 	}
 	for _, p := range fn.Parameters {
@@ -874,25 +878,39 @@ func spanOrViewSyntax(expr ast.Expression) bool {
 // inlinableBodyWithScalarLocals rejects bodies whose statements cannot be
 // spliced into a caller: deferred statements, breaks (no loop to leave),
 // function literals (their captures would need renaming), nested deferred
-// blocks, pattern bindings, or locals of non-scalar type. A body that
-// declares a type or a method is not spliced either: the declaration
-// would stand in the caller's block, where a method is found by its
+// blocks, pattern bindings, or locals of non-scalar type.
+//
+// A body that declares anything but a local is not spliced either: a
+// type, a method, a function, a generic function, an extern binding. The
+// declaration would stand in the caller's block, and what a declaration
+// means depends on the body it stands in. A method is found by its
 // receiver's type and a type by its name, and neither is a spelling the
-// splice renames. A call in the caller that follows the splice would mean
+// splice renames: a call in the caller that follows the splice would mean
 // the helper's method, where the source means the package's
-// (docs/spec/90-backend.md section 17).
+// (docs/spec/90-backend.md section 17). A function is a function of the
+// body that holds it. A call of it is no tail call, so a cycle through it
+// is refused (docs/spec/85-discipline.md section 2); a generic function
+// that names the function around it has its instances in that body
+// (docs/spec/20-types.md section 11.2); and a generic function does not
+// hold a declaration yet (OAK-T1007), where a helper is expanded into one
+// that has a constraint. The copy of a helper that declared `g[T]`,
+// landed in a function `g[T]` calls, made a cycle of tail calls of
+// package functions one through a function of a body: `oak vet` accepted
+// the program and every build refused it (OAK-D0101). Landed in a generic
+// function with a constraint, the copy of any declared function ended
+// every build on an internal error. And the function that took the copy,
+// judged a leaf in its turn, carried the declaration on into its own
+// callers. The shape judgment (discipline.InlineHelperShape) is of the
+// helper's own statements and never read what a function it declares
+// calls, so "calls no function of the program" did not hold of what was
+// copied.
 func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 	ok := true
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
-		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern, *ast.ADTType:
+		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern, *ast.ADTType, *ast.FunctionStatement:
 			ok = false
 			return false
-		case *ast.FunctionStatement:
-			if n.Receiver != nil {
-				ok = false
-				return false
-			}
 		case *ast.BlockStatement:
 			if n.DeferredFrom > 0 {
 				ok = false
@@ -1405,17 +1423,15 @@ func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
 //
 // A declaration of a body is in scope from its statement to the end of its
 // block, and not before (docs/spec/10-syntax.md section 3). So a body may
-// read a name and declare it further down: `a: f64 = min(4.5, 2.0)` above
-// `min: f64 = 5.0` calls the intrinsic, `use: (a: f64, b: f64): f64 =
-// min(a, b)` above it calls the intrinsic whenever it runs, and a
-// parameter `min` of a function declared in the body binds nothing
-// outside that function. The expansion renames the helper's declared
-// names by their spelling, and took such a use with them: the expanded
-// program read `__inl1_l_min(4.5, 2.0)`, a name nothing declares, and a
-// build refused a program `oak vet` had accepted. A use the body does not
-// bind is none of its locals, whatever it is spelled like. It keeps its
-// spelling (unboundUses), and it is a free name of the body: a caller that
-// declares the name cannot host the copy.
+// read a name and declare it further down, or in a block beside the one
+// that reads it: `a: f64 = min(4.5, 2.0)` above `min: f64 = 5.0` calls the
+// intrinsic. The expansion renames the helper's declared names by their
+// spelling, and took such a use with them: the expanded program read
+// `__inl1_l_min(4.5, 2.0)`, a name nothing declares, and a build refused
+// a program `oak vet` had accepted. A use the body does not bind is none
+// of its locals, whatever it is spelled like. It keeps its spelling
+// (unboundUses), and it is a free name of the body: a caller that declares
+// the name cannot host the copy.
 func (cand *inlineCandidate) resolve() {
 	if cand.names != nil {
 		return
@@ -1587,19 +1603,10 @@ type expansion struct {
 	// seams are the parameter boundaries: what stands for each parameter
 	// in the statements and the tail.
 	seams []inlineSeam
-	// names are the identifiers of the spliced body that must find what
-	// they found in the helper, and declared the functions the body
-	// declares, which only its own names may find (moved_names.go).
-	names    []spliced
-	declared []any
-}
-
-// spliced is one name of a helper's body in a copy of it, and the binder
-// of the copy it must find where the copy lands; nil for a name of the
-// package.
-type spliced struct {
-	id     *ast.Identifier
-	binder any
+	// names are the identifiers of the spliced body that are the
+	// package's, and must be the package's where the copy lands
+	// (moved_names.go).
+	names []*ast.Identifier
 }
 
 // expand produces the statements standing in for call and the callee's
@@ -1696,7 +1703,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
 	kept := cand.unboundUses(body)
-	x.names, x.declared = in.splicedNames(cand, body, prefix, scope)
+	x.names = in.splicedNames(cand, body)
 	stampSemanticContext(reflect.ValueOf(body), context)
 	renameBindings(reflect.ValueOf(body), rename, prefix, kept, func(use *ast.Identifier, from, to string) {
 		// Every use of a parameter a name stands for is a use of that
@@ -1727,88 +1734,40 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	return x, true
 }
 
-// splicedNames settles what the names of a copy of the helper's body mean
-// in a caller (docs/spec/90-backend.md section 17), and lists what the
-// copy has to answer for.
+// splicedNames lists what a copy of the helper's body has to answer for
+// where it lands (docs/spec/90-backend.md section 17): each name the body
+// does not bind, which is the package's and must still be the package's
+// in the caller.
 //
-// A function the body declares is in scope from its statement to the end
-// of its block, and the block it lands in is the caller's: under the name
-// the helper gave it, the caller's own later calls of a function of the
-// package with that name would find it. So the copy of the function, and
-// each name of the copy that means it, takes a spelling of this expansion,
-// as the helper's locals do. Only those names: one spelled the same that
-// stands before the declaration is the package's, and stays.
-//
-// The list is each name the body does not bind, which is the package's
-// and must still be where the copy lands, and each function the body
-// declares with the names that mean it. The helper's parameters and
-// locals are not listed: the expansion gives each a spelling no program
-// can write.
-func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression, prefix string, caller *callerScope) (names []spliced, declared []any) {
-	if cand.functions == 0 {
-		cand.functions = -1
-		walkSyntax(reflect.ValueOf(cand.body), func(node any) bool {
-			if fn, isFunction := node.(*ast.FunctionStatement); isFunction && fn.Receiver == nil {
-				cand.functions = 1
-			}
-			return cand.functions < 0
-		})
+// The helper's parameters and locals are not listed: the expansion gives
+// each a spelling no program can write. And the body declares no function
+// (inlinableBodyWithScalarLocals), so the copy puts no declaration into
+// the caller's block that a name of the caller's could find.
+func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression) []*ast.Identifier {
+	if in.moved == nil {
+		return nil
 	}
-	renames := cand.functions > 0 && in.moved.repairs(passInline)
-	if in.moved == nil && !renames {
-		return nil, nil
+	cand.resolve()
+	if cand.recorded == 0 {
+		return nil
 	}
 	var scope *nameScope
 	for _, param := range cand.fn.Parameters {
 		scope = scope.bind(param.Name, param, false)
 	}
-	cand.resolve()
-	if cand.recorded == 0 && cand.functions < 0 {
-		return nil, nil
-	}
 	// The copy is read in the order the body was: its i-th name is the
-	// copy of the body's i-th name, and its binders likewise.
+	// copy of the body's i-th name.
 	copied := namesOf(body, scope)
-	if len(copied.uses) != len(cand.names.uses) || len(copied.binders) != len(cand.names.binders) {
+	if len(copied.uses) != len(cand.names.uses) {
 		panic("the source inliner: a copy of " + cand.fn.Name.Value + " does not have the names of its body")
 	}
-	copyOf := map[any]*ast.FunctionStatement{}
-	for i, binder := range cand.names.binders {
-		if _, isFunction := binder.(*ast.FunctionStatement); isFunction {
-			copyOf[binder] = copied.binders[i].(*ast.FunctionStatement)
-		}
-	}
-	spell := func(id *ast.Identifier, to string) {
-		id.Value, id.Token.Literal = to, to
-	}
+	var names []*ast.Identifier
 	for i, found := range cand.names.found {
-		use := copied.uses[i]
-		if fn, local := copyOf[found]; local {
-			if renames {
-				spell(use, prefix+"l_"+cand.names.uses[i].Value)
-			}
-			if in.moved != nil {
-				names = append(names, spliced{id: use, binder: fn})
-			}
-		} else if found == nil && in.moved != nil && !(cand.names.callee[i] && spelledLikeBuiltin(use.Value)) {
-			names = append(names, spliced{id: use})
+		if use := copied.uses[i]; found == nil && !(cand.names.callee[i] && spelledLikeBuiltin(use.Value)) {
+			names = append(names, use)
 		}
 	}
-	for _, binder := range cand.names.binders {
-		fn, isFunction := copyOf[binder]
-		if !isFunction {
-			continue
-		}
-		if renames {
-			to := prefix + "l_" + fn.Name.Value
-			spell(fn.Name, to)
-			caller.functions[to] = true
-		}
-		if in.moved != nil {
-			declared = append(declared, fn)
-		}
-	}
-	return names, declared
+	return names
 }
 
 // containsBlock reports whether an expression holds a block anywhere — a

@@ -1,0 +1,52 @@
+// Storage of a sum type declared without a value is its first variant with a
+// zeroed payload, on every lane, whatever the payload holds: here a record
+// that holds a generic record whose field hands its parameter to a generic
+// refinement. The interpreter made the zero value of a type from the type's
+// syntax and had none for the application `Under[M]` at 41, which the
+// checker declares as an instance under a name of its own. It bound the
+// storage to the unit value and went on, and a wildcard arm matches the unit
+// value: both provers refuted these three theorems, which the built program
+// satisfies, and a session printed 1 for 0 (docs/spec/125-verification.md
+// section 4.4). The interpreter now asks the checker which instance the
+// application is, and where it has no zero value for a type the declaration
+// is an error and never a value.
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided matched
+// prove: decided passed
+// prove: decided returned
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Holder: type = struct { t: Table[41], n: u8 }
+Either: type =
+  | Left: Holder
+  | Right
+
+local: (): u32 {
+  x: Either
+  x ? | .Left(h) => u32(0) | _ => u32(1)
+}
+
+side: (e: Either): u32 = e ? | .Left(h) => u32(0) | _ => u32(1)
+
+handed: (): u32 {
+  x: Either
+  side(x)
+}
+
+make: (): Either {
+  x: Either
+  x
+}
+
+made: (): u32 = make() ? | .Left(h) => u32(0) | _ => u32(1)
+
+matched: theorem () { local() == u32(0) }
+
+passed: theorem () { handed() == u32(0) }
+
+returned: theorem () { made() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(local() + handed() + made())) + 42

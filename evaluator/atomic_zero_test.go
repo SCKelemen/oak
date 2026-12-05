@@ -66,6 +66,19 @@ var zeroFieldCases = []struct{ name, declarations, field, want string }{
 	{"generic sum with a fixed first payload", "Tagged[T]: type = Count: u16 | Item: T\n", "Tagged[Bool]", "Tagged.Count(0)"},
 	{"refinement", "Slot: type = u16 where value < u16(8)\n", "Slot", "0"},
 	{"generic record", "Pair[T]: type = struct {\n  a: T\n}\n", "Pair[Bool]", "{a: false}"},
+	// A view and a span of zeroed storage are the empty window.
+	{"view", "", "[]u8", "view[0:0]"},
+	{"span", "", "[*]u8", "span[0:0]"},
+	{"view of records", "Inner: type = struct {\n  a: u32\n}\n", "[]Inner", "view[0:0]"},
+	// The types of the compiler-known libraries.
+	{"simd vector", "", "simd.U32x4", "simd.U32x4(00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00)"},
+	{"simd vector of floats", "", "simd.F64x2", "simd.F64x2(00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00)"},
+	{"c integer", "", "c.Int32", "0"},
+	{"c size", "", "c.Size", "0"},
+	{"c float", "", "c.Double", "0"},
+	{"c Bool", "", "c.Bool", "false"},
+	// A record type written where the field is declared.
+	{"record written in place", "", "{ a: u8, b: Bool }", "{a: 0, b: false}"},
 }
 
 // For every field type, the field of a record with a cell and the field of
