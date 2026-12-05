@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
 )
 
@@ -123,8 +124,21 @@ func why(stdout, stderr io.Writer, target, dir string) int {
 		fmt.Fprintf(stderr, "oak mod why: %v\n", err)
 		return 1
 	}
+	// A generic package is no root of a build: its imports are read where
+	// a package of the module imports it with arguments, as the imports of
+	// that instance (docs/spec/115-tooling.md section 1, "Generic
+	// packages").
+	generic, err := compiler.GenericPackages(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak mod why: %v\n", err)
+		return 1
+	}
+	pkgargs.SayGenericLeftOut(stderr, "oak mod why", generic)
 	paths := make([]string, 0, len(packages))
 	for path := range packages {
+		if _, left := generic[path]; left {
+			continue
+		}
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
@@ -150,14 +164,19 @@ func why(stdout, stderr io.Writer, target, dir string) int {
 }
 
 // importChain finds a shortest import chain from `from` to any package that
-// is the target or has it as a module-path prefix.
+// is the target, has it as a module-path prefix, or is an instance of it:
+// an import of a generic package with arguments is an import of that
+// package, and the edge names the instance, `path@arguments`
+// (docs/spec/83-modules.md sections 6.7 and 7). Without the last, `oak mod
+// why` said of a generic package that no package imports it where one
+// imports it with arguments.
 func importChain(edges map[string][]string, from, target string) []string {
 	type node struct {
 		path string
 		via  []string
 	}
 	matches := func(path string) bool {
-		return path == target || modules.HasPathPrefix(path, target)
+		return path == target || modules.HasPathPrefix(path, target) || strings.HasPrefix(path, target+"@")
 	}
 	queue := []node{{from, []string{from}}}
 	seen := map[string]bool{from: true}

@@ -119,7 +119,7 @@ func document(stdout, stderr io.Writer, packageName string, args []string) int {
 		name = nonDir[len(nonDir)-1]
 	}
 
-	packages, err := loadModuleSnapshots(dir, packageName)
+	packages, err := loadModuleSnapshots(stderr, dir, packageName)
 	if err != nil {
 		// If the user ran `oak doc <stdlib-pkg>` inside a directory without
 		// a matching module (or broken module), fall back to stdlib if named.
@@ -192,7 +192,32 @@ type documentedPackage struct {
 	docs     map[string][]string
 }
 
-func loadModuleSnapshots(dir, packageName string) ([]documentedPackage, error) {
+// sayGenericLeftOut names, on standard error, the generic packages of the
+// module at moduleDir that `oak doc` leaves out of what it documents: all
+// of them, or those among only. A generic package is a template and no
+// root of a build (docs/spec/83-modules.md section 6.7, OAK-M0305), and
+// the snapshot the declarations are printed from says nothing of one
+// (docs/spec/82-package-semver.md section 6).
+func sayGenericLeftOut(stderr io.Writer, moduleDir string, only map[string]bool) {
+	generic, err := compiler.GenericPackages(moduleDir)
+	if err != nil {
+		return
+	}
+	for path := range generic {
+		if only != nil && !only[path] {
+			delete(generic, path)
+		}
+	}
+	pkgargs.SayGenericLeftOut(stderr, "oak doc", generic)
+}
+
+// loadModuleSnapshots builds what `oak doc` prints: one package under an
+// import path, the packages under a directory of a module, or the packages
+// of a module. Only the packages asked for are built, so a package of the
+// module that does not check stops the documentation of itself and of
+// nothing else: `oak doc geo` used to snapshot the whole module for the
+// one package, and failed with the error of another.
+func loadModuleSnapshots(stderr io.Writer, dir, packageName string) ([]documentedPackage, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -234,7 +259,12 @@ func loadModuleSnapshots(dir, packageName string) ([]documentedPackage, error) {
 		if len(matched) == 0 {
 			return nil, fmt.Errorf("no Oak packages under %s", dir)
 		}
-		module, err := compiler.ModuleAPISnapshot(moduleDir, "0.0.0")
+		only := map[string]bool{}
+		for _, path := range matched {
+			only[path] = true
+		}
+		sayGenericLeftOut(stderr, moduleDir, only)
+		module, err := compiler.ModuleAPISnapshotOf(moduleDir, "0.0.0", only)
 		if err != nil {
 			return nil, err
 		}
@@ -251,6 +281,7 @@ func loadModuleSnapshots(dir, packageName string) ([]documentedPackage, error) {
 		return out, nil
 	}
 
+	sayGenericLeftOut(stderr, dir, nil)
 	module, err := compiler.ModuleAPISnapshot(dir, "0.0.0")
 	if err != nil {
 		return nil, err

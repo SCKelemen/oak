@@ -112,6 +112,17 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 		fmt.Fprintf(stderr, "oak list: %v\n", err)
 		return 1
 	}
+	// A generic package is a template and no root of a build
+	// (docs/spec/83-modules.md section 6.7, OAK-M0305), so it is listed
+	// from its source, as a standard library package is: its path, its
+	// directory, the module, and the imports its files write. Where the
+	// source does not say its imports it is left out, and a line says so
+	// (docs/spec/115-tooling.md section 1, "Generic packages").
+	generic, err := compiler.GenericPackages(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak list: %v\n", err)
+		return 1
+	}
 	seen := map[string]bool{}
 	var out []listedPackage
 	paths := make([]string, 0, len(packages))
@@ -138,6 +149,18 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 				continue
 			}
 		}
+		if _, isGeneric := generic[path]; isGeneric {
+			imports, known := compiler.GenericPackageImports(packages[path])
+			if !known {
+				fmt.Fprintln(stderr, pkgargs.GenericLeftOut("oak list", path, packages[path]))
+				continue
+			}
+			if !seen[path] {
+				seen[path] = true
+				out = append(out, listedPackage{Path: path, Dir: packages[path], Module: manifest.Path, Imports: imports})
+			}
+			continue
+		}
 		tree, err := compiler.New().WithPackageDir(packages[path]).Parse().Get()
 		if err != nil {
 			fmt.Fprintf(stderr, "oak list: %s: %v\n", path, err)
@@ -147,7 +170,11 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 			if seen[loaded] {
 				continue
 			}
-			inModule := modules.HasPathPrefix(loaded, manifest.Path)
+			// An instance of the module's own root package is
+			// `module@arguments` (docs/spec/83-modules.md section 7): a
+			// package of the module, as an instance of any other package
+			// of it is by its path.
+			inModule := modules.HasPathPrefix(loaded, manifest.Path) || strings.HasPrefix(loaded, manifest.Path+"@")
 			if !deps && !inModule {
 				continue
 			}

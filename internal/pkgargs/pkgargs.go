@@ -6,6 +6,7 @@ package pkgargs
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -91,6 +92,74 @@ func Patterned(args []string) (map[string]bool, error) {
 		}
 	}
 	return only, nil
+}
+
+// GenericLeftOut is the line with which a command says that it leaves a
+// generic package out of the roots it builds (docs/spec/115-tooling.md
+// section 1, "Generic packages"): the command's name, the package's import
+// path, and its directory as a command names one, relative to the working
+// directory when it lies in it. A generic package is a template
+// (docs/spec/83-modules.md section 6.7) and cannot be the root of a build
+// (OAK-M0305), so a command that builds each package of a module as a root
+// would otherwise refuse the module for holding one.
+func GenericLeftOut(command, importPath, dir string) string {
+	return fmt.Sprintf("%s: %s (%s) is a generic package and is left out: it is built where a package imports it with arguments (docs/spec/83-modules.md section 6.7)",
+		command, importPath, filepath.Clean(relativeOrAbs(dir)))
+}
+
+// SayGenericLeftOut writes the line of GenericLeftOut for each of the
+// generic packages, import path to directory, in the order of their paths.
+func SayGenericLeftOut(stderr io.Writer, command string, generic map[string]string) {
+	paths := make([]string, 0, len(generic))
+	for path := range generic {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		fmt.Fprintln(stderr, GenericLeftOut(command, path, generic[path]))
+	}
+}
+
+// PatternedGeneric reports which of the directories that only a pattern
+// names (Patterned) hold a generic package of the module they are in, each
+// with the package's import path. `oak vet` leaves these out of what it
+// checks. `oak build` does not ask: the expansion of a pattern is the same
+// for both, and a build refuses the package as a root (OAK-M0305). A
+// directory an argument names itself is not in the answer, nor is one
+// outside a module, where no package can import it.
+func PatternedGeneric(args []string) (map[string]string, error) {
+	only, err := Patterned(args)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	modulesSeen := map[string]map[string]string{}
+	for dir := range only {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		moduleDir := EnclosingModule(abs)
+		if moduleDir == "" {
+			continue
+		}
+		byDir, seen := modulesSeen[moduleDir]
+		if !seen {
+			byDir = map[string]string{}
+			// A module that cannot be read has no generic packages to
+			// leave out: the check of each of its packages says why.
+			if generic, err := compiler.GenericPackages(moduleDir); err == nil {
+				for path, packageDir := range generic {
+					byDir[packageDir] = path
+				}
+			}
+			modulesSeen[moduleDir] = byDir
+		}
+		if path, generic := byDir[abs]; generic {
+			out[dir] = path
+		}
+	}
+	return out, nil
 }
 
 // packagesUnder lists package directories below root, in sorted order.

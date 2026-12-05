@@ -34,12 +34,33 @@ func NewCommand() *clix.Command {
 }
 
 // vet checks every package the arguments name; the status is 1 when one
-// of several fails to check.
+// of several fails to check. A generic package that only a pattern reaches
+// is not checked, and a line says so: it is a template, checked where a
+// package imports it with arguments, and as a root it is refused
+// (OAK-M0305), which made `oak vet ./...` fail for every module that holds
+// one (docs/spec/115-tooling.md section 1, "Generic packages"). The filter
+// is here and not in the expansion of the pattern, which `oak build`
+// shares and which is to keep refusing the package. A generic package that
+// an argument names itself is checked as it was, and refused.
 func vet(stdout, stderr io.Writer, profile string, args []string) int {
 	targets, err := pkgargs.Expand(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak vet: %v\n", err)
 		return 1
+	}
+	if generic, err := pkgargs.PatternedGeneric(args); err == nil && len(generic) != 0 {
+		checked := targets[:0:0]
+		for _, one := range targets {
+			if path, left := generic[one]; left {
+				fmt.Fprintln(stderr, pkgargs.GenericLeftOut("oak vet", path, one))
+				continue
+			}
+			checked = append(checked, one)
+		}
+		if len(checked) == 0 {
+			return 0
+		}
+		targets = checked
 	}
 	if len(targets) > 1 {
 		status := 0

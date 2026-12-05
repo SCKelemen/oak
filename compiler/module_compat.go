@@ -28,18 +28,43 @@ func (i Incompatibility) String() string {
 	return fmt.Sprintf("%s: %s.%s (package %s): %s", i.Importer, i.Alias, i.Member, i.Package, i.Reason)
 }
 
+// genericImportUndecided is why a snapshot does not decide an import of a
+// generic package: a module's snapshot holds no generic package
+// (ModuleAPISnapshot; docs/spec/82-package-semver.md section 6), so its
+// silence about one is not the package's absence.
+const genericImportUndecided = "import of a generic package cannot be verified from a snapshot, which says nothing of one; use `oak mod try`"
+
+// isInstance reports whether a loaded package's identity is that of an
+// instance of a generic package, `path@arguments`
+// (docs/spec/83-modules.md section 7). No import path holds an `@`.
+func isInstance(path string) bool {
+	return strings.Contains(path, "@")
+}
+
 // CheckSealedCompatibility builds every package of the module at moduleDir,
 // collects the sealed imports of packages provided by snapshot.Module, and
 // reports each signature member the snapshot fails to provide with the
 // demanded kind and type. An empty result means every sealed client of the
-// dependency compiles against that version's API.
+// dependency compiles against that version's API. A generic package of the
+// module is not built as a root (GenericPackages): its sealed imports are
+// read where a package of the module imports it with arguments, and not at
+// all when none does.
+//
+// An import of a generic package of the dependency, one that takes
+// arguments, is not looked up in the snapshot, which says nothing of a
+// generic package. Sealed, it is reported as an import the snapshot cannot
+// verify; unsealed, it is one more import that only a build decides.
 func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapshot) ([]Incompatibility, error) {
 	manifest, packages, err := ModulePackages(moduleDir)
 	if err != nil {
 		return nil, err
 	}
+	generic := genericAmong(packages)
 	paths := make([]string, 0, len(packages))
 	for path := range packages {
+		if _, left := generic[path]; left {
+			continue
+		}
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
@@ -50,6 +75,7 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 		alias    string
 		pkg      string
 		absent   bool
+		generic  bool
 	}
 	var unsealed []unsealedRef
 	for _, path := range paths {
@@ -65,6 +91,19 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 				continue
 			}
 			sealedCount++
+			// The contract names the generic package; whether the import
+			// takes arguments is the importer's qualifier to say, which
+			// names the instance.
+			withArguments := false
+			for _, q := range tree.Modules.Qualifiers[sealed.Importer] {
+				if q.Alias == sealed.Alias && q.Sealed != nil && isInstance(q.Package) {
+					withArguments = true
+				}
+			}
+			if withArguments {
+				problems = append(problems, Incompatibility{sealed.Importer, sealed.Alias, sealed.Package, "*", genericImportUndecided})
+				continue
+			}
 			provided, present := snapshot.Packages[sealed.Package]
 			if !present {
 				problems = append(problems, Incompatibility{sealed.Importer, sealed.Alias, sealed.Package, "*", "package absent from the snapshot"})
@@ -93,7 +132,14 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 			}
 		}
 		for _, q := range tree.Modules.Qualifiers[tree.Modules.RootPackage] {
-			if q.Sealed != nil || !modules.HasPathPrefix(q.Package, snapshot.Module) {
+			// The module an import is of is read from the path as written:
+			// an instance of the dependency's root package is
+			// `module@arguments`, which is no path under the module.
+			if q.Sealed != nil || !modules.HasPathPrefix(q.Display, snapshot.Module) {
+				continue
+			}
+			if isInstance(q.Package) {
+				unsealed = append(unsealed, unsealedRef{importer: path, alias: q.Alias, pkg: q.Package, generic: true})
 				continue
 			}
 			_, present := snapshot.Packages[q.Package]
@@ -106,6 +152,10 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 	if sealedCount == 0 {
 		if len(unsealed) > 0 {
 			for _, ref := range unsealed {
+				if ref.generic {
+					problems = append(problems, Incompatibility{ref.importer, ref.alias, ref.pkg, "*", genericImportUndecided})
+					continue
+				}
 				if !ref.absent {
 					problems = append(problems, Incompatibility{ref.importer, ref.alias, ref.pkg, "*", "unsealed import cannot be verified from a snapshot alone; seal the import or use `oak mod try`"})
 				}

@@ -23,6 +23,19 @@ import (
 	"github.com/SCKelemen/oak/packageapi"
 )
 
+// sayGenericLeftOut names, on standard error, the generic packages of the
+// module at dir: the packages a subcommand that builds each package of the
+// module as a root leaves out (docs/spec/115-tooling.md section 1,
+// "Generic packages"). The compiler's entry points leave the same packages
+// out (compiler.GenericPackages); the line is the command's to say. A
+// module that cannot be read gets no line here, and the subcommand reports
+// it as it reads the module itself.
+func sayGenericLeftOut(stderr io.Writer, command, dir string) {
+	if generic, err := compiler.GenericPackages(dir); err == nil {
+		pkgargs.SayGenericLeftOut(stderr, command, generic)
+	}
+}
+
 // api prints the module's API snapshot at its declared version.
 func api(stdout, stderr io.Writer, dir string) int {
 	manifest, err := readManifest(dir)
@@ -34,6 +47,7 @@ func api(stdout, stderr io.Writer, dir string) int {
 	if version == "" {
 		version = "0.0.0"
 	}
+	sayGenericLeftOut(stderr, "oak mod api", dir)
 	snapshot, err := compiler.ModuleAPISnapshot(dir, version)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod: %v\n", err)
@@ -109,6 +123,11 @@ func diff(stdout, stderr io.Writer, previousPath, dir string, enforce bool) int 
 		if candidate == "" {
 			candidate = previous.Version
 		}
+		command := "oak mod diff"
+		if enforce {
+			command = "oak mod bump"
+		}
+		sayGenericLeftOut(stderr, command, dir)
 		current, err = compiler.ModuleAPISnapshot(dir, candidate)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak mod: %v\n", err)
@@ -152,6 +171,7 @@ func compat(stdout, stderr io.Writer, snapshotPath, dir string) int {
 		fmt.Fprintf(stderr, "oak mod: %v\n", err)
 		return 1
 	}
+	sayGenericLeftOut(stderr, "oak mod compat", dir)
 	problems, err := compiler.CheckSealedCompatibility(dir, snapshot)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod: %v\n", err)
@@ -193,6 +213,7 @@ func pack(stdout, stderr io.Writer, dir, output, previousPath, location string) 
 			return 1
 		}
 	}
+	sayGenericLeftOut(stderr, "oak mod pack", dir)
 	snapshot, err := compiler.ModuleAPISnapshot(dir, manifest.Version)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
@@ -296,6 +317,7 @@ func upgrade(stdout, stderr io.Writer, dir string, files []string) int {
 		}
 		candidates = append(candidates, snapshot)
 	}
+	sayGenericLeftOut(stderr, "oak mod upgrade", dir)
 	best, results, err := compiler.HighestCompatible(dir, candidates)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod upgrade: %v\n", err)
@@ -322,6 +344,7 @@ func upgrade(stdout, stderr io.Writer, dir string, files []string) int {
 // try decides the unsealed imports of a module against a local candidate
 // of a dependency by building (docs/spec/82-package-semver.md section 8).
 func try(stdout, stderr io.Writer, dir, modulePath, candidate string) int {
+	sayGenericLeftOut(stderr, "oak mod try", dir)
 	results, err := compiler.TryReplacement(dir, modulePath, candidate)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod try: %v\n", err)
