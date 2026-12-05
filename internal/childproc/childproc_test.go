@@ -29,12 +29,17 @@ const (
 	helperEnv  = "OAK_CHILDPROC_TEST"
 	scratchEnv = "OAK_CHILDPROC_TEST_SCRATCH"
 	markerEnv  = "OAK_CHILDPROC_TEST_MARKER"
+	// startEnv names the signals a command of these tests is started
+	// ignoring and those it is started with at their default, by number:
+	// "ignore=1 default=2" (startAsAsked).
+	startEnv = "OAK_CHILDPROC_TEST_START"
 	// A child that nothing ends leaves on its own after childLife, so a
 	// failed test cannot leave one behind for long.
 	childLife = time.Minute
 )
 
 func TestMain(m *testing.M) {
+	startAsAsked()
 	if role := os.Getenv(helperEnv); role != "" {
 		kind, argument, _ := strings.Cut(role, ":")
 		switch kind {
@@ -48,6 +53,62 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// startAsAsked gives the process the signal dispositions that startEnv
+// asks for and puts its own image in its place again, as the child of a
+// shell does before it becomes the command. What a process was started
+// ignoring is read while the package is initialized (ignoredAtStart), so
+// a command that is to have been started ignoring a signal has to be
+// started that way: ignoring it from here on would be too late. A signal
+// that is ignored when an image is replaced is ignored in the new one,
+// and one that is caught goes back to its default. It returns only when
+// the environment asks for nothing.
+func startAsAsked() {
+	spec := os.Getenv(startEnv)
+	if spec == "" {
+		return
+	}
+	fail := func(err error) {
+		fmt.Fprintf(os.Stderr, "%s=%q: %v\n", startEnv, spec, err)
+		os.Exit(2)
+	}
+	var caught []os.Signal
+	for _, part := range strings.Fields(spec) {
+		how, list, _ := strings.Cut(part, "=")
+		for _, text := range strings.Split(list, ",") {
+			number, err := strconv.Atoi(text)
+			if err != nil {
+				fail(err)
+			}
+			if how == "ignore" {
+				signal.Ignore(syscall.Signal(number))
+			} else {
+				// The runtime leaves SIGINT and SIGHUP ignored in a
+				// process that was started ignoring them; caught, they
+				// are at their default in the next image.
+				caught = append(caught, syscall.Signal(number))
+			}
+		}
+	}
+	if len(caught) != 0 {
+		signal.Notify(make(chan os.Signal, 1), caught...)
+	}
+	if err := os.Unsetenv(startEnv); err != nil {
+		fail(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	fail(syscall.Exec(executable, os.Args, os.Environ()))
+}
+
+// startedIgnoring are the signals a scenario's command is started
+// ignoring: SIGHUP as under nohup, SIGINT as in the background of a shell
+// without job control, and SIGINT again where something notes it before
+// the command asks for its signals, as the command-line library does for
+// every command of oak.
+var startedIgnoring = map[string]syscall.Signal{"nohup": syscall.SIGHUP, "background": syscall.SIGINT, "noted": syscall.SIGINT}
 
 // self is this test binary in another role.
 func self(role string) *exec.Cmd {
@@ -79,6 +140,10 @@ func childRole(kind string) int {
 		return 3
 	case "print":
 		fmt.Println("printed")
+		return 0
+	case "printboth":
+		fmt.Println("printed")
+		fmt.Fprintln(os.Stderr, "said")
 		return 0
 	case "sigkill":
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
@@ -153,15 +218,16 @@ func commandRole(scenario string) int {
 	case "hurry":
 		// Only a second signal can cut this grace period short.
 		killDelay = time.Hour
-	case "nohup":
-		signal.Ignore(syscall.SIGHUP)
+	case "noted":
+		// From here on os/signal no longer reports SIGINT as ignored.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGINT, syscall.SIGTERM)
 	case "ending":
 		// The end waits for this command to be unwound, however long the
 		// machine takes to run it.
 		unwindDelay = time.Hour
 	}
 	switch scenario {
-	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice":
+	case "group", "foreground", "stubborn", "hurry", "nohup", "background", "noted", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice", "latewrite", "keepwriting":
 		// Deferred first, as a command does, so that it runs last.
 		defer HandleSignals()()
 	}
@@ -189,7 +255,7 @@ func commandRole(scenario string) int {
 		err = RunForeground(self("child:plain"))
 	case "stubborn", "hurry":
 		err = Run(self("child:stubborn"))
-	case "nohup":
+	case "nohup", "background", "noted":
 		err = Run(self("child:plain"))
 	case "pool":
 		// As the prover runs its solver: children started together, their
@@ -288,6 +354,49 @@ func commandRole(scenario string) int {
 		fmt.Println("busy")
 		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
+		}
+	case "latewrite", "keepwriting":
+		// Busy in its own code while the process ends, and writing a file
+		// by name into its scratch directory while the sweep removes it:
+		// after what was in the directory has been removed, and before
+		// the directory is. A removal of the directory by the sweep is
+		// taken in those two steps here, which are os.RemoveAll's, so that
+		// the write can be put between them: the first removal alone
+		// ("latewrite"), or every one ("keepwriting"), which also counts
+		// the removals in a file beside the directory.
+		scratch := os.Getenv(scratchEnv)
+		write, written := make(chan struct{}), make(chan struct{})
+		system, passes := removeAll, 0
+		removeAll = func(path string) error {
+			if path != scratch || (scenario == "latewrite" && passes > 0) {
+				return system(path)
+			}
+			passes++
+			_ = os.WriteFile(filepath.Join(windowDir(), "passes"), []byte(strconv.Itoa(passes)), 0o600)
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+					return err
+				}
+			}
+			write <- struct{}{}
+			<-written
+			return os.Remove(path)
+		}
+		fmt.Println("busy")
+		for started := time.Now(); time.Since(started) < childLife; {
+			select {
+			case <-write:
+				if err := os.WriteFile(filepath.Join(scratch, "late"), []byte("late\n"), 0o600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				written <- struct{}{}
+			default:
+				time.Sleep(time.Millisecond)
+			}
 		}
 	case "unwaited":
 		// As `oak test` keeps a worker: started, and not waited for while
@@ -416,6 +525,23 @@ func startCommand(t *testing.T, scenario string) *running {
 	r := &running{t: t, scratch: filepath.Join(dir, "scratch"), marker: filepath.Join(dir, "marker"), lines: make(chan string, 64)}
 	r.cmd = self("command:" + scenario)
 	r.cmd.Env = append(r.cmd.Env, scratchEnv+"="+r.scratch, markerEnv+"="+r.marker)
+	// The command is started ignoring the signal its scenario names, and
+	// with SIGINT and SIGHUP at their default otherwise, whatever this
+	// process was started with: under nohup, or in the background of a
+	// shell, a command would be started ignoring one of them, and would
+	// be right not to end on it.
+	var start []string
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		switch {
+		case startedIgnoring[scenario] == sig:
+			start = append(start, "ignore="+strconv.Itoa(int(sig)))
+		case StartedIgnoring(sig):
+			start = append(start, "default="+strconv.Itoa(int(sig)))
+		}
+	}
+	if len(start) != 0 {
+		r.cmd.Env = append(r.cmd.Env, startEnv+"="+strings.Join(start, " "))
+	}
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	r.cmd.Stdout = nil
 	stdout, err := r.cmd.StdoutPipe()
@@ -718,24 +844,32 @@ func TestSecondSignalSkipsTheGrace(t *testing.T) {
 	scratchGone(t, r)
 }
 
-// A signal the process was told to ignore (nohup) stays ignored.
+// A signal the process was started ignoring stays ignored: SIGHUP as
+// under nohup, SIGINT as in the background of a shell without job
+// control, and SIGINT that something has noted since, which os/signal no
+// longer reports as ignored. The command and its child go on, and a
+// second, different signal ends them as it ends any command.
 func TestIgnoredSignalStaysIgnored(t *testing.T) {
-	r := startCommand(t, "nohup")
-	child, _, _ := r.child()
-	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
-	if !alive(r.cmd.Process.Pid) || !alive(child) {
-		t.Fatal("an ignored SIGHUP ended the command or its child")
-	}
-	sent := time.Now()
-	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	endWithin(t, sent, time.Second, child)
-	if status := r.exit(); status != 143 {
-		t.Errorf("exit status %d, want 143", status)
+	for scenario, sig := range startedIgnoring {
+		t.Run(scenario, func(t *testing.T) {
+			r := startCommand(t, scenario)
+			child, _, _ := r.child()
+			if err := syscall.Kill(r.cmd.Process.Pid, sig); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if !alive(r.cmd.Process.Pid) || !alive(child) {
+				t.Fatalf("the command was started ignoring %s, and it ended the command or its child", sig)
+			}
+			sent := time.Now()
+			if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			endWithin(t, sent, time.Second, child)
+			if status := r.exit(); status != 143 {
+				t.Errorf("exit status %d, want 143", status)
+			}
+		})
 	}
 }
 
@@ -827,6 +961,13 @@ func TestRunReportsTheChildsOwnEnd(t *testing.T) {
 	}
 	if _, err := Output(self("child:print")); err == nil {
 		t.Error("Output accepted a command whose Stdout was set")
+	}
+	both, err := CombinedOutput(quiet("child:printboth"))
+	if err != nil || !strings.Contains(string(both), "printed\n") || !strings.Contains(string(both), "said\n") {
+		t.Errorf("CombinedOutput: %q, %v", both, err)
+	}
+	if _, err := CombinedOutput(self("child:print")); err == nil {
+		t.Error("CombinedOutput accepted a command whose Stdout was set")
 	}
 	if err := Run(exec.Command(filepath.Join(t.TempDir(), "missing"))); err == nil {
 		t.Error("Run started a program that does not exist")
@@ -962,6 +1103,54 @@ func TestScratchRecordedTwiceGoesWithTheSweep(t *testing.T) {
 		t.Errorf("exit status %d, want 143", status)
 	}
 	scratchGone(t, r)
+}
+
+// A command that is busy in its own code can write a file by name into a
+// recorded directory while the sweep removes it. A write that lands after
+// the directory's entries were removed and before the directory is makes
+// that removal fail, on a directory that is not empty; the sweep removes
+// the directory again, and nothing is left.
+func TestSweepRemovesADirectoryWrittenIntoMeanwhile(t *testing.T) {
+	r := startCommand(t, "latewrite")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	if left, err := os.ReadDir(r.scratch); err == nil {
+		var names []string
+		for _, entry := range left {
+			names = append(names, entry.Name())
+		}
+		t.Errorf("the scratch directory is still there, with %v", names)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the scratch directory: %v", err)
+	}
+}
+
+// A command that keeps writing into a recorded directory, at every removal
+// of it, is not waited for: the sweep removes the directory sweepPasses
+// times and the process exits with its status. What the last write made
+// stays in the directory.
+func TestSweepDoesNotWaitForACommandThatKeepsWriting(t *testing.T) {
+	r := startCommand(t, "keepwriting")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	passes, err := os.ReadFile(filepath.Join(filepath.Dir(r.scratch), "passes"))
+	if err != nil || string(passes) != strconv.Itoa(sweepPasses) {
+		t.Errorf("the sweep removed the directory %q times (%v), want %d", passes, err, sweepPasses)
+	}
+	left, err := os.ReadDir(r.scratch)
+	if err != nil || len(left) != 1 || left[0].Name() != "late" {
+		t.Errorf("the scratch directory holds %v (%v), want the file of the last write alone", left, err)
+	}
 }
 
 // recorded is how many times path is recorded.

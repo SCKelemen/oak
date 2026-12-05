@@ -1,0 +1,22 @@
+// The result of a function that a `try` leaves is read as it is
+// spelled, `Result[…]` or `Option[…]`, and not through an alias
+// (docs/spec/10-syntax.md section 2d). A `try` in a function whose
+// result is written otherwise is refused (OAK-M0401), and the refusal
+// says what the result is written as. Found after the review: the
+// message named neither the function's result nor what was written.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/trytable/lib-alias-option.function.oak
+// frontend: reject OAK-M0401
+import(std)
+
+Maybe: type = Option[u32]
+
+half: (n: u32): Option[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+
+f: (n: u32): Maybe {
+  q: u32 = try half(n)
+  .Maybe(.Some(q + 1))
+}
+
+main: (): i32 = 0

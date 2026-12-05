@@ -16,6 +16,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/semir"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // recordDefinitionShape recognizes a record type declaration, which the
@@ -119,6 +120,18 @@ func (cg *CodeGenerator) naturalFieldRepresentation(name string, typeExpr ast.Ex
 	}
 	ident, isIdent := typeExpr.(*ast.Identifier)
 	if !isIdent {
+		return semir.RecordFieldRepresentation{}, false
+	}
+	// A name the checker reads as a builtin type is placed as that type,
+	// whatever the program declares under it (docs/spec/20-types.md
+	// section 11.0c, typechecker.BuiltinType): it is the type the member
+	// is spelled with (parseTypeExpression), and the numbers of the layout
+	// agreement are the member's.
+	if typechecker.BuiltinType(ident.Value) {
+		if fixed, ok := fixedFieldRepresentations[ident.Value]; ok {
+			fixed.Name = name
+			return fixed, true
+		}
 		return semir.RecordFieldRepresentation{}, false
 	}
 	// A refinement-typed field has its base's representation (the typedef

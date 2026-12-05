@@ -1,0 +1,33 @@
+// A program that does not import the library's may declare a `Result`
+// of its own (whether it may is question 65 of the road map), and a
+// `try` in a function whose result is spelled with the name propagates
+// where the type has what the `try` needs, whatever the order of its
+// variants and of its parameters (docs/spec/10-syntax.md section 2d): it
+// binds the payload of `Ok` and leaves the function with what `Err`
+// carries. Written with the change that judges the types of a `try`
+// where it stands, which must leave this one as it was.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/trytable/own-result-payloads-differ.function.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Result[E, A]: type = | Err: E | Ok: A
+
+half: (n: u32): Result[u8, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(u8_trunc_u32(n))
+
+f: (n: u32): Result[u8, u32] {
+  q: u32 = try half(n)
+  .Ok(q + 1)
+}
+
+val: (r: Result[u8, u32]): u32 = r ? | .Ok(v) => v | .Err(e) => u32(e) + 100
+
+gives: theorem () { val(f(82)) == 42 && val(f(7)) == 107 }
+
+misses: theorem () { val(f(82)) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(val(f(82)) + val(f(7)) - 107))

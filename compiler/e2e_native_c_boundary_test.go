@@ -40,6 +40,7 @@ func TestE2ENativeAndCAgreeOnEveryValueAtTheirBoundary(t *testing.T) {
 		{"a record with padding", "T: type = struct { a: u8, b: u64 }\n", "T", "T { a: 10, b: 20 }", "u64(g.a) + g.b", "T { a: 0, b: v }", 4},
 		{"a record of three words", "T: type = struct { a: u64, b: u64, c: u64 }\n", "T", "T { a: 5, b: 10, c: 15 }", "g.a + g.b + g.c", "T { a: 0, b: v, c: 0 }", 4},
 		{"a record in a record", "In: type = struct { a: u8, b: u32 }\nT: type = struct { x: u8, in: In, y: u64 }\n", "T", "T { x: 1, in: In { a: 2, b: 7 }, y: 20 }", "u64(g.x) + u64(g.in.a) + u64(g.in.b) + g.y", "T { x: 0, in: In { a: 0, b: 0 }, y: v }", 4},
+		{"a record with a Bool", "T: type = struct { on: Bool, v: u64 }\n", "T", "T { on: true, v: 29 }", "g.v + (g.on ? u64(1) | u64(0))", "T { on: v == v, v: v - 1 }", 4},
 		{"an array of two words", "", "[2]u64", "[u64(10), u64(20)]", "g[0] + g[1]", "[v, u64(0)]", 4},
 		{"a Bool", "", "Bool", "true", "g ? u64(30) | u64(0)", "v == v", 4},
 		{"a u8", "", "u8", "u8(30)", "u64(g)", "u8_trunc_u64(v)", 4},

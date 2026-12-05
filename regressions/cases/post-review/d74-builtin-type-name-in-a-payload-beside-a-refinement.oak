@@ -1,0 +1,33 @@
+// Where a type is written, a builtin's name is the builtin, whatever the
+// program declares under it: with a refinement named `int`, the payload
+// `Holds: int` is an int and holds -3 (the call `int(x)` would be the
+// refinement's construction). Found after the review: the decider read
+// the payload's type through the refinement, so a theorem over the sum
+// type assumed the refinement's predicate of the payload, and
+// `above(s)` was decided, which is false at `.Holds(-3)`
+// (docs/spec/94-assembler.md section 9, "A builtin type's name where a
+// type is written"). The theorem is not decided: the lowering has no
+// model of `int`. The half of this in the lowering written in Oak is
+// the prover's.
+// finding: library-language-requests-2026-11 D74
+// roadmap: A22, G13
+// probe: fixes/probes/batch10/native-lays-out-a-builtins-name-as-the-declaration
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: refuted|open low
+int: type = u32 where value > 5
+
+Slot: type =
+  | Holds: int
+  | Empty
+
+above: (s: Slot): Bool = s ? {
+  | .Holds(v) -> v > 5
+  | .Empty -> true
+}
+
+low: theorem (s: Slot) { above(s) }
+
+main: (): i32 = above(.Holds(-3)) ? 7 | 42

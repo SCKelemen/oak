@@ -317,7 +317,7 @@ func (d *staticAsserts) decide(call *ast.InvocationExpression) bool {
 		facts = append(facts, fact)
 	})
 	if unplaced != nil {
-		d.undecided(claim, unplaced.Error(), nil)
+		d.undecided(claim, unplaced.Error(), nil, builtinTypeNote(unplaced))
 		return false
 	}
 	if readings := d.untypedReadings(claim); readings != "" {
@@ -619,8 +619,8 @@ func integerAt(value int64, typeName string) *big.Int {
 }
 
 // undecided reports a claim Oak cannot evaluate, with the reason.
-func (d *staticAsserts) undecided(claim ast.Expression, reason string, facts []string) {
-	d.report(claim, "cannot be decided at compile time", reason, facts)
+func (d *staticAsserts) undecided(claim ast.Expression, reason string, facts []string, notes ...string) {
+	d.report(claim, "cannot be decided at compile time", reason, facts, notes...)
 }
 
 // unplaced reports a layout builtin, outside a claim, whose type the
@@ -633,7 +633,7 @@ func (d *staticAsserts) unplaced(call *ast.InvocationExpression) {
 		return
 	}
 	if _, err := d.layout().answer(query); err != nil {
-		d.diagnose(call, CodeLayoutQuery, fmt.Sprintf("%s%s has no value in Oak's layout model: %v", renderLayoutQuery(query), d.instance(), err), nil)
+		d.diagnose(call, CodeLayoutQuery, fmt.Sprintf("%s%s has no value in Oak's layout model: %v", renderLayoutQuery(query), d.instance(), err), nil, builtinTypeNote(err))
 	}
 }
 
@@ -641,8 +641,8 @@ func (d *staticAsserts) unplaced(call *ast.InvocationExpression) {
 // or `static_assert in f[u64] failed: ...` for a claim in a specialization
 // of the template f, which is written once and decided once for each
 // instantiation.
-func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, facts []string) {
-	d.diagnose(claim, CodeStaticAssert, "static_assert"+d.instance()+" "+verdict+": "+detail, facts)
+func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, facts []string, notes ...string) {
+	d.diagnose(claim, CodeStaticAssert, "static_assert"+d.instance()+" "+verdict+": "+detail, facts, notes...)
 }
 
 // instance names the specialization being walked, " in f[u64]", and is
@@ -661,12 +661,17 @@ func (d *staticAsserts) instance() string {
 }
 
 // diagnose records one diagnostic at a node, once per place and text.
-func (d *staticAsserts) diagnose(node ast.Node, code, title string, facts []string) {
+func (d *staticAsserts) diagnose(node ast.Node, code, title string, facts []string, notes ...string) {
 	// A copy of the claim in an inlined helper is placed where the helper
 	// wrote it (compiler/inline.go, inlineContext).
 	diag := diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, title)
 	if len(facts) != 0 {
 		diag.AddNote("Oak's layout model (docs/spec/40-records.md section 6b): " + strings.Join(facts, ", "))
+	}
+	for _, note := range notes {
+		if note != "" {
+			diag.AddNote(note)
+		}
 	}
 	key := fmt.Sprintf("%s\x00%s\x00%d:%d\x00%s", diag.Package, diag.File, diag.Range.Start.Line, diag.Range.Start.Character, title)
 	if d.reported[key] {

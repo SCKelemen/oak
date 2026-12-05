@@ -1,0 +1,22 @@
+// An instance of a generic record at `uint` is the instance at the builtin,
+// which has no layout (docs/spec/40-records.md section 6), beside a struct
+// declared under the name as without it (docs/spec/20-types.md section
+// 11.0c). Found after the review: beside a struct of the size `uint` is
+// stored at, the instance was placed by the struct's four bytes and the
+// program built.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: reject OAK-R0305
+// prove: decided kept
+uint: type = struct { a: u32 }
+
+Box[T]: type = struct { v: T, other: u32 }
+
+row: (): Bool {
+  b: Box[uint] = Box { v: 4294967290, other: 1 }
+  b.v > 5 && u64(b.v) == 4294967290
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

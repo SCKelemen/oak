@@ -74,21 +74,21 @@ func TestKernelsEmitMetal(t *testing.T) {
 		"// oak-kernel relu: gid grid; x view f32 buffer 0,1; y span f32 buffer 2,3; fault buffer 4; independence element",
 		"// oak-kernel axpy: gid grid; a scalar f32 buffer 0; x view f32 buffer 1,2; y span f32 buffer 3,4; tile scalar u32 buffer 5; fault buffer 6; independence tile tile",
 		"#pragma METAL fp math_mode(safe)",
-		"kernel void relu(uint gid [[thread_position_in_grid]], device const float* x [[buffer(0)]], constant uint& x_len [[buffer(1)]], device float* y [[buffer(2)]], constant uint& y_len [[buffer(3)]], device atomic_uint* oak_fault [[buffer(4)]]) {",
-		"static inline float oak_helper__clamp_urelu(float x, device atomic_uint* oak_fault) {\n  return ((x < 0.0f) ? 0.0f : x);\n}",
+		kernelLine("relu") + "uint $gid [[thread_position_in_grid]], device const float* $x [[buffer(0)]], constant uint& $#x [[buffer(1)]], device float* $y [[buffer(2)]], constant uint& $#y [[buffer(3)]], device atomic_uint* oak_fault [[buffer(4)]]) {",
+		"static inline float $H[clamp_relu](float $x, device atomic_uint* oak_fault) {\n  return (($x < 0.0f) ? 0.0f : $x);\n}",
 		// The guard `gid < len(y)` discharges the store; x's length is
 		// unknown, so the load stays checked.
-		"y[gid] = oak_helper__clamp_urelu(x[oak_check(gid, x_len, oak_fault)], oak_fault);",
-		"constant float& a [[buffer(0)]]",
-		"y[i] = ((a * x[oak_check(i, x_len, oak_fault)]) + y[i]);",
-		"while (k < tile) {",
-		"k = (k + 1u);",
+		"$y[$gid] = $H[clamp_relu]($x[oak_check($gid, $#x, oak_fault)], oak_fault);",
+		"constant float& $a [[buffer(0)]]",
+		"$y[$i] = (($a * $x[oak_check($i, $#x, oak_fault)]) + $y[$i]);",
+		"while ($k < $tile) {",
+		"$k = ($k + 1u);",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}
-	if strings.Count(result.Source, "static inline float oak_helper__clamp_urelu") != 1 {
+	if strings.Count(result.Source, metalText("static inline float $H[clamp_relu]")) != 1 {
 		t.Fatalf("the helper must be emitted once:\n%s", result.Source)
 	}
 	// A program without kernels emits nothing.
@@ -118,14 +118,14 @@ main: (): i32 = 0
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"uchar v = (uchar)((uchar)a[oak_check(gid, a_len, oak_fault)] + (uchar)((uchar)200));",
-		"int q = oak_div_int(b[oak_check(gid, b_len, oak_fault)], 3, oak_fault);",
-		"ulong s = oak_shl_ulong(c[oak_check(gid, c_len, oak_fault)], 3uL, oak_fault);",
-		"int neg = (int)(0u - (uint)q);",
-		"(int)((uint)oak_rem_int(q, 7, oak_fault) + (uint)neg)",
-		"((v > ((uchar)100)) ? ((ulong)1uL) : ((ulong)0uL))",
+		"uchar $v = (uchar)((uchar)$a[oak_check($gid, $#a, oak_fault)] + (uchar)((uchar)200));",
+		"int $q = oak_div_int($b[oak_check($gid, $#b, oak_fault)], 3, oak_fault);",
+		"ulong $s = oak_shl_ulong($c[oak_check($gid, $#c, oak_fault)], 3uL, oak_fault);",
+		"int $neg = (int)(0u - (uint)$q);",
+		"(int)((uint)oak_rem_int($q, 7, oak_fault) + (uint)$neg)",
+		"(($v > ((uchar)100)) ? ((ulong)1uL) : ((ulong)0uL))",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}
@@ -229,11 +229,11 @@ main: (): i32 = 0
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"y[gid] = ((a * x[gid]) + y[gid]);",
-		"acc = (acc + x[i]);",
-		"out[gid] = acc;",
+		"$y[$gid] = (($a * $x[$gid]) + $y[$gid]);",
+		"$acc = ($acc + $x[$i]);",
+		"$out[$gid] = $acc;",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}
@@ -349,25 +349,25 @@ func TestE2EKernelsReduceTree(t *testing.T) {
 	src := result.Source
 	for _, want := range []string{
 		"// oak-kernel tile_sum: gid grid; x view f32 buffer 0,1; partials span f32 buffer 2,3; tile scalar u32 buffer 4; fault buffer 5; independence element",
-		"static inline float oak_helper__add(float a, float b, device atomic_uint* oak_fault) {",
-		"static inline float oak_helper__reduce_u_utree_uf32__f__add(device const float* xs, uint xs_len, float zero, device atomic_uint* oak_fault) {",
-		"float stack[64] = { zero, zero,",
-		"uchar levels[64] = {",
-		"stack[oak_check((count - 2u), 64u, oak_fault)] = oak_helper__add(stack[oak_check((count - 2u), 64u, oak_fault)], stack[oak_check((count - 1u), 64u, oak_fault)], oak_fault);",
-		"if (count == 0u) {\n    return zero;\n  } else {",
-		"uint part_len = tile;\n    device const float* part = x + oak_subslice(start, part_len, x_len, oak_fault);",
-		"partials[gid] = oak_helper__reduce_u_utree_uf32__f__add(part, part_len, zero, oak_fault);",
+		"static inline float $H[add](float $a, float $b, device atomic_uint* oak_fault) {",
+		"static inline float $H[reduce__tree_f32]__f__add(device const float* $xs, uint $#xs, float $zero, device atomic_uint* oak_fault) {",
+		"float $stack[64] = { $zero, $zero,",
+		"uchar $levels[64] = {",
+		"$stack[oak_check(($count - 2u), 64u, oak_fault)] = $H[add]($stack[oak_check(($count - 2u), 64u, oak_fault)], $stack[oak_check(($count - 1u), 64u, oak_fault)], oak_fault);",
+		"if ($count == 0u) {\n    return $zero;\n  } else {",
+		"uint $#part = $tile;\n    device const float* $part = $x + oak_subslice($start, $#part, $#x, oak_fault);",
+		"$partials[$gid] = $H[reduce__tree_f32]__f__add($part, $#part, $zero, oak_fault);",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}
 	// Callee-first: the bound function precedes the helper that calls it.
-	if strings.Index(src, "static inline float oak_helper__add(") > strings.Index(src, "static inline float oak_helper__reduce_u_utree_uf32__f__add(") {
+	if strings.Index(src, metalText("static inline float $H[add](")) > strings.Index(src, metalText("static inline float $H[reduce__tree_f32]__f__add(")) {
 		t.Fatalf("helpers must be emitted callee-first:\n%s", src)
 	}
 	// The window's loads are proven by the helper's own loop bound.
-	if !strings.Contains(src, "stack[oak_check(count, 64u, oak_fault)] = xs[i];") {
+	if !strings.Contains(src, metalText("$stack[oak_check($count, 64u, oak_fault)] = $xs[$i];")) {
 		t.Fatalf("the loop-bounded load must be raw:\n%s", src)
 	}
 }
@@ -448,16 +448,16 @@ func TestE2EKernelsRecordParameters(t *testing.T) {
 	src := result.Source
 	for _, want := range []string{
 		"// oak-kernel relu_t: gid grid; x.data view f32 buffer 0,1; x.rows scalar u32 buffer 2; x.cols scalar u32 buffer 3; x.row_stride scalar u32 buffer 4; x.col_stride scalar u32 buffer 5; x.offset scalar u32 buffer 6; out.data span f32 buffer 7,8; out.rows scalar u32 buffer 9; out.cols scalar u32 buffer 10; out.row_stride scalar u32 buffer 11; out.col_stride scalar u32 buffer 12; out.offset scalar u32 buffer 13; fault buffer 14; independence element",
-		"struct tensor__Tensor2 {\n  device const float* data;\n  uint data_len;\n  uint rows;",
-		"struct tensor__MutTensor2 {\n  device float* data;\n  uint data_len;",
-		"device const float* x__data [[buffer(0)]], constant uint& x__data_len [[buffer(1)]], constant uint& x__rows [[buffer(2)]]",
-		"  tensor__Tensor2 x = { x__data, x__data_len, x__rows, x__cols, x__row_stride, x__col_stride, x__offset };",
-		"static inline float oak_helper__tensor_u_utensor_uuat(tensor__Tensor2 t, uint i, uint j, device atomic_uint* oak_fault) {",
-		"if (!((i < rows) && (j < cols))) { oak_raise(oak_fault, 5u); return (uint)0; }",
-		"return t.data[oak_check(oak_helper__tensor_u_utensor_uuindex(t.rows, t.cols, t.row_stride, t.col_stride, t.offset, i, j, oak_fault), t.data_len, oak_fault)];",
-		"out.data[gid] = ((v < 0.0f) ? 0.0f : v);",
+		"struct $T[tensor__Tensor2] {\n  device const float* $data;\n  uint $#data;\n  uint $rows;",
+		"struct $T[tensor__MutTensor2] {\n  device float* $data;\n  uint $#data;",
+		"device const float* $[x.data] [[buffer(0)]], constant uint& $#[x.data] [[buffer(1)]], constant uint& $[x.rows] [[buffer(2)]]",
+		"  $T[tensor__Tensor2] $x = { $[x.data], $#[x.data], $[x.rows], $[x.cols], $[x.row_stride], $[x.col_stride], $[x.offset] };",
+		"static inline float $H[tensor__tensor_uat]($T[tensor__Tensor2] $t, uint $i, uint $j, device atomic_uint* oak_fault) {",
+		"if (!(($i < $rows) && ($j < $cols))) { oak_raise(oak_fault, 5u); return (uint)0; }",
+		"return $t.$data[oak_check($H[tensor__tensor_uindex]($t.$rows, $t.$cols, $t.$row_stride, $t.$col_stride, $t.$offset, $i, $j, oak_fault), $t.$#data, oak_fault)];",
+		"$out.$data[$gid] = (($v < 0.0f) ? 0.0f : $v);",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}
@@ -548,18 +548,18 @@ func TestE2EKernelsGroupTree(t *testing.T) {
 	src := result.Source
 	for _, want := range []string{
 		"// oak-kernel group_sums: gid group; x view f32 buffer 0,1; partials span f32 buffer 2,3; fault buffer 4; independence element; threadgroup 4",
-		"kernel void group_sums(uint gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]], device const float* x [[buffer(0)]]",
+		kernelLine("group_sums") + "uint $gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]], device const float* $x [[buffer(0)]]",
 		"  threadgroup float oak_scratch1[4];",
-		"if ((ulong)oak_lo1 + (ulong)oak_m1 > (ulong)x_len) { oak_raise(oak_fault, 4u); oak_m1 = 0u; }",
+		"if ((ulong)oak_lo1 + (ulong)oak_m1 > (ulong)$#x) { oak_raise(oak_fault, 4u); oak_m1 = 0u; }",
 		"if (oak_m1 > 4u) { oak_raise(oak_fault, 5u); oak_m1 = 0u; }",
-		"oak_scratch1[oak_lid] = (oak_lid < oak_m1) ? x[oak_lo1 + oak_lid] : oak_gt1;",
+		"oak_scratch1[oak_lid] = (oak_lid < oak_m1) ? $x[oak_lo1 + oak_lid] : oak_gt1;",
 		"threadgroup_barrier(mem_flags::mem_threadgroup);",
 		"for (uint oak_s = 1u; oak_s < 4u; oak_s <<= 1u) {",
-		"if ((oak_lid % (2u * oak_s)) == 0u && oak_lid + oak_s < oak_m1) { oak_scratch1[oak_lid] = oak_helper__add(oak_scratch1[oak_lid], oak_scratch1[oak_lid + oak_s], oak_fault); }",
+		"if ((oak_lid % (2u * oak_s)) == 0u && oak_lid + oak_s < oak_m1) { oak_scratch1[oak_lid] = $H[add](oak_scratch1[oak_lid], oak_scratch1[oak_lid + oak_s], oak_fault); }",
 		"if (oak_m1 > 0u) { oak_gt1 = oak_scratch1[0]; }",
-		"if (oak_lid == 0u) { partials[gid] = oak_gt1; }",
+		"if (oak_lid == 0u) { $partials[$gid] = oak_gt1; }",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}
@@ -617,20 +617,20 @@ func TestE2EKernelsGroupLanes(t *testing.T) {
 	src := result.Source
 	for _, want := range []string{
 		"threadgroup 4",
-		"kernel void lane_sums(uint gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]], device const float* x [[buffer(0)]]",
+		kernelLine("lane_sums") + "uint $gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]], device const float* $x [[buffer(0)]]",
 		"  threadgroup float oak_scratch1[4];",
-		"if ((ulong)oak_lo1 + (ulong)oak_m1 > (ulong)x_len) { oak_raise(oak_fault, 4u); oak_m1 = 0u; }",
+		"if ((ulong)oak_lo1 + (ulong)oak_m1 > (ulong)$#x) { oak_raise(oak_fault, 4u); oak_m1 = 0u; }",
 		"if (oak_run1 == 0u) { oak_raise(oak_fault, 6u); oak_run1 = 1u; }",
 		"for (uint oak_b = oak_lid * oak_run1; oak_b < oak_m1; oak_b += 4u * oak_run1) {",
-		"for (uint oak_r = 0u; oak_r < oak_run1 && oak_b + oak_r < oak_m1; oak_r++) { oak_gl1 = oak_helper__add(oak_gl1, x[oak_lo1 + oak_b + oak_r], oak_fault); }",
+		"for (uint oak_r = 0u; oak_r < oak_run1 && oak_b + oak_r < oak_m1; oak_r++) { oak_gl1 = $H[add](oak_gl1, $x[oak_lo1 + oak_b + oak_r], oak_fault); }",
 		"oak_scratch1[oak_lid] = oak_gl1;",
 		"for (uint oak_off = 2u; oak_off >= 1u; oak_off >>= 1u) {",
-		"float oak_pair1 = oak_helper__add(oak_scratch1[oak_lid], oak_scratch1[oak_lid ^ oak_off], oak_fault);",
+		"float oak_pair1 = $H[add](oak_scratch1[oak_lid], oak_scratch1[oak_lid ^ oak_off], oak_fault);",
 		"oak_scratch1[oak_lid] = oak_pair1;",
 		"oak_gl1 = oak_scratch1[0];",
-		"if (oak_lid == 0u) { partials[gid] = oak_gl1; }",
+		"if (oak_lid == 0u) { $partials[$gid] = oak_gl1; }",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}
@@ -745,10 +745,10 @@ func TestE2EKernelsTensorMatmul(t *testing.T) {
 	}
 	for _, want := range []string{
 		"out.data span f32 buffer 14,15;",
-		"acc = (acc + (oak_helper__tensor_u_utensor_uuat(a, i, k, oak_fault) * oak_helper__tensor_u_utensor_uuat(b, k, j, oak_fault)));",
-		"out.data[gid] = acc;",
+		"$acc = ($acc + ($H[tensor__tensor_uat]($a, $i, $k, oak_fault) * $H[tensor__tensor_uat]($b, $k, $j, oak_fault)));",
+		"$out.$data[$gid] = $acc;",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}
