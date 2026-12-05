@@ -280,17 +280,33 @@ func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.I
 					r.stepped[callee] = true
 				}
 			}
-		case *ast.IndexExpression:
-			if node == nil || node.Dot {
-				return
-			}
-			query, isName := node.Left.(*ast.Identifier)
-			if !isName || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
+			// A layout query and a reinterpreting cast are calls,
+			// `size_of[T]()` and `view_as[U](v)`: the name before the
+			// bracket of a call is the query's, and that bracket holds
+			// a type. The same spelling without a call is an index
+			// expression like any other, which one file reads as the
+			// declaration's: the application of a type declared under
+			// the name where a type stands (`b: size_of[u32]`), and the
+			// subscript of a value (`size_of[1]`). Read as a query's,
+			// each was refused in a package, and under a cast's name,
+			// which the root gives up, in one file too.
+			query, applied := calleeHead(node)
+			if !applied || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
 				return
 			}
 			r.queries[query] = true
-			if argument, isArgument := node.Index.(*ast.Identifier); isArgument && argument != nil {
-				r.queried[argument] = true
+			// The bracket that stands next to the name.
+			for head := node.Function; ; {
+				application, isApplication := head.(*ast.IndexExpression)
+				if !isApplication || application == nil || application.Dot {
+					break
+				}
+				if application.Left == ast.Expression(query) {
+					if argument, isArgument := application.Index.(*ast.Identifier); isArgument && argument != nil {
+						r.queried[argument] = true
+					}
+				}
+				head = application.Left
 			}
 		}
 	}}).walk(reflect.ValueOf(file), false)
