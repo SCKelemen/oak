@@ -415,6 +415,11 @@ func (tc *TypeChecker) emitMatchAnalysisDiagnostics(expr *ast.MatchExpression, a
 		if state.Reachable || i >= len(expr.Arms) {
 			continue
 		}
+		if expr.Try.Lowered() {
+			// The arms of a `try` are the lowering's, and the program has
+			// none to remove (propagation.go).
+			continue
+		}
 		arm := expr.Arms[i]
 		if state.Impossible {
 			d := tc.addTypeWarning(arm.Pattern, CodeMatchImpossibleArm, "match arm is unreachable under the current refinement")

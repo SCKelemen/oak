@@ -34,7 +34,7 @@ func NewCommand() *clix.Command {
 	var packageName string
 	var args []string
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "package", Usage: "document one package under this import path (including standard library packages)"},
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "<path> document one package under this import path (including standard library packages)"},
 		Value:       &packageName,
 	})
 	cmd.Flags.ArgsVar(clix.ArgsVarOptions{Name: "args", Usage: "a module or package directory, a standard library package, or a qualified name such as bytes.equal (default .), and an optional declaration name", Value: &args})

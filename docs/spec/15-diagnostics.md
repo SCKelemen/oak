@@ -155,7 +155,10 @@ command; each core syntax code also has a public-pipeline case in
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`
-§2d). A lowering that refuses a form reports it once, at the form, with a
+§2d). `OAK-M0402` stands beside the second: the type checker reports it
+for the match the propagation form is lowered to, where the function's
+result or the operand is no type the form propagates through. A lowering
+that refuses a form reports it once, at the form, with a
 position; every node that carries a token has that token's range in the
 position projection (`diagnostic.NodeToRange`), whatever kind of node it is
 (§10). `OAK-S0401` carries the `S` prefix in the same way: it is the
@@ -242,6 +245,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
+| `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
 | `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
@@ -306,6 +310,7 @@ cases is a small tree with one of these defects.
 | `OAK-M0304` | `compiler.CodeLiteralsShape` | A `literals` declaration does not describe a scannable set. | `113-literals.md` §1 |
 | `OAK-M0305` | `compiler.CodeGenericPackageArity` | A generic package is imported without arguments or with the wrong number of them, a package that is not generic is imported with arguments, or a generic package is the root of a build. | `83-modules.md` §6.7 |
 | `OAK-M0401` | `compiler.CodeTryShape` | A `try` that the lowering cannot give a meaning. | `10-syntax.md` §2d |
+| `OAK-M0402` | `typechecker.CodeTryType` | A `try` whose function's result, or whose operand, is no type the `try` propagates through. | `10-syntax.md` §2d |
 | `OAK-P0000` | `diagnostic.CodeParserGeneric` | Fallback of the family: a syntax error from a parser site that has no code of its own yet. | §2 |
 | `OAK-P1001` | `parser.CodeUnexpectedToken` | The grammar requires a different token next. | §2 |
 | `OAK-P1002` | `parser.CodeExpectedExpression` | An expression is required and none begins here. | §2 |
@@ -1298,6 +1303,54 @@ is new and none is renumbered.
 | accepted, and built: the derived function reads nothing of the value | `OAK-M0203`, as without the declaration | `derive.equal`, `derive.hash`, `derive.compare` or `derive.format` whose request writes a builtin type's name that no derive has a rule for (a float, `u128`, `ptr`, `uptr`, and any builtin as the request's own type) as a member, a payload, an argument of an instance or the type itself, beside a struct without fields declared under the name: beside `f32: type = struct { }`, two records that differ in a member `f32` were equal |
 | a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
 | `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
+
+### 2026-12-04: a command does not write over what it read
+
+A command wrote the path it was given over a file it had just read: `oak
+build -o p.oak p.oak` replaced the source with the executable, with exit
+status 0 (requests note, D71). One code is new, the first of a block for
+what a command is asked to write. It is a diagnostic of the command line
+and has no place in a source: the line names the path as it was given
+and the input it is (`115-tooling.md` §1b).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the input was replaced, with exit status 0 | `OAK-C0501` | A path that `oak build`, `oak install`, `oak prove`, `oak protocol`, `oak mod pack`, the single-file mode or a directive of a session would write is a source, an assembler unit, a manifest or a linked object the command read, or a file another of its flags names, by any spelling of it: `-o p.oak`, `-o ./p.oak`, a symbolic or a hard link to it. The same for a path the command names itself or makes from what it was given: the default output of `oak build prog` for a source named `prog`, `t.oak` for `--link oak -o t.oak.o`. |
+| accepted; the input was replaced, and the command then failed on what it had written | `OAK-C0501` | `oak build --header`, `--lean` or `--metal` with such a path: the build went on to read the file again and reported its syntax, with exit status 1. |
+| accepted; the directory was removed, with exit status 0 | `OAK-C0501` | The debug map `<output>.dSYM` of `oak build --debug` on macOS is a directory that holds an input: `oak build --debug -o ../prog .` in a package directory named `prog.dSYM`. |
+| accepted; a symbolic or a hard link to the input was replaced and the input left | `OAK-C0501` | The executable of `oak build` or `oak install` at such a link. A build delivers its executable by a rename, which replaces a link; the other outputs are written in place, which follows one. The rule does not depend on which. |
+
+### 2026-12-04: a `try` is refused at the `try`, and a value of type `never` is built
+
+Two things the front end said, or did not say, about text the program
+did not write (requests note, D69).
+
+A `try` is lowered to a match before it is checked (`10-syntax.md` §2d),
+and the arms of that match were read as the program's own: a `try` that
+could not propagate was refused with the code and in the words of an arm
+the program does not hold. The type checker judges the function's result
+and the operand before it reads the arms, and refuses once, at the
+`try`, with a code of its own, `OAK-M0402`. `OAK-M0401` stays the
+lowering's, for a `try` that stands where its function's value is not
+made or in a function whose result is not spelled as one of the two, and
+says what the result is written as. No program changes its verdict under
+the default profile; two are accepted under the strict profile that it
+refused for a warning about an arm the lowering wrote.
+
+A value of type `never` flows into every expected position (`20-types.md`
+§3), and the C backend wrote it as a value of a carrier that C converts
+to a scalar alone (`90-backend.md` §5d). No code is new for it: every row
+is a program `oak vet` accepted and no lane built, which is built.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1401` (`variant None not found in ADT Option`), `OAK-T0201` (`match is not exhaustive`), `OAK-T1402`, `OAK-T0000` (`variant pattern used on non-ADT type`), `OAK-T0302`, `OAK-T1101` (`variant Err payload: expected u8, got u32`), at the `try`, one or two for a `try` | `OAK-M0402`, once, at the `try`, in the program's types | A `try` whose function's result is no sum type with the variant the `try` leaves the function with, or whose operand is no sum type with the two variants and no third, or whose error is not the function's: a program's own `Option` or `Result` with other variants, with a third, with `Err` bare or `None` carrying a payload, a record or an alias under the name, an indexed sum whose instance has no `Err`, an `Option` operand in a `Result` function, a scalar operand. |
+| `OAK-M0401`, `try here does not return from the function: propagate only in a block whose value is the function's Result or Option …` | `OAK-M0401`, `try here does not return from the function: the function's result is written Maybe, and a try propagates only from a function whose result is written Result[…] or Option[…] …`, or `the function declares no result` | A `try` in a function whose result is not spelled `Result[…]` or `Option[…]`: an alias, another name, the name without arguments, a type parameter under the name, a scalar. A `try` that stands where the value of a function that does propagate is not made keeps its message. |
+| `OAK-T1004`, then `OAK-T1101` twice at the `try` (`match arm: expected type (), got Option[u32]`) | `OAK-T1004` | A `try` in a function whose result does not resolve: the cause is where the result is written. |
+| accepted with `OAK-T0203` at the `try` (`match arm is unreachable under the current refinement`, with the help to remove the arm); refused under the strict profile | accepted | A `try` whose arm for `Err` cannot be taken where it stands: the operand is an instance of an indexed sum that excludes the variant, in an instance of a generic function, or an enclosing arm has narrowed the operand to `Ok`. |
+| accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A value of type `never` (a call of a function that does not return, a read of a binding of one, a match whose arms make none) where a record, a sum type, an array, a view, a string or a function value is expected: an argument, an element, a payload, a result, an arm, an assignment, a store. The same in the body of a function literal, of a function declared in a body and of an instance of a generic function, in the argument of a helper the inliner expands, of a method and of a deferred call, and in the arm of a match that no position types. |
+| accepted by `oak vet`; the code generator stopped in every build, with no code (`this match on a sum type is the value of an expression the C backend has no statement position for`) | accepted, built | A match on a sum type whose value is `never`, in an argument, a field, an element, a payload or a store: a match whose arms are all ruled out, or whose arms each call a function that does not return. |
+| accepted by `oak vet`; the C compiler stopped in every build on `oak_never` | accepted, built | A binding of type `never` in a program none of whose functions is declared to return `never`: the binding of a match whose arms are all ruled out and that no position types. |
 
 ### 2026-12-04: a builtin type's name is placed as it is checked
 

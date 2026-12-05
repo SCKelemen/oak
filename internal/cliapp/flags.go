@@ -18,7 +18,7 @@ func ProfileFlag(fs *clix.FlagSet, value *string) {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:  "profile",
-			Usage: "discipline profile: default or strict (docs/spec/85-discipline.md)",
+			Usage: "<name> discipline profile: default or strict (docs/spec/85-discipline.md)",
 			Validate: func(profile string) error {
 				if profile == "" || profile == "default" || profile == "strict" {
 					return nil
@@ -38,7 +38,7 @@ func ProfileFlag(fs *clix.FlagSet, value *string) {
 // ahead of the host.
 func TargetFlag(fs *clix.FlagSet, value *string, usage string) {
 	fs.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "target", Usage: usage},
+		FlagOptions: clix.FlagOptions{Name: "target", Usage: "<os/arch> " + usage},
 		Value:       value,
 	})
 }
@@ -50,7 +50,7 @@ func CPUFlag(fs *clix.FlagSet, value *string) {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:   "cpu",
-			Usage:  "processor for the C compiler's -mcpu, e.g. cortex_m0 (env OAKCPU; default: the target's)",
+			Usage:  "<name> processor for the C compiler's -mcpu, e.g. cortex_m0 (env OAKCPU; default: the target's)",
 			EnvVar: "OAKCPU",
 		},
 		Value: value,
@@ -65,7 +65,7 @@ func OptFlag(fs *clix.FlagSet, value *string) {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:   "opt",
-			Usage:  "C compiler optimization level 0..3 (env OAKOPT; default 1)",
+			Usage:  "<level> C compiler optimization level 0..3 (env OAKOPT; default 1)",
 			EnvVar: "OAKOPT",
 			Validate: func(level string) error {
 				switch level {

@@ -103,11 +103,10 @@ func (u *groupUniformity) expr(e ast.Expression) bool {
 		}
 		return !known || t.kind != "view" || u.expr(v.Left) || u.expr(v.Index)
 	case *ast.InvocationExpression:
-		id, named := v.Function.(*ast.Identifier)
-		if !named || id.Value == "lane" {
+		if !namedCallee(v) || builtinCall(v, "lane") {
 			return true
 		}
-		if id.Value == "len" && len(v.Arguments) == 1 {
+		if builtinCall(v, "len") && len(v.Arguments) == 1 {
 			// Array lengths do not depend on their mutable contents.
 			if t, ok := u.em.checkedTypeOf(v.Arguments[0]); ok && t.kind == "array" {
 				return false
@@ -262,7 +261,7 @@ func selectsLaneZero(e ast.Expression, truth bool) bool {
 			if !ok || !literal || zero.Value != 0 {
 				continue
 			}
-			if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "lane" && len(call.Arguments) == 1 {
+			if builtinCall(call, "lane") && len(call.Arguments) == 1 {
 				return true
 			}
 		}
