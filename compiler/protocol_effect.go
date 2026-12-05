@@ -185,6 +185,7 @@ type effectReader struct {
 	// body of a function is.
 	effect   []ast.Statement
 	assigned map[string]bool
+	named    map[string]bool
 	ever     *effectEver
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
@@ -215,6 +216,9 @@ type effectReader struct {
 type effectEver struct {
 	parts    []effectPart
 	assigned map[string]bool
+	// named are the names an expression of the effect names: a function
+	// the effect declares and never names is never called.
+	named map[string]bool
 }
 
 // effectScope is a scope of the effect: its depth, the effect's own
@@ -314,7 +318,7 @@ var effectStatements = map[reflect.Type]effectStatementKind{
 	reflect.TypeOf((*ast.UnsafeBlock)(nil)):              {effectReadKind, true, "an unsafe block: a block"},
 	reflect.TypeOf((*ast.WhileStatement)(nil)):           {effectReadKind, true, "a loop: read twice. What its condition and its body store and assign is unsaid in the condition, in the body and after the loop, and nothing else is"},
 	reflect.TypeOf((*ast.BreakStatement)(nil)):           {effectReadKind, true, "a break: it stores, assigns and indexes nothing"},
-	reflect.TypeOf((*ast.FunctionStatement)(nil)):        {effectReadKind, true, "a function the effect declares: its name and its parameters are no names of the guard. Its body runs when the function is called: in it the record and the locals of the effect are not said, and what it stores into or assigns outside itself is unsaid from the declaration on, for good"},
+	reflect.TypeOf((*ast.FunctionStatement)(nil)):        {effectReadKind, true, "a function the effect declares: its name and its parameters are no names of the guard. Its body runs when the function is called: in it a path some statement of the effect stores and a local some statement assigns are not said, and what it stores into or assigns outside itself is unsaid from the declaration on, for good. One that no expression of the effect names is not called"},
 	reflect.TypeOf((*ast.ReturnStatement)(nil)):          {effectReadKind, false, "a return, in a function the effect declares: its value is read. The parser writes an early return as the value of its block, and leaves none"},
 	reflect.TypeOf((*ast.IfStatement)(nil)):              {effectReadKind, false, "the branch statement lowering makes of a conditional, after the projection: its condition is read, and its two sides are alternatives"},
 	reflect.TypeOf((*ast.DeferStatement)(nil)):           {effectUnreadKind, false, "a deferred statement: the parser moves the statement to where it runs and leaves none, and one that stands in an effect is not read"},
@@ -393,7 +397,7 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 // newEffectReader is a reader at the top of an effect, before its first
 // statement.
 func newEffectReader(m *protocolMachine, s *synth, out *effectReading) *effectReader {
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth, whenCalled: map[string]bool{}, assigned: map[string]bool{}}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth, whenCalled: map[string]bool{}, assigned: map[string]bool{}, named: map[string]bool{}}
 	r.scopes = []*effectScope{{depth: 1}}
 	return r
 }
@@ -440,6 +444,17 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		r.notSayable(stmt)
 		if n.Name != nil {
 			r.bind(n.Name.Value, effectFunction)
+		}
+		if n.Name != nil && !r.everOf().named[n.Name.Value] {
+			// No expression of the effect names the function: it is not
+			// called, and its body is a branch the effect does not run.
+			r.inBranch(func() {
+				for _, name := range parameterNames(n) {
+					r.bind(name, effectParameter)
+				}
+				n.Body = r.visit(n.Body)
+			})
+			return
 		}
 		r.function(parameterNames(n), func() { n.Body = r.visit(n.Body) })
 	case *ast.ExpressionStatement:
@@ -741,6 +756,9 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 //     assigned at a call: it is unsaid from the declaration on, and no
 //     later statement says it again.
 //
+// A function that no expression of the effect names is not called: its
+// body is read as a branch that the effect does not run (statement).
+//
 // The compiled lanes refuse a function that captures the record or a
 // local (OAK-T0401); the checker does not, and the interpreter runs one.
 func (r *effectReader) function(parameters []string, body func()) {
@@ -763,10 +781,10 @@ func (r *effectReader) everOf() *effectEver {
 		ahead := newEffectReader(r.m, newSynth(r.s.context+" ahead", r.s.generated), &effectReading{written: map[string]bool{}})
 		// In the reading ahead a body of a function is read for what it
 		// stores, and what it reads is no one's question.
-		ahead.ever = &effectEver{assigned: map[string]bool{}}
+		ahead.ever = &effectEver{assigned: map[string]bool{}, named: map[string]bool{}}
 		copied, _ := cloneSyntax(reflect.ValueOf(r.effect)).Interface().([]ast.Statement)
 		ahead.statements(copied)
-		r.ever = &effectEver{parts: ahead.parts, assigned: ahead.assigned}
+		r.ever = &effectEver{parts: ahead.parts, assigned: ahead.assigned, named: ahead.named}
 	}
 	return r.ever
 }
@@ -1059,6 +1077,7 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	}
 	switch n := e.(type) {
 	case *ast.Identifier:
+		r.named[n.Value] = true
 		if value, isLocal := r.locals[n.Value]; isLocal {
 			if r.called > 0 && r.depthOf(n.Value) < r.calledDepth && r.everOf().assigned[n.Value] {
 				// In the body of a function: the local is what it is
@@ -1104,6 +1123,7 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 			return r.form(n, form, binder, predicate)
 		}
 		if callee, named := n.Function.(*ast.Identifier); named {
+			r.named[callee.Value] = true
 			// A name the effect declares is no name of the guard: a
 			// function of the effect, a local that holds one, an arm's
 			// binder. One that the kept text binds itself is the text's.

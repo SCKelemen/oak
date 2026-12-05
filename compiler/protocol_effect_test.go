@@ -91,6 +91,10 @@ type effectRow struct {
 	// with, where the projection accepts the line: the row holds that the
 	// refusal is the checker's, and no refusal of the line's shape.
 	checker string
+	// open, when not empty, says what the row leaves open: the program is
+	// accepted, and main gives what gives says, which is not what its line
+	// says. The row holds that outcome, so that a change of it is seen.
+	open, gives string
 }
 
 func (r effectRow) text() string {
@@ -678,6 +682,12 @@ func effectRows() []effectRow {
 			main: effectStep("data[0].other == 9", ".Set(3)")},
 		{name: "an index in a function the effect declares reads the payload, past the array", data: other, init: otherInit, lines: []string{calledPayload},
 			main: effectEdge(out)},
+		{name: "an index in a function the effect never names reads a field a later statement stores", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[data.pos] }; data.pos = 7; data.other = to }"},
+			main:  effectStep("data[0].pos == 7 && data[0].other == 1", ".Set(1)")},
+		{name: "an index reads a field that a function the effect never names stores, after a store that says it", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.pos = 7; 1 }; data.pos = 1; data.cells[data.pos] = 5 }"},
+			main:  effectStep("data[0].cells[1] == 5", ".Set(1)")},
 		{name: "an index reads a field that a function the effect declares stores when it is called", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.pos = 7; 1 }; data.pos = 1; data.other = f(); data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
@@ -824,7 +834,16 @@ func TestAnEffectIsReadInOrderByEveryReaderOfItsLine(t *testing.T) {
 			if err != nil {
 				t.Fatalf("refused:\n%s", firstLines(err.Error(), 6))
 			}
-			if got := effectMain(model, 30*time.Second); got != "42" {
+			got := effectMain(model, 30*time.Second)
+			if row.open != "" {
+				if got != row.gives {
+					t.Errorf("main gives %s, and the row is open with %s (%s): if it gives 42 now, the row is closed", got, row.gives, row.open)
+				} else {
+					t.Logf("open: main gives %s (%s)", got, row.open)
+				}
+				return
+			}
+			if got != "42" {
 				t.Errorf("main gives %s, want 42: name_legal and name_next part, or the store is not where the statements in order put it", got)
 			}
 			if row.module == "" {
