@@ -1,0 +1,39 @@
+// A package that declares a refinement under a builtin's name constructs
+// it by a call of that name (docs/spec/20-types.md section 12). Some
+// judgments of the checker read a call by the name of its callee, from
+// the syntax: whether the initializer of a top-level binding is a
+// constant is one of them (docs/spec/60-effects-allocation.md section
+// 10a), and one file takes the construction of a refinement named like a
+// builtin type or like a conversion for a constant form, which it then
+// evaluates, the predicate asked. Found after the review, by placing the
+// case d53-refinement-named-like-a-builtin-inside-its-predicate whole in
+// a package: a package holds its declarations under internal names, the
+// judgment did not know the construction under one, and `stored :=
+// u8(257)` beside the package's `u8` was refused as a call (OAK-T0501)
+// where the same text in one file builds (docs/spec/83-modules.md section
+// 7). Whether a refinement's construction is a constant form under every
+// name or under none is not settled: a package reads what one file reads.
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module m {
+  u8: type = u16 where value < 300
+  i8: type = i16 where value > -100 && value < 100
+  u8_trunc_u32: type = u32 where value < 300
+
+  stored := u8(257)
+  below := i8(-42)
+  summed := u8(200 + 57)
+  table: [2]u16 = [u8(1), u8(299)]
+  narrow := u8_trunc_u32(257)
+
+  pub probe: (): i32 = (stored == 257 ? i32(30) | i32(0)) + (below == -42 ? i32(8) | i32(0)) + (summed == 257 ? i32(1) | i32(0)) + (table[1] == 299 ? i32(1) | i32(0)) + (narrow == 257 ? i32(2) | i32(0))
+}
+
+held: theorem () { m.probe() == 42 }
+
+main: (): i32 = m.probe()
