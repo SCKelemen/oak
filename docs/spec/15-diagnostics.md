@@ -1355,6 +1355,22 @@ a call or a method alone (`83-modules.md` §6.7).
 | accepted, with another value | accepted | In a root importer: an argument spelled like another parameter of the package, like a member of it, or like a type parameter of one of its functions; a parameter of the package named like a builtin, in any importer; an application of a generic type or an array type beside a type whose name was its atom; a field or a method of the package under the parameter's spelling, read after a dot. Each computed with another type than its argument, or with another field. |
 | accepted by `oak vet`, stopped in the C compiler | accepted | A function of the generic package with a parameter spelled like the package's value parameter: the parameter was named with the number. |
 
+### 2026-12-05: a type that is another type is made by its name in every package
+
+A type that is another type (`Ow: type = u16`) has one variant, named like
+the type. The elaborator gave that variant the declaration's internal name
+with the declaration, since the two shared one name in the syntax tree, and
+the program's labels found no variant: the forms that make and read a value
+by the type's own name were accepted in the root and refused in every other
+package (requests note, D88). The variant keeps its written name
+(`83-modules.md` §7). No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package; `m.Ow.Ow(300)` in a file that imports the package `m` |
+| `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
+| `OAK-T1001` (`undefined variable`) | `OAK-T1101` (`variant Ow payload: expected T, got int`), as in one file | `Ow.Ow(300)` of a type with a parameter (`Ow[T]: type = T`), a form that does not give the parameter, in the same places |
+
 ### 2026-12-05: a stage reads a call as the checker bound it
 
 The stages between the checker and the backends, and the interpreter,

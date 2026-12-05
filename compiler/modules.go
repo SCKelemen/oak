@@ -2225,6 +2225,8 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		}
 	}
 	for _, file := range pkg.Files {
+		ownVariantLabels(file.Root)
+
 		// A builtin type's name written alone where a type stands is the
 		// builtin in every package, as it is in one file: no declaration
 		// of the package, no name it imports and no member of the root
