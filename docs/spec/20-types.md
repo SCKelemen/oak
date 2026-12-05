@@ -651,7 +651,10 @@ pass that gives a package's declarations their internal names leaves a
 builtin type's name as it is written where a type stands
 (`83-modules.md` §7), so the position is the builtin there as it is in
 one file: a field annotated `u8` in a package that declares
-`u8: type = u16 where value > 5` is a byte, and 300 is no value of it. A
+`u8: type = u16 where value > 5` is a byte, and 300 is no value of it.
+The same holds inside a type that holds another: the parameters and the
+result of a function type, the fields of a record type written in place,
+the element of an array type and the arguments of a type application. A
 call of the name is the declaration's where the declaration in scope is a
 refinement, whose construction a call is in every scope (§12), and the
 builtin's conversion beside any other declaration of the name, in a

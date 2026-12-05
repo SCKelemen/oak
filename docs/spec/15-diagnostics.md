@@ -1302,6 +1302,7 @@ renumbered.
 | `OAK-T1001` | accepted, as in one file | A call of the name beside a declaration that is no refinement (a struct, a sum type, a type that is another type), in such a package or file: the builtin's conversion |
 | accepted, or refused by the declaration's predicate | `OAK-M0107` | A file that imports the name and writes it only where a type stands: nothing of the import is used |
 | `OAK-T0602` | accepted | A refinement in such a package or file whose base is written with a builtin type's name that the file imports: the base is the builtin |
+| `OAK-T1101`, `OAK-T0102`, `OAK-T0000`, `OAK-M0113` | accepted, as in one file | The name inside a type written in such a package or file: a parameter or the result of a function type (`(u8) -> u8`), the integer kind of a value parameter (`[N: u8]`), a field of a record type written in place (`{ rest \| held: u8 }`), a member of the signature an import is sealed to |
 
 ### 2026-12-04: a builtin type's name is placed as it is checked
 

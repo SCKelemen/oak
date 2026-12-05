@@ -958,11 +958,18 @@ stands, the name is the builtin in every package, as it is in one file
 written, in a package's own files and in a file that imports the name.
 It tells the place from the syntax, before the checker runs: the type of
 a parameter, of a variable and of a result, the payloads and field types
-of a type declaration, the element of an array type and the arguments of
-a type application. A single bracket after an expression is a subscript
-and a type argument alike (`same[u8](x)`, `size_of[u8]()`); there the
-identifier is left where the name in scope is a type, which is no value
-that could index anything. A name that is called is renamed where the
+of a type declaration, the fields of a protocol's data and of a tag's
+schema, the signature an import is sealed to; and inside a type written
+in one of them, the element of an array type, the arguments of a type
+application, the parameters and the result of a function type
+(`(u8) -> u8`) and the field types of a record type written in place
+(`{ rest | held: u8 }`). After the colon of a type parameter the name is
+the integer kind of a value parameter where it is one of those kinds
+(`[N: u32]`, `20-types.md` §11.0), and a requirement the package
+declares otherwise, as the checker reads it. A single bracket after an
+expression is a subscript and a type argument alike (`same[u8](x)`,
+`size_of[u8]()`); there the identifier is left where the name in scope
+is a type, which is no value that could index anything. A name that is called is renamed where the
 declaration in scope is a refinement, whose construction a call is in
 every scope (`20-types.md` §12), and where it is a function or a binding;
 beside any other declaration of the name the call is the builtin's
