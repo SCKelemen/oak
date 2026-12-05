@@ -1283,6 +1283,22 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a protocol reads a builtin type's name as the checker does
+
+A protocol declaration is read in several forms, and where it writes a
+type the forms did not read one thing beside a declaration under a builtin
+type's name (requests note, D75). The checker types the projection's
+payloads and data as the builtin (`20-types.md` §11.0c). The shape check of
+a payload, the typed-command derive and the model-checker module asked the
+program's declarations for a refinement or a record of the written name.
+No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built | `OAK-M0301` | A step's payload, or a field of a record payload, annotated with a builtin type's name that is no command scalar (`u64`, `i8`, `int`, a float), beside a refinement of `u8` or `u16`, or beside a struct, declared under the name: `set(to: u64)` beside `u64: type = u8 where value > 5`. The payload is refused without the declaration, and the declaration was a way past that |
+| `OAK-R0305`, for the record of the payload | `OAK-M0301`, as without the declaration | A record payload with a field of `int`, `uint`, `ptr` or `uptr` beside a refinement of `u8` declared under the name |
+| accepted; `oak protocol --tla` writes a module of another machine | accepted; the module is the one written without the declaration | A payload, a field of a record payload or a field of the data annotated with a builtin type's name, beside a refinement or a struct declared under it: the payload's domain was the refinement's set (`To == {value \in -128..127 : (value > 5)}` for `set(to: u8)` beside `u8: type = i8 where value > 5`), a field of the data was typed as the struct's record set |
+
 ### 2026-12-04: a builtin type's name is placed as it is checked
 
 Where a type is written, a name of a builtin type is read as the builtin,
