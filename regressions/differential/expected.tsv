@@ -621,6 +621,11 @@ cases/post-review/d86-try-in-a-nested-module-over-its-own-result.oak	built	42	e3
 cases/post-review/d86-try-in-a-nested-module-that-binds-no-result.oak	refused-oak	-	-
 cases/post-review/d86-try-in-the-root-over-the-result-of-a-nested-module.oak	built	42	e3b0c44298
 cases/post-review/d86-try-under-a-type-parameter-named-like-the-roots-result.oak	refused-oak	-	-
+cases/post-review/d87-derived-comparison-in-a-module-beside-the-files-ordering.oak	built	42	e3b0c44298
+cases/post-review/d87-derived-comparison-of-one-type-under-two-orderings.oak	built	42	e3b0c44298
+cases/post-review/d87-formatter-in-a-module-over-its-own-text-error.oak	refused-oak	-	-
+cases/post-review/d87-test-decoder-in-a-module-over-its-own-option.oak	built	42	e3b0c44298
+cases/post-review/d87-test-decoder-in-a-module-that-binds-no-option.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
