@@ -70,7 +70,7 @@ func (f commandField) construct(s *synth, base ast.Expression) ast.Expression {
 	if f.refinement == nil {
 		return base
 	}
-	return s.call(f.typ, base)
+	return s.constructionOf(f.typ, base)
 }
 
 // substituteIdentifier is a copy of expr with every occurrence of the
@@ -254,13 +254,13 @@ func (d *deriver) commandVariants(kind, typeName string, decl *ast.ADTType, node
 func scalarGenerate(s *synth, typ string) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
+		return s.callOfBuiltin("u8_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
 	case "u16":
-		return s.call("u16_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
+		return s.callOfBuiltin("u16_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
 	case "Bool":
-		return s.call("test_bool", s.id("choices"), s.id("data"))
+		return s.callOfMember("test_bool", s.id("choices"), s.id("data"))
 	}
-	return s.call("test_u32", s.id("choices"), s.id("data"))
+	return s.callOfMember("test_u32", s.id("choices"), s.id("data"))
 }
 
 // scalarToWord widens one scalar to a carrier word.
@@ -276,9 +276,9 @@ func scalarToWord(s *synth, typ string, value ast.Expression) ast.Expression {
 func scalarFromWord(s *synth, typ string, word ast.Expression) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", word)
+		return s.callOfBuiltin("u8_trunc_u32", word)
 	case "u16":
-		return s.call("u16_trunc_u32", word)
+		return s.callOfBuiltin("u16_trunc_u32", word)
 	case "Bool":
 		return s.eq(word, s.u32(1))
 	}
@@ -340,7 +340,7 @@ func (d *deriver) testGenerateHelper(name, typeName string, decl *ast.ADTType, n
 	return s.fn(name,
 		[]*ast.FunctionParameter{s.param("choices", s.span(s.id("TestChoices"))), s.param("data", s.view(s.id("u8")))},
 		s.id(typeName),
-		s.decl("variant", s.id("u32"), s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
+		s.decl("variant", s.id("u32"), s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
 		s.expr(chain)), true
 }
 

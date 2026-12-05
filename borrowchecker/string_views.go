@@ -53,8 +53,7 @@ func (bc *BorrowChecker) registerBorrowParameter(name string, typ typechecker.Ty
 // may stand directly as a call argument (F9). `str_from_utf8` yields a
 // string, which is bound like any other value.
 func isStringViewConversion(call *ast.InvocationExpression) bool {
-	name, ok := call.Function.(*ast.Identifier)
-	return ok && name.Value == "str_bytes" && len(call.Arguments) == 1
+	return builtinCall(call, "str_bytes") && len(call.Arguments) == 1
 }
 
 // Both bridges derive an immutable borrow from the same backing owner. Binding
@@ -69,7 +68,7 @@ func (bc *BorrowChecker) checkStringViewCall(call *ast.InvocationExpression, env
 		return
 	}
 	if _, literal := call.Arguments[0].(*ast.StringLiteral); literal {
-		if name, ok := call.Function.(*ast.Identifier); ok && name.Value == "str_bytes" {
+		if builtinCall(call, "str_bytes") {
 			bc.createViewBorrowWithRegion("$literal:"+target, target, nil, call)
 			return
 		}
