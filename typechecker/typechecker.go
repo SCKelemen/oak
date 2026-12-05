@@ -5581,8 +5581,20 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 	return &RecordType{Fields: fields}
 }
 
+// checkIndexExpression types `Type.Variant`, `p.x` and `text[i]`, which
+// are one node, and writes which of the three it read on the expression
+// where it types it as one (ast.IndexReading). The names of sum types, of
+// generic types and of types that are another type are not in the scope
+// of values, so a parameter, a local or the binder of a pattern may carry
+// the name of one, and only the reading made here says which of the two
+// the name before a dot or a bracket is. The interpreter asks the record
+// and no table of names (evaluator/index_reading.go).
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	expr.Left = tc.resolveReturnPlace(expr.Left)
+	// The expression is read again for each instance of a generic function
+	// and for each context an operand is tried in: the record is of the
+	// reading that types it.
+	expr.Read = ast.IndexUnread
 	if expr.TypeForm == ast.IndexGenericType {
 		tc.addError(expr, "type application %s cannot be used as a value", expr)
 		return nil
@@ -5604,6 +5616,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 				for _, v := range adtDef.Variants {
 					if v.Name == variantName {
 						// Valid variant - return the ADT type
+						expr.Read = ast.IndexVariant
 						return &ADTType{Name: adtTypeName}
 					}
 				}
@@ -5635,6 +5648,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		if fieldType, guaranteed := tc.constrainedFieldType(typeVar, ident.Value); guaranteed {
+			expr.Read = ast.IndexField
 			return fieldType
 		}
 		tc.addError(expr, "field %s is not guaranteed by constraints on type parameter %s", ident.Value, typeVar.Name)
@@ -5657,6 +5671,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
 			if fieldType, ok := recordType.Fields[fieldName]; ok {
+				expr.Read = ast.IndexField
 				return fieldType
 			}
 			tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", fieldName, recordType)
@@ -5683,6 +5698,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		tc.recordRefinedIndexProof(expr, arrayType, indexType)
 		// Index should ideally be unsigned, but we allow any numeric for now
 		// In the future, we could require u32 specifically for array indices
+		expr.Read = ast.IndexElement
 		return arrayType.ElementType
 	}
 
