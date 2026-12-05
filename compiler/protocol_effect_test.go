@@ -254,6 +254,10 @@ func effectRows() []effectRow {
 			main:   effectStep("data[0].a == 1 && data[0].b == 2", ".Step"),
 			module: "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (b + 2)", invariant: "b = a + a", kept: true},
 
+		{name: "a conditional in a right-hand side is the module's conditional", data: ab, init: "a: 1, b: 2",
+			lines:  []string{"set(to: u32): Idle -> Idle then { data.a = to == 0 ? data.b | to }"},
+			main:   effectStep("data[0].a == 2", ".Set(0)"),
+			module: "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = (IF (to = 0) THEN b ELSE to) /\\ UNCHANGED <<b>>", invariant: "a <= 2", kept: true, constants: "    To = {0, 1, 2}\n"},
 		{name: "an index reads a field a branch of the effect may have stored",
 			lines:   []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.pos = 1 } | { }; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
