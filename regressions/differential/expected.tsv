@@ -577,6 +577,8 @@ cases/post-review/d74-builtin-type-name-in-a-payload-beside-a-refinement.oak	bui
 cases/post-review/d74-builtin-type-name-in-a-protocols-array.oak	built	42	e3b0c44298
 cases/post-review/d74-builtin-type-name-in-a-protocols-record-field.oak	built	42	e3b0c44298
 cases/post-review/d74-builtin-type-name-of-a-parameter-beside-a-sum-type.oak	built	42	e3b0c44298
+cases/post-review/d75-payload-annotated-u64-beside-a-refinement-named-u64.oak	refused-oak	-	-
+cases/post-review/d75-payload-annotated-u8-beside-a-refinement-named-u8.oak	built	42	e3b0c44298
 cases/post-review/d76-call-through-a-binder-named-like-a-rowed-function.oak	built	42	e3b0c44298
 cases/post-review/d76-constrained-instance-of-a-body-reads-a-lent-array.oak	built	42	e3b0c44298
 cases/post-review/d76-library-call-above-a-local-of-its-name.oak	built	42	e3b0c44298

@@ -656,7 +656,11 @@ member and the layout agreement the C backend emits, and the type that
 backend gives a name no annotation writes one for: the name a match
 binds to a value of the type (`30-adts-patterns.md`) is a value of the
 builtin, whether the value is a local, a parameter, the result of a
-call, an element, a field or a global. The checker's
+call, an element, a field or a global. A protocol declaration is read so
+in every form it has: the type of a payload, of a record payload's field
+and of a field of its data is the builtin in the projection, in the
+typed-command derive and in the model-checker module with its
+configuration (`112-protocols.md` §1, §4). The checker's
 list of the names is the one place that says which names these are
 (`typechecker.BuiltinType`), and a stage that places, counts, classes or
 spells a type by the name it is written with asks it before it looks for
