@@ -165,8 +165,7 @@ func claimOf(expr ast.Expression) (*ast.InvocationExpression, bool) {
 	if !isCall || call == nil || len(call.Arguments) != 1 || call.Arguments[0] == nil {
 		return nil, false
 	}
-	callee, isName := call.Function.(*ast.Identifier)
-	if !isName || callee.Value != "static_assert" {
+	if !checkedBuiltinCall(call, "static_assert") {
 		return nil, false
 	}
 	return call, true
@@ -706,8 +705,8 @@ func (d *staticAsserts) layoutQueries(expr ast.Expression, visit func(typechecke
 // layoutQuery reads the query the checker recorded for a rewritten layout
 // builtin call.
 func (d *staticAsserts) layoutQuery(call *ast.InvocationExpression) (typechecker.LayoutQuery, bool) {
-	callee, isName := call.Function.(*ast.Identifier)
-	if !isName {
+	callee, builtin := checkedBuiltin(call)
+	if !builtin {
 		return typechecker.LayoutQuery{}, false
 	}
 	switch callee.Value {

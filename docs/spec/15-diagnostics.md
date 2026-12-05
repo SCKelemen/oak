@@ -1288,6 +1288,52 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a stage reads a call as the checker bound it
+
+The stages between the checker and the backends, and the interpreter,
+read what a call is a call of from the checker's binding
+(`ast.CallBinding`), where they read the callee's spelling or asked a
+scope of their own (requests note, D76; `83-modules.md` §3.4). No code is
+new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-B0000` | accepted | The construction of a refinement declared under `view`, `span` or `subslice`, `view: type = u16 where value > 5` then `view(x)`: the borrow checker read the builtin ("view() argument x must be &owner of an owned array"). |
+| `OAK-B0109` | accepted | The same under `str_bytes` or `str_from_utf8`: "string view conversion requires a named, tracked read-only source". |
+| `OAK-B0103`, `OAK-B0102` | accepted | The construction of a refinement under a name of its own while a view or a span of a package array is live, where its predicate holds operators, literals, builtins that reach nothing and constructions of other such refinements: "owner table cannot be written while read-only views are active", for a statement that writes nothing (`50-borrowing.md` §2). |
+| accepted | `OAK-B0103`, `OAK-B0102` | The same construction of a refinement declared under the name of a builtin, where its predicate holds a member of a library, a function literal, a conditional or an index: it was read as the builtin of its name, which reaches nothing, and is what it is under a name of its own. |
+| `OAK-E0105` | accepted | A call through the binder of an arm that carries the name of a function of the package whose parameter has an effect row: the argument was held to that function's row (`60-effects-allocation.md` §2a). |
+| `OAK-E0103` | accepted | A conversion beside a value that is named like a primitive type and holds a function, `u8(n)` under `u8: (u32) -> u32`, in a function that forbids an effect: it was charged as a call through the value. |
+| a record `OAK-D0102`, and calls in the emitted C | no record, a loop | A constrained generic function declared in a body that reads nothing of the body, whose only call of itself is a tail call; and a tail cycle of equal signatures through its instance. The checker recorded the call of the instance as a call through a value (`83-modules.md` §3.4, "The record is of the callee the stages read"). At `--opt 0`, and natively for the cycle, a deep recursion ended the program on a signal, where the same function without the constraint, or at the package, gives its value (`85-discipline.md` §2). |
+| `OAK-B0103` | accepted | A call of an instance of such a function that only reads an array of the package, while a view of the array is live (`50-borrowing.md` §2). |
+| `OAK-B0109` | accepted | A view that an instance of such a function returns from the view it is handed, bound to a name: "cannot establish the backing owner of this view or span". A store to the owner while that view is live is `OAK-B0103`, as it is for the function at the package. |
+
+Two kinds of program keep their codes and change what a command says of
+them. A member of a compiler-known library called in a function of a
+body, in a function literal or in a method of a body, above a local of
+the library's name, is the library's in the interpreter as in every
+build: `oak prove` decided a theorem by the method of the local's type
+that the built program contradicts, and a session printed that value
+(`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
+a function stops the interpreter, where it called the value: a theorem
+that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a derive reads a builtin type's name as the checker does
+
+A derived function is written from the declaration of a type
+(`83-modules.md` §6.6), and the derive asked the program's declarations
+for the names of its request before it asked whether a name is a builtin
+type's. Where such a name is written alone the checker reads the builtin
+(`20-types.md` §11.0c), so the derive wrote a function over the shape of
+the declaration for values of the builtin (requests note, D80). No code
+is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built: the derived function reads nothing of the value | `OAK-M0203`, as without the declaration | `derive.equal`, `derive.hash`, `derive.compare` or `derive.format` whose request writes a builtin type's name that no derive has a rule for (a float, `u128`, `ptr`, `uptr`, and any builtin as the request's own type) as a member, a payload, an argument of an instance or the type itself, beside a struct without fields declared under the name: beside `f32: type = struct { }`, two records that differ in a member `f32` were equal |
+| a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
+| `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
+
 ### 2026-12-05: a protocol reads a builtin type's name as the checker does
 
 A protocol declaration is read in several forms, and where it writes a

@@ -16,6 +16,8 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 	bc.globalAccesses = make(map[string]map[string]bool)
 	bc.globalOwners = make(map[string]bool)
 	bc.callBindings = nil
+	bc.refinements = make(map[string]*ast.ADTType)
+	bc.refinementReaches = make(map[string]*predicateReach)
 	functions := make(map[string]*ast.FunctionStatement)
 	calls := make(map[string]map[string]bool)
 	for _, statement := range program.Statements {
@@ -32,6 +34,10 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 			}
 		case *ast.FunctionStatement:
 			functions[typechecker.CallableBindingName(node)] = node
+		case *ast.ADTType:
+			if node.Refinement != nil && node.Name != nil {
+				bc.refinements[node.Name.Value] = node
+			}
 		}
 	}
 	if len(bc.globalOwners) == 0 {
@@ -162,9 +168,29 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 							through = make(map[*ast.InvocationExpression]bool)
 						}
 						through[value] = true
+					} else if value.CheckedBinding == ast.CallRefinement {
+						// The checked construction of a refinement
+						// (docs/spec/20-types.md section 12) runs its
+						// predicate and nothing else: it reaches what
+						// the predicate reaches (refinement_reach.go).
+						// Its name is a type's, and was looked up among
+						// the functions and the builtins: under a
+						// builtin's name the construction read as the
+						// builtin, which reaches nothing, and under any
+						// other as a call of something unknown, which
+						// may write every owner.
+						reach := bc.reachOfRefinement(id.Value)
+						if reach.unknown {
+							callees["$indirect"] = true
+						}
+						for owner := range reach.reads {
+							if _, recorded := accesses[owner]; !recorded && masked[owner] == 0 {
+								accesses[owner] = false
+							}
+						}
 					} else {
 						callees[id.Value] = true
-						if id.Value == "span" && len(value.Arguments) == 1 {
+						if builtinCall(value, "span") && len(value.Arguments) == 1 {
 							mark(value.Arguments[0])
 						}
 					}
@@ -396,11 +422,11 @@ func scalarIntegerName(name string) bool {
 // operand count or cell operand is not one classified here, reports false
 // and keeps the conservative summary of an unknown callee.
 func atomicCellAccess(call *ast.InvocationExpression) (root string, write, atomic bool) {
-	id, named := call.Function.(*ast.Identifier)
-	if !named || call.ResolvedMethod != "" {
+	name, builtin := builtinCallee(call)
+	if !builtin {
 		return "", false, false
 	}
-	spec, recognized := semir.LookupAtomicBuiltin(id.Value)
+	spec, recognized := semir.LookupAtomicBuiltin(name)
 	if !recognized || len(call.Arguments) != int(spec.Arity) {
 		return "", false, false
 	}
@@ -438,6 +464,16 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 		callee = id.Value
 	}
 	binding := bc.callBindings[call]
+	if id, direct := call.Function.(*ast.Identifier); direct && call.CheckedBinding == ast.CallRefinement {
+		// The construction of a refinement reaches what its predicate
+		// reaches (refinement_reach.go), which is known unless the
+		// predicate holds a call the summary cannot follow. Its name is
+		// a type's: no function's and no builtin's.
+		callee = ""
+		if reach := bc.reachOfRefinement(id.Value); !reach.unknown {
+			effects = reach.reads
+		}
+	}
 	if root, write, atomic := atomicCellAccess(call); atomic {
 		// The operation accesses the owner it names and no other. A cell
 		// reached through a span is the loan that span already holds.
