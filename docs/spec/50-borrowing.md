@@ -119,6 +119,16 @@ read-only views are active" (`OAK-B0103`), for a statement that writes
 nothing, and the same refinement declared under the name of a builtin was
 accepted, because the table took its construction for the builtin.
 
+A call of an instance of a generic function is a call of that function,
+and reaches what its body does. The checker recorded the call of an
+instance of a constrained function declared in a body as a call through
+a value (`83-modules.md` §3.4), which reaches every global and has no
+region contract: a call of such an instance that only reads an array of
+the package was refused while a view of the array is live
+(`OAK-B0103`), and a view the instance returns from the view it is
+handed had no owner (`OAK-B0109`), where the same function without the
+constraint, or at the package, is accepted.
+
 ## 2a. Alignment facts on views and spans
 
 **The base of a view or span is aligned for its elements.** A view or span

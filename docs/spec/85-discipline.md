@@ -107,6 +107,17 @@ function whose only self call is a tail call was recorded (`OAK-D0102`)
 and left as calls, and a deep recursion ended a build at `--opt 0` on a
 signal where the same generic function at package level gives its value.
 
+Which call is the function's own, and which a call of a member of its
+cycle, is the checker's record of the call (`83-modules.md` §3.4), and
+the record of a call of an instance is the instance's. The checker
+recorded the call of an instance of a constrained function declared in a
+body as a call through a value, the instance's call of itself among them.
+Such a function whose own call is a tail call was recorded (`OAK-D0102`)
+and left as calls, and so was a tail cycle of equal signatures through
+it, where the same function without the constraint, or at the package,
+is a loop: at `--opt 0` and natively a deep recursion ended the program
+on a signal.
+
 Current enforcement:
 
 - Direct self tail recursion whose self calls all sit at lowerable tail

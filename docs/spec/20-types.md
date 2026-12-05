@@ -1030,6 +1030,25 @@ is generated, at the template's declaration and whether or not anything
 calls it (`OAK-T0401`, `60-effects-allocation.md` §11), and a session and
 `oak prove` run it in the environment it was declared in.
 
+The call of an instance is recorded as what the instance is
+(`83-modules.md` §3.4): a declaration of the package for an instance that
+is a function of the program, the function's own call inside it, and a
+value in scope for an instance that is a function of a body, as the call
+of any function declared in a body is. The record does not depend on a
+contract. It did: the call of a constrained function is typed under the
+name the program wrote and respelled afterwards, and it kept that name's
+record, so the instance of a constrained function declared in a body,
+which is a function of the program where the template reads nothing of
+the body, was called as a value.
+
+A template that calls the function around it reads the binding that
+function's body holds for its own call, and so has its instances in that
+body like one that reads any other binding there, with a contract or
+without. A cycle through such an instance goes through a function of a
+body, which is not lowered to a loop (`85-discipline.md` §2): the tail
+cycle that is one loop, or a record `OAK-D0102`, for the same template at
+the package is refused (`OAK-D0101`) for the template in the body.
+
 The body of an instance was read at package level, with the generic
 functions around its template and nothing else of the body. A template
 that called a function of its body which hides a function of the package

@@ -407,20 +407,28 @@ operator to; and a call in the arm of a match that an instance of a
 generic function excludes, which no checker types and nothing runs
 (`35-pattern-analysis.md` §7.1).
 
-One record is not what the call is a call of. The checker respells the
-callee of a call of a generic function to the instance the call makes
-(`20-types.md` §11.2). For a constrained function declared inside a body
-it does so after it bound the call to the name the body declares, and the
-call of the instance keeps the record of a value in scope, where the
-instance of a template that reads nothing of the body is a function of
-the program. The name of an instance is one no program can write, so no
-binder carries it, and the effect analysis reads such a call by that name
-(`60-effects-allocation.md` §2a). The tail lowering and the borrow
-checker's region contract ask the record, and take the call for one
-through a value: a tail cycle through such an instance is not lowered to
-one loop and is recorded (`OAK-D0102`), where the same function declared
-at the package is lowered. What the record of that call is to be is the
-checker's, and is not changed here.
+**The record is of the callee the stages read.** The checker respells
+the callee of a call of a generic function to the instance the call makes
+(`20-types.md` §11.2), and the record of the call is the instance's: a
+declaration of the package where the instance is a function of the
+program, the function's own call inside the instance, and a value in
+scope where the template reads the body it is declared in, since its
+instance is then a function of that body. The call of a function without
+a constraint is typed again under the instance's name, which makes the
+record. The call of a constrained function is typed under the name the
+program wrote, where its contract is checked, and respelled afterwards,
+and it kept the record of that name: the instance of a constrained
+function declared inside a body was called as a value in scope, by the
+function around it and by itself, where it is a function of the program.
+Every stage that asks the record read it so. A call of the instance to
+itself in tail position was no loop, and a tail cycle of equal signatures
+through it no trampoline: the program was accepted with a record
+(`OAK-D0102`) and a deep recursion ended it on a signal at `--opt 0`,
+where the same function without the constraint, or at the package, is a
+loop (`85-discipline.md` §2). A call that only reads an array of the
+package was refused while the array is lent (`OAK-B0103`), and a view the
+instance returns from the view it is handed had no owner (`OAK-B0109`;
+`50-borrowing.md` §2).
 
 **A name that only the importing package declares is unbound.** The
 members of the build's root keep the names the program gave them in the
