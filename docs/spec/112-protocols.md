@@ -149,15 +149,26 @@ sequence of entries separated by newlines or commas:
   - What no bound can say is refused at the clause (`OAK-M0301`), with
     what to write instead, the index over the payload and data, or a
     line of its own for the case with the case's condition as its
-    guard: an index that names what an arm of the effect binds, or
-    calls a function the effect declares; an index that reads a path a
-    branch of the effect may have stored, or one stored as a whole and
-    read in part; and an index that reads a value whose type is given
-    by the place it was stored at and that has no construction to say
-    it, unless the index is that constant (a variant in a field of a
-    declared type; a literal in a field of `int`, `uint`, `ptr` or
-    `uptr`, whose constructions the compiled lanes do not lower,
-    `90-backend.md` §5b; a literal in a local declared with no type).
+    guard. A bound is an expression over the payload and the record
+    before the effect, and an index is refused where it holds something
+    that is no such expression: a name an arm of the effect binds, a
+    function the effect declares or a parameter of one; a local
+    declared with no value, or given a value that holds one of these; a
+    name the effect assigns in a branch or a loop, and one it assigns
+    that is no local of the effect (the guard reads a global before the
+    effect assigns it); a local array a statement stores into; a path
+    that a statement in a branch or a loop may have stored, or one
+    stored as a whole and read in part, until a later statement stores
+    the path itself; the record as a whole after a store into it; and a
+    value whose type is given by the place it was stored at and that
+    has no construction to say it, unless the index is that constant (a
+    variant in a field of a declared type; a literal in a field of
+    `int`, `uint`, `ptr` or `uptr`, whose constructions the compiled
+    lanes do not lower, `90-backend.md` §5b; a literal in a local
+    declared with no type). An index that reads the payload and the
+    record before the effect alone has its bound wherever it stands in
+    the effect, in a branch or a loop as at the top, and a local
+    declared in a branch is read through in that branch.
 
   The projection reads an effect in order because the program does:
   `name_next` runs the statements as written, the exploration and the
