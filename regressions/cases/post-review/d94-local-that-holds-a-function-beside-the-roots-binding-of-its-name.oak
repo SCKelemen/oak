@@ -1,0 +1,27 @@
+// After `len := other`, with `other` a function, `len(a)` calls `other`
+// (docs/spec/83-modules.md section 3.4), in every package. Found after
+// the review: beside a binding of the root under `len`, the elaborator
+// gave the package's local the spelling that keeps it off the root's
+// name and left the call the builtin's, so `len(40)` was the length of a
+// number and the package was refused.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module p {
+  twice: (x: u32): u32 = x + 2
+
+  pub run: (): u32 {
+    len := twice
+    len(40)
+  }
+}
+
+len: u32 = 7
+
+gives: theorem () { p.run() == 42 }
+
+main: (): i32 = i32_bits_u32(p.run() + len - 7)

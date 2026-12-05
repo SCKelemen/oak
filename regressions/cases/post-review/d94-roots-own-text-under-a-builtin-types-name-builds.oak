@@ -1,0 +1,24 @@
+// What the root's own text means by a name it declares is what one file
+// means (docs/spec/20-types.md section 11.0c): the name of a record
+// literal is the declaration, and a local without an annotation has the
+// declaration's type. Found after the review, beside the request: the C
+// backend declared such a local by the name's spelling, `i16 p`, so a
+// program that `oak vet` accepts, and that both provers decide, stopped
+// in the C compiler on every compiled lane.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+i16: type = struct { v: Bool, w: u32 }
+
+make: (w: u32): u32 {
+  p := i16 { v: true, w: w }
+  p.v == true ? p.w | 1
+}
+
+gives: theorem () { make(42) == 42 }
+
+main: (): i32 = i32_bits_u32(make(42))

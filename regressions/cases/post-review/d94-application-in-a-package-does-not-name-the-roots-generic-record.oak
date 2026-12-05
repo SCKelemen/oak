@@ -1,0 +1,20 @@
+// The base of an application names a declaration, and the module `p`
+// declares none under `u8`: the name is the builtin type, which takes no
+// type arguments (docs/spec/83-modules.md section 3.4). Found after the
+// review: `u8[u16]` was the root's generic record, and the program built
+// and returned 42.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: reject OAK-T1004
+module p {
+  make: (x: u16): u8[u16] = u8 { v: x }
+
+  pub run: (): u32 {
+    b := make(42)
+    b.v == 42 ? 42 | 1
+  }
+}
+
+u8[T]: type = struct { v: T }
+
+main: (): i32 = i32_bits_u32(p.run())

@@ -1,0 +1,29 @@
+// A program that imports a library package by its path splices the core
+// prelude, whose `option_or[T]` takes a parameter `item`
+// (docs/spec/83-modules.md section 9). The parameter is the function's
+// own, whatever the program declares. Found after the review: beside a
+// type of the root under `item` the first check accepted the program and
+// the check of the optimizer's rewrite refused it at the prelude's
+// parameter, which is an internal error of the compiler on a program
+// that is accepted with the type under any other name.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+import("strings")
+import("json")
+
+item: type = u64 where value > 5
+
+run: (): u32 {
+  letter: u8 = 97
+  number: u64 = 12345
+  strings.ascii_upper(letter) == 65 && json.json_u64_size(number) == 5 ? 42 | 1
+}
+
+gives: theorem () { run() == 42 }
+
+main: (): i32 = i32_bits_u32(run())
