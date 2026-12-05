@@ -177,7 +177,12 @@ const (
 	// shared prefix), so a unit's line counts them and a body that
 	// compares spans is refuted where it was witness-checked
 	// (docs/spec/94-assembler.md, The contents of a witness's spans).
-	verdictCacheNamespace     = "verdict-cache-46-witness-span-contents"
+	//
+	// 47: a witness's edge inputs stand in each integer leaf of a record
+	// parameter, and a trap witness of a body without a loop also runs
+	// the inputs that name another memory (docs/spec/94-assembler.md,
+	// The leaves of a record on a witness).
+	verdictCacheNamespace     = "verdict-cache-47-witness-record-leaves"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

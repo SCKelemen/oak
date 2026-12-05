@@ -2957,6 +2957,10 @@ type compositeLeaf struct {
 	offset int64
 	width  int
 	signed bool
+	// scalar is the leaf's scalar type as the layout spells it (u8, Bool,
+	// f32), for a reader that asks more than the width: the witness
+	// edges leave a Bool and a float as the grid has them (witnessEdges).
+	scalar string
 	// guards: the union tags that must hold for this leaf to be live (a
 	// payload of a tagged union overlaps the other variants' payloads; in
 	// memory only the active one is there).
@@ -3003,7 +3007,7 @@ func compositeLeaves(comps map[string]Composite, typeName, prefix string, base i
 			if !ok || (int64(width) != field.Size*8 && field.Scalar != "Bool") {
 				return nil, fmt.Sprintf("a field of type %s at the boundary", field.Scalar), false
 			}
-			out = append(out, compositeLeaf{name: prefix + "." + field.Name, offset: at, width: width, signed: signed, guards: fieldGuards})
+			out = append(out, compositeLeaf{name: prefix + "." + field.Name, offset: at, width: width, signed: signed, scalar: field.Scalar, guards: fieldGuards})
 		case field.Type != "":
 			nested, reason, ok := compositeLeaves(comps, field.Type, prefix+"."+field.Name, at, fieldGuards)
 			if !ok {
@@ -3033,7 +3037,7 @@ func compositeLeaves(comps map[string]Composite, typeName, prefix string, base i
 				if !ok || (int64(width) != stride*8 && field.Elem != "Bool") {
 					return nil, fmt.Sprintf("an array of %s at the boundary", field.Elem), false
 				}
-				out = append(out, compositeLeaf{name: elemName, offset: at + k*stride, width: width, signed: signed, guards: fieldGuards})
+				out = append(out, compositeLeaf{name: elemName, offset: at + k*stride, width: width, signed: signed, scalar: field.Elem, guards: fieldGuards})
 			}
 		default:
 			return nil, "a composite field of unknown shape", false
@@ -12298,14 +12302,14 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 // named, the grid, and the edges, each of the last two under the budget.
 func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool, named map[string]uint64) (map[string]uint64, bool) {
 	evaluated, runs := 0, 0
-	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, sig, named)
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, sig, named)
 	for at, env := range inputs {
-		if at == gridFrom || at == edgesFrom {
+		if at == gridFrom || at == edgesFrom || at == contentsFrom {
 			evaluated, runs = 0, 0
 		}
 		if evaluated >= trapWitnessBudget || runs >= trapWitnessRuns {
-			if at < edgesFrom {
-				continue // on to the edges
+			if at < contentsFrom {
+				continue // on to the next part
 			}
 			break
 		}
@@ -12355,9 +12359,10 @@ func (lo *oakLowering) witnessBound(name string) *term {
 }
 
 // trapWitnessInputs are the inputs a trap witness runs both sides on,
-// in three parts: the input a refuted trap obligation named, where one
-// did; the grid (loopWitnessInputs) from gridFrom; and the edges of each
-// integer parameter's type and the body's constants from edgesFrom
+// in four parts: the input a refuted trap obligation named, where one
+// did; the grid (loopWitnessInputs) from gridFrom; the edges of each
+// integer parameter's type and the body's constants from edgesFrom; and
+// the inputs that name another memory from contentsFrom
 // (docs/spec/94-assembler.md §9, "The inputs of a trap witness").
 //
 // The named input is the decision's model of its two terms, so it is a
@@ -12372,7 +12377,7 @@ func (lo *oakLowering) witnessBound(name string) *term {
 // before the next, where the loop witness has them parameter by
 // parameter: the budget here is a count of runs, and a count spent on
 // the first parameter's constants would leave the second its grid alone.
-func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[string]uint64) (inputs []map[string]uint64, gridFrom, edgesFrom int) {
+func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[string]uint64) (inputs []map[string]uint64, gridFrom, edgesFrom, contentsFrom int) {
 	grid := loopWitnessInputs(fn, sig)
 	if len(grid) != 0 && len(named) != 0 {
 		env := make(map[string]uint64, len(grid[0]))
@@ -12404,7 +12409,13 @@ func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[strin
 	for _, edge := range edges {
 		inputs = append(inputs, edge.env)
 	}
-	return inputs, gridFrom, edgesFrom
+	// Last the inputs that name a memory other than the fixed one
+	// (witnessContentInputs), as the loop witness runs them: a bound or
+	// an assert that turns on two spans being equal, or on a zero
+	// element, is taken one way on the fixed memory.
+	contentsFrom = len(inputs)
+	inputs = append(inputs, witnessContentInputs(grid)...)
+	return inputs, gridFrom, edgesFrom, contentsFrom
 }
 
 // trapWitnessBudget bounds the witness inputs the machine runs on,
@@ -12460,7 +12471,7 @@ func verifyChunkSingle(fn *Function, sig *ast.FunctionStatement, oakBody ast.Exp
 			exec != nil && exec.trap != nil && len(exec.loops) == 0 &&
 			((abstractAllPure && len(exec.appliedCallees) == 0) || result.counterexample != nil) {
 			if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, result.counterexample); found {
-				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}
+				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: the machine traps where Oak yields a value", fn.Name, describeWitness(sortedNames(env), env))}
 			}
 		}
 		// The system effects are decided last, over a body whose values,
@@ -12574,7 +12585,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 			return Verdict{}, false
 		}
 		if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, nil); found {
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}, true
+			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: the machine traps where Oak yields a value", fn.Name, describeWitness(sortedNames(env), env))}, true
 		}
 		return Verdict{}, false
 	}

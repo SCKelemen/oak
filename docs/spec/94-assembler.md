@@ -9122,6 +9122,25 @@ traps on both sides on every input of the fixed memory, whose bytes are
 not base-32 text, and agrees on one input of another memory; its line
 says "on 1 concrete inputs", which is the whole of its evidence.
 
+**The leaves of a record on a witness (2026-12-05).** The edge inputs
+of "The inputs of a witness" stood in each integer *parameter*; a record
+parameter's leaves, which the grid binds by name (`p.x`), stayed the
+grid's: small and never negative, whatever their types. Each integer
+leaf of a record parameter now has edge inputs of its own, at its own
+width: the edges of its type and the first four constants of the body
+themselves (not their neighbours: a record of sixteen leaves would
+otherwise bring thousands of inputs). A Bool leaf, a float leaf and a
+tag stay the grid's. And a trap witness of a body without a loop, which
+read the fixed memory alone, runs a fourth set after the edges: the
+inputs that name another memory ("The contents of a witness's spans"),
+under the same budget of runs. A machine text that also traps where the
+first bytes of two spans are equal was witness-checked, the input its
+refuted obligation named carrying no element; it is a mismatch on the
+memory in which every span holds the same contents. What stays open: the
+named input still carries no element, so an obligation refuted at one
+particular element value is decided only if a memory holds it; a leaf's
+constants are four.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

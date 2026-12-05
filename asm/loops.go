@@ -4203,7 +4203,8 @@ type witnessEdge struct {
 }
 
 // witnessEdges are the edge inputs in the loop witness's order:
-// parameter by parameter, value by value, each on every stand-in.
+// parameter by parameter, then each record parameter's leaves, value by
+// value, each on every stand-in.
 func witnessEdges(fn *Function, sig *ast.FunctionStatement, grid []map[string]uint64) []witnessEdge {
 	if len(grid) == 0 {
 		return nil
@@ -4218,24 +4219,8 @@ func witnessEdges(fn *Function, sig *ast.FunctionStatement, grid []map[string]ui
 	constants, _, _ := witnessConstants(fn, sig)
 	var inputs []witnessEdge
 	seen := map[string]bool{}
-	for paramAt, param := range sig.Parameters {
-		if param == nil || param.Name == nil {
-			continue
-		}
-		name := param.Name.Value
-		if _, inGrid := grid[0][name]; !inGrid {
-			continue // a span, a vector, or a composite: its leaves are the grid's
-		}
-		text := typeText(param.Type)
-		width, _, ok := contractBits(param.Type)
-		if !ok || width < 8 || text == "Bool" || text == "f32" || text == "f64" {
-			continue
-		}
-		m := mask(width)
-		values := []uint64{m, m - 1, m >> 1, m>>1 + 1}
-		for _, c := range constants {
-			values = append(values, uint64(c)&m, uint64(c-1)&m, uint64(c+1)&m)
-		}
+	// edgesOf puts each value in the name's place on every stand-in.
+	edgesOf := func(name string, at int, values []uint64) {
 		for valueAt, v := range values {
 			for templateAt, template := range templates {
 				if template[name] == v {
@@ -4249,13 +4234,71 @@ func witnessEdges(fn *Function, sig *ast.FunctionStatement, grid []map[string]ui
 				key := describeEnv(sortedNames(env), env)
 				if !seen[key] {
 					seen[key] = true
-					inputs = append(inputs, witnessEdge{env: env, param: paramAt, value: valueAt, template: templateAt})
+					inputs = append(inputs, witnessEdge{env: env, param: at, value: valueAt, template: templateAt})
 				}
 			}
 		}
 	}
+	for paramAt, param := range sig.Parameters {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		name := param.Name.Value
+		if _, inGrid := grid[0][name]; !inGrid {
+			continue // a span or a vector; a composite's leaves follow
+		}
+		text := typeText(param.Type)
+		width, _, ok := contractBits(param.Type)
+		if !ok || width < 8 || text == "Bool" || text == "f32" || text == "f64" {
+			continue
+		}
+		m := mask(width)
+		values := []uint64{m, m - 1, m >> 1, m>>1 + 1}
+		for _, c := range constants {
+			values = append(values, uint64(c)&m, uint64(c-1)&m, uint64(c+1)&m)
+		}
+		edgesOf(name, paramAt, values)
+	}
+	// A record parameter's integer leaves, after the parameters: the
+	// edges of each leaf's type and the first constants of the body
+	// themselves, without their neighbours, since a record of sixteen
+	// leaves would otherwise bring thousands of inputs. A tag is left to
+	// the grid (its values are its variants), as a Bool and a float are.
+	leafAt := len(sig.Parameters)
+	for _, param := range sig.Parameters {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		comp, isComposite := fn.Composites[typeText(param.Type)]
+		if !isComposite || len(comp.Fields) == 0 {
+			continue
+		}
+		leaves, _, ok := compositeLeaves(fn.Composites, typeText(param.Type), param.Name.Value, 0, nil)
+		if !ok {
+			continue
+		}
+		for _, leaf := range leaves {
+			leafAt++
+			if _, inGrid := grid[0][leaf.name]; !inGrid {
+				continue
+			}
+			if leaf.width < 8 || leaf.scalar == "Bool" || leaf.scalar == "f32" || leaf.scalar == "f64" || strings.HasSuffix(leaf.name, ".tag") {
+				continue
+			}
+			m := mask(leaf.width)
+			values := []uint64{m, m - 1, m >> 1, m>>1 + 1}
+			for _, c := range constants[:min(len(constants), witnessLeafConstants)] {
+				values = append(values, uint64(c)&m)
+			}
+			edgesOf(leaf.name, leafAt, values)
+		}
+	}
 	return inputs
 }
+
+// witnessLeafConstants bounds the constants of the body a record leaf's
+// edge inputs are made from.
+const witnessLeafConstants = 4
 
 // witnessConstantLimit bounds the constants of a body the edge inputs are
 // made from.
