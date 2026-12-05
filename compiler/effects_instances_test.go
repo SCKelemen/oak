@@ -14,16 +14,19 @@ import (
 //
 // The analysis asks the checker what a call is a call of
 // (docs/spec/83-modules.md section 3.4), and a call the checker bound to a
-// value in scope reaches no function by its name. One such call names a
-// function all the same: the checker respells the callee of a call of a
-// constrained function declared inside a body to its instance after it
-// bound the call to the name the body declares, and the instance of a
-// template that reads nothing of the body is a function of the program.
-// Read as a call through a value, it lost the row check of its arguments,
-// and `oak vet` accepted a function value that performs what the
-// parameter's row excludes; what the instance performs was unknown where
-// the same function declared at the package, or without a constraint,
-// names the path.
+// value in scope reaches no function by its name. The record of a call of
+// an instance is the instance's. It was not, for one call: the checker
+// respells the callee of a call of a constrained function to its instance
+// after it has typed the call under the name the program wrote, and the
+// call kept that name's record, for a function declared inside a body a
+// value in scope. The analysis read the callee's spelling then, and found
+// the instance. Asked for the record instead, it read a call through a
+// value: the call lost the row check of its arguments, so that `oak vet`
+// accepted a function value that performs what the parameter's row
+// excludes, and what the instance performs was unknown where the same
+// function declared at the package, or without a constraint, names the
+// path. The checker makes the record from the instance
+// (TestTheCallOfAnInstanceCarriesTheRecordOfTheInstance).
 func TestACallOfAnInstanceIsACallOfTheFunctionItNames(t *testing.T) {
 	const prelude = "sys: (n: c.Int): c.Int effects { Os.Syscall } = c.extern(\"abs\")\nShape: type = { v: u32 }\nHas: type = struct { v: u32 }\n"
 	// A placement declares g where the row says, and f around the call.

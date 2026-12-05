@@ -127,26 +127,3 @@ func TestRenameUses(t *testing.T) {
 		t.Errorf("another name was renamed to %q", other.Value)
 	}
 }
-
-// The names the compiler makes from a generic function declared inside a
-// body, the template's own and the name of an instance of it, are told
-// from every name a program can write and from the other names the
-// compiler makes (docs/spec/20-types.md section 11.2): a stage that is
-// handed such a name as the callee of a call knows that no binding of the
-// program carries it.
-func TestLocalTemplateNamed(t *testing.T) {
-	for _, internal := range []string{
-		LocalTemplateName(0, "pick"),
-		LocalTemplateName(12, "pick") + "_u32",
-		LocalTemplateName(1, BuiltinShadowName("len")) + "_Has",
-	} {
-		if !LocalTemplateNamed(internal) {
-			t.Errorf("LocalTemplateNamed(%q) = false", internal)
-		}
-	}
-	for _, other := range []string{"pick", "pick_u32", "in0_pick", "0in_pick", "0inx_pick", "0in12", "0in12pick", "x0in0_pick", InstanceName("pick_u32"), BuiltinShadowName("len"), ""} {
-		if LocalTemplateNamed(other) {
-			t.Errorf("LocalTemplateNamed(%q) = true", other)
-		}
-	}
-}

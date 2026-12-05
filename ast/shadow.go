@@ -67,12 +67,6 @@ func LocalTemplateName(n int, name string) string {
 	return localTemplatePrefix + strconv.Itoa(n) + "_" + name
 }
 
-// LocalTemplateNamed reports whether internal is a name the compiler made
-// from a generic function declared inside a body (LocalTemplateName): the
-// template's own, or the name of an instance of it, which adds the type
-// arguments. No program can write one.
-func LocalTemplateNamed(internal string) bool { return localTemplateSpelled(internal) > 0 }
-
 // localTemplateSpelled reports how many bytes at the start of text spell
 // the prefix of a LocalTemplateName: `0in`, digits, `_`.
 func localTemplateSpelled(text string) int {

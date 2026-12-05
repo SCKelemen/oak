@@ -494,43 +494,22 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 // of the package, and one of a declaration the checker has not typed
 // (collectDeclaredEffectFacts).
 //
-// One call the checker binds to a value names a function all the same.
-// The checker respells the callee of a call of a generic function to the
-// instance the call makes (docs/spec/20-types.md section 11.2). For a
-// constrained function declared inside a body it does so after it bound
-// the call to the name the body declares, a value in scope, and the
-// record stays. The instance is a function of the program where the
-// template reads nothing of the body, and its name is one no program can
-// write (ast.InstanceName, ast.LocalTemplateName), so no binder carries
-// it: the call is read by that name.
+// The call of an instance of a generic function carries the record of the
+// instance (docs/spec/20-types.md section 11.2): a declaration of the
+// package where the instance is a function of the program, with a
+// contract or without one, in a body or at the package.
 func effectCallee(call *ast.InvocationExpression) string {
 	if call.ResolvedMethod != "" {
 		return call.ResolvedMethod
 	}
-	id, named := call.Function.(*ast.Identifier)
 	switch call.CheckedBinding {
-	case ast.CallIntrinsic, ast.CallRefinement, ast.CallLibrary:
-		return ""
-	case ast.CallValue:
-		if named && instanceName(id.Value) {
-			return id.Value
-		}
+	case ast.CallIntrinsic, ast.CallRefinement, ast.CallValue, ast.CallLibrary:
 		return ""
 	}
-	if named {
+	if id, ok := call.Function.(*ast.Identifier); ok {
 		return id.Value
 	}
 	return ""
-}
-
-// instanceName reports whether name is the compiler's name of an instance
-// of a generic function: of a function of the package, or of one declared
-// inside a body.
-func instanceName(name string) bool {
-	if _, instance := ast.InstanceNamed(name); instance {
-		return true
-	}
-	return ast.LocalTemplateNamed(name)
 }
 
 // checkEffectRows validates the function values supplied to rowed parameters,
