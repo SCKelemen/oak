@@ -1539,8 +1539,8 @@ and `oak prove --solver go` said `refuted is_zero`, and a session printed
 1. Eight rows of the table were refuted so (a sum whose first variant
 carries such a type, matched with a wildcard arm: declared as a local or
 as a global, passed, returned, nested, an instance of a generic sum), and
-in thirty-eight more both provers left the theorem `open` where the build
-gives the value.
+in forty-two more both provers left the theorem `open` where the same
+storage with its value written out is decided.
 
 **The order of a package's declarations.** The checker resolves a
 package's types before it checks an initializer, so a program may declare
