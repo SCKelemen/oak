@@ -67,6 +67,9 @@ func TestVerifyNarrowFloatConversion(t *testing.T) {
 			switch {
 			case v.Kind == VerdictProven:
 				t.Errorf("%s, %s: proven: %s", tc.name, w.name, v.Message)
+			case dropsACheck && v.Kind == VerdictMismatch && strings.Contains(v.Message, "Oak traps where the machine yields"):
+				// The refuted obligation named an input and the run there
+				// parted the sides (trapWitnessInputs).
 			case dropsACheck && !strings.Contains(v.Message, "the Oak trap-domain obligation is not proven"):
 				t.Errorf("%s, %s: want a verdict that says the trap domain is not proven, got %s: %s", tc.name, w.name, v.Kind, v.Message)
 			case !dropsACheck && v.Kind != VerdictMismatch:

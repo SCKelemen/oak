@@ -3322,6 +3322,28 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	}
 }
 
+// writtenBindingName names a binding for the internal error of a call the
+// compiler wrote.
+func writtenBindingName(binding ast.CallBinding) string {
+	switch binding {
+	case ast.CallUnresolved:
+		return "nothing"
+	case ast.CallIntrinsic:
+		return "a builtin"
+	case ast.CallPackageBinding:
+		return "a function of the package"
+	case ast.CallValue:
+		return "a value in scope"
+	case ast.CallRefinement:
+		return "a refinement's construction"
+	case ast.CallSelf:
+		return "the function it stands in"
+	case ast.CallLibrary:
+		return "a member of a compiler-known library"
+	}
+	return fmt.Sprintf("binding %d", binding)
+}
+
 // recordDeclaredCallee writes on a call by name that its callee is a
 // declaration (ast.CallBinding), given the scheme the nearest binding of
 // the name holds: a declaration of the package, where that binding is the
@@ -3355,6 +3377,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// Named intrinsics are handled before ordinary value lookup below.
 		// Generic and uniform-call rewrites re-enter with the resolved callee.
 		expr.CheckedBinding = ast.CallIntrinsic
+	}
+	if expr.Written == ast.CallIntrinsic {
+		// A call the compiler wrote as a builtin's (ast.InvocationExpression
+		// .Written; docs/spec/83-modules.md section 3.4). It is checked as
+		// any call but for one question, which is not asked of it below;
+		// and what it was checked as is held to what it was written as. A
+		// difference is the compiler's mistake, in the generator or here,
+		// and the program it would build is not the one that was meant.
+		defer func() {
+			if result != nil && expr.CheckedBinding != ast.CallIntrinsic {
+				panic(fmt.Sprintf("the compiler wrote a call of the builtin %s and the checker bound it to %s", expr.Function.String(), writtenBindingName(expr.CheckedBinding)))
+			}
+		}()
 	}
 	beforeInvocation := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
@@ -3428,12 +3463,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		forms := len(tc.Diagnostics())
 		refused := func() bool { return tc.hasErrorsSince(forms) }
 		// A refinement's checked construction: Small(v)
-		// (typechecker/refinements.go).
-		if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
-			return refinedType
-		}
-		if refused() {
-			return nil
+		// (typechecker/refinements.go). It is asked of any spelling, before
+		// every builtin form below, so a refinement the program declares
+		// under a builtin's name answers for the builtin where the program
+		// writes the call (docs/spec/20-types.md section 12). A call the
+		// compiler wrote as the builtin's is not the program's to answer
+		// for: the question is not asked of it.
+		if expr.Written != ast.CallIntrinsic {
+			if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
+				return refinedType
+			}
+			if refused() {
+				return nil
+			}
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
 			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
