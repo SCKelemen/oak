@@ -1,0 +1,35 @@
+// A record type written where the storage is declared, and one declared as a
+// composition, are values the compiled lanes have no layout for, so `oak
+// vet` refuses the program (OAK-T0901); `oak prove` and a session are not
+// held to that and evaluate it (docs/spec/20-types.md section 3.2). Declared
+// without a value, the storage is the record of the fields, every one zero:
+// for a composition the fields of its operands, as a literal of the type
+// makes them. The interpreter had no zero value for the first and made a sum
+// value of one empty variant for the second, and both provers left the
+// theorems open where the same storage with its value written out is decided
+// (docs/spec/125-verification.md section 4.4). The composition is declared
+// above the type it composes: its operands are kept as written and read when
+// the zero value is asked for.
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: reject OAK-T0901
+// prove: decided in_place
+// prove: decided composed
+Point3: type = Point2 & { z: i32 }
+Point2: type = { x: i32, y: i32 }
+
+of_place: (): u32 {
+  p: { a: u8, b: u8 }
+  u32(p.a) + u32(p.b)
+}
+
+of_composition: (): u32 {
+  p: Point3
+  p.x + p.y + p.z == i32(0) ? u32(0) | u32(1)
+}
+
+in_place: theorem () { of_place() == u32(0) }
+
+composed: theorem () { of_composition() == u32(0) }
+
+main: (): i32 = 0

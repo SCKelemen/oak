@@ -374,6 +374,10 @@ type importBinding struct {
 	// package's path when Path names an instance.
 	Arguments []ast.Expression
 	Template  string
+	// given are the arguments as the importer's scope gives them, each
+	// with its part of the instance's identity (resolveGiven); nil where
+	// one of them is no argument.
+	given []givenArgument
 	// resolved signature members (nil when unsealed)
 	sig      *modules.Signature
 	sigOrder []string
@@ -419,12 +423,10 @@ type loadedPackage struct {
 	// pendingParams are instantiation constraints awaiting the instance's
 	// rename table (finishPackage).
 	pendingParams []typechecker.ParameterObligation
-	// arguments are the names the arguments of a generic package's
-	// instantiation are spelled with, once resolved in the importer
-	// (instantiate). They stand in the instance where its parameters did,
-	// and name what the importer named: when the importer is the root, a
-	// declaration of the root (elaborate).
-	arguments map[string]bool
+	// imported is what the imports of the package bind, read off its
+	// files when the first argument of a generic package is resolved
+	// (importedNamesOf); nil in a package that imports none.
+	imported  *importedNames
 	Bootstrap map[string]*ast.ImportStatement
 	// statements after elaboration, in source order across files
 	Statements []ast.Statement
@@ -1602,62 +1604,9 @@ func (l *moduleLoader) finishPackage(pkg *loadedPackage, arguments []ast.Express
 		return nil
 	}
 	for _, alias := range sortedAliases(pkg.Imports) {
-		binding := pkg.Imports[alias]
-		if bootstrapImports[binding.Path] {
-			continue
-		}
-		if _, loaded := l.packages[binding.Path]; loaded {
-			continue
-		}
-		if len(binding.Arguments) != 0 {
-			depDir, found := l.resolveImportDir(binding.Template)
-			if !found {
-				l.reportAt(CodeImportUnresolvable, binding.File, binding.Statement, "cannot resolve import %q", binding.Template)
-				continue
-			}
-			l.loadPackageInstance(depDir, binding.Path, binding.Template, binding.Arguments, binding, false)
-			continue
-		}
-		if target, aliased := l.stdlibReplacement(binding.Path); aliased {
-			// `replace io => iosim`: a standard library realization stands
-			// in for the port path (docs/spec/120-io.md section 1), loaded
-			// under the requested path so its names qualify as `io.`.
-			l.loadStdlibPackage(binding.Path, aliasStdlibSource(stdlib.Packages[target], target, binding.Path))
-			if l.realizations == nil {
-				l.realizations = map[string]string{}
-			}
-			l.realizations[binding.Path] = target
-			continue
-		}
-		if librarySource, isLibrary := stdlib.Packages[binding.Path]; isLibrary {
-			l.loadStdlibPackage(binding.Path, librarySource)
-			continue
-		}
-		depDir, found := l.resolveImportDir(binding.Path)
-		if !found && l.loadEnclosingPackage(binding.Path) {
-			continue
-		}
-		if !found {
-			d := l.reportAt(CodeImportUnresolvable, binding.File, binding.Statement, "cannot resolve import %q", binding.Path)
-			if modules.IsStandardLibraryPath(binding.Path) {
-				d.AddNote(fmt.Sprintf("the standard library has no package %q; a path whose first segment has no dot names a standard library package (docs/spec/83-modules.md section 3.1)", binding.Path))
-				d.AddHelp("a port such as io is provided by a realization selected in oak.mod (`replace io => iosim`, docs/spec/120-io.md section 1); otherwise check the spelling")
-			} else if l.root == nil {
-				d.AddNote("the package is not inside a module: add an oak.mod with a module directive to import packages")
-			} else {
-				d.AddHelp("require the module providing the package in oak.mod, or check the directory exists under the module root")
-			}
-			continue
-		}
-		// A package that cannot be read is reported at the import that
-		// asks for it (reportPackage).
-		asked := l.importing
-		l.importing = binding
-		loaded := l.loadPackage(depDir, binding.Path, false)
-		l.importing = asked
-		if loaded == nil {
-			continue
-		}
+		// One import may have been loaded already for an argument that
+		// names a member of its package (compiler/generic_arguments.go).
+		l.loadImport(pkg.Imports[alias])
 	}
 	return pkg
 }
@@ -2030,7 +1979,11 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 				continue
 			}
 			path := imp.Path.Value
-			if err := modules.ValidateImportPath(path); err != nil {
+			// The import the loader writes for a nested module names the
+			// module's package, whose path is not always one a source
+			// could write: a module nested in an instance of a generic
+			// package has the instance's arguments in it (section 6.7).
+			if err := modules.ValidateImportPath(path); err != nil && !imp.Implicit {
 				l.reportAt(CodeImportPathInvalid, file.Path, imp, "%v", err)
 				ok = false
 				continue
@@ -2052,7 +2005,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 				}
 				binding := &importBinding{Path: path, Template: path, Statement: imp, File: file.Path, Open: true, Arguments: imp.Arguments}
 				if len(imp.Arguments) != 0 {
-					binding.Path = l.instancePath(pkg, imp.Path.Value, imp.Arguments, file, imp)
+					binding.Path, binding.given, _ = l.resolveGiven(pkg, file, imp)
 				}
 				if existing, dup := pkg.Imports["*"+binding.Path]; dup {
 					l.reportIn(CodeImportAlias, file.Path, imp, "package %q is already opened (in %s)", path, existing.File)
@@ -2071,7 +2024,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 				}
 				binding := &importBinding{Path: path, Template: path, Statement: imp, File: file.Path, Selective: imp.Names, Arguments: imp.Arguments}
 				if len(imp.Arguments) != 0 {
-					binding.Path = l.instancePath(pkg, imp.Path.Value, imp.Arguments, file, imp)
+					binding.Path, binding.given, _ = l.resolveGiven(pkg, file, imp)
 				}
 				for _, name := range imp.Names {
 					if modules.Reserved(name.Value) {
@@ -2146,7 +2099,7 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 			}
 			binding := &importBinding{Alias: alias, Path: path, Template: path, Signature: imp.Signature, Statement: imp, File: file.Path, Arguments: imp.Arguments, Used: imp.Implicit}
 			if len(imp.Arguments) != 0 {
-				binding.Path = l.instancePath(pkg, imp.Path.Value, imp.Arguments, file, imp)
+				binding.Path, binding.given, _ = l.resolveGiven(pkg, file, imp)
 			}
 			if _, selective := pkg.Selective[alias]; selective {
 				l.reportIn(CodeImportAlias, file.Path, imp, "import alias %q collides with a selective import", alias)
@@ -2158,6 +2111,8 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 		}
 	}
 	sort.Strings(pkg.Edges)
+	// An import an argument named a member of is used (section 3.3).
+	l.markArgumentImports(pkg)
 	return ok
 }
 
@@ -2181,6 +2136,13 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			}
 			base := firstIdentifier(fn.Receiver.Type)
 			if base == nil {
+				continue
+			}
+			// A receiver written with a parameter of a generic package is
+			// the argument's type, which the instance does not declare.
+			if argument, isArgument := methodOnAnArgument(fn); isArgument {
+				d := l.reportAt(CodeMethodOrphan, file.Path, fn.Receiver.Type, "method %s declared on %s, the argument of a parameter of package %s", fn.Name.Value, argumentSpelling(argument.Value), pkg.TemplatePath)
+				d.AddNote("methods are declared in the package that declares their receiver type; write a function taking the value instead")
 				continue
 			}
 			if library, _, qualified := splitDotted(base.Value); qualified {
@@ -2257,7 +2219,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 	if !pkg.IsRoot {
 		outside = &outOfPackage{names: map[string]bool{}, kept: map[*ast.Identifier]bool{}}
 		for name := range l.rootNames {
-			if _, bound := pkg.Renames[name]; !bound && !pkg.arguments[name] {
+			if _, bound := pkg.Renames[name]; !bound {
 				outside.names[name] = true
 			}
 		}
@@ -2332,7 +2294,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 						return
 					}
 					base, isIdent := node.Left.(*ast.Identifier)
-					if !isIdent {
+					if !isIdent || base.Origin == ast.ResolvedIdentifier {
 						return
 					}
 					binding := pkg.Imports[base.Value]
@@ -2358,7 +2320,9 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 			},
 			ident: func(id *ast.Identifier, label bool) {
-				if label || meansTheBuiltin(id) {
+				// A name the importer of an instance resolved is not the
+				// instance's to rename (ast.ResolvedIdentifier).
+				if label || id.Origin == ast.ResolvedIdentifier || meansTheBuiltin(id) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {
@@ -2474,8 +2438,12 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 // A nested module of the root is a package like any other (section 3.5),
 // and so is a standard library package and an instance of a generic
 // package. An instance holds the arguments of its import where its
-// parameters stood, spelled as the importer resolved them: those name the
-// importer's declarations, the root's when the root imports it.
+// parameters stood, as names the importer resolved (ast.ResolvedIdentifier,
+// compiler/generic_arguments.go): those name the importer's declarations,
+// the root's when the root imports it, and the walk above does not read
+// them. What the generic package's own text spells is the instance's like
+// any package's, and is unbound where only the root declares it, at
+// whatever argument.
 
 // outOfPackageName is the spelling an identifier of a package other than
 // the root takes where it is spelled like a member of the root: the
@@ -2897,7 +2865,7 @@ func (l *moduleLoader) rewriteSealedCall(pkg *loadedPackage, file *packageFile, 
 	}
 	base, isIdent := access.Left.(*ast.Identifier)
 	member, isMember := access.Index.(*ast.Identifier)
-	if !isIdent || !isMember {
+	if !isIdent || !isMember || base.Origin == ast.ResolvedIdentifier {
 		return nil
 	}
 	binding := pkg.Imports[base.Value]
@@ -2981,7 +2949,9 @@ func (l *moduleLoader) prepareSignature(pkg *loadedPackage, binding *importBindi
 			continue
 		}
 		abstractOf := func(expr ast.Expression) string {
-			if ident, isIdent := expr.(*ast.Identifier); isIdent {
+			// A name the importer of an instance resolved is no member of
+			// the signature (ast.ResolvedIdentifier).
+			if ident, isIdent := expr.(*ast.Identifier); isIdent && ident.Origin != ast.ResolvedIdentifier {
 				return binding.abstractNames[ident.Value]
 			}
 			return ""
@@ -3031,7 +3001,7 @@ func (l *moduleLoader) prepareSignature(pkg *loadedPackage, binding *importBindi
 			if label {
 				return
 			}
-			if internal, isTypeMember := typeMembers[id.Value]; isTypeMember {
+			if internal, isTypeMember := typeMembers[id.Value]; isTypeMember && id.Origin != ast.ResolvedIdentifier {
 				id.Value = internal
 			}
 		}}).walk(reflect.ValueOf(&value).Elem(), false)
@@ -3523,214 +3493,12 @@ func visitorFields(t reflect.Type) []visitorField {
 	return cached.([]visitorField)
 }
 
-// instancePath is the identity of a generic package instantiation: the
-// template path, '@', and the resolved argument atoms joined by ','. Import
-// paths contain no '@' and atoms no ',', so the identity decodes uniquely
-// and mangles injectively (section 6.7).
-func (l *moduleLoader) instancePath(pkg *loadedPackage, template string, arguments []ast.Expression, file *packageFile, node ast.Node) string {
-	atoms := make([]string, 0, len(arguments))
-	for _, argument := range arguments {
-		atom, ok := l.argumentAtom(pkg, argument)
-		if !ok {
-			l.reportAt(CodeGenericPackageArgument, file.Path, node, "instantiation argument %s is not a primitive type, an integer constant, a declared type, or an imported type", argument.String())
-			atom = "?"
-		}
-		atoms = append(atoms, atom)
-	}
-	return template + "@" + strings.Join(atoms, ",")
-}
-
-// argumentAtom resolves an instantiation argument as the importer would
-// resolve it: primitives and constants stand for themselves, the importer's
-// own types and imported types become their internal names.
-func (l *moduleLoader) argumentAtom(pkg *loadedPackage, argument ast.Expression) (string, bool) {
-	switch a := argument.(type) {
-	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", a.Value), true
-	case *ast.Identifier:
-		if primitiveTypeNames[a.Value] {
-			return a.Value, true
-		}
-		if library, member, qualified := splitDotted(a.Value); qualified {
-			binding := pkg.Imports[library]
-			if binding == nil {
-				return "", false
-			}
-			binding.Used = true
-			if bootstrapImports[binding.Path] {
-				return member, true
-			}
-			return modules.Mangle(binding.Path, member), true
-		}
-		if member, declared := pkg.Exports[a.Value]; declared && member.Kind == modules.KindType {
-			if pkg.IsRoot {
-				return a.Value, true
-			}
-			return modules.Mangle(pkg.Path, a.Value), true
-		}
-		if internal, renamed := pkg.Renames[a.Value]; renamed {
-			return internal, true
-		}
-	case *ast.IndexExpression:
-		if a.Dot {
-			return "", false
-		}
-		left, ok := l.argumentAtom(pkg, a.Left)
-		if !ok {
-			return "", false
-		}
-		right, ok := l.argumentAtom(pkg, a.Index)
-		if !ok {
-			return "", false
-		}
-		return left + "_" + right, true
-	}
-	return "", false
-}
-
 var primitiveTypeNames = map[string]bool{
 	"i8": true, "i16": true, "i32": true, "i64": true,
 	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
 	"int": true, "uint": true, "ptr": true, "uptr": true,
 	"byte": true, "rune": true, "Bool": true, "string": true,
 	"f32": true, "f64": true, "f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
-}
-
-// instantiate substitutes a generic package's parameters with the import's
-// arguments (or checks that a non-generic package received none).
-func (l *moduleLoader) instantiate(pkg *loadedPackage, arguments []ast.Expression, importer *importBinding) bool {
-	var params []*ast.TypeParameter
-	var clause *ast.PackageStatement
-	for _, file := range pkg.Files {
-		if len(file.Root.Statements) == 0 {
-			continue
-		}
-		if c, ok := file.Root.Statements[0].(*ast.PackageStatement); ok && len(c.TypeParams) != 0 {
-			if clause != nil && len(c.TypeParams) != len(clause.TypeParams) {
-				l.reportAt(CodeGenericPackageArity, file.Path, c, "package parameter lists disagree between files")
-				return false
-			}
-			clause, params = c, c.TypeParams
-		}
-	}
-	if len(params) == 0 && len(arguments) == 0 {
-		return true
-	}
-	if importer == nil {
-		l.reportAt(CodeGenericPackageArity, pkg.Files[0].Path, clause, "generic package %s cannot be the root of a build", pkg.TemplatePath)
-		return false
-	}
-	if len(params) != len(arguments) {
-		l.reportAt(CodeGenericPackageArity, importer.File, importer.Statement, "package %s takes %d parameters but the import supplies %d arguments", pkg.TemplatePath, len(params), len(arguments))
-		return false
-	}
-	bindings := map[string]ast.Expression{}
-	for i, param := range params {
-		if param.Name == nil {
-			return false
-		}
-		bindings[param.Name.Value] = arguments[i]
-	}
-	// Arguments are spelled in the importer; resolve them to what the
-	// importer's own elaboration would produce so the instance and its
-	// importer agree on every name.
-	resolved := map[string]ast.Expression{}
-	pkg.arguments = map[string]bool{}
-	for name, argument := range bindings {
-		resolved[name] = l.resolvedArgument(importer, argument)
-		// The instance names what its arguments name (elaborate).
-		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-			if !label {
-				pkg.arguments[id.Value] = true
-			}
-		}}).walk(reflect.ValueOf(resolved[name]), false)
-	}
-	// Declared parameter contracts are checked at the import site by the
-	// type checker, against the resolved argument (section 6.7).
-	for _, param := range params {
-		if param.Constraint == nil {
-			continue
-		}
-		// `N: u32` is a const parameter: its argument must be an integer
-		// constant, which the substitution already requires literally.
-		if kind, isIdent := param.Constraint.(*ast.Identifier); isIdent && primitiveTypeNames[kind.Value] {
-			if _, isLiteral := resolved[param.Name.Value].(*ast.IntegerLiteral); !isLiteral {
-				l.reportAt(CodeGenericPackageArgument, importer.File, importer.Statement, "parameter %s: %s takes an integer constant, got %s", param.Name.Value, kind.Value, resolved[param.Name.Value].String())
-				return false
-			}
-			continue
-		}
-		constraint := cloneSyntax(reflect.ValueOf(param.Constraint)).Interface().(ast.Expression)
-		pkg.pendingParams = append(pkg.pendingParams, typechecker.ParameterObligation{
-			Package:    pkg.TemplatePath,
-			Param:      param.Name.Value,
-			Constraint: constraint,
-			Argument:   resolved[param.Name.Value],
-			Node:       importer.Statement,
-		})
-	}
-	for _, file := range pkg.Files {
-		for _, stmt := range file.Root.Statements {
-			if c, ok := stmt.(*ast.PackageStatement); ok {
-				c.TypeParams = nil
-			}
-		}
-		(&syntaxVisitor{
-			expr: func(slot reflect.Value) {
-				if ident, isIdent := slot.Interface().(*ast.Identifier); isIdent {
-					if argument, bound := resolved[ident.Value]; bound {
-						clone := cloneSyntax(reflect.ValueOf(argument)).Interface().(ast.Expression)
-						slot.Set(reflect.ValueOf(clone))
-					}
-				}
-			},
-			ident: func(id *ast.Identifier, label bool) {
-				if label {
-					return
-				}
-				if argument, bound := resolved[id.Value]; bound {
-					if argIdent, isIdent := argument.(*ast.Identifier); isIdent {
-						id.Value = argIdent.Value
-					} else if lit, isLit := argument.(*ast.IntegerLiteral); isLit {
-						id.Value = fmt.Sprintf("%d", lit.Value)
-					} else {
-						l.reportAt(CodeGenericPackageArgument, file.Path, id, "parameter %s is used where only a type name can appear, but the argument %s is not a name", id.Value, argument.String())
-					}
-				}
-			},
-		}).walk(reflect.ValueOf(file.Root), false)
-	}
-	return true
-}
-
-// resolvedArgument rewrites an instantiation argument into the importer's
-// resolved spelling (internal names for its own and imported types).
-func (l *moduleLoader) resolvedArgument(importer *importBinding, argument ast.Expression) ast.Expression {
-	pkg := l.packageOfBinding(importer)
-	if pkg == nil {
-		return argument
-	}
-	clone := cloneSyntax(reflect.ValueOf(argument)).Interface().(ast.Expression)
-	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-		if label {
-			return
-		}
-		if atom, ok := l.argumentAtom(pkg, id); ok {
-			id.Value = atom
-		}
-	}}).walk(reflect.ValueOf(&clone).Elem(), false)
-	return clone
-}
-
-func (l *moduleLoader) packageOfBinding(binding *importBinding) *loadedPackage {
-	for _, pkg := range l.packages {
-		for _, candidate := range pkg.Imports {
-			if candidate == binding {
-				return pkg
-			}
-		}
-	}
-	return nil
 }
 
 // dependencySpelling rewrites canonical type text containing internal names

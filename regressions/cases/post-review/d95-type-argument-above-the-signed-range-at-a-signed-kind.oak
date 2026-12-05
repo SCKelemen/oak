@@ -1,0 +1,22 @@
+// A type application gives a value parameter the number the program wrote,
+// and a signed kind holds no number of 2^63 and above
+// (docs/spec/20-types.md section 11.0). Found after the review:
+// `Tag[18446744073709551615]` under `Tag[N: i64]` was an instance at -1,
+// named `Tag_-1`. A function of the same kind read -1 from it: `oak prove`
+// decided `is_minus_one`, and every build through C stopped in the C
+// compiler on `typedef struct oak_Tag_-1`.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/row/r3-type-at-a-wide-literal-read-at-its-kind.oak
+// frontend: reject OAK-T1501
+Tag[N: i64]: type = struct { x: u8 }
+tag_of[N: i64]: (t: Tag[N]): i64 = N
+
+probe: (): i64 {
+  t: Tag[18446744073709551615]
+  tag_of(t)
+}
+
+is_minus_one: theorem () { probe() == i64(-1) }
+
+main: (): i32 = probe() == i64(-1) ? 42 | 7
