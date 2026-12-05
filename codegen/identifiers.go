@@ -774,6 +774,16 @@ func libraryGlobals(program *ast.Program) map[string]bool {
 	return found
 }
 
+// escapeEveryVariable has cVariable write every variable of the program
+// under the emitter's form, oak_id_<name>. Only a test sets it
+// (codegen.EscapeEveryVariable, export_test.go), and no command does: a
+// place of the emitter that writes a variable's name by hand, beside a
+// declaration that asks cVariable, then names a variable the unit does not
+// declare, and the C compiler says so. The refinement guard wrote its
+// parameter `value` that way, and the lowered step function of a protocol
+// its `state` and `step` (TestAUnitBuildsAndRunsWhateverItsVariablesAreSpelled).
+var escapeEveryVariable bool
+
 // cVariable is the C spelling of a variable: a top-level binding, a local,
 // a parameter, a receiver, a match or quantifier binder, where it is
 // declared and where an expression names it. It is cIdent's, except that
@@ -800,7 +810,7 @@ func (cg *CodeGenerator) cVariable(name string) string {
 	}
 	spelled, asWritten := valueSpelling(name)
 	if asWritten {
-		if cg.headerPrototypes {
+		if cg.headerPrototypes || escapeEveryVariable {
 			// The parameter of a prototype in a generated header: a
 			// name nothing else of the header refers to, which a macro
 			// of the file that includes the header must not reach

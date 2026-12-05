@@ -1265,8 +1265,13 @@ func (cg *CodeGenerator) emitRefinement(adt *ast.ADTType, cName string, tc *type
 	unbind()
 	predicate := cg.output.String()
 	cg.output = saved
-	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
-		cName, cName, base, predicate))
+	// The parameter is spelled as the predicate spells it: the expression
+	// emitter writes `value` as a variable of the program, and a guard
+	// whose parameter was written by hand named another variable than its
+	// predicate wherever the two spellings differ.
+	value := cg.cVariable("value")
+	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s %s ) { if ( !( %s ) ) { __builtin_trap(); } return %s; }\n\n",
+		cName, cName, base, value, predicate, value))
 }
 
 // equalityTerm is the C expression comparing two values of typ held in l
@@ -7852,9 +7857,20 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 		// the three step functions and any caller share one table.
 		cg.liftedLiterals.WriteString(table.String())
 	}
-	symbol := "step.tag"
+	// The body names the parameters of the function as its signature
+	// spells them (cVariable): the state, and the step, or the bytes of a
+	// run. They were written by hand, `state.tag` and `step.tag`, beside
+	// a signature that asks for the spelling.
+	parameter := func(index int, name string) string {
+		if index < len(fn.Parameters) && fn.Parameters[index] != nil && fn.Parameters[index].Name != nil {
+			name = fn.Parameters[index].Name.Value
+		}
+		return cg.cVariable(name)
+	}
+	state, step := parameter(0, "state"), parameter(1, "step")
+	symbol := step + ".tag"
 	if l.ByteSymbol {
-		symbol = fmt.Sprintf("step.payload.%s", cg.cMember(l.StepName))
+		symbol = fmt.Sprintf("%s.payload.%s", step, cg.cMember(l.StepName))
 	}
 	if l.Bases != nil {
 		// The symbol is the step's base plus its payload's class. Every
@@ -7870,10 +7886,10 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 			if classes == nil {
 				continue
 			}
-			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cg.cMember(l.ClassVariant[i])))
+			cg.write(fmt.Sprintf("  payload = %s.tag == %du ? (u32)%s.payload.%s : payload;\n", step, i, step, cg.cMember(l.ClassVariant[i])))
 		}
 		classes := classTableName(tableName)
-		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ step.tag ] + (u32)%s[ %s_offsets[ step.tag ] + payload ];\n", classes, classes, classes))
+		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ %s.tag ] + (u32)%s[ %s_offsets[ %s.tag ] + payload ];\n", classes, step, classes, classes, step))
 	}
 	lookup := func(state, sym string) string {
 		if l.Shift {
@@ -7884,17 +7900,20 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 	stateType := cg.cTypeName(l.Protocol + "State")
 	switch l.Kind {
 	case "legal":
-		cg.write(fmt.Sprintf("  return %s != %du ? oak_Bool_True : oak_Bool_False;\n", lookup("state.tag", symbol), sinkValue))
+		cg.write(fmt.Sprintf("  return %s != %du ? oak_Bool_True : oak_Bool_False;\n", lookup(state+".tag", symbol), sinkValue))
 	case "next":
-		cg.write(fmt.Sprintf("  u32 next = %s;\n", lookup("state.tag", symbol)))
+		cg.write(fmt.Sprintf("  u32 next = %s;\n", lookup(state+".tag", symbol)))
 		cg.write(fmt.Sprintf("  oak_assert( next != %du ? oak_Bool_True : oak_Bool_False, \"%s\", 0 );\n", sinkValue, l.Protocol))
 		cg.write(fmt.Sprintf("  %s result;\n  result.tag = next;\n  return result;\n", stateType))
 	case "run":
 		// The sink absorbs, so the loop carries no check; the trap fires
 		// once at the end exactly when some step was illegal.
-		cg.write("  u32 current = state.tag;\n")
-		cg.write("  const u8 *symbols = bytes.base;\n")
-		cg.write("  u64 count = (u64)bytes.len;\n")
+		// The second parameter of a run is its bytes, where a step is a
+		// step's.
+		bytes := step
+		cg.write(fmt.Sprintf("  u32 current = %s.tag;\n", state))
+		cg.write(fmt.Sprintf("  const u8 *symbols = %s.base;\n", bytes))
+		cg.write(fmt.Sprintf("  u64 count = (u64)%s.len;\n", bytes))
 		cg.write("  for (u64 i = 0; i < count; i++) {\n")
 		cg.write(fmt.Sprintf("    current = %s;\n", lookup("current", "symbols[ i ]")))
 		cg.write("  }\n")

@@ -1,6 +1,18 @@
 package codegen
 
-import "sort"
+import (
+	"sort"
+	"testing"
+)
+
+// EscapeEveryVariable has the emitter write every variable of the program
+// as oak_id_<name> until the test ends (escapeEveryVariable). The test
+// must not run in parallel with another: the switch is the package's.
+func EscapeEveryVariable(t *testing.T) {
+	t.Helper()
+	escapeEveryVariable = true
+	t.Cleanup(func() { escapeEveryVariable = false })
+}
 
 // ReservedNameSamples lists, for the external tests, every name the tables
 // of identifiers.go hold and one member of each derived family: the names
