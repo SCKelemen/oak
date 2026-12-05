@@ -1,12 +1,16 @@
 package compiler_test
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/rootnames"
 	"github.com/SCKelemen/oak/layout"
@@ -219,6 +223,137 @@ func TestTheRootIsRefusedForItsOwnDeclarationAsItWas(t *testing.T) {
 			if got := faceCode.FindString(err.Error()); got != refused.code {
 				t.Fatalf("the source alone is refused with %s, want %s\n%v", got, refused.code, err)
 			}
+		})
+	}
+}
+
+// A declaration the root gave up stands under a spelling of the
+// compiler's (ast.GivenUpName), and no text the compiler hands a user
+// holds it: the emitted C and its header, the Lean extraction, the API
+// snapshot, the provers' rows, the native lane's report and the words of
+// a refusal name the declaration as the program wrote it.
+var rootNamesPrinted = []struct {
+	name, source string
+}{
+	{"an exported record", "pub i16: type = struct { v: Bool, w: u32 }\n\npub run: (): u32 {\n  p := i16 { v: true, w: 42 }\n  p.v == true ? p.w | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an exported refinement and its construction", "pub u8: type = u16 where value < 300\n\npub construct: (n: u16): u16 = u8(n)\n\npub run: (): u32 = construct(257) == 257 ? 42 | 17\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an exported value", "pub i16: u32 = 7\n\npub run: (): u32 = i16 + 35\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an exported generic record", "pub u8[T]: type = struct { v: T }\n\npub make: (x: u16): u8[u16] = u8 { v: x }\n\npub run: (): u32 {\n  b := make(42)\n  b.v == 42 ? 42 | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an exported type that is another type", "pub u8: type = u64\n\npub run: (): u32 {\n  f := u8.u8(42)\n  f ? .u8(w) => (w == 42 ? 42 | 1)\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an exported sum type", "pub u8: type = Left: u32 | Right: u32\n\nsame: (a: u32): u32 = a == 42 ? 42 | 1\n\npub run: (): u32 {\n  f := u8.Left(42)\n  f ? u8.Left(a) => same(a) | u8.Right(b) => same(b)\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a refusal of the refinement's construction", "u8: type = u16 where value < 300\n\nbad: (): u16 = u8(true)\n\nmain: (): i32 = 42\n"},
+	{"a refusal of a record literal and of a field", "i16: type = struct { v: Bool }\ni64: u32 = 7\n\nbad: (): u32 {\n  p := i16 { w: 1 }\n  i64.missing\n}\n\nmain: (): i32 = 42\n"},
+	{"a refusal of a second declaration", "u8: type = struct { v: Bool }\n\npick: (u8: u32): u32 = u8 + 2\n\nmain: (): i32 = i32_bits_u32(pick(40))\n"},
+}
+
+// TestAGivenUpNameIsPrintedAsTheProgramWroteIt holds each program, as a
+// module and as a source compiled without the loader, to that.
+func TestAGivenUpNameIsPrintedAsTheProgramWroteIt(t *testing.T) {
+	internal := ast.GivenUpName("")
+	for _, program := range rootNamesPrinted {
+		program := program
+		t.Run(strings.ReplaceAll(program.name, " ", "_"), func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + program.source} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			forms := map[string]func() compiler.Compilation{
+				"a module":       func() compiler.Compilation { return compiler.New().WithPackageDir(dir) },
+				"a source alone": func() compiler.Compilation { return compiler.New().WithSource("main.oak", program.source) },
+			}
+			for form, compilation := range forms {
+				holds := func(what, text string) {
+					t.Helper()
+					if at := strings.Index(text, internal); at >= 0 {
+						from, to := max(at-60, 0), min(at+60, len(text))
+						t.Errorf("%s, %s: the internal spelling %s is printed: ...%s...", form, what, internal, strings.Join(strings.Fields(text[from:to]), " "))
+					}
+				}
+				said := func(what string, err error) {
+					t.Helper()
+					var refused *compiler.DiagnosticError
+					if errors.As(err, &refused) {
+						for _, d := range refused.Diagnostics {
+							holds(what, d.Code+": "+d.PlainText())
+						}
+					}
+					holds(what, err.Error())
+				}
+				var native []string
+				model, err := compilation().WithCodegenChecks().WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+					native = append(native, d.Message)
+				}).SemanticModel().Get()
+				holds("what the compilation says, the native lane's report in it", strings.Join(native, "\n"))
+				if err != nil {
+					said("the refusal", err)
+					continue
+				}
+				if model == nil {
+					t.Fatalf("%s: no model and no error", form)
+				}
+				for what, emit := range map[string]func() (string, error){
+					"the emitted C":       func() (string, error) { return compilation().WithCodegenChecks().EmitC().Get() },
+					"the header":          func() (string, error) { return compilation().WithCodegenChecks().EmitHeader().Get() },
+					"the Lean extraction": func() (string, error) { return compilation().WithCodegenChecks().EmitLean("Probe").Get() },
+					"the API snapshot": func() (string, error) {
+						snapshot, err := compilation().APISnapshot("0.1.0").Get()
+						if err != nil {
+							return "", err
+						}
+						text, err := json.Marshal(snapshot)
+						return string(text), err
+					},
+					"the decider's rows": func() (string, error) {
+						proved, err := compilation().WithSyntaxRewrite(prove.Obligations).Check().Get()
+						if err != nil {
+							return "", err
+						}
+						results, err := prove.Theorems(proved, prove.DefaultCases)
+						if err != nil {
+							return "", err
+						}
+						text, err := json.Marshal(results)
+						return string(text), err
+					},
+				} {
+					text, err := emit()
+					if err != nil {
+						said(what, err)
+						continue
+					}
+					holds(what, text)
+				}
+			}
+		})
+	}
+}
+
+// The root's declaration under a builtin's name and its own text that
+// means it may stand in different files of the root: the name is given
+// up for the package, and each file is read as one file is.
+var rootNamesAcrossFiles = []struct {
+	name          string
+	declares, use string
+}{
+	{"a record declared in another file", "u8: type = struct { v: Bool, w: u32 }\n", "run: (): u32 {\n  p := u8 { v: true, w: 42 }\n  p.v == true ? p.w | 1\n}\n"},
+	{"a refinement declared in another file", "u8: type = u16 where value < 300\n", "keep: (x: u8): u8 = x\nrun: (): u32 = u8(257) == 257 && keep(7) == 7 ? 42 | 17\n"},
+	{"a value declared in another file", "i16: u32 = 7\n", "run: (): u32 = i16 + 35 + size_of[i16]() - 2\n"},
+	{"a type that is another type declared in another file", "u8: type = u64\n", "run: (): u32 {\n  f := u8.u8(42)\n  f ? .u8(w) => (w == 42 ? 42 | 1)\n}\n"},
+}
+
+// TestARootOfSeveralFilesGivesANameUpInEachOfThem holds each to its
+// value and to its theorem.
+func TestARootOfSeveralFilesGivesANameUpInEachOfThem(t *testing.T) {
+	for _, module := range rootNamesAcrossFiles {
+		module := module
+		t.Run(strings.ReplaceAll(module.name, " ", "_"), func(t *testing.T) {
+			checkRootNamesModule(t, map[string]string{
+				"oak.mod":      rootnames.Manifest,
+				"declared.oak": "package main\n\n" + module.declares,
+				"main.oak":     "package main\n\n" + module.use + "\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n",
+			}, false, "", "accepted, 42")
 		})
 	}
 }
