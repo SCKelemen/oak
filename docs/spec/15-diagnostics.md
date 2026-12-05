@@ -245,6 +245,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
+| `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
 | `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
@@ -1307,6 +1308,22 @@ evaluate these programs as before.
 | accepted by `oak vet`; the C compiler stopped in every build (`variable has incomplete type 'void'`) | `OAK-C0302`, at the inspected value | A match that inspects a value of type `()`. |
 | accepted by `oak vet`; the C compiler stopped in every build (`expected expression`), or the code generator did with no code (`no statement position`) | `OAK-C0302`, at the argument | An argument of type `()`, the payload of a constructor among them, that only statements can make: a conditional whose arm is a block of statements, a match with a pattern that names a variant or binds, a match whose inspected value is held. A call, and a conditional whose arms are calls, is evaluated where it stands and is built as before. |
 
+### 2026-12-04: a command does not write over what it read
+
+A command wrote the path it was given over a file it had just read: `oak
+build -o p.oak p.oak` replaced the source with the executable, with exit
+status 0 (requests note, D71). One code is new, the first of a block for
+what a command is asked to write. It is a diagnostic of the command line
+and has no place in a source: the line names the path as it was given
+and the input it is (`115-tooling.md` §1b).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the input was replaced, with exit status 0 | `OAK-C0501` | A path that `oak build`, `oak install`, `oak prove`, `oak protocol`, `oak mod pack`, the single-file mode or a directive of a session would write is a source, an assembler unit, a manifest or a linked object the command read, or a file another of its flags names, by any spelling of it: `-o p.oak`, `-o ./p.oak`, a symbolic or a hard link to it. The same for a path the command names itself or makes from what it was given: the default output of `oak build prog` for a source named `prog`, `t.oak` for `--link oak -o t.oak.o`. |
+| accepted; the input was replaced, and the command then failed on what it had written | `OAK-C0501` | `oak build --header`, `--lean` or `--metal` with such a path: the build went on to read the file again and reported its syntax, with exit status 1. |
+| accepted; the directory was removed, with exit status 0 | `OAK-C0501` | The debug map `<output>.dSYM` of `oak build --debug` on macOS is a directory that holds an input: `oak build --debug -o ../prog .` in a package directory named `prog.dSYM`. |
+| accepted; a symbolic or a hard link to the input was replaced and the input left | `OAK-C0501` | The executable of `oak build` or `oak install` at such a link. A build delivers its executable by a rename, which replaces a link; the other outputs are written in place, which follows one. The rule does not depend on which. |
+
 ### 2026-12-04: a `try` is refused at the `try`, and a value of type `never` is built
 
 Two things the front end said, or did not say, about text the program
@@ -1338,6 +1355,36 @@ is a program `oak vet` accepted and no lane built, which is built.
 | accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A value of type `never` (a call of a function that does not return, a read of a binding of one, a match whose arms make none) where a record, a sum type, an array, a view, a string or a function value is expected: an argument, an element, a payload, a result, an arm, an assignment, a store. The same in the body of a function literal, of a function declared in a body and of an instance of a generic function, in the argument of a helper the inliner expands, of a method and of a deferred call, and in the arm of a match that no position types. |
 | accepted by `oak vet`; the code generator stopped in every build, with no code (`this match on a sum type is the value of an expression the C backend has no statement position for`) | accepted, built | A match on a sum type whose value is `never`, in an argument, a field, an element, a payload or a store: a match whose arms are all ruled out, or whose arms each call a function that does not return. |
 | accepted by `oak vet`; the C compiler stopped in every build on `oak_never` | accepted, built | A binding of type `never` in a program none of whose functions is declared to return `never`: the binding of a match whose arms are all ruled out and that no position types. |
+
+### 2026-12-04: a builtin type's name is placed as it is checked
+
+Where a type is written, a name of a builtin type is read as the builtin,
+whatever the program declares under it (`20-types.md` §11.0c, which states
+what the stages do today and decides nothing about the name). The layout
+model, the count of the size limit and the C backend's placement of a
+field and of a payload asked the program's declarations first: a
+refinement of the name, and for the four names of the target's width a
+record or a sum type of the name. The
+member the backend emitted was the builtin's and the numbers of the
+layout agreement were the declaration's, so the C compiler stopped on
+programs `oak vet` accepts (requests note, D70). No code is new and none
+is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; every build stops in the C compiler (`'oak_layout_size_Record' declared as an array with a negative size`, or `'oak_union_layout_...'`) | accepted | A field, an array field, a payload or an argument of a generic record annotated with a builtin type's name, beside a refinement declared under the name whose base has another size: `held: u32` beside `u32: type = u64 where value > 5`. And a payload annotated `int`, `uint`, `ptr` or `uptr` beside any type declared under the name |
+| `static_assert` fails | accepted | `static_assert(size_of[Record]() == 8)` for the record above: the model answered 16 |
+| accepted by `oak vet`; every build stops in the C compiler | `OAK-R0305` for the record and `OAK-R0303` for its size, from `oak vet` and every build | A record, or an instance of a generic record, with a field annotated `int`, `uint`, `ptr` or `uptr`, beside a type declared under the name: `int: type = i64`. The record has these codes without the declaration |
+| accepted, and built | `OAK-R0305`, `OAK-R0303` | The same record beside a declaration of the size the name is stored at: `int: type = i32 where value > 5`, `uint: type = struct { a: u32 }`. The field was the builtin's, placed by the declaration's numbers, and the declaration was a way past the refusal the record has without it |
+| `OAK-R0305` or `OAK-R0303` with nothing about the declaration | the same code and line, with a note that two types are spelled so in the program, where the other is declared, and which of the two the position is read as | Such a record in a program that declares a type under the name |
+| `OAK-R0306`, for a type under the limit | accepted | An array whose element is annotated with a builtin type's name, beside a refinement declared under the name over a wider base: `[576460752303423488]u8`, 2^59 bytes, beside `u8: type = u64 where value > 5` was counted as 2^62 |
+| accepted, and built with a type over the limit that nothing lays out, or stopped in the C compiler (`array is too large`) | `OAK-R0306` | The same beside a refinement over a narrower base: `[144115188075855872]u64`, 2^60 bytes, beside `u64: type = u8 where value > 5` was counted as 2^57 |
+| accepted, and built with another value than both provers decide | builds with that value | The name a match binds to a value whose type is a builtin type's name, beside a refinement declared under the name that cannot hold the value: `k ? n => n` over `k: u64 = 300` beside `u64: type = u8 where value > 5` gave 44 on every lane, since the C backend declared `n` with the refinement's type. The value a local, a parameter, the result of a call, an element, a field or a global |
+| accepted by `oak vet`; every build stops in the C compiler (`initializing 'oak_u64' ... with an expression of incompatible type`) | accepted | The same match beside a struct, a sum type or a type that is another type under the name |
+| `OAK-T0902`, for a type that does not hold itself | accepted | A record with a field annotated with a builtin type's name, held by value by a type the program declares under the name: `Rec: type = struct { n: u32, m: u16 }` beside `u32: type = First \| Second: Rec`. The search followed the field's name to the declaration, where the field is the builtin. A declaration under a builtin's name that reaches its own name (`u8: type = u8 where value > 5`), and declarations under each other's builtin names, are `OAK-T0902` as before (`20-types.md` §11.0c) |
+| accepted by `oak vet`; `oak test` stops in the C compiler (`member reference base type 'u32' ... is not a structure or union`) | accepted | `test_launch` of a kernel with a scalar parameter annotated with a builtin type's name, beside a struct declared under the name: the launch's record wrote the struct's fields of the scalar |
+| accepted by `oak vet`; every build stops in the C compiler (`use of undeclared identifier 'uint'`) | accepted, and the built program returns the number the layout model answers | `size_of` or `align_of` of `uint`, `ptr` or `uptr` where the call runs, with or without a declaration under the name: the C backend wrote the query by its Oak spelling, and C has no type of those names (`40-records.md` §6b). `size_of[int]()` built, since C has one of that name |
+
 ### 2026-12-04: a call means what the checker bound it to
 
 The checker writes on each call what its callee resolved to, a builtin, a

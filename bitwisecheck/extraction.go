@@ -26,6 +26,10 @@ func extractArchive(ctx context.Context, root, archive string) error {
 	defer in.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Started here and not through internal/childproc: no command of oak
+	// reaches this package, and it ends its programs itself, by the
+	// context. The root package's TestProgramsAreStartedThroughTheSupervisor
+	// holds the list of such calls.
 	cmd := exec.CommandContext(ctx, "/usr/bin/zstd", "--decompress", "--stdout", "--quiet")
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/nonexistent", "HOME=" + root, "LANG=C", "LC_ALL=C"}

@@ -1,0 +1,34 @@
+// `size_of` and `align_of` of a name of the target's width are the numbers
+// of the fixed-width type the checker reads the name as
+// (docs/spec/20-types.md section 11.0c): the layout model answers the query
+// so and decides a `static_assert` over it, and `oak prove` decides a
+// theorem over it. Found after the review: the C backend wrote the query by
+// its Oak spelling, so `oak vet` accepted `size_of[uint]()` and every build
+// stopped in the C compiler ("use of undeclared identifier 'uint'"), `uptr`
+// and `ptr` the same, with and without a declaration under the name;
+// `size_of[int]()` built because C has a type of that name. The numbers are
+// those of a target with 64-bit pointers, which every lane of the corpus
+// builds for.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided sized
+static_assert(size_of[int]() == 4)
+static_assert(size_of[uint]() == 4)
+static_assert(size_of[ptr]() == 8)
+static_assert(size_of[uptr]() == 8)
+static_assert(align_of[int]() == 4)
+static_assert(align_of[uint]() == 4)
+static_assert(align_of[ptr]() == 8)
+static_assert(align_of[uptr]() == 8)
+
+sizes: (): u32 = size_of[int]() + size_of[uint]() + size_of[ptr]() + size_of[uptr]()
+
+aligns: (): u32 = align_of[int]() + align_of[uint]() + align_of[ptr]() + align_of[uptr]()
+
+sized: theorem () { sizes() == 24 && aligns() == 24 }
+
+main: (): i32 = i32_bits_u32(sizes()) + i32_bits_u32(aligns()) - 6

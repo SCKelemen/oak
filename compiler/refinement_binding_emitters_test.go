@@ -128,7 +128,7 @@ func TestAKernelKeepsTheBuiltinConversion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "out[gid] = ((ushort)x[gid]);"; !strings.Contains(result.Source, want) {
+	if want := metalText("$out[$gid] = ((ushort)$x[$gid]);"); !strings.Contains(result.Source, want) {
 		t.Fatalf("missing %q in:\n%s", want, result.Source)
 	}
 }

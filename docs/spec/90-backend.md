@@ -1976,10 +1976,12 @@ string literal (the name of a source file, the name the test host records
 for a kernel and its arguments, the name a measured constant is asked for
 by) and every diagnostic carry a name as the program wrote it.
 
-The other lanes that write a name into text: the Metal lane spells a
-kernel, its parameters, its locals and the fields of a record the same way
-(`56-kernels.md` §5), because the Metal compiler refuses the characters a
-C compiler does; the Lean extraction has an escape of its own
+The other lanes that write a name into text: the Metal lane writes every
+name of a kernel under a prefix of its own, a parameter, a local and a
+field with this spelling after it, and the name a host asks for a kernel
+by is this spelling of the kernel's (`56-kernels.md` §5), because the
+Metal compiler refuses the characters a C compiler does; the Lean
+extraction has an escape of its own
 (`95-extraction.md` §4a); the Wasm lane exports a function under its Oak
 name, which a Wasm name, a string of UTF-8, holds as it is.
 

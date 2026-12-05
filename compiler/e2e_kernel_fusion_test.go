@@ -51,13 +51,13 @@ func TestE2EKernelFusion(t *testing.T) {
 	}
 	src := result.Source
 	for _, want := range []string{
-		"static inline void oak_helper__scale(uint gid, device const float* x, uint x_len, device float* y, uint y_len, device atomic_uint* oak_fault)",
-		"static inline void oak_helper__shift(uint gid, device float* y, uint y_len, device float* out, uint out_len, device atomic_uint* oak_fault)",
-		"kernel void scale_shift(",
-		"oak_helper__scale(gid, x, x_len, y, y_len, oak_fault);",
-		"oak_helper__shift(gid, y, y_len, out, out_len, oak_fault);",
+		"static inline void $H[scale](uint $gid, device const float* $x, uint $#x, device float* $y, uint $#y, device atomic_uint* oak_fault)",
+		"static inline void $H[shift](uint $gid, device float* $y, uint $#y, device float* $out, uint $#out, device atomic_uint* oak_fault)",
+		kernelLine("scale_shift"),
+		"$H[scale]($gid, $x, $#x, $y, $#y, oak_fault);",
+		"$H[shift]($gid, $y, $#y, $out, $#out, oak_fault);",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}

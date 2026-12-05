@@ -169,6 +169,9 @@ type Compilation struct {
 	// or not — how a driver surfaces informational findings such as the
 	// assembler's verification verdicts (docs/spec/94-assembler.md §8).
 	diagnosticSink func(*diagnostic.Diagnostic)
+	// inputObserver is told each file of the disk the compilation reads
+	// while it loads its program (WithInputObserver).
+	inputObserver func(InputKind, string)
 	// syntaxRewrites run on the parsed tree before checking, in order: how
 	// a driver adds declarations the program did not write, such as the
 	// prover's protocol obligations (docs/spec/125-verification.md §2a).
@@ -236,6 +239,39 @@ func (comp Compilation) WithEntryFunction(name string) Compilation {
 // (including informational ones that never reject) to sink.
 func (comp Compilation) WithDiagnosticSink(sink func(*diagnostic.Diagnostic)) Compilation {
 	comp.diagnosticSink = sink
+	return comp
+}
+
+// InputKind says what a file a compilation read from the disk is to it
+// (WithInputObserver).
+type InputKind int
+
+const (
+	// InputSource is a source file or an assembler unit of a package the
+	// program is made of.
+	InputSource InputKind = iota
+	// InputManifest is an oak.mod the loader consulted.
+	InputManifest
+	// InputLinked is an object or an archive that a `link` line of a
+	// manifest names (docs/spec/83-modules.md section 4.6). The loader does
+	// not read it: the C compiler links it.
+	InputLinked
+)
+
+// WithInputObserver returns a compilation that tells observe the absolute
+// path of every file it reads from the disk while it loads its program,
+// when it reads it: the sources and the assembler units of its packages
+// and the manifests it consults (ModuleInfo.SourceFiles), and, once the
+// packages are loaded, the objects and archives its manifests link. A
+// compilation of one text (WithSource) loads nothing and tells nothing;
+// whoever read that text knows its file.
+//
+// A command that writes files asks what it read this way, and not by
+// loading the program once more (BuildInputs): it holds the paths it is
+// about to write to the files it read (docs/spec/115-tooling.md section
+// 1b), and a second load would be work the first already did.
+func (comp Compilation) WithInputObserver(observe func(kind InputKind, path string)) Compilation {
+	comp.inputObserver = observe
 	return comp
 }
 

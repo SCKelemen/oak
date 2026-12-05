@@ -1344,6 +1344,17 @@ nothing is hidden: every `+` on a `Vec` names one function a reader can
 find in the package that declares `Vec` (`00-constitution.md`, no hidden
 work).
 
+The function may be named like a compiler builtin, where a declaration
+of the package may take such a name (`83-modules.md` §3.4): `operator(+)
+fma: (a: Vec, b: Vec): Vec`. `a + b` is then the call of that function
+and never of the builtin, in every lane, as `fma(a, b)` written there by
+the program is. The call the elaboration writes carries what the checker
+resolved the operator to, a function of the package or the function's
+own call, like a call the checker typed (`90-backend.md` §5b), so no
+stage behind the checker reads it by its spelling. The name of a
+primitive type is not such a name: a function `u32` is refused
+(`OAK-T1003`), bound to an operator or not.
+
 Rules:
 
 - **Symbols.** `+ - * / % == != < <= > >=` may be bound. `&& || ! & | ^ <<

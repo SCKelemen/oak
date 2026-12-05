@@ -1,0 +1,35 @@
+// The same as the case beside this one, with the builtin as a field of a
+// record the protocol's data holds: `bf16: type = u8` and `Cell { v:
+// bf16, n: u8 }`. Found after the review, by the same table: the native
+// build of the generated step trapped where the C build has 42, the
+// field read at the declared type's layout
+// (docs/spec/94-assembler.md section 9, "A builtin type's name where a
+// type is written"). So the fault showed as another value in one
+// position and as a trap in another; both bodies are left to the C
+// backend.
+// finding: library-language-requests-2026-11 D74
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/native-lays-out-a-builtins-name-as-the-declaration/protocol-data/alias-over-u8.bf16.data-record-field.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+bf16: type = u8
+
+Cell: type = struct { v: bf16, n: u8 }
+
+Gate: protocol = {
+  data { cell: Cell }
+  init { cell: Cell { v: bf16_round_f32(7.0), n: 0 } }
+  initial Idle
+  mark: Idle -> Idle then { data.cell.v = bf16_round_f32(3.0) }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  s = gate_next(s, data, .Mark)
+  f32(data[0].cell.v) == 3.0 ? 42 | 7
+}

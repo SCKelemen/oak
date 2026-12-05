@@ -568,7 +568,10 @@ type TypeChecker struct {
 	// operatorBindings maps "TypeName SYM" to the function an operator
 	// declaration bound (docs/spec/10-syntax.md section 14), and
 	// operatorCalls records, position-keyed by the operator token, the
-	// callee of every infix expression that resolved through a binding.
+	// callee of every infix expression that resolved through a binding,
+	// and operatorCallBindings what that call is a call of, as the call
+	// written by the program would be bound: the function of the package,
+	// or the function's own call.
 	operatorBindings map[string]string
 	operatorLaws     []OperatorLaw
 	lawLowerings     []LawLowering
@@ -597,8 +600,9 @@ type TypeChecker struct {
 	// custodyInitializer is the custody transition call currently checked
 	// as a Buffer declaration's initializer, the one position such a call
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
-	custodyInitializer ast.Expression
-	operatorCalls      map[tokenKey]string
+	custodyInitializer   ast.Expression
+	operatorCalls        map[tokenKey]string
+	operatorCallBindings map[tokenKey]ast.CallBinding
 	// packageRenames is what an unqualified name means in each loaded
 	// package where elaboration renamed it, and rootPackage the path of the
 	// root package, for uniform call syntax (SetPackageRenames).
@@ -1763,6 +1767,16 @@ func (tc *TypeChecker) OperatorCallee(tok token.Token) (string, bool) {
 	return callee, ok
 }
 
+// OperatorCallBinding reports what the call that an infix expression at
+// tok denotes is a call of: the binding the checker would write on
+// `callee(left, right)` written there by the program
+// (docs/spec/83-modules.md section 3.4). The elaboration that rewrites the
+// expression into that call writes the binding on it, so the call reaches
+// every reader bound, like any call the checker typed.
+func (tc *TypeChecker) OperatorCallBinding(tok token.Token) ast.CallBinding {
+	return tc.operatorCallBindings[positionKey(tok)]
+}
+
 // checkOperatorCall checks `left SYM right` as the call callee(left, right)
 // and records it for rewriting.
 func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee string, leftType Type) Type {
@@ -1799,6 +1813,23 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.operatorCalls = make(map[tokenKey]string)
 	}
 	tc.operatorCalls[positionKey(expr.Token)] = callee
+	// What the call is a call of, decided as for a call the program
+	// writes (checkInvocationExpression): the function of the package that the name
+	// resolves to, or the function's own call where the operator stands in
+	// the body of the function it is bound to.
+	binding := ast.CallUnresolved
+	if tc.globalEnv != nil {
+		if top, _ := tc.globalEnv.Get(callee); top == scheme {
+			binding = ast.CallPackageBinding
+		}
+	}
+	if scheme == tc.selfSignature {
+		binding = ast.CallSelf
+	}
+	if tc.operatorCallBindings == nil {
+		tc.operatorCallBindings = make(map[tokenKey]ast.CallBinding)
+	}
+	tc.operatorCallBindings[positionKey(expr.Token)] = binding
 	if len(tc.globalIndexNames) > 0 {
 		tc.killFacts(tc.globalIndexNames)
 	}

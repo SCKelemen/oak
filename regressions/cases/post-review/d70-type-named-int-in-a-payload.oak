@@ -1,0 +1,29 @@
+// The payload `Holds: int` is the builtin `int`, whatever the program
+// declares under the name (docs/spec/20-types.md section 11.0c). A tagged
+// union with a payload that has no established placement is built and has no
+// proven layout at the boundary (docs/spec/92-ffi.md section 2.6). Found
+// after the review: with `int: type = i64` above it the C backend placed the
+// payload as the declared type and emitted the layout agreement of a union
+// it had not built, and every build stopped in the C compiler
+// ("'oak_union_layout_Sum' declared as an array with a negative size") on a
+// program `oak vet` accepts.
+// probe: fixes/probes/batch10/callee-by-binding/rows/A2-alias-named-int-in-a-payload.oak
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+int: type = i64
+
+Sum: type = Nothing | Holds: int
+
+row: (): Bool {
+  s: Sum = .Holds(-6)
+  s ? .Holds(v) => (v < 0 && i64(v) == -6) | .Nothing => false
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

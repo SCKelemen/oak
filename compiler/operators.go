@@ -34,10 +34,16 @@ func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker, mov
 		}
 		written := &ast.Identifier{Token: infix.Token, Value: callee}
 		moved.record(passOperators, written, nil)
+		// The call carries what the checker resolved the operator to, as
+		// a call the program writes carries what the checker bound it to:
+		// no reader behind the rewrite has to tell this call from a
+		// builtin's by its spelling, which a function bound to an operator
+		// may share with one (`operator(+) fma`).
 		call := &ast.InvocationExpression{
-			Token:     infix.Token,
-			Function:  written,
-			Arguments: []ast.Expression{infix.Left, infix.Right},
+			Token:          infix.Token,
+			Function:       written,
+			Arguments:      []ast.Expression{infix.Left, infix.Right},
+			CheckedBinding: tc.OperatorCallBinding(infix.Token),
 		}
 		slot.Set(reflect.ValueOf(ast.Expression(call)))
 	}}
