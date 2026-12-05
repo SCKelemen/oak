@@ -218,7 +218,7 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 		}
 		typeName = ident
 	}
-	decl, declared := d.types[typeName.Value]
+	decl, declared := d.declaredType(typeName.Value)
 	if !declared {
 		d.report(CodeDeriveUnsupported, typeName, "derive.%s: %s is not a declared record or ADT", kind, typeName.Value)
 		return
@@ -288,7 +288,7 @@ func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
 		return name, true
 	}
 	d.generated[name] = true
-	decl := d.types[typeName]
+	decl, _ := d.declaredType(typeName)
 	if decl == nil {
 		d.report(CodeDeriveUnsupported, node, "derive.%s: %s is not a declared record or ADT", kind, typeName)
 		return "", false
@@ -373,6 +373,37 @@ func recordShape(decl *ast.ADTType) (*ast.RecordLiteral, bool) {
 	return shape, ok
 }
 
+// declaredType is the declaration that a name written alone where a type
+// stands names, to a derive: none for a name the checker reads as a
+// builtin type, whatever the program declares under it
+// (typechecker.BuiltinType; docs/spec/20-types.md section 11.0c). The
+// member of a record, the payload of a variant, the argument of an
+// instance and the request's own type are such names, and the checker has
+// typed the values a derived function is given as the builtin. A derive
+// that took the declaration wrote a function over the declaration's
+// shape for them: beside `f32: type = struct { }` the equality of a
+// record with an `f32` member compared nothing of the member, and two
+// records that differ in it were equal (requests note, D80). A builtin
+// that no derive has a rule for is refused as without the declaration
+// (OAK-M0203).
+func (d *deriver) declaredType(name string) (*ast.ADTType, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	return d.declaration(name)
+}
+
+// declaration is the program's declaration under name, whatever the name
+// is. Two readers ask it and no other does (TestADeriveLooksATypeUpInOnePlace):
+// declaredType, and instantiate for the base of an application and for
+// the name an instance is registered under. The base of an application
+// does not stand alone, and the checker reads it among the declarations:
+// beside `u8[T]: type = struct { v: T }`, `u8[u16]` is that record.
+func (d *deriver) declaration(name string) (*ast.ADTType, bool) {
+	decl, declared := d.types[name]
+	return decl, declared
+}
+
 // fieldKind classifies a field or payload type expression.
 func (d *deriver) fieldKind(expr ast.Expression) (primitive bool, declared string, ok bool) {
 	ident, isIdent := expr.(*ast.Identifier)
@@ -385,7 +416,7 @@ func (d *deriver) fieldKind(expr ast.Expression) (primitive bool, declared strin
 	if derivePrimitives[ident.Value] {
 		return true, "", true
 	}
-	if decl, isDeclared := d.types[ident.Value]; isDeclared && len(decl.TypeParams) == 0 {
+	if decl, isDeclared := d.declaredType(ident.Value); isDeclared && len(decl.TypeParams) == 0 {
 		return false, ident.Value, true
 	}
 	return false, "", false
@@ -827,7 +858,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	template, declared := d.types[base]
+	template, declared := d.declaration(base)
 	if !declared || len(template.TypeParams) != len(args) || len(args) == 0 {
 		return "", false
 	}
@@ -840,7 +871,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 		atoms = append(atoms, atom)
 	}
 	inst := typechecker.Instantiation{ADT: base, Args: atoms}
-	_, reserved := d.types[inst.MangledName()]
+	_, reserved := d.declaration(inst.MangledName())
 	mangled, cached := inst.ChooseName(d.instances, reserved)
 	if mangled == "" {
 		return "", false
@@ -920,7 +951,7 @@ func (d *deriver) argumentAtom(arg ast.Expression) (string, bool) {
 		if derivePrimitives[a.Value] || a.Value == "string" {
 			return a.Value, true
 		}
-		if decl, declared := d.types[a.Value]; declared && len(decl.TypeParams) == 0 {
+		if decl, declared := d.declaredType(a.Value); declared && len(decl.TypeParams) == 0 {
 			return a.Value, true
 		}
 		return "", false
@@ -1003,7 +1034,7 @@ func (d *deriver) hasReservedFields(typeName string, visiting map[string]bool) b
 		return false
 	}
 	visiting[typeName] = true
-	decl := d.types[typeName]
+	decl, _ := d.declaredType(typeName)
 	if decl == nil {
 		return false
 	}
@@ -1016,7 +1047,7 @@ func (d *deriver) hasReservedFields(typeName string, visiting map[string]bool) b
 			return true
 		}
 		if ident, isIdent := field.Value.(*ast.Identifier); isIdent {
-			if nested, declared := d.types[ident.Value]; declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, visiting) {
+			if nested, declared := d.declaredType(ident.Value); declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, visiting) {
 				return true
 			}
 		}
@@ -1045,7 +1076,7 @@ func (d *deriver) reservedZeroHelper(name, typeName string, decl *ast.ADTType, n
 			continue
 		}
 		if ident, isIdent := field.Value.(*ast.Identifier); isIdent {
-			if nested, declared := d.types[ident.Value]; declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, map[string]bool{}) {
+			if nested, declared := d.declaredType(ident.Value); declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, map[string]bool{}) {
 				found = true
 				helper, ok := d.helper("reserved_zero", ident.Value, node)
 				if !ok {

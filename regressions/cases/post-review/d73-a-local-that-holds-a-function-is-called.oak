@@ -1,0 +1,26 @@
+// A call through a value calls the function the value holds, whatever
+// the value is named (docs/spec/90-backend.md, "C identifier mangling").
+// Found after the review: the C backend wrote the call as the program
+// named the local, `putchar_unlocked( 5 )`, and where a header of the
+// unit defines that name as a function-like macro (the <stdio.h> of
+// macOS does) the C preprocessor took the call. `oak vet` accepted the
+// program, every build succeeded, and the built program wrote a byte to
+// standard output and gave 5 where the function the local holds gives 6.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// probe: fixes/probes/batch10/program-names-in-emitted-c/findings/callee-under-a-macro/local_putchar_unlocked.oak
+// frontend: accept
+// build: exit 6
+// sanitize: clean
+// native: exit 6
+// prove: decided gives
+inc: (x: u32): u32 = x + 1
+
+held: (seed: u32): u32 {
+  putchar_unlocked: (u32) -> u32 = inc
+  putchar_unlocked(seed)
+}
+
+gives: theorem () { held(5) == 6 }
+
+main: (): i32 = i32_bits_u32(held(5))

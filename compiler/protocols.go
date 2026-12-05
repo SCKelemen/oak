@@ -149,6 +149,31 @@ func ProtocolDeclarationsOf(program *ast.Program) ProtocolDeclarations {
 	return ProtocolDeclarations{Records: RecordDeclarations(program), Refinements: RefinementDeclarations(program)}
 }
 
+// declaredRecord is the record a type written as name is: the record the
+// program declares under the name, and none where the checker reads the
+// name as a builtin type. Where a type is written such a name is the
+// builtin, whatever the program declares under it (docs/spec/20-types.md
+// section 11.0c), and every form a protocol is read in holds to that: its
+// projection into Oak, which the checker types, and the model checker's
+// module, which was written from the declaration (requests note, D75).
+func declaredRecord(records map[string]*ast.RecordLiteral, name string) (*ast.RecordLiteral, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	record, declared := records[name]
+	return record, declared
+}
+
+// declaredRefinement is the refinement a type written as name is, by the
+// rule of declaredRecord.
+func declaredRefinement(refinements map[string]*ast.ADTType, name string) (*ast.ADTType, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	refinement, declared := refinements[name]
+	return refinement, declared
+}
+
 // refinementBase is the base scalar of a refinement declaration, "" when
 // the declaration is not a refinement of a named type.
 func refinementBase(decl *ast.ADTType) string {
@@ -353,7 +378,7 @@ func (m *protocolMachine) checkQuantifiers(node ast.Node, where string, report f
 				return nil
 			}
 		} else {
-			record, isRecord := m.records[element]
+			record, isRecord := declaredRecord(m.records, element)
 			if !isRecord {
 				report(CodeProtocolShape, e, "%s: %s over data.%s, %s: %s is not a declared record", where, form, field, sub, element)
 				ok = false
@@ -602,7 +627,7 @@ func (m *protocolMachine) payloadScalar(name string) (base string, refined bool,
 	if _, scalar := commandScalars[name]; scalar {
 		return name, false, true
 	}
-	if decl, isRefinement := m.refinements[name]; isRefinement {
+	if decl, isRefinement := declaredRefinement(m.refinements, name); isRefinement {
 		base := refinementBase(decl)
 		if base == "u8" || base == "u16" {
 			return base, true, true
@@ -723,7 +748,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 				report(CodeProtocolShape, t.Param.Name, "transition %s: a payload is one of u8, u16, u32, Bool, or a record of those", t.Name.Value)
 				ok = false
 			} else if _, _, scalar := m.payloadScalar(typeName.Value); !scalar {
-				if record, isRecord := m.records[typeName.Value]; isRecord {
+				if record, isRecord := declaredRecord(m.records, typeName.Value); isRecord {
 					for _, field := range record.FieldOrder {
 						fieldType, fieldIsIdent := field.Value.(*ast.Identifier)
 						if _, _, fieldScalar := m.payloadScalar(fieldTypeName(fieldType, fieldIsIdent)); !fieldScalar {
@@ -947,7 +972,7 @@ func (m *protocolMachine) dataPathType(e ast.Expression) ast.Expression {
 			return m.decl.Data.Fields[field.Value]
 		}
 		if element, isIdent := m.dataPathType(idx.Left).(*ast.Identifier); isIdent {
-			if record, isRecord := m.records[element.Value]; isRecord {
+			if record, isRecord := declaredRecord(m.records, element.Value); isRecord {
 				return record.Fields[field.Value]
 			}
 		}

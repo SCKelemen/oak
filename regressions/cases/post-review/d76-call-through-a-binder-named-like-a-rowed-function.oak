@@ -1,0 +1,31 @@
+// The binder of an arm may carry the name of a function of the package,
+// and a call of the name in the arm is a call of the binder
+// (docs/spec/83-modules.md section 3.4). The effect row of a parameter is
+// checked where the function that declares it is called by name
+// (docs/spec/60-effects-allocation.md section 2a): a call through the
+// binder enters no parameter of the package's function. Found after the
+// review: the row check read the callee's spelling, found the package's
+// `apply`, and held the argument of the call through the binder to the
+// row of that function's parameter (OAK-E0105, "the value for parameter g
+// of apply, whose type allows effects { }, performs Os.Syscall"), for a
+// call that runs `loud`, whose parameter has no row. The same program with
+// the binder under another name was accepted.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/ownscope/s2-binder-named-like-a-function-with-a-rowed-parameter.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+sys: (n: c.Int): c.Int effects { Os.Syscall } = c.extern("abs")
+
+noisy: (x: u32): u32 = u32_bits_i32(i32(sys(c.Int(i32_bits_u32(x)))))
+
+apply: (g: (u32) -> u32 effects { }, x: u32): u32 = g(x)
+
+Holder: type = Empty | Has: ((u32) -> u32, u32) -> u32
+
+loud: (g: (u32) -> u32, x: u32): u32 = g(x) + 1
+
+f: (h: Holder, x: u32): u32 = h ? .Has(apply) => apply(noisy, x) | .Empty => 0
+
+main: (): i32 = f(.Has(loud), 41) == 42 ? 42 | 7
