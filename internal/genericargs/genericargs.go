@@ -74,6 +74,9 @@ type Row struct {
 	// Open says why a row is counted and not held: the chapter does not
 	// say what the row means.
 	Open string
+	// AsTwin says the row is held to whatever its twin is told, a refusal
+	// too: the twin is not known to be accepted.
+	AsTwin bool
 }
 
 // Name is the row's name in the table.

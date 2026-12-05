@@ -18,6 +18,9 @@ type writtenRow struct {
 	twinOthers map[string]string
 	twinIm     importer
 	code, open string
+	// asTwin says the twin may be refused, and the row is held to what
+	// it is told.
+	asTwin bool
 	// importers are the importers the row is placed in: the root, a
 	// nested module and a package where it is nil.
 	importers []string
@@ -307,6 +310,91 @@ func writtenRows() []writtenRow {
 			open:    notSettled,
 		},
 	)
+	rows = append(rows, behindThePass()...)
+	rows = append(rows, asACallSays()...)
+	return rows
+}
+
+// behindThePass are the rows of the stages behind the module pass that
+// copy a type or a name: the specialization of a generic function and of
+// a generic type, derivation, the operator rewrite and the source
+// inliner. What the instance holds for its parameter is read by each of
+// them where it stands, and means there what the importer's scope gave
+// it. Each row is held to what its twin is told.
+func behindThePass() []writtenRow {
+	own := func(use, text, call, writtenText, twinCall string, needs bool) writtenRow {
+		row := writtenRow{
+			kind:       "behind-the-pass",
+			use:        use,
+			generic:    map[string]string{"g/g.oak": "package g[T]\n\n" + text},
+			im:         importer{imports: []string{one("Ow")}, decls: []string{shapes["refinement"].decl}, run: strings.ReplaceAll(call, "%I", "inst")},
+			twinOthers: map[string]string{"t/t.oak": typesPackage(), "gw/gw.oak": "package gw\n\n" + imp("t") + "\n\n" + writtenText},
+			twinIm:     importer{imports: []string{imp("gw")}, run: strings.ReplaceAll(twinCall, "%I", "gw")},
+			asTwin:     true,
+		}
+		if needs {
+			row.twinIm.imports = append([]string{imp("t")}, row.twinIm.imports...)
+		}
+		return row
+	}
+	builtin := func(use, text, call string) writtenRow {
+		return writtenRow{
+			kind:       "behind-the-pass",
+			use:        use,
+			generic:    map[string]string{"g/g.oak": "package g[T]\n\n" + text},
+			im:         importer{imports: []string{one("u16")}, run: strings.ReplaceAll(call, "%I", "inst")},
+			twinOthers: map[string]string{"gw/gw.oak": "package gw\n\n" + at(strings.ReplaceAll(text, "T", "%T"), "u16")},
+			twinIm:     importer{imports: []string{imp("gw")}, run: strings.ReplaceAll(call, "%I", "gw")},
+			asTwin:     true,
+		}
+	}
+	width := "width[X]: (): u32 = u32(size_of[X]())\n"
+	pair := "pub Pair: type = struct { first: T, second: T }\npair_eq: (a: Pair, b: Pair): Bool = derive.equal\npub probe: (x: T, y: T): u32 = pair_eq(Pair { first: x, second: y }, Pair { first: x, second: y }) ? 42 | 1\n"
+	vec := "pub Vec: type = struct { x: T }\noperator(+) add: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x }\npub probe: (a: T, b: T): u32 {\n  s := Vec { x: a } + Vec { x: b }\n  u32(s.x)\n}\n"
+	record := writtenRow{
+		kind:    "behind-the-pass",
+		use:     "a-derive-over-a-record-of-the-parameter",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + pair},
+		im:      importer{imports: []string{one("Rec")}, decls: []string{shapes["record"].decl}, run: "inst.probe(Rec { key: 1 }, Rec { key: 2 })"},
+		twinOthers: map[string]string{
+			"t/t.oak":   typesPackage(),
+			"gw/gw.oak": "package gw\n\n" + imp("t") + "\n\n" + strings.ReplaceAll(strings.ReplaceAll(pair, ": T", ": t.Rec"), "T,", "t.Rec,"),
+		},
+		twinIm: importer{imports: []string{imp("t"), imp("gw")}, run: "gw.probe(t.Rec { key: 1 }, t.Rec { key: 2 })"},
+		asTwin: true,
+	}
+	return []writtenRow{
+		own("a-generic-function-written-at-the-parameter", width+"pub probe: (): u32 = width[T]()\n", "%I.probe() + 40",
+			width+"pub probe: (): u32 = width[t.Ow]()\n", "%I.probe() + 40", false),
+		own("a-generic-function-inferred-at-the-parameter", "same[X]: (v: X): X = v\npub probe: (x: T): u32 = u32(same(x))\n", "%I.probe(Ow(42))",
+			"same[X]: (v: X): X = v\npub probe: (x: t.Ow): u32 = u32(same(x))\n", "%I.probe(t.Ow(42))", true),
+		own("a-generic-type-applied-to-the-parameter", "Hold[X]: type = struct { v: X }\npub probe: (): u32 = u32(size_of[Hold[T]]())\n", "%I.probe() + 40",
+			"Hold[X]: type = struct { v: X }\npub probe: (): u32 = u32(size_of[Hold[t.Ow]]())\n", "%I.probe() + 40", false),
+		own("a-function-inlined-into-its-importer", "pub probe: (x: T): u32 = u32(x) + u32(size_of[T]())\n", "%I.probe(Ow(40))",
+			"pub probe: (x: t.Ow): u32 = u32(x) + u32(size_of[t.Ow]())\n", "%I.probe(t.Ow(40))", true),
+		builtin("a-derive-over-a-record-of-the-parameter-at-a-builtin", pair, "%I.probe(u16(1), u16(2))"),
+		builtin("an-operator-over-a-record-of-the-parameter-at-a-builtin", vec, "%I.probe(u16(40), u16(2))"),
+		record,
+	}
+}
+
+// asACallSays are the rows of a value parameter at a literal that the
+// checker reads by its two's complement today (2^63 and above): the
+// import is held to what a call of a generic function says of the same
+// literal under the same kind, and moves with it.
+func asACallSays() []writtenRow {
+	var rows []writtenRow
+	for _, kind := range []string{"i64", "u64"} {
+		const literal = "18446744073709551615"
+		rows = append(rows, writtenRow{
+			kind:    "value-as-a-call-says",
+			use:     kind + "-at-two-to-the-64-less-one",
+			generic: map[string]string{"g/g.oak": "package g[N: " + kind + "]\n\npub probe: (): u32 = 42\n"},
+			im:      importer{imports: []string{one(literal)}, run: "inst.probe()"},
+			twinIm:  importer{decls: []string{"count[N: " + kind + "]: (): u32 = 42\n"}, run: "count[" + literal + "]()"},
+			asTwin:  true,
+		})
+	}
 	return rows
 }
 
@@ -326,7 +414,7 @@ func written() []Row {
 			for name, text := range w.others {
 				files[name] = text
 			}
-			row := Row{Kind: w.kind, Importer: where, Use: w.use, Files: place(where, w.im, files), Code: w.code, Open: w.open}
+			row := Row{Kind: w.kind, Importer: where, Use: w.use, Files: place(where, w.im, files), Code: w.code, Open: w.open, AsTwin: w.asTwin}
 			if w.code == "" && w.open == "" {
 				row.Twin = place(where, w.twinIm, w.twinOthers)
 			}

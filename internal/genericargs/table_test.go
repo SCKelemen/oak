@@ -160,6 +160,22 @@ func classify(r *result) {
 		default:
 			r.class = held
 		}
+	case r.row.AsTwin:
+		switch {
+		case r.got.verdict == "ok" && r.twin.verdict == "ok":
+			r.class = held
+			if r.got.value != r.twin.value {
+				r.class = otherValue
+			}
+		case r.got.verdict == "ok":
+			r.class = acceptedAlone
+		case r.twin.verdict == "ok":
+			r.class = refusedAlone
+		case r.got.code != r.twin.code:
+			r.class = otherCode
+		default:
+			r.class = held
+		}
 	case r.twin.verdict != "ok" || r.twin.value != want:
 		r.class = twinWrong
 	case r.got.verdict != "ok":
