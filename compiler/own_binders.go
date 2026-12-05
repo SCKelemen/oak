@@ -71,8 +71,8 @@ import (
 // step, the element a quantifier binds, and `data`, which is the
 // language's name for the record of a protocol (docs/spec/112-protocols.md
 // section 2). Where a projection moves the program's `data` to a copy of
-// its own, it writes the copy's spelling on those identifiers itself
-// (renameIdentifier, compiler/protocols.go).
+// its own, it writes the copy's spelling on the identifiers that name the
+// record itself (recordAs).
 //
 // Two names are left as they are, each held by a test of its own: the
 // binder of the propagation form (compiler/try.go, tryName) and the names
@@ -193,6 +193,47 @@ func respellBinder(fn *ast.FunctionStatement, binder any, uses []*ast.Identifier
 		})
 	}
 	rename(declared)
+}
+
+// recordAs writes the spelling to on every identifier of a clause of the
+// program (a guard, the block of an effect) that names the record of its
+// protocol, which the language calls `data`: a projection works on a copy
+// of the record, and the clause is made to mean the copy
+// (compiler/protocols.go, name_next).
+//
+// It is the name that is rewritten, where it is read as a name and means
+// the record. A field `data` of another record, after a dot, is a label
+// and no name; a `data` that a binder of the clause's own declares is the
+// clause's (an arm may bind a name that is in scope). Rewritten by its
+// spelling wherever it stood, `cmd.data` in an effect was `cmd.oak_record`,
+// and a program whose payload has a field `data` was refused for a field
+// it never named.
+//
+// An identifier the compiler wrote into the clause, the argument of a
+// quantifier's helper (rewriteQuantifiers), means the record whatever the
+// clause binds.
+func recordAs(node ast.Node, to string) ast.Node {
+	const name = "data"
+	record := &ast.Identifier{Value: name}
+	scope := (*nameScope)(nil).bind(record, record, false)
+	walk := nameWalk{use: func(id *ast.Identifier, at *nameScope, _ bool) {
+		if id.Value != name {
+			return
+		}
+		if id.Token.Synthetic || at.find(name) == any(record) {
+			id.Value = to
+			id.Token.Literal = to
+		}
+	}}
+	switch n := node.(type) {
+	case *ast.BlockStatement:
+		walk.block(n, scope)
+	case ast.Statement:
+		walk.statement(n, scope)
+	case ast.Expression:
+		walk.expression(n, scope)
+	}
+	return node
 }
 
 // ownBindersOfText is ownBinders for the functions of generated text that

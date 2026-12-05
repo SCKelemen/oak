@@ -411,6 +411,63 @@ main: (): i32 {
 	}
 }
 
+// `data` in a clause is the record where it names the record. The
+// projections work on a copy of the record, and a guard and an effect are
+// made to mean the copy (compiler/own_binders.go, recordAs). A field
+// `data` of another record, after a dot, is a label, and an arm of the
+// clause may bind `data` for its own body: neither names the record. With
+// every identifier of the clause that is spelled `data` rewritten, `cmd.data`
+// was `cmd.oak_record`, and a program whose payload is a record with a
+// field `data` was refused, "field oak_record not found in record type
+// Cmd", before the binders had their spelling and with it.
+func TestAClausesDataIsTheRecordWhereItNamesIt(t *testing.T) {
+	program := func(clause, step string) string {
+		return `Pick: type = Got: u32 | Gone
+pick: (n: u32): Pick = n < 10 ? .Got(n) | .Gone
+Cmd: type = struct { data: u32, other: u32 }
+Gate: protocol = {
+  data { held: u32 }
+  init { held: 7 }
+  initial Idle
+  ` + clause + `
+}
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  !gate_legal(s, data[0], ` + step + `) ? { return 1 }
+  s = gate_next(s, data, ` + step + `)
+  data[0].held == 3 ? 42 | 7
+}
+`
+	}
+	const (
+		put = ".Put(Cmd { data: 3, other: 0 })"
+		set = ".Set(3)"
+	)
+	for _, row := range []struct{ name, text string }{
+		{"a field of the payload's record in an effect", program("put(cmd: Cmd): Idle -> Idle then { data.held = cmd.data }", put)},
+		{"a field of the payload's record in a guard", program("put(cmd: Cmd): Idle -> Idle when cmd.data == 3 && data.held == 7 then { data.held = cmd.other + 3 }", put)},
+		{"a field of a record the effect makes", program("set(to: u32): Idle -> Idle then { data.held = Cmd { data: to, other: 0 }.data }", set)},
+		{"an arm of a guard that binds it", program("set(to: u32): Idle -> Idle when (pick(to) ? | .Got(data) => data == 3 | .Gone => false) then { data.held = to }", set)},
+		{"an arm of an effect that binds it", program("set(to: u32): Idle -> Idle then { data.held = (pick(to) ? | .Got(data) => data | .Gone => 0) }", set)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			model, err := New().WithSource("row.oak", row.text).Check().Get()
+			if err != nil {
+				t.Fatalf("refused:\n%s", firstLines(err.Error(), 6))
+			}
+			if got := mainWithin(model, 30*time.Second); got != "42" {
+				t.Errorf("main gives %s in the interpreter, want 42", got)
+			}
+			if _, err := New().WithSource("row.oak", row.text).EmitC().Get(); err != nil {
+				t.Errorf("no C is emitted: %v", err)
+			}
+		})
+	}
+}
+
 // A declaration of the program that generated text names, under the name
 // the generator has for a binder of that text. The table's declarations
 // are ones nothing reads; these are the type a derive is asked for and

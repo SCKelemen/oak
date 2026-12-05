@@ -1600,8 +1600,8 @@ func (m *protocolMachine) project() []ast.Statement {
 	// into a record field does not lower yet (oak #80).
 	// The copy is the compiler's, under its spelling from the start: the
 	// program's `data` in a guard and an effect is written to mean it
-	// (renameIdentifier below), and what the program wrote is otherwise
-	// never respelled (compiler/own_binders.go).
+	// (recordAs below), and what the program wrote is otherwise never
+	// respelled (compiler/own_binders.go).
 	local := ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_record")
 	var nextArms []*ast.MatchArm
 	for si, step := range m.steps {
@@ -1613,13 +1613,13 @@ func (m *protocolMachine) project() []ast.Statement {
 			if effective := m.lineGuard(s, line); effective != nil {
 				guard := &ast.ExpressionStatement{Expression: effective}
 				m.rewriteQuantifiers(guard, prefix, s)
-				condition = s.and(condition, renameIdentifier(guard.Expression, "data", local).(ast.Expression))
+				condition = s.and(condition, recordAs(guard.Expression, local).(ast.Expression))
 			}
 			var effects []ast.Statement
 			if line.Effects != nil {
 				cloned := cloneSyntax(reflect.ValueOf(line.Effects)).Interface().(*ast.BlockStatement)
 				m.rewriteQuantifiers(cloned, prefix, s)
-				rewritten := renameIdentifier(cloned, "data", local).(*ast.BlockStatement)
+				rewritten := recordAs(cloned, local).(*ast.BlockStatement)
 				effects = append(effects, rewritten.Statements...)
 			}
 			effects = append(effects, s.assign("oak_result", s.variant(line.To.Value, nil)), s.assign("oak_done", s.boolean(true)))
@@ -1735,8 +1735,9 @@ func mentionsIdentifier(node ast.Node, name string) bool {
 }
 
 // renameIdentifier rewrites every identifier `from` in a (freshly cloned)
-// subtree to `to`; the transition function's effects address the local copy
-// of the record this way.
+// subtree to `to`, by its spelling, wherever it stands. It is for text the
+// compiler wrote all of: a clause of the program is rewritten by what its
+// names mean (recordAs, compiler/own_binders.go).
 func renameIdentifier(node ast.Node, from, to string) ast.Node {
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {

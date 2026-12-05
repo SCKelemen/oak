@@ -135,7 +135,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 				if withData && line.Effects != nil {
 					cloned := cloneSyntax(reflect.ValueOf(line.Effects)).Interface().(*ast.BlockStatement)
 					m.rewriteQuantifiers(cloned, prefix, s)
-					effects := renameIdentifier(cloned, "data", local).(*ast.BlockStatement)
+					effects := recordAs(cloned, local).(*ast.BlockStatement)
 					body = append(body, effects.Statements...)
 				}
 				return body
@@ -184,7 +184,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 					}
 					guard := &ast.ExpressionStatement{Expression: effective}
 					m.rewriteQuantifiers(guard, prefix, s)
-					condition := renameIdentifier(guard.Expression, "data", local).(ast.Expression)
+					condition := recordAs(guard.Expression, local).(ast.Expression)
 					var otherwise ast.Expression = result
 					if block, isBlock := otherwise.(*ast.BlockExpression); isBlock {
 						result = s.cond(condition, arm, block)
