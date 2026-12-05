@@ -751,7 +751,11 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 					g.add(g.call("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
 				g.call("append_u64", g.id("b"), g.id("dst"), g.call("u64_bits_i64", g.id("v"))))))
 	}
-	short := modules.DemangleText(d.spell(typeName))
+	// The text a value is formatted with holds the type's name as the
+	// program wrote it: a type the root declares under a name the language
+	// means stands in the tree under an internal spelling, and the
+	// formatter wrote that spelling, `0own_len { v: 1 }`.
+	short := ast.SourceSpelling(modules.DemangleText(d.spell(typeName)))
 	if index := strings.LastIndexByte(short, '.'); index >= 0 && !strings.Contains(short[:index], "[") {
 		short = short[index+1:]
 	}

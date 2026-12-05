@@ -121,9 +121,14 @@ func (tc *TypeChecker) AnsweredLayoutQueries() []AnsweredLayoutQuery {
 			Token: token.Token{SemanticContext: key.context, Line: key.line, Column: key.column, Literal: key.literal},
 		})
 	}
+	// By the type's name as the program wrote it: the order is the order
+	// of the emitted assertions, and a type the root holds under an
+	// internal spelling (ast.GivenUpName) stands where its own name does.
 	sort.Slice(answered, func(i, j int) bool {
 		a, b := answered[i].Query, answered[j].Query
 		switch {
+		case ast.SourceSpelling(a.TypeName) != ast.SourceSpelling(b.TypeName):
+			return ast.SourceSpelling(a.TypeName) < ast.SourceSpelling(b.TypeName)
 		case a.TypeName != b.TypeName:
 			return a.TypeName < b.TypeName
 		case a.Kind != b.Kind:

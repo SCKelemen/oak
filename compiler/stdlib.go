@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -468,6 +469,13 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 	}
 	layouts, err := lowerDerivedCodecs(tree.Root)
 	if err != nil {
+		// A refusal of the codecs is a plain error that names a type as
+		// the tree holds it, and no diagnostic spells it: a type the root
+		// declares under a name the language means is named as the
+		// program wrote it (ast.SourceSpelling).
+		if spelled := ast.SourceSpelling(err.Error()); spelled != err.Error() {
+			return errors.New(spelled)
+		}
 		return err
 	}
 	tree.CodecLayouts = layouts
