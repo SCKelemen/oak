@@ -187,6 +187,9 @@ type effectReader struct {
 	assigned map[string]bool
 	named    map[string]bool
 	ever     *effectEver
+	// ahead marks the reader that reads the effect for ever: it keeps
+	// what the body of every function stores, called or not.
+	aheadOnly bool
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
 	// is set aside.
@@ -447,13 +450,21 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		}
 		if n.Name != nil && !r.everOf().named[n.Name.Value] {
 			// No expression of the effect names the function: it is not
-			// called, and its body is a branch the effect does not run.
-			r.inBranch(func() {
-				for _, name := range parameterNames(n) {
-					r.bind(name, effectParameter)
-				}
-				n.Body = r.visit(n.Body)
-			})
+			// called. Its body is read for its indexes, and what it would
+			// store and assign is neither stored nor assigned.
+			body := func() {
+				r.inBranch(func() {
+					for _, name := range parameterNames(n) {
+						r.bind(name, effectParameter)
+					}
+					n.Body = r.visit(n.Body)
+				})
+			}
+			if r.aheadOnly {
+				body()
+			} else {
+				r.never(body)
+			}
 			return
 		}
 		r.function(parameterNames(n), func() { n.Body = r.visit(n.Body) })
@@ -757,7 +768,8 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 //     later statement says it again.
 //
 // A function that no expression of the effect names is not called: its
-// body is read as a branch that the effect does not run (statement).
+// body is read for its indexes, and stores and assigns nothing
+// (statement, never).
 //
 // The compiled lanes refuse a function that captures the record or a
 // local (OAK-T0401); the checker does not, and the interpreter runs one.
@@ -781,7 +793,7 @@ func (r *effectReader) everOf() *effectEver {
 		ahead := newEffectReader(r.m, newSynth(r.s.context+" ahead", r.s.generated), &effectReading{written: map[string]bool{}})
 		// In the reading ahead a body of a function is read for what it
 		// stores, and what it reads is no one's question.
-		ahead.ever = &effectEver{assigned: map[string]bool{}, named: map[string]bool{}}
+		ahead.ever, ahead.aheadOnly = &effectEver{assigned: map[string]bool{}, named: map[string]bool{}}, true
 		copied, _ := cloneSyntax(reflect.ValueOf(r.effect)).Interface().([]ast.Statement)
 		ahead.statements(copied)
 		r.ever = &effectEver{parts: ahead.parts, assigned: ahead.assigned, named: ahead.named}
@@ -830,6 +842,22 @@ func (r *effectReader) twice(first, second func()) {
 		r.reads, r.cannot, r.placed, r.placedAs, r.told = reads, cannot, placed, placedAs, told
 	}
 	second()
+}
+
+// never reads what the effect does not run: what it stores and assigns
+// is dropped when it has been read.
+func (r *effectReader) never(read func()) {
+	at := len(r.parts)
+	locals := make(map[string]ast.Expression, len(r.locals))
+	for name, value := range r.locals {
+		locals[name] = value
+	}
+	unsaid := make(map[string]string, len(r.unsaid))
+	for name, why := range r.unsaid {
+		unsaid[name] = why
+	}
+	read()
+	r.parts, r.locals, r.unsaid = r.parts[:at], locals, unsaid
 }
 
 // alternatives reads each of n alternatives from where the reader
