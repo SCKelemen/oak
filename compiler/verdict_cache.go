@@ -166,6 +166,12 @@ const (
 	// nativegen layoutOf). A verdict stored before may be of a unit
 	// proven against the declaration's layout; none is read.
 	//
+	// 45: a trap witness runs the input the refuted trap obligation
+	// names and the edges of each integer parameter after the grid, so a
+	// unit whose sides trap on different inputs off the grid is a
+	// mismatch where it was witness-checked (docs/spec/94-assembler.md,
+	// The inputs of a trap witness).
+	//
 	// 48: the lane names an instance by the checker's spelling of its
 	// value argument, so a function that names a type at a value from
 	// 2^63 to 2^64-1 is a unit of the lane where it was left to the C
