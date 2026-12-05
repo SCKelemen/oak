@@ -949,6 +949,14 @@ func reservedPayloadName(name string) bool {
 type dataIndex struct {
 	index  ast.Expression
 	length int64
+	// inOrder marks an index of an effect that reads what a statement
+	// before it stored or declared (readEffect): the index is evaluated
+	// where the statement is, under the line's guard. written is then the
+	// index where the effect writes it, and writtenAs its text there:
+	// index itself is what the reading made of it.
+	inOrder   bool
+	written   ast.Node
+	writtenAs string
 }
 
 // dataIndexes collects every index into an array data path in the given
