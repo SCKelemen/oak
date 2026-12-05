@@ -96,7 +96,82 @@ func ownTextRows() []ownTextRow {
 		// A refinement is constructed by a call of its name.
 		{"construction-of-a-refinement", "u16: type = u32 where value > 5\n", []string{"u16"},
 			"run: (): u32 {\n  x := u16(7)\n  u32(x) == 7 ? 42 | 1\n}\n", ""},
+		// The judgments that read a call by the name of its callee, from
+		// the syntax, read the construction of a refinement under a
+		// builtin's name by the name the program wrote (typechecker,
+		// writtenCalleeOf). One file takes it for a constant form in the
+		// initializer of a top-level binding: by itself, in an array, over
+		// a negated literal and over an operator, read by a later
+		// initializer, and under the name of a conversion and of a
+		// floating-point type as under an integer type's. A package took
+		// it for a call of the program (OAK-T0501).
+		{"initializer-of-a-construction", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"stored := u8(257)\nrun: (): u32 = stored == 257 ? 42 | 1\n", ""},
+		{"initializer-of-constructions-in-an-array", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"table: [2]u16 = [u8(1), u8(299)]\nrun: (): u32 = table[1] == 299 ? 42 | 1\n", ""},
+		{"initializer-of-a-construction-of-a-negated-literal", "i8: type = i16 where value > -100 && value < 100\n", []string{"i8"},
+			"below := i8(-42)\nrun: (): u32 = below == -42 ? 42 | 1\n", ""},
+		{"initializer-of-a-construction-of-an-operator", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"summed := u8(200 + 57)\nrun: (): u32 = summed == 257 ? 42 | 1\n", ""},
+		{"initializer-read-by-a-later-one", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"stored := u8(257)\nnext: u16 = stored + 1\nrun: (): u32 = next == 258 ? 42 | 1\n", ""},
+		{"initializer-of-a-construction-under-a-conversion", "u8_trunc_u32: type = u32 where value < 300\n", []string{"u8_trunc_u32"},
+			"stored := u8_trunc_u32(257)\nrun: (): u32 = stored == 257 ? 42 | 1\n", ""},
+		{"initializer-of-a-construction-under-a-float-type", "f32: type = u32 where value < 300\n", []string{"f32"},
+			"stored := f32(7)\nrun: (): u32 = stored == 7 ? 42 | 1\n", ""},
+		// Outside the predicate the initializer has no value, and the
+		// refusal is the evaluation's, in its words.
+		{"initializer-of-a-construction-outside-the-predicate", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"stored := u8(300)\nrun: (): u32 = stored == 300 ? 42 | 1\n", "OAK-T0501"},
+		// Under a name of the program's own the construction is a call in
+		// one file and in a package alike. Whether a refinement's
+		// construction is a constant form under every name or under none
+		// is not settled here: a package reads what one file reads.
+		{"initializer-of-a-construction-under-its-own-name", "Small: type = u16 where value < 300\n", []string{"Small"},
+			"stored := Small(257)\nrun: (): u32 = stored == 257 ? 42 | 1\n", "OAK-T0501"},
+		// A layout's constant: the condition of a static assertion is one
+		// over such a construction, and is refused where it is evaluated,
+		// not for its form.
+		{"static-assertion-over-a-construction", "u8: type = u32 where value < 300\n", []string{"u8"},
+			"static_assert(size_of[u32]() == u8(4))\nrun: (): u32 = 42\n", "OAK-R0302"},
+		// A literal offset: a window that starts at a multiple of the
+		// alignment keeps the fact, through such a construction too.
+		{"literal-offset-of-an-aligned-window", "u16: type = u32 where value < 70000\n", []string{"u16"},
+			"take: (region: [* align 16]u8): [* align 16]u8 = subslice(region, u16(16), 16)\nrun: (): u32 = 42\n", ""},
 	}
+}
+
+// ownTextCasePath is the corpus case that found the judgments which read a
+// call by the name of its callee: placed whole in a package, it was refused
+// (OAK-T0501) where the case builds as one file.
+const ownTextCasePath = "../regressions/cases/post-review/d53-refinement-named-like-a-builtin-inside-its-predicate.oak"
+
+// ownTextCase is that case as a row: the refinements it declares under the
+// names of builtin types are the declarations, and everything it writes
+// beside them is the text, its theorems with it. The case's `main` is left
+// out, since each placement writes its own.
+func ownTextCase(t *testing.T) ownTextRow {
+	t.Helper()
+	source, err := os.ReadFile(filepath.FromSlash(ownTextCasePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := ownTextRow{name: "d53-refinement-named-like-a-builtin-inside-its-predicate"}
+	for _, line := range strings.Split(string(source), "\n") {
+		switch {
+		case line == "", strings.HasPrefix(line, "//"), strings.HasPrefix(line, "main:"):
+		case strings.Contains(line, ": type = "):
+			row.declarations += line + "\n"
+			row.names = append(row.names, line[:strings.Index(line, ":")])
+		default:
+			row.text += line + "\n"
+		}
+	}
+	if len(row.names) != 2 || !strings.Contains(row.text, "probe: (): i32") || !strings.Contains(row.text, "stored := u8(257)") {
+		t.Fatalf("%s is not the case this row was made from: it declares %v beside\n%s", ownTextCasePath, row.names, row.text)
+	}
+	row.text += "run: (): u32 = probe() == 42 ? 42 | 1\n"
+	return row
 }
 
 // ownTextPlacements are the places of a row: one file, which every other
@@ -181,7 +256,7 @@ func TestAPackagesOwnTextIsReadAsOneFile(t *testing.T) {
 		return ownTextPackage.ReplaceAllString(verdict, "")
 	}
 	accepted, refused := 0, 0
-	for _, row := range ownTextRows() {
+	for _, row := range append(ownTextRows(), ownTextCase(t)) {
 		verdicts := map[string]string{}
 		for _, placement := range ownTextPlacements() {
 			dir := t.TempDir()
