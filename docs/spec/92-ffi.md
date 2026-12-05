@@ -1624,3 +1624,17 @@ The interpreter implements every intrinsic (via checked host operations) so
 Extern bindings are **not callable** under interpretation: evaluating a call
 to one is a diagnosed error, because the interpreter has no foreign world to
 call into. Programs that need the boundary are native-backend programs.
+
+A value of a `c` type is, in the interpreter, the Oak value it was converted
+from: the conversion `c.Int32(n)` is its operand (§2.2). Storage of a `c`
+type declared without a value is zeroed there as on a compiled lane
+(`125-verification.md` §4.4): a member that converts from an Oak type holds
+the zero of that type, `c.Long` and `c.ULong` hold the integer 0, and
+`c.Bool` holds false. `c.Ptr` and `c.String` hold the null pointer, and
+that null is the one foreign pointer the interpreter holds. Nothing reads
+it: no conversion takes a `c.Ptr` to an Oak value or back, and there is no
+arithmetic and no order on one, so a program can copy it and compare it
+with another, which is the same null. A pointer made any other way is
+still an error in the interpreter, `c.null()` among them (§2.1): a
+theorem that reaches `p: c.Ptr = c.null()` is `open`, where one that
+reaches `p: c.Ptr` is decided.

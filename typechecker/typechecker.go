@@ -6527,6 +6527,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// concrete call-site specialization through the ordinary safety gates.
 	if stmt.Receiver == nil && hasOpenRowParameters(stmt) {
 		tc.registerRowFunctionTemplate(stmt)
+		// A template is held to the scope it is declared in, as the
+		// function it is at a type is (typechecker/genericfn.go).
+		tc.holdTemplateToItsScope(stmt)
 		// A template declared inside a body may not read a binding of the
 		// function around it, where code is generated: as the function it
 		// is at a type (typechecker/closures.go).
@@ -6560,6 +6563,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// monomorphization is the recorded next step.
 	if len(stmt.TypeParams) > 0 && stmt.Receiver == nil && !typeParamsConstrained(stmt.TypeParams) {
 		tc.registerFunctionTemplate(stmt)
+		// Its binders are held to the scope it stands in, here, where
+		// that scope is (holdTemplateToItsScope).
+		tc.holdTemplateToItsScope(stmt)
 		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
@@ -6886,7 +6892,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 		}
 		// Check if this is a type alias: Name: type = TypeName
 		// If the variant has no name or the name matches the type name, it might be an alias
-		if variant.Name.Value == stmt.Name.Value && variant.Payload != nil && variant.Literal == nil {
+		if VariantNamesDeclaration(variant, stmt.Name.Value) && variant.Payload != nil && variant.Literal == nil {
 			// This might be a type alias, but we'll handle it as an ADT for now
 		}
 	}

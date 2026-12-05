@@ -902,10 +902,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// An unbound name that an imported package exports is restated with
 			// the qualified spelling (OAK-M0117, compiler/unqualified.go).
 			explainUnqualifiedNames(tree, tc.Diagnostics())
-			// The source check's diagnostics were finished at its gate;
-			// the two lists are compared as they will be printed.
 			comp.names.finish(tc.Diagnostics())
-			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
+			// After a check of the program as written, this one is read
+			// for its errors alone: what else it says is said of the
+			// expansion (compiler/inline_validation.go, ofSecondCheck).
+			typeDiagnostics = sourceCheck.ofSecondCheck(tc.Diagnostics())
 			// An error that only the expanded program has is the
 			// compiler's (compiler/inline_validation.go).
 			sourceCheck.refuseExpansion("the type checker", typeDiagnostics)
@@ -1066,7 +1067,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if sourceCheck.unchanged == nil {
 			loans := checkProgramLoans(tree.Root, tc)
 			comp.names.finish(loans)
-			borrowDiagnostics := additionalInlineDiagnostics(loans, sourceCheck.diagnostics)
+			// The second check of the two, as the type checker's above.
+			borrowDiagnostics := sourceCheck.ofSecondCheck(loans)
 			sourceCheck.refuseExpansion("the borrow checker", borrowDiagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
 			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {

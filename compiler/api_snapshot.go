@@ -254,7 +254,7 @@ func canonicalADTDeclaration(declaration *ast.ADTType, checker *typechecker.Type
 				return "record", "record" + parameters + strings.TrimPrefix(canonicalCheckedType(scheme.Type), "record"), false, nil
 			}
 		}
-		if variant.Name != nil && variant.Name.Value == declaration.Name.Value && variant.Payload != nil && variant.Literal == nil {
+		if typechecker.VariantNamesDeclaration(variant, declaration.Name.Value) && variant.Payload != nil && variant.Literal == nil {
 			base, err := canonicalTypeExpression(variant.Payload)
 			if err != nil {
 				return "", "", false, err
@@ -1365,7 +1365,7 @@ func newAPILayoutResolver(program, fullProgram *ast.Program, checker *typechecke
 			return
 		}
 		if len(declaration.Variants) == 1 && declaration.Variants[0] != nil &&
-			declaration.Variants[0].Name != nil && declaration.Variants[0].Name.Value == name &&
+			typechecker.VariantNamesDeclaration(declaration.Variants[0], name) &&
 			declaration.Variants[0].Payload != nil && declaration.Variants[0].Literal == nil {
 			r.aliases[name] = declaration.Variants[0].Payload
 			return
@@ -1685,7 +1685,7 @@ func (r *apiLayoutResolver) placeGenericApplication(application *ast.IndexExpres
 	}
 
 	if len(template.Variants) == 1 && template.Variants[0] != nil &&
-		template.Variants[0].Name != nil && template.Variants[0].Name.Value == name &&
+		typechecker.VariantNamesDeclaration(template.Variants[0], name) &&
 		template.Variants[0].Payload != nil && template.Variants[0].Literal == nil {
 		target, ok := typechecker.SubstituteTypeAST(template.Variants[0].Payload, bindings)
 		if !ok {
