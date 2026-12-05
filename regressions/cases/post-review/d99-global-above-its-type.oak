@@ -1,0 +1,68 @@
+// Globals declared above the declarations of their types, one of each kind
+// of declared type: an instance of a generic sum, a record, a refinement, an
+// instance of a generic record, an array of records, a record whose field is
+// of a record declared further down, and a sum matched in full. `oak prove`
+// loads a package's statements in the file's order, and the interpreter had
+// no type yet at each of these declarations: it bound the global to the unit
+// value. Both provers refuted the first theorem, which the built program
+// satisfies, and left the other six open (docs/spec/125-verification.md
+// section 4.4).
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided generic_sum
+// prove: decided record
+// prove: decided refinement
+// prove: decided generic_record
+// prove: decided array
+// prove: decided nested
+// prove: decided in_full
+a: Maybe[u8]
+b: Pair
+c: Small
+d: Box[u8]
+e: [2]Pair
+Outer: type = struct { p: Pair, n: u8 }
+f: Outer
+g: Color
+
+Maybe[T]: type =
+  | Just: T
+  | Nothing
+Pair: type = struct { a: u8, b: u8 }
+Small: type = u8 where value < 10
+Box[T]: type = struct { v: T, n: u8 }
+Color: type =
+  | Red
+  | Green
+
+of_a: (): u32 = a ? | .Just(n) => u32(n) | _ => u32(1)
+
+of_b: (): u32 = u32(b.a) + u32(b.b)
+
+of_c: (): u32 = u32(c)
+
+of_d: (): u32 = u32(d.v) + u32(d.n)
+
+of_e: (): u32 = u32(e[1].a) + u32(e[0].b)
+
+of_f: (): u32 = u32(f.p.a) + u32(f.n)
+
+of_g: (): u32 = g ? | .Red => u32(0) | .Green => u32(1)
+
+generic_sum: theorem () { of_a() == u32(0) }
+
+record: theorem () { of_b() == u32(0) }
+
+refinement: theorem () { of_c() == u32(0) }
+
+generic_record: theorem () { of_d() == u32(0) }
+
+array: theorem () { of_e() == u32(0) }
+
+nested: theorem () { of_f() == u32(0) }
+
+in_full: theorem () { of_g() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_a() + of_b() + of_c() + of_d() + of_e() + of_f() + of_g())) + 42

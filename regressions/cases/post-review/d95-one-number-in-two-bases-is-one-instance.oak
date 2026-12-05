@@ -1,0 +1,28 @@
+// The argument of a value parameter is the number the program wrote,
+// however it is written, and that number names the instance
+// (docs/spec/20-types.md section 11.0): `Tag[0xFFFFFFFFFFFFFFFF]` and
+// `Tag[18446744073709551615]` are one type, as `Tag[0xFF]` and `Tag[255]`
+// are. Found after the review: the two were one instance by accident,
+// both -1, under a name the C compiler refused.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd-after/pair-01.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided one_type
+Tag[N: u64]: type = struct { x: u8 }
+Small[N: u8]: type = struct { x: u8 }
+
+read: (t: Tag[18446744073709551615]): u8 = t.x
+read_small: (t: Small[255]): u8 = t.x
+
+probe: (): u8 {
+  a: Tag[0xFFFFFFFFFFFFFFFF] = Tag { x: 40 }
+  b: Small[0xFF] = Small { x: 2 }
+  read(a) + read_small(b)
+}
+
+one_type: theorem () { probe() == u8(42) }
+
+main: (): i32 = i32(probe())

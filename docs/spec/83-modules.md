@@ -245,6 +245,16 @@ imports it. Consequently:
 - adding an export to a package cannot change the meaning of, or break, a
   program that imports it qualified.
 
+The rule is asked where a declaration stands, and of every function in
+the same way. A parameter or a local that repeats a name in scope is
+`OAK-T1003` in a function, in a generic function with a constraint or
+without one and in a function with an extensible-record parameter, at
+package level and in a body, whether or not anything calls the function
+(`20-types.md` §11.2). A generic function without a constraint is checked
+as its instances and was held to the rule by none of them: its parameter
+could repeat a parameter or a local of the function around it, a function
+of that body, or a binding or a function of its package.
+
 **A builtin's name is not reserved.** A compiler builtin is named in call
 position: `len(v)`, `assert(ok)`, `u8_trunc_u32(x)`,
 `atomic_load_relaxed(p)`. The order above makes a declaration of that name
@@ -365,6 +375,36 @@ constructs, and the name is the builtin where a type is written
 (`20-types.md` §12). A type parameter takes both: in `same[u8]: (x: u8):
 u8 = u8(x)` the name is the parameter, which is its argument at each
 instance, in the annotations and in the call.
+
+**A call the compiler writes is the builtin's.** A derived body, a codec,
+the projections of a protocol and the functions of a literal set are text
+the compiler writes into the package that asked for it (section 6.6,
+`112-protocols.md` §2), and a callee in that text is a spelling like any
+other. Where the text calls a builtin, `u8(0)` for the zero of a reserved
+field, `u32(n)` for a typed constant, `len`, `assert`, a named conversion,
+the call is the builtin's whatever the program declares under the name:
+the generator says on the call what it wrote, and the checker does not ask
+of such a call whether it constructs a refinement of the program, which is
+the one declaration that answers for a builtin's name before the builtin
+does. So `derive.reserved_zero` over a field `reserved: u8` is the same
+function with and without `u8: type = u16 where value > 5` beside it. The
+kernel of a literal set is held to the same: it is the library's text, and
+it is the compiler that puts it into a program, which imports nothing for
+it. A floating-point intrinsic and a layout query cannot be written so,
+because each steps aside for a declaration of the program by design, and
+no generator calls one. The theorem decider of the default `oak prove`
+follows the checker here, as `oak prove --solver go` does: a call the
+checker bound to the builtin is the builtin's, whatever the program
+declares under the name (`asm/verify.go` `guardOf`; the `prove` lanes of
+the two D77 cases).
+
+What a call that the program writes means is not changed by this: beside
+`u32: type = u8 where value > 5` the program's own `u32(1)` constructs the
+refinement, also where the program wrote it in a guard or an effect that
+a projection carries. Nor is the text of a package the program imports
+the compiler's in this sense. What a declaration of the program under a
+builtin's name does to an imported package's own calls, and whether a
+declaration may take such a name at all, is road map decision Q74.
 
 **Every stage reads the binding.** What a call is a call of is decided
 once, by the type checker, which has the scope the call is written in,
@@ -1064,11 +1104,27 @@ point_hash: (v: Point): u64 = derive.hash
   lexicographically by field and ADTs by variant index then payload. The core
   prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
   standard library package, or `import(std)`, has it in scope and must not
-  declare its own; a program that imports none declares it.
+  declare its own; a program that imports none declares it. The `Ordering`
+  of a request is the declaration its result names where the request is
+  written (section 3.4): the package's own, one that it imports by name, by
+  opening a package or through an alias (`a.Ordering`), or the library's.
+  The request is held to that declaration, a sum type of the three variants
+  without payloads whose own name is `Ordering`, and the derived function
+  returns it. What another package declares under the name, and how the
+  packages' paths sort, is nothing to the request: a package with an
+  `Ordering` of its own derives under it beside a root, or beside any
+  other package, that declares one too. A package may order one type under
+  two such declarations, by a request for each.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
   bounds-checked writes, no allocation, decimal integers, `true`/`false`.
+  The function returns what the library's builder returns, so the
+  `TextError` its result names must be the library's: that of the text
+  `import(std)` splices, or that of the `strings` package, written through
+  the alias or imported by name. A request whose result names a `TextError`
+  that the program declares is rejected where it is written (`OAK-M0202`),
+  in the root, in a nested module and in a package alike.
 - `derive.reserved_zero` requires `(v: T): Bool` over a record and returns
   whether every field named `reserved` or `reserved_*` is zero — a
   fixed-width integer against its typed zero, a `Bool` as `false`, a fixed
@@ -1084,7 +1140,11 @@ point_hash: (v: Point): u64 = derive.hash
   derive a test-command sum type's tape generator, `TestCommand` packing, and
   range-checked decoder (`110-testing.md`, "Typed commands"); the type is the
   return type, the parameter, or `Option`'s argument respectively, and they
-  require `import(testing)` (and `import(std)` for `Option`).
+  require `import(testing)` (and `import(std)` for `Option`). The `Option`
+  of a decoder is the declaration its result names where the request is
+  written, as the `Ordering` of a comparison is, and the decoder returns
+  it: the library's, or one that the program declares or imports, in any
+  package.
 - Members may be fixed-width integers, `Bool`, declared records or ADTs, and
   concrete instantiations of generic ones (`Pair[u8]`, `Wrap[u16]`),
   recursively; helpers are generated once per type or instantiation, the
@@ -1120,13 +1180,24 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers. A helper's
+the reserved `__`, so they cannot collide with user identifiers. The helper
+of a comparison and of a decoder writes the declaration its request's
+result names, so a type has one for each such declaration: the first keeps
+the name of the type's helper, and one for a second declaration takes that
+name and a number (`__derive_compare_Point__2`). A helper's
 own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
 names, and a helper is a function of the package, where a parameter may
 not be spelled like a declaration in scope (`OAK-T1003`): one that the
 program declares a function or a binding under takes the reserved
 `__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
 it reads as (`90-backend.md` §17).
+
+A call of a builtin in a generated body is the builtin's, whatever the
+program declares under its name (section 3.4): the builder that makes the
+body has one function for a builtin's call, one for a library member's,
+one for a helper's and one for a refinement the generator means, and none
+that writes a call by a bare spelling.
+
 ### 6.7 Generic packages
 
 A package may declare parameters after its name and is then a template that

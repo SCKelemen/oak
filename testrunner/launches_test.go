@@ -276,4 +276,14 @@ LaunchFill: (): () {
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Kind != "launch" || results[0].Launches != 1 {
 		t.Fatalf("a launch with an empty span: exit %d, %+v\n%s", code, results, stderr)
 	}
+	// The target passes on the host alone where there is no device, and
+	// then it holds nothing of the span that comes back: with a device
+	// the launch is replayed on it.
+	if reason := gpu.Available(); reason == "" {
+		if strings.HasPrefix(results[0].Device, "skipped") || results[0].Device == "" {
+			t.Fatalf("with a device the launch replays on it: %+v", results[0])
+		}
+	} else if !strings.HasPrefix(results[0].Device, "skipped: ") {
+		t.Fatalf("without a device the result says why: %+v", results[0])
+	}
 }

@@ -1,0 +1,34 @@
+// What a package's text is told does not depend on what the package that
+// imports it declares. The module `m` writes `Option[Step]` as the result
+// of a derived decoder and binds nothing under the name; the file
+// declares an `Option` of its own, which a package never names
+// (docs/spec/83-modules.md section 3.4). The name is no type in the
+// module, and is refused as one (OAK-T1002).
+// Found after the review: the module pass gives such an identifier a
+// spelling of its own, so that it does not name the root's declaration,
+// and the derive read that spelling as no `Option`: the request was told
+// "derive.test_decode requires the signature (command: TestCommand):
+// Option[T]" (OAK-M0202), which is the signature it has, and nothing of
+// the name; without the file's declaration, the same module was told
+// that nothing declares it.
+// finding: library-language-requests-2026-11 D87
+// roadmap: A22
+// probe: fixes/probes/batch10/derive-compare-reads-its-packages-ordering/implementer/hand/option-nothing-declares.nested-beside-the-files.oak
+// frontend: reject OAK-T1002
+module m {
+  import(testing)
+
+  Step: type = | Push: u8 | Pop
+
+  step_encode: (v: Step): TestCommand = derive.test_encode
+
+  step_decode: (command: TestCommand): Option[Step] = derive.test_decode
+
+  pub run: (): i32 = 42
+}
+
+Option[T]: type = | None | Some: T
+
+own: (): Option[i32] = .Some(42)
+
+main: (): i32 = own() ? | .Some(k) => m.run() | .None => 7

@@ -1,0 +1,60 @@
+// A vector of the simd library declared without a value has every lane zero,
+// and the active extent declared so is no lane. The interpreter had no zero
+// value for any type of the library. A sum whose first variant carries a
+// vector, matched with a wildcard arm, was refuted by both provers; the
+// scalable vectors and the extent were left open; and the theorems about a
+// fixed vector were decided by a rung that does not evaluate, while a
+// session stopped on them (docs/spec/125-verification.md section 4.4).
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided payload
+// prove: decided extent
+// prove: decided bytes
+// prove: decided words
+// prove: decided fixed
+S: type =
+  | V: simd.U32x4
+  | E
+
+of_payload: (): u32 {
+  x: S
+  x ? | .V(v) => (simd.any_u32x4(v) ? u32(1) | u32(0)) | _ => u32(2)
+}
+
+of_extent: (): u32 {
+  a: simd.Active
+  simd.count(a)
+}
+
+of_bytes: (): u32 {
+  a := simd.active_u8(u32(4))
+  x: simd.ScalableU8
+  simd.any_active_u8(x, a) ? u32(1) | u32(0)
+}
+
+of_words: (): u32 {
+  a := simd.active_u32(u32(4))
+  x: simd.ScalableU32
+  simd.reduce_add_active_u32(x, a)
+}
+
+of_fixed: (): u32 {
+  x: simd.F32x4
+  y: simd.U8x16
+  lane: u32 = simd.extract_f32x4(x, u32(0)) == 0.0 ? u32(0) | u32(1)
+  lane + simd.movemask_u8x16(y)
+}
+
+payload: theorem () { of_payload() == u32(0) }
+
+extent: theorem () { of_extent() == u32(0) }
+
+bytes: theorem () { of_bytes() == u32(0) }
+
+words: theorem () { of_words() == u32(0) }
+
+fixed: theorem () { of_fixed() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_payload() + of_extent() + of_bytes() + of_words() + of_fixed())) + 42

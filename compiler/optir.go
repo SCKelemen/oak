@@ -71,7 +71,24 @@ func (comp Compilation) OptIR() Stage[OptIRModule] {
 type optIRUnsupported struct {
 	reason string
 	source optir.Source
+	// token is where the form stands, for a lane that reports the refusal
+	// as a diagnostic (wasmRefusal).
+	token token.Token
 }
+
+// optIRGeneratedCall is the failure of a checked memory call that stands in
+// code the compiler generated: the record of such a call is keyed by a
+// source position, and a generated token has none of its own
+// (token.Generated). It reads as the check's own error, as it did, to
+// everything but a lane that says what form it does not lower.
+type optIRGeneratedCall struct {
+	token  token.Token
+	callee string
+	err    error
+}
+
+func (call *optIRGeneratedCall) Error() string { return call.err.Error() }
+func (call *optIRGeneratedCall) Unwrap() error { return call.err }
 
 func (unsupported *optIRUnsupported) Error() string { return unsupported.reason }
 
@@ -1037,7 +1054,11 @@ func (lowerer *optIRLowerer) callIdentity(callee string, tok token.Token) (strin
 	}
 	record, err := optir.NewCheckedMemoryCallRecordWithAccesses(optIRSource(tok), callee, summary.Fingerprint(), summary.Accesses())
 	if err != nil {
-		return "", fmt.Errorf("compiler: checked memory call to %s: %w", callee, err)
+		err = fmt.Errorf("compiler: checked memory call to %s: %w", callee, err)
+		if tok.Generated != nil && (tok.Line <= 0 || tok.Column <= 0) {
+			return "", &optIRGeneratedCall{token: tok, callee: callee, err: err}
+		}
+		return "", err
 	}
 	if _, duplicate := lowerer.memory.callRecords[record.ID]; duplicate {
 		return "", fmt.Errorf("compiler: checked memory call %s is emitted more than once", record.ID)
@@ -1478,12 +1499,8 @@ func optIRSource(tok token.Token) optir.Source {
 	return optir.Source{Context: tok.SemanticContext, Line: tok.Line, Column: tok.Column}
 }
 
-// The reason names a type or a declaration as the program wrote it
-// (ast.SourceSpelling): it is printed as it stands, and a type the root
-// declares under a name the language means stands under an internal
-// spelling, `expression type 0own_u8 is outside the scalar OptIR subset`.
 func refuseOptIR(tok token.Token, format string, arguments ...any) error {
-	return &optIRUnsupported{reason: ast.SourceSpelling(fmt.Sprintf(format, arguments...)), source: optIRSource(tok)}
+	return &optIRUnsupported{reason: fmt.Sprintf(format, arguments...), source: optIRSource(tok), token: tok}
 }
 
 func statementToken(statement ast.Statement) token.Token {

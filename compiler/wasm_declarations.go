@@ -63,7 +63,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 			// No code: uses of the declared type are checked where they occur.
 		case *ast.VariableDeclaration:
 			if err := classifyWasmGlobal(declaration, targetConstants, earlier); err != nil {
-				return optIRProfile{}, nil, err
+				return optIRProfile{}, nil, &wasmPlaced{node: declaration, err: err}
 			}
 			name := declaration.Name.Value
 			if folded, ok := wasmZeroGlobal(declaration, tc, mutated, targetConstants); ok {
@@ -72,7 +72,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 				profile.globals[name] = wasmGlobalReason(declaration, tc, mutated, targetConstants)
 			}
 		default:
-			return optIRProfile{}, nil, fmt.Errorf("wasm: top-level %T is outside %s (functions, type/record/tag declarations and global bindings only)", statement, wasm.Profile)
+			return optIRProfile{}, nil, &wasmPlaced{node: statement, err: fmt.Errorf("wasm: top-level %T is outside %s (functions, type/record/tag declarations and global bindings only)", statement, wasm.Profile)}
 		}
 	}
 	// constantGlobals is the native backend's fold under the C backend's
@@ -178,21 +178,17 @@ func classifyWasmGlobal(declaration *ast.VariableDeclaration, targetConstants, e
 		return fmt.Errorf("wasm: unnamed top-level binding is outside %s", wasm.Profile)
 	}
 	name := declaration.Name.Value
-	// A refusal names the binding as the program wrote it: a value the
-	// root declares under a builtin type's name stands under an internal
-	// spelling (ast.SourceSpelling).
-	written := ast.SourceSpelling(name)
 	switch {
 	case declaration.Section != "":
-		return fmt.Errorf("wasm: global %s is placed in section %q; %s has no linker sections", written, declaration.Section, wasm.Profile)
+		return fmt.Errorf("wasm: global %s is placed in section %q; %s has no linker sections", name, declaration.Section, wasm.Profile)
 	case declaration.Threadgroup:
-		return fmt.Errorf("wasm: global %s is kernel threadgroup storage, outside %s", written, wasm.Profile)
+		return fmt.Errorf("wasm: global %s is kernel threadgroup storage, outside %s", name, wasm.Profile)
 	case declaration.Value == nil, declaration.Measured != nil, targetConstants[name]:
 		// Zero-initialized, measured or foreign-header storage needs no code
 		// in the module; a read of it refuses where it occurs.
 		return nil
 	case !typechecker.IsConstantInitializerIn(declaration.Value, earlier):
-		return fmt.Errorf("wasm: global %s needs load-time initialization (OAK-T0501); %s runs no code before an export is called", written, wasm.Profile)
+		return fmt.Errorf("wasm: global %s needs load-time initialization (OAK-T0501); %s runs no code before an export is called", name, wasm.Profile)
 	}
 	earlier[name] = true
 	return nil

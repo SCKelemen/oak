@@ -73,6 +73,26 @@ operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
 and match exact Oak parameter/result types, not just erased Wasm carrier types.
 
+A refusal of the lane is a diagnostic, `OAK-C0305` (`15-diagnostics.md`
+§2.1), in the lane's words:
+
+```text
+error[OAK-C0305]: scan.oak:3:33: wasm: pick: variant Some payload does not match its declaration
+```
+
+It stands at the most exact place the refusal holds: the form the lowering
+stopped at; for a call in code the compiler generated, the clause that asked
+for the code (`15-diagnostics.md` §10); else the declaration the lane was
+lowering, a function or a top-level declaration; else the file alone, for a
+refusal about the module as a whole (the number of its functions) and for
+the emitter's own limits, which it meets in a function it knows by name.
+The lane said these in words of its own, with no code, no file and no line,
+and some under the name and digest of an artifact of the optimizer. The
+build for this target is not held to the checks of the compiled lanes
+(`90-backend.md` §5b names the C backend and the native lanes): a program
+`oak vet` refuses under them reaches the lane, which lowers it or refuses it
+here. Whether it should is not settled.
+
 Integer exports use Wasm's signed JS carriers; hosts interpret the returned bits
 using the retained Oak type. The playground displays unsigned results accordingly.
 Execution resources are finite; no total-termination guarantee is made.
