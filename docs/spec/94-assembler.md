@@ -9167,9 +9167,10 @@ at 300 and above is proven. A call the checker bound to a builtin is
 not a construction, and a function of the program under the name is the
 function (`guardOf`). Still not read, and trusted as before: a
 construction of a refinement with type parameters, one whose base is not
-a scalar, one whose predicate the verifier cannot lower, and a parameter
-or result whose type is a refinement (no hypothesis is taken from a
-parameter's type). The guard for a refinement declared under a
+a scalar, and one whose predicate the verifier cannot lower. A parameter
+whose type is a refinement does not reach the verifier: the unit checker
+refuses it at the asm boundary, so no hypothesis is taken from a
+parameter's type. The guard for a refinement declared under a
 primitive's own spelling is unchanged: such a unit uses its Oak body.
 
 **The upper bits of a narrow argument on a trap witness (2026-12-05).**
