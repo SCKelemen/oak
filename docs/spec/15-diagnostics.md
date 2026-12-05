@@ -367,7 +367,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments, which is a restriction of the compiled lanes; or a generic function named as a value where no position gives it a function type, which no lane has an instance for; or a field accessor where no position gives it a function type, in a binding inferred from it alone for every command, and elsewhere for the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2, `20-types.md` §11.2, `10-syntax.md` §12 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
-| `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
+| `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). The same code refuses an import of a generic package for what the copy of an instance cannot keep: a parameter of the package written as a callee, or as a type argument in brackets after a callee, inside the scope of a value that a function of the package binds under the parameter's spelling. | `20-types.md` §11.2, `83-modules.md` §6.7 |
 | `OAK-T1008` | `typechecker.CodeMarkerOnGeneric` | A generic function declares what no specialization carries: a `(kernel)` marker, a `dispatch` clause or a `laws` clause. Or a `dispatch` clause names a generic function as a realization. | `20-types.md` §11.2, `56-kernels.md` §1, `93-simd.md` §6, `10-syntax.md` §14a |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
@@ -763,7 +763,10 @@ than solver-generated lifetime names.
 
 A borrow written directly as an argument has no name in the program, and
 the checker keeps its loan under a name of its own, made of the argument's
-index and the address of the call. That name is not printed. A conflict
+index and the address of the call. That name is not printed, and no
+diagnostic carries it: the payload of a recorded assumption
+(`borrowchecker.UnsafeAssumptionData`) names the borrow as the message
+does. A conflict
 names the argument by its position, as it names the value a `match`
 inspects `(matched value)`:
 
@@ -1131,7 +1134,9 @@ Given the same source, compiler version, target options, and diagnostic mode,
 diagnostic ordering and semantic contents are deterministic.
 
 Map iteration order, pointer addresses, internal fresh-variable numbering, and
-other unstable implementation details must not leak into user-facing output.
+other unstable implementation details must not leak into user-facing output,
+nor into the payload of a diagnostic, which a tool reads and a command may
+print (the session's `:lean` states a recorded assumption from its payload).
 
 This is required for reproducible builds, golden tests, editor stability, and
 useful bug reports.
@@ -1288,6 +1293,52 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a derive reads the declaration its request's result names
+
+`derive.compare`, `derive.test_decode` and `derive.format` take a type
+from the result of their request: its `Ordering`, its `Option`, the
+strings library's `TextError` (`83-modules.md` §6.6; requests note, D87).
+Each read the name by its text and none in the scope of the request: the
+`Ordering` was the one whose internal name sorts first among those of
+every package, the `Option` was the name as the root spells it, and the
+`TextError` was any declaration under the name. The name is read from the
+declaration the module pass resolved the identifier to. No code is new and
+none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0202`, `derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less \| Equal \| Greater in scope`, from `oak vet`, every build, `oak run` and the session | accepted, and built | A request whose result is an `Ordering` of its own package, or one the package imports, beside an `Ordering` of another package whose internal name sorts before it: the root's, the library's, or that of a package whose path sorts first. The root's request over its own `Ordering` or over the library's, beside that of a package whose path begins with a digit. A second request over one type under another `Ordering`. |
+| `OAK-M0202`, `derive.test_decode requires the signature (command: TestCommand): Option[T]` | accepted, and built | A request whose result is an `Option` that a package other than the root declares: its own, or one it imports. |
+| `OAK-M0202`, the same words | `OAK-T1002`, where the name is written | A package that binds nothing under `Option` and writes it as the result of a decoder, beside a root that declares an `Option`: what the package is told beside a root that declares none. |
+| `OAK-T1101`, `function point_format: expected return type Result[u32, TextError], got Result[u32, strings.TextError]`, phase `typecheck` | `OAK-M0202`, `derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)`, phase `derive`, at the request's name | A request for a formatter whose result names a `TextError` that the program declares, in the root, in a nested module and in a package. |
+| `OAK-M0202`, `derive.format requires the signature …` | `OAK-M0117`, `TextError is not in scope: the imported package strings exports it; write strings.TextError` | A package that imports `strings` under its alias and writes `TextError` alone as the result of a formatter, beside a root that declares a `TextError`: what the package is told beside a root that declares none. |
+
+### 2026-12-05: an instance of a generic package holds what the importer meant
+
+An instance of a generic package was a copy made of spellings: the
+argument was written where the parameter stood as the importer resolved
+its name, and every pass behind read that spelling as the package's own
+text (requests note, D91). No code is new. `OAK-M0108` is no longer said
+of an argument, and `OAK-T1007`, `OAK-T1501`, `OAK-T0101` and `OAK-M0114`
+are said of a generic package where they were said of a generic function,
+a call or a method alone (`83-modules.md` §6.7).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0108` | accepted | An import of a generic package at a type of a package that is not the root: the importer's own, in a nested module, a package of the module or one two imports from the root; at an imported type (`[geo.Point]`), in any importer; at a type of a module nested in the importer. The reserved-spelling check read the type's internal name in the instance as a name the generic package wrote. |
+| `OAK-M0302` | accepted | An argument that a selective or an open import binds, and one named through an alias whose import stands below the import that takes it, or in another file. |
+| `OAK-M0101` | accepted | A generic package that declares a nested module. |
+| `OAK-M0108` | `OAK-M0105`, `OAK-M0106` | An argument that names what its package does not declare, or keeps private. The diagnostic stands at the argument. |
+| `OAK-M0108` | `OAK-M0302` | An argument that is a function, a binding, an interface or a tag schema of the importer where the importer is not the root, and a constant or a function of another package in any importer: no type, and no argument. An argument named through a sealed import, which is not settled. |
+| accepted | `OAK-T1501` | A value parameter's argument outside the parameter's kind: `package g[N: u8]` at `[300]`. The words are a generic function's (`literal 300 does not fit in type u8 (const parameter N)`), at the argument, with the package's path where a call names the function. The instance read 300. |
+| accepted | `OAK-T0101` | A value parameter declared with a builtin type that is no kind of one: `N: Bool`, `N: u128`, `N: string`, a float. The loader read the kinds off its own list of primitive types. |
+| accepted | `OAK-T1002`, `OAK-T1001` | The generic package's own text spelling a declaration of the root that is its argument (`size_of[Ow]()` in the package, imported at `[Ow]`): the name is unbound there, as at any other argument. |
+| accepted | `OAK-M0114` | A method declared in a generic package on its parameter, at an argument that is a declared type. In a root importer and at a sum type it was declared from another package than the type's, and called. |
+| accepted at a builtin; `OAK-T1003` at a type of the root | `OAK-T1007` | A parameter written as a callee (`T(x)`), or as a type argument in brackets after a callee (`f[T](x)`), inside the scope of a local, a parameter or a pattern's binder of that spelling. At a builtin the checker read the type there, and the program built. |
+| `OAK-T1003`, `OAK-T1002`, `OAK-M0107`, `OAK-T1105` | accepted | In a root importer, an argument that is a type of the root spelled like a parameter or a local of a function of the generic package (`OAK-T1003`), like a value parameter of it (`OAK-T1002`), like an alias it imports (`OAK-M0107`), or like another parameter of the package where the instance makes a value of it (`OAK-T1105`). |
+| accepted, with another value | accepted | In a root importer: an argument spelled like another parameter of the package, like a member of it, or like a type parameter of one of its functions; a parameter of the package named like a builtin, in any importer; an application of a generic type or an array type beside a type whose name was its atom; a field or a method of the package under the parameter's spelling, read after a dot. Each computed with another type than its argument, or with another field. |
+| accepted by `oak vet`, stopped in the C compiler | accepted | A function of the generic package with a parameter spelled like the package's value parameter: the parameter was named with the number. |
+
 ### 2026-12-05: a stage reads a call as the checker bound it
 
 The stages between the checker and the backends, and the interpreter,
@@ -1317,6 +1368,20 @@ that the built program contradicts, and a session printed that value
 (`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a build lists what the two checkers record of the program as written
+
+A build that expands a small helper checks the program twice, as written
+and expanded (`90-backend.md` §12). What the type checker and the borrow
+checker record of the program is what the first check found; the second
+is read for its errors, which are the compiler's (requests note, D97). No
+code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet --profile strict`; `OAK-T0203` for `oak build --profile strict`, at an arm of the helper, with the help to remove the arm | accepted, and built | A helper that matches its parameter, called in an arm of a match of the argument. The copy of the helper's match stood where the argument is narrowed, and the check of the expanded program found the arm of another variant unreachable there. With calls in two arms, both arms of the helper. |
+| one `OAK-B0110` for `oak vet`; two in the model of a build, of one text and place | one | The assumption of an `unsafe` block about a borrow written as an argument, in a program of which a build expands a helper. The payload held the checker's name of the borrow, which ends in the address of the call, and each check reads its own copy of the tree. |
+| the checker's name of the borrow, `$argument:1:0x…`, in the Lean statement that `:lean` prints | `(argument 2)`, as the message names it | The same assumption over a symbolic region, in a session. Two sessions over one text printed two statements. |
 
 ### 2026-12-05: a value argument is held to its kind
 
