@@ -252,7 +252,7 @@ func TestAGeneratedCallIsTheBuiltinBesideARefinementOfItsName(t *testing.T) {
 						t.Errorf("%s: no C is emitted for the twin: %v", row, err)
 						continue
 					}
-					if where := differsButForTheName(withoutLayoutAgreements(cTokens(namedC)), withoutLayoutAgreements(cTokens(twinC)), name); where != "" {
+					if where := differsButForTheName(cTokens(namedC), cTokens(twinC), name); where != "" {
 						t.Errorf("%s: the emitted C is not the twin's but for the declaration's name: %s", row, where)
 					}
 				}
@@ -262,28 +262,6 @@ func TestAGeneratedCallIsTheBuiltinBesideARefinementOfItsName(t *testing.T) {
 	if rows < 40 {
 		t.Errorf("the table has %d rows: the bases show too few generated calls", rows)
 	}
-}
-
-// withoutLayoutAgreements is the C without the assertions that the C
-// compiler lays a record out as the layout model does
-// (`typedef char oak_layout_...[...];`, and `oak_union_layout_...` for a
-// sum type). They are numbers of the model,
-// and what the model gives a record whose field is written with a
-// builtin's name, beside a declaration under that name, is library request
-// D70's to hold (docs/spec/20-types.md section 11.0c), with a table of its
-// own; a row here is about the calls of the generated text.
-func withoutLayoutAgreements(tokens []string) []string {
-	var out []string
-	for i := 0; i < len(tokens); i++ {
-		if tokens[i] == "typedef" && i+2 < len(tokens) && tokens[i+1] == "char" && (strings.HasPrefix(tokens[i+2], "oak_layout_") || strings.HasPrefix(tokens[i+2], "oak_union_layout_")) {
-			for i < len(tokens) && tokens[i] != ";" {
-				i++
-			}
-			continue
-		}
-		out = append(out, tokens[i])
-	}
-	return out
 }
 
 // differsButForTheName compares the C of a row with its twin's, token by
