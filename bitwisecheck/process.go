@@ -31,6 +31,8 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 func runProcess(ctx context.Context, dir string, env []string, program string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Started here and not through internal/childproc, as the
+	// decompressor is (extraction.go).
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = env

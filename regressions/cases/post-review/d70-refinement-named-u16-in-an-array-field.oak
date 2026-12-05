@@ -1,0 +1,24 @@
+// The elements of an array field annotated `[2]u16` are two bytes wide beside
+// a refinement declared under `u16` (docs/spec/20-types.md section 11.0c).
+// Found after the review: the field was placed as two elements of the
+// refinement's base, four bytes each, and every build stopped in the C
+// compiler on the layout agreement of a program `oak vet` accepts.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+u16: type = u32 where value > 5
+
+Record: type = struct { held: [2]u16, other: u32 }
+
+row: (): Bool {
+  r: Record = Record { held: [65530, 7], other: 1 }
+  r.held[0] > 5 && u32(r.held[0]) == 65530 && r.held[1] == 7 && size_of[Record]() == 8
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

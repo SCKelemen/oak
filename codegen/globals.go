@@ -307,6 +307,12 @@ func (cg *CodeGenerator) isAggregateType(typeExpr ast.Expression) bool {
 	if ident.Value == "string" {
 		return true
 	}
+	// A name the checker reads as a builtin type is that type where a
+	// type is written, whatever the program declares under it
+	// (docs/spec/20-types.md section 11.0c): a scalar, zeroed as one.
+	if typechecker.BuiltinType(ident.Value) {
+		return false
+	}
 	_, isADT := cg.adtTypes[ident.Value]
 	return isADT
 }

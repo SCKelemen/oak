@@ -20,10 +20,20 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/prove"
 )
 
-func certificateRung(model *compiler.SemanticModel, results []prove.Result, run bool, cnfDir string, conflicts int, stdout io.Writer) []prove.Result {
+// read is what the command read: the file of each theorem's clauses under
+// --cnf is held to it before it is written (internal/outpath). A refusal
+// ends the rung with the rows as they stand, and so does a directory that
+// cannot be made or a file that cannot be written: the error is the
+// command's, which reports it on standard error and exits 2, as it does
+// for a projection of --lean that it cannot write. The rung used to print
+// such an error on standard output and go on, and a command that had
+// written none of what it was asked for exited with the status of its
+// theorems.
+func certificateRung(model *compiler.SemanticModel, results []prove.Result, run bool, cnfDir string, read *outpath.Inputs, conflicts int, stdout io.Writer) ([]prove.Result, error) {
 	// The solver: the one written in Oak (prove/solver/sat.oak) behind the
 	// clause engine written in Oak (prove/solver/cnf.oak), unless
 	// OAK_SAT_SOLVER names an external one, which then takes the Go clause
@@ -47,8 +57,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	}
 	if cnfDir != "" {
 		if err := os.MkdirAll(cnfDir, 0o755); err != nil {
-			fmt.Fprintf(stdout, "oak prove: --cnf %s: %v\n", cnfDir, err)
-			cnfDir = ""
+			return results, fmt.Errorf("--cnf %s: %w", cnfDir, err)
 		}
 	}
 	// An invariant candidate's own row summarizes its generated base and
@@ -64,8 +73,12 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 			continue // not a bit-level obligation; the rung has nothing to say
 		}
 		if cnfDir != "" && cnf.Text != "" {
-			if err := os.WriteFile(filepath.Join(cnfDir, r.Name+".cnf"), []byte(cnf.Text), 0o644); err != nil {
-				fmt.Fprintf(stdout, "oak prove: --cnf %s: %v\n", r.Name, err)
+			file := filepath.Join(cnfDir, r.Name+".cnf")
+			if err := read.Check(outpath.Derived("the clauses", file, "--cnf "+cnfDir)); err != nil {
+				return results, err
+			}
+			if err := os.WriteFile(file, []byte(cnf.Text), 0o644); err != nil {
+				return results, fmt.Errorf("--cnf %s: %w", cnfDir, err)
 			}
 		}
 		if solve == nil {
@@ -166,7 +179,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	for _, i := range sourceChecked {
 		results[i].Detail += "; scalar source translation checked"
 	}
-	return results
+	return results, nil
 }
 
 // Check equivalence at every input before accepting the ordinary SAT result.
