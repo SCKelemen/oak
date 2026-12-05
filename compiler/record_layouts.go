@@ -68,7 +68,11 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 		if !errors.As(err, &own) || own.record != name {
 			// Not a reason placeRecord gives; the checker refuses a record
 			// that holds itself by value before this runs.
-			diagnostics = append(diagnostics, recordLayoutDiagnostic(record, nil, fmt.Sprintf("record %s has no layout: %v", model.spelling(name), err), false))
+			diag := recordLayoutDiagnostic(record, nil, fmt.Sprintf("record %s has no layout: %v", model.spelling(name), err), false)
+			if note := builtinTypeNote(err); note != "" {
+				diag.AddNote(note)
+			}
+			diagnostics = append(diagnostics, diag)
 			continue
 		}
 		if own.empty {
@@ -99,7 +103,11 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 		}
 		// An instantiation is reported as the source applies its template,
 		// `Ring[u8, 0]`, at the template's field.
-		diagnostics = append(diagnostics, recordLayoutDiagnostic(record, field, own.Error(), field != nil && own.cause != nil))
+		diag := recordLayoutDiagnostic(record, field, own.Error(), field != nil && own.cause != nil)
+		if note := builtinTypeNote(err); note != "" {
+			diag.AddNote(note)
+		}
+		diagnostics = append(diagnostics, diag)
 	}
 	diagnostics = append(diagnostics, checkGenericSumInstantiations(root, tc, model, reportedRecordFields)...)
 	return diagnostics

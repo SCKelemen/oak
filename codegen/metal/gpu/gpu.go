@@ -82,13 +82,16 @@ func build() {
 			unavailable = fmt.Sprintf("cannot write the runner source: %v", err)
 			return
 		}
+		// The compiler and the runner below are children of the command
+		// that asks for them, started through internal/childproc: they
+		// end with it (docs/spec/115-tooling.md section 1, "Signals").
 		cmd := exec.Command(cc, "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation", "-O1", "-o", binary, source)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := childproc.CombinedOutput(cmd); err != nil {
 			unavailable = fmt.Sprintf("the Metal runner does not build (%v):\n%s", err, strings.TrimSpace(string(out)))
 			return
 		}
 	}
-	out, err := exec.Command(binary, "--probe").CombinedOutput()
+	out, err := childproc.CombinedOutput(exec.Command(binary, "--probe"))
 	if err != nil {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
@@ -147,7 +150,7 @@ func Device() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := exec.Command(runner, "--probe").Output()
+	out, err := childproc.Output(exec.Command(runner, "--probe"))
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -169,7 +172,7 @@ func Check(ctx context.Context, source string) error {
 	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, runner, "--check", path).CombinedOutput()
+	out, err := childproc.CombinedOutput(exec.CommandContext(ctx, runner, "--check", path))
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
 	}
@@ -285,7 +288,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 	if err := os.WriteFile(manifestPath, encoded, 0o644); err != nil {
 		return Result{}, err
 	}
-	if out, err := exec.CommandContext(ctx, runner, manifestPath).CombinedOutput(); err != nil {
+	if out, err := childproc.CombinedOutput(exec.CommandContext(ctx, runner, manifestPath)); err != nil {
 		return Result{}, fmt.Errorf("metal runner: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	result := Result{Spans: map[string][]byte{}}

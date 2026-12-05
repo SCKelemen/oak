@@ -125,7 +125,14 @@ func (cg *CodeGenerator) launchArgs(name string, typeExpr ast.Expression, expr s
 			}
 		}
 	case *ast.Identifier:
-		if adt, isADT := cg.adtTypes[t.Value]; isADT {
+		// A name the checker reads as a builtin type is that type where a
+		// type is written, whatever the program declares under it
+		// (docs/spec/20-types.md section 11.0c): a scalar, recorded as
+		// one. Asked for a record of the name first, a parameter
+		// annotated `u32` beside a struct declared under that name was
+		// recorded field by field, and the C compiler stopped on the
+		// member of a scalar.
+		if adt, isADT := cg.adtTypes[t.Value]; isADT && !typechecker.BuiltinType(t.Value) {
 			if record, isRecord := recordDefinitionShape(adt); isRecord {
 				var out []launchArg
 				for _, field := range record.FieldOrder {

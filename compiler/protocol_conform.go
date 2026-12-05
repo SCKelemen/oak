@@ -607,4 +607,8 @@ func formatRefinement(b *strings.Builder, ref *TLCRefinement) {
 		fmt.Fprintf(b, "  refinement: not run — %s\n", ref.Reason)
 		fmt.Fprintf(b, "    the modules are written to %s: run TLC on %sRefinement.tla there\n", ref.Dir, ref.Module)
 	}
+	if ref.Kept != "" {
+		// The directory is the one the hand-written module lies in.
+		fmt.Fprintf(b, "    %s is the module that was given: it is read where it lies and was not written\n", ref.Kept)
+	}
 }

@@ -70,6 +70,40 @@ TestPlain: (): () { test_check(true, u32(3)) }
 	}
 }
 
+// A kernel's scalar parameter is recorded as a scalar beside a struct the
+// program declares under the scalar's name: where a type is written the
+// name is the builtin type (docs/spec/20-types.md section 11.0c; requests
+// note, D70). The launch's record asked for a record of the name first
+// and wrote the struct's fields of a `u32`, so `oak vet` accepted the
+// package and the test host's C stopped in the C compiler ("member
+// reference base type 'u32' is not a structure or union").
+func TestLaunchRecordsAScalarBesideAStructOfItsName(t *testing.T) {
+	files := map[string]string{
+		"kernels.oak": `package main
+u32: type = struct { a: u64 }
+scale: (gid: u32, k: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] * k }
+}
+main: (): i32 = 0
+`,
+		"a_test.oak": `package main
+import(testing)
+LaunchScale: (): () {
+  x: [2]u32 = [10, 20]
+  y: [2]u32 = [0, 0]
+  test_launch(scale, 2, 3, view(&x), span(&y))
+  test_check(y[0] == 30 && y[1] == 60, 1)
+}
+`,
+		"oak.mod": "module example.com/launchscalar\noak 0.1.0\n",
+	}
+	dir := fixture(t, files)
+	code, results, stderr := runCLI(t, "--device=false", "--run", "LaunchScale", dir)
+	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Kind != "launch" || results[0].Launches != 1 {
+		t.Fatalf("launch of a kernel with a scalar parameter beside a struct of its name: %d %+v %s", code, results, stderr)
+	}
+}
+
 // The divergence text names the launch, the span, and the first differing
 // element in the element's type.
 func TestLaunchDivergenceText(t *testing.T) {

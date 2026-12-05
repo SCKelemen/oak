@@ -49,7 +49,7 @@ var fallbackSites = map[string]map[string]int{
 	"OAK-P0000": {"parser": 95},
 	"OAK-T0000": {"typechecker": 278},
 	"OAK-B0000": {"borrowchecker": 25},
-	"OAK-C0000": {"compiler": 34, "playground": 1, "server": 1},
+	"OAK-C0000": {"compiler": 32, "playground": 1, "server": 1},
 }
 
 // TestFallbackSitesOnlyFall holds the tree to the recorded counts.
