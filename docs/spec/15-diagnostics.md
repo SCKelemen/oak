@@ -242,6 +242,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
+| `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
 | `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
@@ -1282,6 +1283,22 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-04: a command does not write over what it read
+
+A command wrote the path it was given over a file it had just read: `oak
+build -o p.oak p.oak` replaced the source with the executable, with exit
+status 0 (requests note, D71). One code is new, the first of a block for
+what a command is asked to write. It is a diagnostic of the command line
+and has no place in a source: the line names the path as it was given
+and the input it is (`115-tooling.md` §1b).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the input was replaced, with exit status 0 | `OAK-C0501` | A path that `oak build`, `oak install`, `oak prove`, `oak protocol`, `oak mod pack`, the single-file mode or a directive of a session would write is a source, an assembler unit, a manifest or a linked object the command read, or a file another of its flags names, by any spelling of it: `-o p.oak`, `-o ./p.oak`, a symbolic or a hard link to it. The same for a path the command names itself or makes from what it was given: the default output of `oak build prog` for a source named `prog`, `t.oak` for `--link oak -o t.oak.o`. |
+| accepted; the input was replaced, and the command then failed on what it had written | `OAK-C0501` | `oak build --header`, `--lean` or `--metal` with such a path: the build went on to read the file again and reported its syntax, with exit status 1. |
+| accepted; the directory was removed, with exit status 0 | `OAK-C0501` | The debug map `<output>.dSYM` of `oak build --debug` on macOS is a directory that holds an input: `oak build --debug -o ../prog .` in a package directory named `prog.dSYM`. |
+| accepted; a symbolic or a hard link to the input was replaced and the input left | `OAK-C0501` | The executable of `oak build` or `oak install` at such a link. A build delivers its executable by a rename, which replaces a link; the other outputs are written in place, which follows one. The rule does not depend on which. |
 
 ### 2026-12-04: a call means what the checker bound it to
 

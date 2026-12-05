@@ -555,7 +555,11 @@ var entries = []struct {
 	{"gpu.Device(", []string{callRunnerName}, map[string]string{"build_cmd.go": "build", "testrunner/launches.go": "test"}},
 	{"gpu.Check(", []string{callRunnerCheck}, map[string]string{"build_cmd.go": "build"}},
 	{"gpu.Run(", []string{callRunnerLaunch}, map[string]string{"testrunner/launches.go": "test"}},
-	{"CheckRefinement(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": "", "internal/protocolcmd/protocolcmd.go": "protocol"}},
+	// `oak protocol --conform` calls the second, which is the first for a
+	// directory that may hold the hand-written module; no file of a command
+	// calls the first now, and it stays listed for the one that does next.
+	{"CheckRefinement(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": ""}},
+	{"CheckRefinementBeside(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": "", "internal/protocolcmd/protocolcmd.go": "protocol"}},
 	{"RunRefinement(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": ""}},
 	{"LocateTLC(", []string{callJavaVersion}, map[string]string{"compiler/protocol_refine.go": ""}},
 	{".LeanCheck(", []string{callLean}, map[string]string{"repl/repl.go": "repl"}},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/prove/explore"
@@ -65,32 +67,32 @@ func newProveCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
-	str(&o.certify, "certify", "", "emit replayable JSON evidence for this theorem in a self-contained source file")
-	str(&o.replay, "replay", "", "with --certify, check this evidence file against the named theorem")
-	str(&o.require, "require", "none", "require independently verified proof evidence for every decided row: none or certificate (default none)")
-	str(&o.lean, "lean", "", "write the Lean projection of the theorems here")
+	str(&o.certify, "certify", "", "<theorem> emit replayable JSON evidence for this theorem in a self-contained source file")
+	str(&o.replay, "replay", "", "<file> with --certify, check this evidence file against the named theorem")
+	str(&o.require, "require", "none", "<mode> require independently verified proof evidence for every decided row: none or certificate (default none)")
+	str(&o.lean, "lean", "", "<file> write the Lean projection of the theorems here")
 	boolean(&o.check, "check", "run Lean on the projection (--lean) and report the statements it proves")
-	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
-	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
-	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
+	str(&o.leanBinary, "lean-binary", "lean", "<program> the Lean executable --check runs (default lean)")
+	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("<n> largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
+	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("<n> conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
 	fs.DurationVar(clix.DurationVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "timeout", Usage: fmt.Sprintf("stop after this long, such as 30s or 5m, with exit status %d and no verdict for what is undecided; the solver and every other program the command started end with it (default: no limit)", proveTimeoutStatus)},
+		FlagOptions: clix.FlagOptions{Name: "timeout", Usage: fmt.Sprintf("<duration> stop after this long, such as 30s or 5m, with exit status %d and no verdict for what is undecided; the solver and every other program the command started end with it (default: no limit)", proveTimeoutStatus)},
 		Value:       &o.timeout,
 	})
-	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
-	str(&o.solverModule, "solver-module", "", "solver.wasm for --solver wasm (default: beside the oak executable)")
-	str(&o.cnf, "cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
-	str(&o.cross, "cross", "go", "with --solver oak, self or wasm, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
+	str(&o.solver, "solver", "oak", "<name> the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
+	str(&o.solverModule, "solver-module", "", "<file> solver.wasm for --solver wasm (default: beside the oak executable)")
+	str(&o.cnf, "cnf", "", "<dir> write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
+	str(&o.cross, "cross", "go", "<mode> with --solver oak, self or wasm, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
 	boolean(&o.witness, "witness", "also evaluate the exhaustively decided theorems in the compiled program")
-	str(&o.synthesize, "synthesize", "", "infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
-	str(&o.candidates, "candidates", "", "with --synthesize or --certify, read a JSON array of candidate predicate strings")
-	integer(&o.synthesisRounds, "synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
+	str(&o.synthesize, "synthesize", "", "<theorem> infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
+	str(&o.candidates, "candidates", "", "<file> with --synthesize or --certify, read a JSON array of candidate predicate strings")
+	integer(&o.synthesisRounds, "synthesis-rounds", 0, "<n> candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
 	boolean(&o.synthesisJSON, "synthesis-json", "with --synthesize, print the structured evidence and candidate feedback")
 	boolean(&o.jsonOut, "json", "emit structured JSON proof verdicts to stdout")
 	boolean(&o.explore, "explore", "explore declared protocols with the compiled packed-state explorer")
-	integer(&o.maxStates, "max-states", explore.DefaultMaxStates, fmt.Sprintf("with --explore, maximum reachable states before failing closed as open (0: default %d)", explore.DefaultMaxStates))
+	integer(&o.maxStates, "max-states", explore.DefaultMaxStates, fmt.Sprintf("<n> with --explore, maximum reachable states before failing closed as open (0: default %d)", explore.DefaultMaxStates))
 	boolean(&o.deadlock, "deadlock", "with --explore, check for reachable deadlock states")
-	str(&o.replayTrace, "replay-trace", "", "with --explore, write verified counterexample trace and testrunner replay artifact(s) to this file or directory")
+	str(&o.replayTrace, "replay-trace", "", "<path> with --explore, write verified counterexample trace and testrunner replay artifact(s) to this file or directory")
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or law file (default .)", Positional: true},
 		Value:       &target,
@@ -206,6 +208,14 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "oak prove: --require certificate is not supported with --solver self")
 			return 2
 		}
+		if *cnfDir != "" {
+			// The prover written in Oak writes no clauses, and its
+			// cross-check runs the rung without a directory: the flag was
+			// taken and ignored, and the command exited 0 with nothing
+			// written.
+			fmt.Fprintln(stderr, "oak prove: --cnf is not supported with --solver self")
+			return 2
+		}
 		// The prover written in Oak (prove/solver/shell.oak): the file to
 		// the rows, with the Go ladder as the cross-check when asked.
 		return selfProve(target, o, stdout, stderr)
@@ -240,6 +250,20 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
 	}
+	// What the command read holds every path it writes
+	// (internal/outpath), and the paths that are known now are asked about
+	// before anything is written: the projection of --lean, and the file a
+	// debugging variable of the solver's shell names, which is opened for
+	// appending while the solver runs (runOakSolverWorkers). The files of
+	// --cnf are named after the theorems and asked about where they are
+	// written (certificateRung).
+	read := readOfTree(model.Tree)
+	for _, out := range []outpath.Output{outpath.Flag("--lean", *leanOut), outpath.Variable("OAK_SOLVER_DUMP", os.Getenv("OAK_SOLVER_DUMP"))} {
+		if err := read.Check(out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
 	results, err := prove.TheoremsWith(model, *cases, (*solver == "oak" || *solver == "wasm"))
 	if err != nil {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
@@ -266,7 +290,19 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		// The certificate rung (prove_sat.go): the clauses of every
 		// bit-level obligation, a SAT solver when one is installed, and its
 		// certificate checked twice before a row changes.
-		results = certificateRung(model, results, *solver == "sat", *cnfDir, *conflicts, infoOut)
+		// A path of --cnf that is one of the command's inputs, and one
+		// that cannot be written, end the command here, as a projection
+		// of --lean that cannot be written does below.
+		var refusal *outpath.Refusal
+		results, err = certificateRung(model, results, *solver == "sat", *cnfDir, read, *conflicts, infoOut)
+		if errors.As(err, &refusal) {
+			fmt.Fprintln(stderr, refusal)
+			return 2
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "oak prove: %v\n", err)
+			return 2
+		}
 	}
 	if *solver == "oak" || *solver == "wasm" {
 		// The Oak solver (prove/solver/bdd.oak) decides the bit-level rung:
@@ -379,6 +415,10 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: lean: %v\n", err)
+			return 2
+		}
+		if err := read.Check(outpath.Flag("--lean", *leanOut)); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 2
 		}
 		if err := os.WriteFile(*leanOut, []byte(text), 0o644); err != nil {
@@ -577,6 +617,13 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
 	}
+	// The shell writes the projection of --lean, and this command names
+	// the path for it: the law file it read is not that path
+	// (internal/outpath). Asked before the solver is built or run.
+	if err := readOfTree(model.Tree).Check(outpath.Flag("--lean", o.lean)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	absolute, cleanup, err := snapshotLawSource(source)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
@@ -650,7 +697,7 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 			return 2
 		}
 		// Compare the shell's own decisions before any Lean promotion.
-		results = certificateRung(model, results, true, "", o.conflicts, io.Discard)
+		results, _ = certificateRung(model, results, true, "", nil, o.conflicts, io.Discard)
 		failed = !compareSelfProveRows(rows, results, report)
 		if o.lean != "" {
 			for _, r := range results {
