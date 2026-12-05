@@ -227,8 +227,8 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	}
 	// The lines above are the compiler's own text: the builtins they call
 	// (`view`, `len`, `u32`) are the builtins, whatever the program
-	// declares under those names. The kernel they call is the library's
-	// text (literalsKernel) and is not marked.
+	// declares under those names. So are those of the kernel they call
+	// (literalsKernel).
 	markWrittenBuiltins(statements...)
 	return statements, true
 }
@@ -248,6 +248,15 @@ func literalsKernel(context string, owner *ast.Identifier) ([]ast.Statement, err
 	if err != nil {
 		return nil, fmt.Errorf("compiler: literals kernel: %w", err)
 	}
+	// The kernel is the library's text, and it is the compiler that puts
+	// it into the program: a program with a literal set imports nothing
+	// for it. So the builtins it calls are the builtins, like those of
+	// the lines above it (markWrittenBuiltins): beside
+	// `u32: type = u8 where value > 5` a program that declared a literal
+	// set and nothing else was refused at a line of stdlib/literals.oak.
+	// A package the program imports is another matter, and its text is
+	// not marked anywhere.
+	markWrittenBuiltins(statements...)
 	var functions []ast.Statement
 	renames := map[string]string{}
 	for _, stmt := range statements {

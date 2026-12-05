@@ -30,9 +30,11 @@ import (
 //     and the builder refuses any other when the generator runs;
 //   - a literal handed to callOfMember, callOfHelper or constructionOf is
 //     no builtin's name;
-//   - text a generator writes is parsed in the places listed below, and a
-//     function that parses it marks the builtin calls of what it parsed,
-//     or is listed with the reason it does not;
+//   - text a generator puts into the program is parsed in the places
+//     listed below, and a function that parses it marks the builtin calls
+//     of what it parsed: its own lines, and the kernel of a literal set,
+//     which is the library's text and which no import of the program
+//     brings in;
 //   - the wrappers of `oak test`, of a Launch target and of a session
 //     build no call of Oak at all: the first two write C, the third wraps
 //     an expression the session was given.
@@ -50,19 +52,11 @@ var builtCallsByHand = map[string]string{
 // parser, with what the text is.
 var parsesText = map[string]string{
 	"compiler/generated_calls.go": "parseGeneratedDeclaration: one declaration a generator wrote, marked",
-	"compiler/literals.go":        "parseGeneratedOak: the lines of a literal set, marked by their caller, and the library's kernel",
+	"compiler/literals.go":        "parseGeneratedOak: the lines of a literal set and the kernel they call, each marked by its caller",
 	"compiler/compilation.go":     "the program's own source",
 	"compiler/modules.go":         "a package's own source",
 	"compiler/module_tidy.go":     "a package's source, for its imports",
 	"compiler/native_realize.go":  "the native lane's realization of a body, read after the check",
-}
-
-// parsesLibraryText are the functions that call parseGeneratedOak on text
-// that is the library's own and not a generator's: its calls are not
-// marked (the capture of the library's text by a declaration of the
-// program is road map decision Q74's).
-var parsesLibraryText = map[string]string{
-	"literalsKernel": "the text of stdlib/literals.oak",
 }
 
 // writesNoCall are the wrappers that are no generators of Oak calls, with
@@ -163,7 +157,7 @@ func generatedCallFaults(sources map[string]string) []string {
 				}
 				return true
 			})
-			if _, library := parsesLibraryText[fn.Name.Name]; parses && !marks && !library && fn.Name.Name != "parseGeneratedOak" {
+			if parses && !marks && fn.Name.Name != "parseGeneratedOak" {
 				fault(fset, fn.Pos(), "%s parses generated text and does not mark its builtin calls (markWrittenBuiltins)", fn.Name.Name)
 			}
 		}
@@ -263,6 +257,7 @@ func TestTheGeneratedCallTestSeesWhatItHolds(t *testing.T) {
 		"a builtin as a refinement":      {"compiler/derive_testing.go", head + `func f(s *synth) { s.constructionOf("u8", nil) }`, "u8 is a builtin's name"},
 		"a parse of its own":             {"compiler/protocols.go", head + `func f(src string) { parser.New(nil) }`, "handed to the parser"},
 		"parsed and not marked":          {"compiler/literals.go", head + `func f(src string) { parseGeneratedOak(src, "", nil) }`, "does not mark"},
+		"the kernel not marked":          {"compiler/literals.go", head + `func literalsKernel(src string) { parseGeneratedOak(src, "", nil) }`, "does not mark"},
 		"a wrapper that builds a call":   {"testrunner/native.go", "package testrunner\n\n" + `func f() any { return &ast.InvocationExpression{} }`, "listed as writing no call"},
 		"a wrapper of C that parses":     {"codegen/launch.go", "package codegen\n\n" + `func f() { parser.New(nil) }`, "parses Oak text"},
 	}
@@ -277,7 +272,6 @@ func TestTheGeneratedCallTestSeesWhatItHolds(t *testing.T) {
 		"a conversion to a read type": {"compiler/derive.go", head + `func f(s *synth, scalar string) { s.conv(scalar, nil) }`},
 		"a member and a helper":       {"compiler/codecs.go", head + `func f(s *synth, name string) { s.callOfMember("json_token", nil); s.callOfHelper(name, nil); s.constructionOf(name, nil) }`},
 		"parsed and marked":           {"compiler/literals.go", head + `func f(src string) { statements, _ := parseGeneratedOak(src, "", nil); markWrittenBuiltins(statements...) }`},
-		"the library's text":          {"compiler/literals.go", head + `func literalsKernel(src string) { parseGeneratedOak(src, "", nil) }`},
 	}
 	for name, row := range sound {
 		if faults := generatedCallFaults(map[string]string{row.path: row.text}); len(faults) != 0 {

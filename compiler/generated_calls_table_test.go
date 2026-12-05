@@ -21,10 +21,11 @@ import (
 // (docs/spec/83-modules.md section 3.4; compiler/generated_calls.go).
 //
 // A base is a program that asks for generated text and checks what the
-// generated functions compute: its main gives 42. It imports nothing and
-// calls no builtin conversion in its own text, so a call of a builtin in
-// its checked tree that carries ast.InvocationExpression.Written is one a
-// generator wrote, and the table reads the names from the tree: a
+// generated functions compute: its main gives 42. It imports nothing, so
+// a call of a builtin in its checked tree that carries
+// ast.InvocationExpression.Written is one the compiler put there, written
+// by a generator or, for a literal set, read from the library's kernel;
+// and the table reads the names from the tree: a
 // generator that calls another builtin tomorrow has its rows without
 // anyone adding them.
 //
@@ -42,15 +43,24 @@ var generatedCallBases = []struct {
 	// table fails if the tree does not show them, so that a base cannot
 	// stop exercising its generator without a word.
 	calls []string
+	// otherC is set for a base whose emitted C is not held to its twin's.
+	// The kernel of a literal set is inlined into the functions that call
+	// it, and the source inliner reads a parameter's written type by its
+	// name: beside a refinement under `u32` it binds an argument of a
+	// parameter annotated `u32` to a temporary, where beside the twin it
+	// puts the argument in place. The two texts compute one value and
+	// differ in those temporaries, which no generated call decides; that
+	// reader is of library request D70's kind and is not this table's.
+	otherC bool
 }{
 	{"derive.reserved_zero over a scalar", `Rec: type = struct { x: i16, reserved: u8 }
 clean: (v: Rec): Bool = derive.reserved_zero
 main: (): i32 = (clean(Rec { x: 1, reserved: 0 }) && !clean(Rec { x: 1, reserved: 9 })) ? 42 | 7
-`, []string{"u8"}},
+`, []string{"u8"}, false},
 	{"derive.reserved_zero over an array", `Frame: type = struct { x: i16, reserved: [3]u16 }
 clean: (v: Frame): Bool = derive.reserved_zero
 main: (): i32 = (clean(Frame { x: 1, reserved: [0, 0, 0] }) && !clean(Frame { x: 1, reserved: [0, 7, 0] })) ? 42 | 7
-`, []string{"u16", "u32"}},
+`, []string{"u16", "u32"}, false},
 	{"derive.equal and derive.hash", `Inner: type = struct { a: u8, flag: Bool }
 Outer: type = struct { id: u32, inner: Inner }
 Kind: type = Plain | Tagged: u16
@@ -68,7 +78,7 @@ main: (): i32 = {
   hashes := outer_hash(x) == outer_hash(y) && outer_hash(x) != outer_hash(z) && outer_hash(x) != outer_hash(w) && kind_hash(Kind.Plain) != kind_hash(Kind.Tagged(1))
   same && kinds && hashes ? 42 | 1
 }
-`, []string{"u64"}},
+`, []string{"u64"}, false},
 	{"derive.compare over a Bool member", `Ordering: type = Less | Equal | Greater
 Flagged: type = struct { on: Bool, n: u32 }
 flagged_cmp: (a: Flagged, b: Flagged): Ordering = derive.compare
@@ -80,7 +90,7 @@ main: (): i32 = {
   c := Flagged { on: false, n: 9 }
   is_less(flagged_cmp(a, b)) && is_equal(flagged_cmp(a, c)) && !is_less(flagged_cmp(b, a)) ? 42 | 1
 }
-`, []string{"u64"}},
+`, []string{"u64"}, false},
 	{"a protocol with data", `Gate: protocol = {
   data { held: [2]u32 }
   init { held: [2]u32{ 7, 7 } }
@@ -95,7 +105,7 @@ main: (): i32 {
   s = gate_next(s, data, .Mark)
   data[0].held[1] == 3 ? 42 | 7
 }
-`, []string{"assert", "u32"}},
+`, []string{"assert", "u32"}, false},
 	{"a protocol driven by bytes", `Gate: protocol = {
   initial Even
   feed(b: u8): Even -> Odd when b < 128
@@ -108,7 +118,16 @@ main: (): i32 {
   s: GateState = gate_run(gate_initial(), view(&text))
   s ? | .Even => 42 | _ => 7
 }
-`, []string{"assert", "len", "u32"}},
+`, []string{"assert", "len", "u32"}, false},
+	// A literal set brings the library's kernel into a program that
+	// imports nothing (compiler/literals.go, literalsKernel).
+	{"a literal set", `Words: literals = { "alpha", "beta", "gamma" }
+main: (): i32 {
+  text: [16]u8 = [46, 46, 98, 101, 116, 97, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46]
+  bytes: []u8 = view(&text)
+  words_count(bytes) == 1 && words_find(bytes, 0) == 2 ? 42 | 7
+}
+`, []string{"len", "u32", "u64", "u8", "u8_trunc_u32"}, true},
 }
 
 // generatedCallRefinements are the refinements a row declares under a
@@ -219,6 +238,9 @@ func TestAGeneratedCallIsTheBuiltinBesideARefinementOfItsName(t *testing.T) {
 					}
 					if got, want := writtenBuiltinNames(namedModel.Tree.Root), writtenBuiltinNames(twinModel.Tree.Root); !reflect.DeepEqual(got, want) {
 						t.Errorf("%s: the generated text calls %v as builtins, and %v beside the twin", row, got, want)
+					}
+					if base.otherC {
+						continue
 					}
 					namedC, err := New().WithSource("generated.oak", named).EmitC().Get()
 					if err != nil {
