@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 	"github.com/SCKelemen/oak/typechecker"
@@ -302,8 +303,9 @@ func TestACallAKernelHasNoFormForIsRefusedByName(t *testing.T) {
 
 // kernelCalleeOtherProgram holds three more callees under an intrinsic's
 // name: a kernel fused into another, an operator the program binds to a
-// function (the call is written behind the checker, and carries no
-// binding), and a kernel that is launched by that name.
+// function (the call is written behind the checker, and carries the
+// binding the checker resolved the operator to), and a kernel that is
+// launched by that name.
 const kernelCalleeOtherProgram = `
 Vec: type = struct {
   x: f32
@@ -373,6 +375,44 @@ func TestOtherCalleesUnderAnIntrinsicsNameInAKernel(t *testing.T) {
 		if strings.Contains(result.Source, lacks) {
 			t.Errorf("the Metal holds %q, the intrinsic over a name of the program:\n%s", lacks, result.Source)
 		}
+	}
+}
+
+// A call that carries no binding is refused by name
+// (docs/spec/56-kernels.md section 2). The operator's call in the program
+// above is bound to the function of the package, and the kernel that
+// reaches it is emitted by that binding. With the binding taken away
+// after the check, as a pass that wrote a call behind the checker without
+// saying what it calls would leave it, the call was read as the call of
+// the function of the program under its name; nothing says it is one.
+func TestACallWithoutABindingInAKernelIsRefusedByName(t *testing.T) {
+	model, err := New().WithSource("other.oak", kernelCalleeOtherProgram).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := metal.Emit(model.Tree.Root, model.TypeChecker); err != nil {
+		t.Fatalf("the program as it was checked: %v", err)
+	}
+	var operators []*ast.InvocationExpression
+	walkSyntaxNodes(model.Tree.Root, func(node ast.Node) {
+		if call, isCall := node.(*ast.InvocationExpression); isCall {
+			if callee, named := call.Function.(*ast.Identifier); named && callee.Value == "max" {
+				operators = append(operators, call)
+			}
+		}
+	})
+	if len(operators) != 1 {
+		t.Fatalf("the checked program holds %d calls of max, want the one the operator's rewrite wrote", len(operators))
+	}
+	if operators[0].CheckedBinding != ast.CallPackageBinding {
+		t.Fatalf("the operator's call is bound to %v, want the function of the package", operators[0].CheckedBinding)
+	}
+	operators[0].CheckedBinding = ast.CallUnresolved
+	const want = "call to max is outside the kernel subset (the checker bound the call to nothing)"
+	if result, err := metal.Emit(model.Tree.Root, model.TypeChecker); err == nil {
+		t.Errorf("the kernel is emitted with a call that nothing binds:\n%s", result.Source)
+	} else if !strings.Contains(err.Error(), want) {
+		t.Errorf("the Metal emitter says\n%v\nwant %q", err, want)
 	}
 }
 

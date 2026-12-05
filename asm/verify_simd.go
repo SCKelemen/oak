@@ -384,7 +384,7 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 		position = lo.spanIndex(name, position)
 		var entry *term
 		if lo.concrete != nil && position.kind == termConst {
-			entry = constTerm(elementValue(root, position.value, bits), bits)
+			entry = constTerm(witnessElement(lo.concrete, root, position.value, bits), bits)
 		} else {
 			entry = selectTerm(root, position, bits)
 		}

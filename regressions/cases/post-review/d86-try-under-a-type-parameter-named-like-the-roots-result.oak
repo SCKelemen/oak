@@ -1,0 +1,32 @@
+// A type parameter under the name `Result`, in a module, beside a file
+// that declares a `Result`: the function's result is written with the
+// parameter and with an argument, which a type parameter does not take
+// (OAK-T1004), as it is told where the same function stands in a file
+// that declares no such type. Found after the review: the module pass
+// gives the parameter and its uses a spelling of their own there, so
+// that they do not name the root's declaration (docs/spec/83-modules.md
+// section 3.4), and the lowering of a `try` read that spelling as no
+// `Result`: the `try` was refused as one that does not return from the
+// function (OAK-M0401), and the result's own error was not reached.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/hand/roots-own-beside-a-parameter
+// frontend: reject OAK-T1004
+module m {
+  Outcome[A, E]: type = | Ok: A | Err: E
+
+  half: (n: u32): Outcome[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+
+  wrap[Result]: (v: Result, n: u32): Result[u32] {
+    q: u32 = try half(n)
+    v
+  }
+
+  pub run: (): i32 = 42
+}
+
+Result[A, E]: type = | Ok: A | Err: E
+
+own: (n: u32): Result[u32, u32] = .Ok(n)
+
+main: (): i32 = own(0) ? | .Ok(v) => m.run() | .Err(e) => 1

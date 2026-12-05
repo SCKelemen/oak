@@ -917,6 +917,22 @@ type InvocationExpression struct {
 	// receiver as its first parameter (docs/spec/90-backend.md).
 	ResolvedMethod string      `json:",omitempty"`
 	CheckedBinding CallBinding `json:"-"`
+	// Written is what the compiler meant by a call it wrote before the
+	// checker ran: CallIntrinsic for a call of a builtin, in the text a
+	// derive, a codec, a protocol's projection or a literal set generates
+	// (docs/spec/83-modules.md section 3.4). A call the program writes has
+	// none, and neither has a call the compiler writes of a library member
+	// or of a helper of its own.
+	//
+	// The callee of such a call is a builtin's spelling, and a spelling is
+	// looked up where it stands: beside `u8: type = u16 where value > 5`
+	// the generated `u8(0)` was the refinement's construction. The checker
+	// resets CheckedBinding when it checks a call, so the generator cannot
+	// say there what it wrote; it says it here, the checker does not ask
+	// the program's declarations about such a call, and holds that it
+	// bound the call to the builtin (typechecker, checkInvocationExpression).
+	// A pass that copies a call copies the mark with it.
+	Written CallBinding `json:"-"`
 	// FrameBorrow is what the borrow checker found about the arguments
 	// (borrowchecker/frame_borrow.go). A backend that turns a tail call
 	// into a jump within the caller's frame reads it
