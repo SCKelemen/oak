@@ -12,8 +12,8 @@
 // vector has no constant initializer (OAK-T0501). One function writes the
 // zero in both places now (docs/spec/90-backend.md section 6).
 //
-// The theorem is decided where the interpreter has the zero of a vector
-// (request D99) and left open where it has none; it is never refuted.
+// Both provers decide the theorem: the interpreter has the zero of a
+// vector (request D99), and the built program now exists to agree with it.
 // finding: library-language-requests-2026-11 D101
 // roadmap: A13
 // probe: fixes/probes/batch10/c-backend-zeroes-a-global-of-any-type/programs/simd-u32x4.g.oak
@@ -21,7 +21,7 @@
 // build: exit 42
 // sanitize: clean
 // native: exit 42
-// prove: decided|open is_zero
+// prove: decided is_zero
 Holder: type = struct { v: simd.U32x4, n: u8 }
 
 bytes: simd.U8x16

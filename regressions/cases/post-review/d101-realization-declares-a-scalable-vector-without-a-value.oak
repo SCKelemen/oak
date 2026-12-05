@@ -15,16 +15,15 @@
 // feature and from the realization on one with it. A slot of another
 // architecture is not compiled.
 //
-// The theorem about the ordinary function is decided where the
-// interpreter has the zero of a scalable vector (request D99) and left
-// open where it has none; it is never refuted.
+// Both provers decide both theorems: the interpreter has the zero of a
+// scalable vector (request D99), and a dispatched function means its body.
 // finding: library-language-requests-2026-11 D101
 // roadmap: A13
 // probe: fixes/probes/batch10/c-backend-zeroes-a-global-of-any-type/dispatch/realization-with-a-scalable-local.oak
 // frontend: accept
 // build: exit 42
 // sanitize: clean
-// prove: decided|open plain_is_zero
+// prove: decided plain_is_zero
 // prove: decided dispatched_is_zero
 plain: (): u32 {
   a := simd.active_u8(u32(4))
