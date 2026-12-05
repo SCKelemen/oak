@@ -452,10 +452,6 @@ var arguments = []argument{
 	},
 }
 
-// NotAnArgument is the code of an import whose argument is none of what
-// section 6.7 lists.
-const NotAnArgument = "OAK-M0302"
-
 // held says what a row of the generated part of the table is held to
 // where it is not its twin.
 //
@@ -473,7 +469,7 @@ const NotAnArgument = "OAK-M0302"
 func held(row Row) Row {
 	switch {
 	case row.Importer == HandsOn:
-		row.Code, row.Twin = NotAnArgument, nil
+		row.Code, row.Twin = "OAK-M0302", nil
 	case row.Kind == "builtin-beside-a-declaration" && row.Importer == Root && row.Use == "value":
 		row.Open, row.Twin = "a refinement of the root under a builtin's name takes a call of the name in another package (D94)", nil
 	}

@@ -262,7 +262,7 @@ func writtenRows() []writtenRow {
 		generic: map[string]string{"g/g.oak": "package g[T]\n\npub probe: (x: T): T = x\n"},
 		others:  map[string]string{"t/t.oak": sealedLib},
 		im:      importer{imports: []string{sealed, one("h.Key")}, run: "u32(h.read(inst.probe(h.make(42))))"},
-		code:    NotAnArgument,
+		code:    "OAK-M0302",
 	})
 
 	// A parameter of a function of the package under the name of the
