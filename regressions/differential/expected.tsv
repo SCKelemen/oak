@@ -588,6 +588,9 @@ cases/post-review/d76-refinement-named-like-a-borrow-builtin.oak	built	42	e3b0c4
 cases/post-review/d76-self-tail-call-in-a-constrained-function-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d76-tail-cycle-through-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d76-view-returned-by-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
+cases/post-review/d77-derived-hash-beside-a-refinement-named-u64.oak	built	42	e3b0c44298
+cases/post-review/d77-derived-zero-of-a-field-beside-a-refinement-named-u8.oak	built	42	e3b0c44298
+cases/post-review/d77-protocol-beside-refinements-named-u32-and-assert.oak	built	42	e3b0c44298
 cases/post-review/d78-match-that-inspects-a-unit-value.oak	refused-oak	-	-
 cases/post-review/d78-unit-argument-made-by-a-conditional-of-blocks.oak	refused-oak	-	-
 cases/post-review/d78-unit-argument-made-by-a-match.oak	refused-oak	-	-
@@ -614,6 +617,13 @@ cases/post-review/d85-refinement-over-its-own-builtin-name-in-a-package.oak	refu
 cases/post-review/d85-size-of-a-builtin-in-a-package-that-declares-the-name.oak	built	42	e3b0c44298
 cases/post-review/d85-two-refinements-under-each-others-names-in-two-packages.oak	built	42	e3b0c44298
 cases/post-review/d85-value-over-a-builtin-in-a-package-that-declares-the-name.oak	refused-oak	-	-
+cases/post-review/d86-fallible-transition-in-a-nested-module-over-its-own-result.oak	built	42	e3b0c44298
+cases/post-review/d86-try-in-a-literal-of-a-nested-module-over-its-own-option.oak	built	42	e3b0c44298
+cases/post-review/d86-try-in-a-nested-module-over-a-result-with-other-variants.oak	refused-oak	-	-
+cases/post-review/d86-try-in-a-nested-module-over-its-own-result.oak	built	42	e3b0c44298
+cases/post-review/d86-try-in-a-nested-module-that-binds-no-result.oak	refused-oak	-	-
+cases/post-review/d86-try-in-the-root-over-the-result-of-a-nested-module.oak	built	42	e3b0c44298
+cases/post-review/d86-try-under-a-type-parameter-named-like-the-roots-result.oak	refused-oak	-	-
 cases/post-review/d99-c-types-declared-without-a-value.oak	built	42	e3b0c44298
 cases/post-review/d99-global-above-its-sum.oak	built	42	e3b0c44298
 cases/post-review/d99-global-above-its-type.oak	built	42	e3b0c44298
