@@ -450,13 +450,13 @@ func TestACallThroughAValueIsNotAMacroOfAHeader(t *testing.T) {
 				}
 				return true, ""
 			}
-			if ok, _ := runs(accepted); ok {
-				t.Logf("%d of %d cells built and ran at their values", len(accepted), len(cells))
-				return
-			}
-			// Name the cells: halve until a cell fails by itself.
+			// A program holds a part of the cells: the time of a build
+			// grows faster than the number of its functions. In a part
+			// that does not run at its values the cells are named by
+			// halving, until a cell fails by itself.
+			const partSize = 512
+			found, failing := 0, 0
 			var narrow func(group []calledCell)
-			found := 0
 			narrow = func(group []calledCell) {
 				ok, what := runs(group)
 				if ok {
@@ -474,9 +474,20 @@ func TestACallThroughAValueIsNotAMacroOfAHeader(t *testing.T) {
 				narrow(group[:len(group)/2])
 				narrow(group[len(group)/2:])
 			}
-			narrow(accepted)
-			if found == 0 {
-				t.Errorf("the %d cells fail together and each half runs", len(accepted))
+			for start := 0; start < len(accepted); start += partSize {
+				part := accepted[start:min(start+partSize, len(accepted))]
+				if ok, _ := runs(part); ok {
+					continue
+				}
+				failing++
+				before := found
+				narrow(part)
+				if found == before {
+					t.Errorf("the %d cells from %s fail together and each half runs", len(part), part[0].name)
+				}
+			}
+			if failing == 0 {
+				t.Logf("%d of %d cells built and ran at their values", len(accepted), len(cells))
 			}
 		})
 	}
