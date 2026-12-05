@@ -269,7 +269,8 @@ func typeSlots(v reflect.Value, visit func(reflect.Value)) {
 // A type stands, by the node's place and without the checker: in the type
 // of a parameter and of a variable, in the result of a function and of a
 // function literal, in an interface method's types, and in the payloads,
-// results and field types of a type declaration (typeSlots); and wherever
+// results and field types of a type declaration (typeSlots); in the fields
+// of a protocol's data; and wherever
 // the parser read an array type or a type application (`[2]u8{ ... }`,
 // `same[u8](x)`, `size_of[u8]()`), which it records on the node
 // (ast.IndexExpression.TypeForm). Inside such an expression the element
@@ -345,6 +346,15 @@ func builtinTypesWrittenAlone(program *ast.Program) (alone, bracketed, called ma
 			}
 		}
 	})
+	// A protocol's data is a record of types that no type declaration
+	// holds (docs/spec/112-protocols.md section 1).
+	for _, stmt := range program.Statements {
+		if protocol, isProtocol := stmt.(*ast.ProtocolDeclaration); isProtocol && protocol != nil && protocol.Data != nil {
+			for _, field := range protocol.Data.FieldOrder {
+				mark(field.Value)
+			}
+		}
+	}
 	(&syntaxVisitor{expr: func(slot reflect.Value) {
 		if call, isCall := slot.Interface().(*ast.InvocationExpression); isCall && call != nil {
 			if callee, isName := call.Function.(*ast.Identifier); isName && callee != nil && typechecker.BuiltinType(callee.Value) {
