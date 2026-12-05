@@ -1,0 +1,49 @@
+// A global declared above the declaration of its type, which the checker
+// accepts: it resolves a package's types before it checks an initializer.
+// `oak prove` loads a package's statements one at a time in the file's
+// order, and the interpreter learned a type where its declaration was
+// evaluated: at `tag: Color` it had no `Color`, no zero value, and bound the
+// global to the unit value. The unit value is unequal to `.Red` and is
+// matched by a wildcard arm, so both provers refuted the first three
+// theorems, which the built program satisfies; a concurrent test whose check
+// read such a global failed under `oak test`. The global now waits for its
+// type and is given its zero value at the first read
+// (docs/spec/125-verification.md section 4.4). The fourth theorem hands the
+// global to a function that never looks at it, and was decided before.
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided equal
+// prove: decided unequal
+// prove: decided matched
+// prove: decided handed
+tag: Color
+side: Either
+
+Color: type =
+  | Red
+  | Green
+Either: type =
+  | Left: u8
+  | Right
+
+of_equal: (): u32 = tag == .Red ? u32(0) | u32(1)
+
+of_unequal: (): u32 = tag != .Red ? u32(1) | u32(0)
+
+of_match: (): u32 = side ? | .Left(n) => u32(n) | _ => u32(1)
+
+ignores: (c: Color): u32 = u32(0)
+
+of_hand: (): u32 = ignores(tag)
+
+equal: theorem () { of_equal() == u32(0) }
+
+unequal: theorem () { of_unequal() == u32(0) }
+
+matched: theorem () { of_match() == u32(0) }
+
+handed: theorem () { of_hand() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_equal() + of_unequal() + of_match() + of_hand())) + 42

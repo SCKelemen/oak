@@ -1,0 +1,26 @@
+// The bounds of a kind are within it (docs/spec/20-types.md section
+// 11.0): `Buf[N: u8]` takes 255, `Tag[N: i8]` takes 127 and 0, and a
+// function of the same kind reads each. A control for the cases beside
+// it, which refuse one past these.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided reads_the_bounds
+Buf[N: u8]: type = struct { bytes: [N]u8 }
+Tag[N: i8]: type = struct { x: u8 }
+
+cap[N: u8]: (b: Buf[N]): u8 = N
+tag_of[N: i8]: (t: Tag[N]): i8 = N
+
+probe: (): u32 {
+  b: Buf[255]
+  high: Tag[127]
+  low: Tag[0]
+  u32(cap(b)) + u32(u8_bits_i8(tag_of(high))) + u32(u8_bits_i8(tag_of(low))) + size_of[Buf[255]]()
+}
+
+reads_the_bounds: theorem () { probe() == u32(637) }
+
+main: (): i32 = i32(u8_trunc_u32(probe() - u32(595)))
