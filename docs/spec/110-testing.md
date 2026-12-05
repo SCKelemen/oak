@@ -1083,6 +1083,13 @@ payload shape rejects (`OAK-M0203`); a wrong signature rejects (`OAK-M0202`).
 Model preconditions and legality remain the author's: derivation supplies the
 plumbing, not the semantics.
 
+The three bodies are the compiler's text. The builtins they call (`u32(n)`,
+`u8_trunc_u32`, `u16_trunc_u32`) are the builtins whatever the program
+declares under those names, and the construction of a refined field is the
+program's refinement, which the derive means (`83-modules.md` §3.4).
+`test_range`, `test_bool` and `test_u32` are members of the testing
+library, which a program that imports it may not declare (`OAK-T1003`).
+
 `examples/testing/irq_test.oak` contains `PropertyIrqCommands`: acknowledgement
 is legal only in a deliverable model state and EOI only in an active one. The
 Go mutation test injects the lost-edge bug into a nine-command legal history and

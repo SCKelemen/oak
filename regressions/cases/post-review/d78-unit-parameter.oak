@@ -1,0 +1,34 @@
+// A parameter of type `()` is a name bound to a value that has no bytes: no
+// compiled lane has storage for it (docs/spec/90-backend.md section 5b),
+// and it is refused where it is written, with the code of a binding of
+// that type. The interpreter holds the value: both provers decide `gives`.
+// Found after the review: `oak vet` accepted the program and every build
+// stopped in the C compiler ("'void' must be the first and only parameter
+// if specified").
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/parameter-first.call.unit.oak
+// frontend: reject OAK-C0302
+// prove: decided gives
+// prove: refuted|open misses
+seen: u32 = 0
+mark: (k: u32) { seen = seen * 10 + k }
+note: (k: u32) { seen = seen * 10 + k }
+quiet: (k: u32) effects { } { }
+Way: type = Hi | Lo
+g: (u: (), k: u32): u32 = k
+f: (k: u32): u32 {
+  r: u32 = g(note(4), k)
+  mark(2)
+  r
+}
+p: (k: u32): u32 {
+  r: u32 = g(quiet(4), k)
+  r
+}
+gives: theorem () { p(42) == 42 }
+misses: theorem () { p(42) == 41 }
+main: (): i32 {
+  r: u32 = f(42)
+  i32(u8_trunc_u32(seen + r - 42))
+}
