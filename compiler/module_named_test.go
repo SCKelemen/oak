@@ -257,6 +257,13 @@ func checkModuleNamed(t *testing.T) []moduleNamedResult {
 // the same module with the declaration under a name of its own, which the
 // text never writes; so a row that is its twin means the builtin.
 //
+// A row written for the declaration stores a value the declaration makes
+// in a position that writes the builtin's name. It is refused in one
+// file, where the position is the builtin, and the test holds that every
+// placement refuses it as its twin, which makes the value by the
+// declaration under a name of its own. In a package the position was the
+// declaration, and such a text was accepted there.
+//
 // The rows of a protocol beside a refinement under `u32` in the root are
 // counted and not held (moduleNamedGeneratedCall).
 //

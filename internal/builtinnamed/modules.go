@@ -72,6 +72,14 @@ func ModulePositions() []string {
 	return append(Positions(), "protocol-data", "quantifier", "function-type", "value-parameter", "record-in-place", "sealed-signature")
 }
 
+// declaredPositions are the positions of the first table that store a
+// value: the module table has a row of each written for the declaration
+// (AsDeclared) beside its row written for the builtin.
+var declaredPositions = map[string]bool{
+	"field": true, "array-field": true, "payload": true, "parameter": true, "result": true,
+	"local": true, "element": true, "type-argument": true, "record-argument": true,
+}
+
 // valueParameterKinds are the spellings that are the integer kind of a
 // value parameter after the colon of a type parameter. The list is the
 // checker's (typechecker.ConstParameterKind), which the table's test
@@ -104,7 +112,11 @@ type ModuleRow struct {
 	// of its own (Own): a file's path in the module and its text. A row
 	// written for the builtin (AsBuiltin) uses the declaration nowhere,
 	// and its twin renames the declaration alone; a row that calls the
-	// name (Called) is its twin with the name replaced.
+	// name (Called) is its twin with the name replaced; a row written for
+	// the declaration (AsDeclared) stores a value the declaration makes
+	// in a position that writes the builtin's name, and its twin makes
+	// the value by the declaration under its own name and writes the
+	// position as the row does.
 	Named, Twin map[string]string
 	// Value says that the module's main returns a number (a size), where
 	// the other rows return 42 when the value read back is the one stored.
@@ -128,6 +140,20 @@ func moduleBody(kind string, s Spelling, position, form, declared string) (body 
 		}
 		same := func(e string) string { return holds(kind, declared, e, s.Big) }
 		return conversion(declared, s.Base, s.Big, same), false, true
+	}
+	if form == AsDeclared {
+		// Written for the declaration: the position writes the name and
+		// the value stored is one the declaration makes. The name where
+		// a type stands is the builtin, so the text is refused in one
+		// file, and its twin with it, which makes the value by the
+		// declaration under a name of its own (the first table's
+		// reading of such a row). In a package the position was the
+		// declaration, and the text was accepted there.
+		if !declaredPositions[position] {
+			return "", false, false
+		}
+		same := func(e string) string { return holds(kind, declared, e, s.Big) }
+		return program(s.Name, "", position, s.Name, made(kind, declared, s.Big), same)
 	}
 	same := func(e string) string { return low(s.Same(e)) }
 	switch position {
@@ -272,8 +298,9 @@ func module(placement string, s Spelling, declared, decl, body, lead string, mor
 }
 
 // ModuleRows lists the module table: each kind of declaration under each
-// spelling, a text that writes the spelling in each position of the first
-// table, and each placement of the text in a module.
+// spelling, a text that writes the spelling in each position, written for
+// the builtin and, in the positions that store a value, for the
+// declaration, and each placement of the text in a module.
 func ModuleRows() []ModuleRow {
 	var rows []ModuleRow
 	for _, placement := range ModulePlacements() {
@@ -281,7 +308,7 @@ func ModuleRows() []ModuleRow {
 			for _, s := range Spellings() {
 				own := Own(s.Name)
 				for _, position := range ModulePositions() {
-					for _, form := range []string{AsBuiltin, Called} {
+					for _, form := range []string{AsBuiltin, Called, AsDeclared} {
 						named, value, ok := moduleBody(kind, s, position, form, s.Name)
 						if !ok {
 							continue
