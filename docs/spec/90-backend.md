@@ -850,13 +850,18 @@ refused (`OAK-T1105`); without one the build stops in the C compiler.
 Nothing else in that arm is checked either. What a lane writes for the
 arm of an excluded variant in the instance that excludes it is **not
 settled** (`35-pattern-analysis.md` §7.1), and the reading by spelling
-goes when no lane is handed the arm, or when it is checked. One more
-call carries no binding and is no such call: the rewrite of an operator
-that the program binds to a function writes a call of that function
-(`10-syntax.md` §14), which is read as the call of a declaration that it
-is. `compiler/callee_binding_test.go` holds every call a build hands the
-backend to these two: a call without a binding is the rewrite of an
-operator's, or stands in an instance of a generic function.
+goes when no lane is handed the arm, or when it is checked. Two kinds
+of call carry no binding (`83-modules.md` §3.4): a call in a tree no
+checker has typed yet, which only the passes before the checker read,
+and a call in such an arm, which is the one a build hands the backend. A
+call a pass writes behind the checker carries a binding like any other:
+the rewrite of an operator that the program binds to a function writes
+the call of the function the checker resolved the operator to, with that
+function's binding (`10-syntax.md` §14). `compiler/callee_binding_test.go`
+holds every call a build hands the backend to that: a call without a
+binding stands in an arm of a match in an instance of a generic
+function, and a call the rewrite of an operator wrote carries the binding
+of the function the operator is bound to.
 
 Three more are held in the same way, at the last gate of a compilation
 held to the code generator: at the binding, in the `values` phase, once
