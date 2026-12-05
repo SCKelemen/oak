@@ -310,9 +310,36 @@ func writtenRows() []writtenRow {
 			open:    notSettled,
 		},
 	)
+	rows = append(rows, ownLabels()...)
 	rows = append(rows, behindThePass()...)
 	rows = append(rows, asACallSays()...)
 	return rows
+}
+
+// ownLabels are the rows of a label of the generic package under the
+// spelling of its parameter: a field, a variant and a method are named
+// after a dot, and name nothing in scope. The name after a dot was written
+// over with the argument, so `r.T` read the field under the argument's
+// spelling where the record has one.
+func ownLabels() []writtenRow {
+	label := func(use, text string) writtenRow {
+		return writtenRow{
+			kind:       "own-label",
+			use:        use,
+			generic:    map[string]string{"g/g.oak": "package g[T]\n\n" + text},
+			im:         importer{imports: []string{one("Ow")}, decls: []string{shapes["refinement"].decl}, run: "inst.probe()"},
+			twinOthers: map[string]string{"gw/gw.oak": "package gw\n\n" + text},
+			twinIm:     importer{imports: []string{imp("gw")}, run: "gw.probe()"},
+		}
+	}
+	record := "pub Rec: type = struct { T: u32, Ow: u32 }\n"
+	sum := "pub Own: type = T: u32 | Ow: u32\n"
+	return []writtenRow{
+		label("a-field-read", record+"pub probe: (): u32 {\n  r := Rec { T: 42, Ow: 7 }\n  r.T\n}\n"),
+		label("a-field-written", record+"pub probe: (): u32 {\n  r := Rec { T: 1, Ow: 7 }\n  r.T = 42\n  r.T\n}\n"),
+		label("a-variant", sum+"pub probe: (): u32 {\n  s: Own = .T(42)\n  s ? .T(v) => v | .Ow(w) => w + 100\n}\n"),
+		label("a-method", sum+"fn (s: Own) T(): u32 = 42\nfn (s: Own) Ow(): u32 = 7\npub probe: (): u32 {\n  s: Own = .T(1)\n  s.T()\n}\n"),
+	}
 }
 
 // behindThePass are the rows of the stages behind the module pass that
