@@ -500,8 +500,11 @@ own text that means the declaration: the flat program then holds no
 declaration under the builtin's spelling. What the root's own text means
 by the name is what one file means (`20-types.md` §11.0c). Where a type
 stands, in the bracket of a layout query or of `view_as` and `span_as`,
-and as the type argument of a generic function, the name is the builtin
-type. Called, it is the declaration where that is a refinement, whose
+and as the type argument of a generic function, a builtin type's name is
+the builtin type; the name of a builtin that is called is no type of the
+language, and is the declaration there (`size_of[len]()` beside a type
+`len` of the root asks the size of that type). Called, it is the
+declaration where that is a refinement, whose
 construction a call is, and the builtin's beside any other declaration.
 The name of a record literal, of a variant's type and of a pattern's
 type, the base of an application, a subscript and the name read as a
@@ -511,6 +514,26 @@ the name is what it was: refused beside a record, a refinement or a
 binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
 the declaration as the program does.
+
+A name the compiler makes from a declaration's name is made from the
+name the program gave: the symbol of an instance of a generic type or
+function, of its declaration and of each argument (`20-types.md` §11.2),
+a derived helper's (section 6.6) and a codec's (`71-codecs.md`), a
+method's (`90-backend.md` §13), and the path of an instance of a generic
+package (section 6.7). Beside a record of the root under `len`,
+`Pair[len]` is `Pair_len` in the emitted C, in the header and in the Lean
+extraction, as it was before the root gave the name up, and a
+declaration `Pair_len` of the program owns that spelling as it did. One instance has no such spelling: an argument that is a type
+of the root under a builtin type's name. `Pair[u8]` is `Pair_u8`, and
+that is the instance at the builtin type in every program, since a
+builtin type's name written where a type stands is the builtin type. The
+root's type is an argument only where the argument is inferred, as in
+`wrap(u8(257))` beside `wrap[T]: (x: T): Pair[T]`; that instance is
+another than the one at the builtin type, and takes the generated
+spelling with the argument written as no program writes a type,
+`__oak_spec__Pair__root_du8__`, which a message spells `Pair[root.u8]`.
+Where a type's name is data of the program, the text a derived formatter
+writes (section 6.6), it is the name the program gave too.
 
 Two kinds of name are not given up, because the checker asks its scope
 what a call of one means and the syntax does not say what the answer is
