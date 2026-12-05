@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
-	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/target"
 )
 
@@ -27,9 +26,24 @@ func TestNativePrimitiveNamedRefinement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The root's `u8` stands under a spelling of its own
+			// (ast.GivenUpName), so the lane reads it as a refinement
+			// under any other name: the function that constructs it is
+			// the C backend's, and its callers are units that are not
+			// verified. None of the three is proven, and each line names
+			// the refinement as the program wrote it.
+			if reason := model.NativeFallbacks["construct"]; !strings.Contains(reason, "a call to u8") {
+				t.Errorf("construct: fallback %q, verdict %v", reason, model.NativeVerdicts["construct"])
+			}
+			for _, name := range []string{"wrapper", "main"} {
+				v := model.NativeVerdicts[name]
+				if v.Kind != asm.VerdictTrusted || !strings.Contains(v.Message, "a construction of u8") {
+					t.Errorf("%s: verdict %v, fallback %q", name, v, model.NativeFallbacks[name])
+				}
+			}
 			for _, name := range []string{"construct", "wrapper", "main"} {
-				if reason := model.NativeFallbacks[name]; !strings.Contains(reason, "refinement u8") {
-					t.Errorf("%s: fallback %q, verdict %v", name, reason, model.NativeVerdicts[name])
+				if text := model.NativeFallbacks[name] + model.NativeVerdicts[name].Message; strings.Contains(text, "0own_") {
+					t.Errorf("%s: an internal spelling is printed: %s", name, text)
 				}
 			}
 			if v := model.NativeVerdicts["plain"]; v.Kind != asm.VerdictProven {
@@ -51,40 +65,56 @@ func TestNativePrimitiveNamedRefinement(t *testing.T) {
 }
 
 func TestHandwrittenPrimitiveNamedRefinement(t *testing.T) {
+	// A mask to eight bits is the builtin's u8(n), not the construction
+	// of the root's refinement u8. The unit verifier reads the
+	// construction (docs/spec/94-assembler.md §9, "A refinement's
+	// construction in a unit"), so the unit is a mismatch and the build
+	// is refused, under this name as under any other.
 	const unit = "construct: (n: u16) -> u16 = {\n bind w0 = n\n and w0, w0, #255\n ret\n}\n"
 	src := strings.ReplaceAll(nativeRefinementSource, "INPUT", "257")
-	var notes []string
-	comp := New().WithSource("cast.oak", src).WithAsmUnit("cast.arm64.oakasm", unit).
-		WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchArm64}).
-		WithDiagnosticSink(func(d *diagnostic.Diagnostic) { notes = append(notes, d.Message) })
-	model, err := comp.Check().Get()
+	arm64 := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+	_, err := New().WithSource("cast.oak", src).WithAsmUnit("cast.arm64.oakasm", unit).WithTarget(arm64).Check().Get()
+	if err == nil || !strings.Contains(err.Error(), "asm unit construct disagrees with its Oak body") {
+		t.Fatalf("the masking unit over the construction must be refused: %v", err)
+	}
+	if strings.Contains(err.Error(), "0own_") {
+		t.Errorf("the refusal prints an internal spelling: %v", err)
+	}
+	model, err := New().WithSource("cast.oak", src).WithTarget(arm64).Check().Get()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(model.AsmFunctions) != 0 || !strings.Contains(strings.Join(notes, "\n"), "using its Oak body because the refinement u8") {
-		t.Fatalf("expected portable fallback, got %d machine functions and diagnostics %v", len(model.AsmFunctions), notes)
+	verify := func(unit string) asm.Verdict {
+		t.Helper()
+		parsed, errs := asm.ParseUnit("cast.arm64.oakasm", unit)
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		machine := parsed.Functions[0]
+		machine.ADTs = RefinementDeclarations(model.PublicRoot)
+		fn := entryFunction(model.PublicRoot, "construct")
+		if fn == nil {
+			t.Fatal("missing declared construct")
+		}
+		return asm.Verify(machine, fn, fn.Body)
 	}
-	parsed, errs := asm.ParseUnit("cast.arm64.oakasm", unit)
-	if len(errs) != 0 {
-		t.Fatal(errs)
-	}
-	machine := parsed.Functions[0]
-	machine.ADTs = RefinementDeclarations(model.PublicRoot)
-	fn := entryFunction(model.PublicRoot, "construct")
-	if fn == nil {
-		t.Fatal("missing declared construct")
-	}
-	if v := asm.Verify(machine, fn, fn.Body); v.Kind != asm.VerdictTrusted || !strings.Contains(v.Message, "refinement u8") {
+	if v := verify(unit); v.Kind != asm.VerdictMismatch {
 		t.Fatalf("unchecked mask earned verdict %v", v)
+	}
+	// The unit that keeps the value and traps where the predicate fails
+	// is proven, and the program built with it has its value and its trap.
+	const right = "construct: (n: u16) -> u16 = {\n bind w0 = n\n and w0, w0, #0xffff\n cmp w0, #300\n b.hs trap\n ret\ntrap:\n brk #1\n}\n"
+	if v := verify(right); v.Kind != asm.VerdictProven {
+		t.Fatalf("the construction with its trap: %v", v)
 	}
 	t.Run("runtime", func(t *testing.T) {
 		requireArm64Host(t)
 		for _, input := range []string{"257", "300"} {
 			program := strings.ReplaceAll(nativeRefinementSource, "INPUT", input)
-			mixed := New().WithSource("cast.oak", program).WithAsmUnit("cast.arm64.oakasm", unit).WithNativeBodies().WithNativeAsm()
+			mixed := New().WithSource("cast.oak", program).WithAsmUnit("cast.arm64.oakasm", right).WithNativeBodies().WithNativeAsm()
 			_, code, abnormal := buildAndRunFrom(t, "mixed", mixed)
 			if input == "257" && (abnormal || code != 42) || input == "300" && !abnormal {
-				t.Errorf("masking unit, construct(%s): exit %d, abnormal %v", input, code, abnormal)
+				t.Errorf("the guarded unit, construct(%s): exit %d, abnormal %v", input, code, abnormal)
 			}
 		}
 	})

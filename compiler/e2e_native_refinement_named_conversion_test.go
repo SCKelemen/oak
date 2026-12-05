@@ -52,10 +52,25 @@ main: (): i32 = f(u32(300)) == u32(300) ? 42 | 7
 			if _, err := comp.SemanticModel().Get(); err != nil {
 				t.Fatalf("the native lane must build the program: %v\n%s", err, report())
 			}
-			if want := "the refinement " + name + " shadows a native primitive"; !strings.Contains(report(), want) {
-				t.Errorf("the report lacks %q:\n%s", want, report())
+			// A name the root gives up (ast.GivenUpName) reaches the lane
+			// as a refinement under a spelling of its own, and the
+			// function is left to the C backend as any refinement's
+			// construction is; a name it keeps (a float intrinsic's) is
+			// still caught by the lane's guard for a builtin's spelling.
+			// Either way the report names the refinement as the program
+			// wrote it.
+			guarded := "the refinement " + name + " shadows a native primitive"
+			construction := "f left to the C backend (a call to " + name + ")"
+			if !strings.Contains(report(), guarded) && !strings.Contains(report(), construction) {
+				t.Errorf("the report lacks %q and %q:\n%s", guarded, construction, report())
 			}
-			if strings.Contains(report(), "proven") {
+			if strings.Contains(report(), "0own_") {
+				t.Errorf("the report prints an internal spelling:\n%s", report())
+			}
+			// No unit is proven. (A caller that is a unit of the lane
+			// is trusted, and the lane's remark on its optimized forms
+			// says "only proven selects an optimized body".)
+			if strings.Contains(report(), ": proven") || strings.Contains(report(), "comparison proven") {
 				t.Errorf("a unit over the refinement's construction is proven:\n%s", report())
 			}
 			if code, abnormal := runNativeLane(t, "refined", source); abnormal || code != 42 {

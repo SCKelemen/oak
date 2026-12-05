@@ -63,8 +63,18 @@ func TestE2ENativeBuiltinTypeNameIsNotADeclaration(t *testing.T) {
 						if strings.Contains(report(), "asm unit take:") {
 							t.Errorf("take, with a parameter of the builtin type, is a unit of the lane:\n%s", report())
 						}
-						if want := "take left to the C backend (a value of the builtin type " + builtin.name + ")"; !strings.Contains(report(), want) {
-							t.Errorf("the report lacks %q:\n%s", want, report())
+						// The root's declaration stands under a spelling of
+						// its own (ast.GivenUpName), so the parameter's type
+						// is the program's and the lane says so; a
+						// declaration that reaches it under the builtin's
+						// spelling is still "a value of the builtin type".
+						kept := "take left to the C backend (a value of the builtin type " + builtin.name + ")"
+						own := "take left to the C backend (parameter f of type " + builtin.name + ")"
+						if !strings.Contains(report(), kept) && !strings.Contains(report(), own) {
+							t.Errorf("the report lacks %q and %q:\n%s", kept, own, report())
+						}
+						if strings.Contains(report(), "0own_") {
+							t.Errorf("the report prints an internal spelling:\n%s", report())
 						}
 					}
 					if code, abnormal := runNativeLane(t, "builtin_name", source); abnormal || code != 42 {
