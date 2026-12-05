@@ -79,9 +79,9 @@ func writtenRows() []writtenRow {
 		// A member of the generic package under the argument's name.
 		spelledLike("a-member-of-the-package", "T", "pub Item: type = struct { a: u8 }\n"+sized, "Item", refinementOf("Item", "u16", "5"), "%I.probe() + 40", "pub Item: type = struct { a: u8 }\npub probe: (): u32 = u32(size_of[t.Item]())\n"),
 		// A parameter of a function of the package.
-		spelledLike("a-parameter-of-a-function", "T", "pub probe: (count: u32): u32 = count + u32(size_of[T]())\n", "count", refinementOf("count", "u16", "5"), "%I.probe(u32(40))", "pub probe: (count: u32): u32 = count + u32(size_of[t.count]())\n"),
+		spelledLike("a-parameter-of-a-function", "T", "pub probe: (howmany: u32): u32 = howmany + u32(size_of[T]())\n", "howmany", refinementOf("howmany", "u16", "5"), "%I.probe(u32(40))", "pub probe: (howmany: u32): u32 = howmany + u32(size_of[t.howmany]())\n"),
 		// A local of a function of the package.
-		spelledLike("a-local-of-a-function", "T", "pub probe: (): u32 {\n  count: u32 = 40\n  count + u32(size_of[T]())\n}\n", "count", refinementOf("count", "u16", "5"), "%I.probe()", "pub probe: (): u32 {\n  count: u32 = 40\n  count + u32(size_of[t.count]())\n}\n"),
+		spelledLike("a-local-of-a-function", "T", "pub probe: (): u32 {\n  howmany: u32 = 40\n  howmany + u32(size_of[T]())\n}\n", "howmany", refinementOf("howmany", "u16", "5"), "%I.probe()", "pub probe: (): u32 {\n  howmany: u32 = 40\n  howmany + u32(size_of[t.howmany]())\n}\n"),
 		// A type parameter of a generic function of the package.
 		spelledLike("a-type-parameter-of-a-function", "T", "pub probe[X]: (v: X): u32 = u32(size_of[T]())\n", "X", refinementOf("X", "u16", "5"), "%I.probe[u64](u64(1)) + 40", "pub probe[X]: (v: X): u32 = u32(size_of[t.X]())\n"),
 	}
@@ -148,16 +148,20 @@ func writtenRows() []writtenRow {
 	// is spelled like a builtin that is called by its name, `len`, under
 	// which the importer declares a type. The loader gives such a binder
 	// and its uses an internal name (compiler/builtin_shadow.go), by the
-	// spelling, and the argument is no use of the binder.
+	// spelling, and the argument is no use of the binder. The type is a
+	// record and no refinement: a refinement of the root takes the call
+	// of its name in every text of the program, the library's too
+	// (requests note, D94), which is another matter than this row's.
 	held := "pub probe: (len: (u32) -> u32): u32 = u32(size_of[%T]()) + len(u32(0))\n"
 	forty := "forty: (x: u32): u32 = x + 40\n"
+	underLen := "len: type = struct { a: u16 }\n"
 	rows = append(rows, writtenRow{
 		kind:    "spelled-like",
 		use:     "a-function-held-under-a-builtins-name",
 		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + at(held, "T")},
-		im:      importer{imports: []string{one("len")}, decls: []string{refinementOf("len", "u16", "5"), forty}, run: "inst.probe(forty) - 0"},
+		im:      importer{imports: []string{one("len")}, decls: []string{underLen, forty}, run: "inst.probe(forty) - 0"},
 		twinOthers: map[string]string{
-			"t/t.oak":   "package t\n\n" + pub(refinementOf("len", "u16", "5")),
+			"t/t.oak":   "package t\n\n" + pub(underLen),
 			"gw/gw.oak": "package gw\n\n" + imp("t") + "\n\n" + at(held, "t.len"),
 		},
 		twinIm: importer{imports: []string{imp("gw")}, decls: []string{forty}, run: "gw.probe(forty) - 0"},
@@ -539,7 +543,7 @@ func asACallSays() []writtenRow {
 			use:     kind + "-at-two-to-the-64-less-one",
 			generic: map[string]string{"g/g.oak": "package g[N: " + kind + "]\n\npub probe: (): u32 = 42\n"},
 			im:      importer{imports: []string{one(literal)}, run: "inst.probe()"},
-			twinIm:  importer{decls: []string{"count[N: " + kind + "]: (): u32 = 42\n"}, run: "count[" + literal + "]()"},
+			twinIm:  importer{decls: []string{"howmany[N: " + kind + "]: (): u32 = 42\n"}, run: "howmany[" + literal + "]()"},
 			asTwin:  true,
 		})
 	}
