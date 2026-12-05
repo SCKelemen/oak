@@ -992,7 +992,10 @@ diagnostic built without a range names no place (`Diagnostic.HasPosition`):
 one about a file or a build as a whole, such as a root package without
 `main` (`OAK-C0201`), which names the file. `compiler/diagnostic_hygiene_test.go`
 holds every error of the diagnostic corpus to this, apart from the codes it
-lists with their reason.
+lists with their reason. `compiler/diagnostic_places_test.go` holds the
+refusals of the regression corpus, each case compiled as `oak vet` reads
+it, to a file, a line, a column and a code that is not the fallback of a
+family (§2.1), apart from the cases it lists with their reason.
 
 A check that has no syntax in hand still names a place. The type checker's
 checks on types (the merge of an intersection's fields, a constraint looked
@@ -1049,6 +1052,19 @@ thing are one diagnostic, since they are at one clause. The kernel of a
 literal set is the text of `stdlib/literals.oak`: a diagnostic in it names
 that file and its own line there, as any cause inside the standard library
 does (below).
+
+A diagnostic about the kernel as a whole is at the clause all the same. A
+name the kernel declares that the program declares too (`OAK-M0304`,
+`113-literals.md` §1) is reported at the first `literals` declaration of
+the program, which brings the kernel in for every one of them, and a note
+says where the program declares the name. It was reported at the program,
+which has no place, and so was the one error of `oak vet` and of a build
+that named no file, line or column:
+
+```text
+error[OAK-M0304]: words.oak:1:1: the literals kernel declares LiteralsCarry, which the program already declares
+  = note: the program declares LiteralsCarry at words.oak:3:1
+```
 
 A copy of a helper that the source inliner put into a caller
 (`90-backend.md` §12) is the helper's text, and a diagnostic about it is

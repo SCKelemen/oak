@@ -629,6 +629,7 @@ cases/post-review/d87-derived-comparison-of-one-type-under-two-orderings.oak	bui
 cases/post-review/d87-formatter-in-a-module-over-its-own-text-error.oak	refused-oak	-	-
 cases/post-review/d87-test-decoder-in-a-module-over-its-own-option.oak	built	42	e3b0c44298
 cases/post-review/d87-test-decoder-in-a-module-that-binds-no-option.oak	refused-oak	-	-
+cases/post-review/d93-name-of-the-literals-kernel-declared-by-the-program.oak	refused-oak	-	-
 cases/post-review/d95-call-above-the-signed-range-at-a-signed-kind.oak	refused-oak	-	-
 cases/post-review/d95-call-at-the-top-of-u64.oak	built	42	e3b0c44298
 cases/post-review/d95-function-named-as-a-value-past-its-kind.oak	refused-oak	-	-
