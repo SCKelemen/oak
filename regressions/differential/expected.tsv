@@ -534,6 +534,10 @@ cases/post-review/d65-kernel-conversion-to-f32-over-a-narrow-difference.oak	buil
 cases/post-review/d65-kernel-index-of-64-bits-past-the-end.oak	built	trap	e3b0c44298
 cases/post-review/d65-kernel-operator-over-a-conditional-where-a-u64-is-expected.oak	built	42	e3b0c44298
 cases/post-review/d65-kernel-window-of-64-bits-past-the-end.oak	built	trap	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-payload-beside-a-refinement.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-protocols-array.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-protocols-record-field.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-of-a-parameter-beside-a-sum-type.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
