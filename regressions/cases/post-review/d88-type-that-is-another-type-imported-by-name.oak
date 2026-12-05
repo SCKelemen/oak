@@ -1,0 +1,28 @@
+// A file that imports a type that is another type by name makes and
+// reads its values as the declaring package does: `.Ow(x)` where the
+// position gives the type, and a pattern under the type's name
+// (docs/spec/30-adts-patterns.md, docs/spec/83-modules.md section 7).
+// Found after the review: under the import the type had its internal
+// name and so had its one variant, which the labels `.Ow` and `Ow.Ow`
+// did not find (OAK-T1401, OAK-T1001).
+// finding: library-language-requests-2026-11 D88
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module b {
+  pub Ow: type = u16
+}
+
+module a {
+  { Ow } := import("main/b")
+
+  pub wrap: (x: u16): Ow = .Ow(x)
+  pub unwrap: (v: Ow): u16 = (v ? Ow.Ow(w) => w)
+}
+
+held: theorem (x: u16) { a.unwrap(a.wrap(x)) == x }
+
+main: (): i32 = a.unwrap(a.wrap(42)) == 42 ? 42 | 7
