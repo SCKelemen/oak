@@ -839,7 +839,10 @@ declaration or a concurrent test (`110-testing.md`) of one name. One kind of
 projection keeps its name in every package: the marker types of a resource
 that carries its protocol's state in its type are named by the states
 (`112-protocols.md` §5a), and two packages whose protocols over such
-resources share a state's name are refused (`OAK-M0301`).
+resources share a state's name are refused (`OAK-M0301`). And the pass reads
+what a protocol projects among the package's own declarations: a protocol
+whose step carries a refinement that another package declares is projected
+under names of the whole build, as every protocol was.
 
 ```oak
 pub make: (x: i32, y: i32): Point = Point { x: x, y: y }
