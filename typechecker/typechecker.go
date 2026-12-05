@@ -3238,6 +3238,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			// A literal's parameters and result are value positions as a
 			// declaration's are (docs/spec/20-types.md section 3.2).
 			tc.requireValueType(param.Type, "function literal: parameter "+param.Name.Value, paramType, false)
+			tc.refuseUnitParameter(param.Type, param.Name.Value, paramType)
 			paramTypes = append(paramTypes, paramType)
 			funcEnv.SetType(param.Name.Value, paramType)
 		}
@@ -3930,6 +3931,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	for i, arg := range expr.Arguments {
 		if parameterTypes[i] != nil {
 			tc.noteNeverArgument(arg, argTypes[i], bindings.Apply(parameterTypes[i]))
+			tc.refuseUnitArgument(arg, bindings.Apply(parameterTypes[i]))
 		}
 	}
 
@@ -4916,6 +4918,7 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		// The argument was checked against nothing: one that does not
 		// return stands where the parameter's value would (never_flow.go).
 		tc.noteNeverArgument(arg, argType, expectedType)
+		tc.refuseUnitArgument(arg, expectedType)
 	}
 
 	if len(tc.globalIndexNames) > 0 {
@@ -5096,6 +5099,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	}
 	tc.requireDeterminedArguments(expr.Scrutinee, inspected, scrutineeType, nil)
 	tc.requireTypedAccessor(expr.Scrutinee, inspected, scrutineeType)
+	// A compiled lane has no storage for an inspected value of type `()`
+	// (value_types.go).
+	tc.refuseUnitScrutinee(expr.Scrutinee, scrutineeType)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5491,6 +5497,10 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expected, actual)
 			return nil
 		}
+		// A payload of type `()` is evaluated where it stands and not
+		// stored: one that only statements can make has no place there
+		// on a compiled lane (value_types.go).
+		tc.refuseUnitArgument(expr.Payload, expectedPayload)
 	} else if variant.Payload != "" {
 		tc.addCodedError(expr, CodeVariantPayload, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtTypeName, variant.Payload)
 		return nil
@@ -6602,6 +6612,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		}
 		// A parameter receives a value (docs/spec/20-types.md section 3.2).
 		tc.requireValueType(param.Type, fmt.Sprintf("parameter %s of %s", param.Name.Value, stmt.Name.Value), paramType, false)
+		// A compiled lane has no storage for one of type `()`
+		// (value_types.go).
+		tc.refuseUnitParameter(param.Type, writtenName(param.Name), paramType)
 		if param.Variadic {
 			// The body sees the trailing parameter as a read-only view of a
 			// caller-owned argument array (docs/spec/10-syntax.md).
@@ -7868,6 +7881,7 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if paramType == nil {
 				return nil
 			}
+			tc.refuseUnitParameterOfType(param, paramType)
 			params = append(params, paramType)
 		}
 		var returnType Type = &UnitType{}
@@ -8078,6 +8092,7 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if paramType == nil {
 				return nil
 			}
+			tc.refuseUnitParameterOfType(param, paramType)
 			params = append(params, paramType)
 		}
 		var returnType Type = &UnitType{}

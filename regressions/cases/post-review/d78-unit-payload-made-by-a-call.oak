@@ -1,0 +1,38 @@
+// A payload of type `()` is a member that is not there, and its argument
+// is evaluated where it stands, for what it does: `note(4)` writes its
+// mark before `mark(2)` writes the next, and main gives 42 only when both
+// were written once and in that order (docs/spec/90-backend.md section
+// 5b). A call needs no storage, so this program is built as it was before
+// the positions that need storage were refused.
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/payload-only.call.unit.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+seen: u32 = 0
+mark: (k: u32) { seen = seen * 10 + k }
+note: (k: u32) { seen = seen * 10 + k }
+quiet: (k: u32) effects { } { }
+Way: type = Hi | Lo
+Opt: type = None | Some: ()
+f: (k: u32): u32 {
+  o: Opt = .Some(note(4))
+  r: u32 = o ? .Some(w) => k | .None => 0
+  mark(2)
+  r
+}
+p: (k: u32): u32 {
+  o: Opt = .Some(quiet(4))
+  r: u32 = o ? .Some(w) => k | .None => 0
+  r
+}
+gives: theorem () { p(42) == 42 }
+misses: theorem () { p(42) == 41 }
+main: (): i32 {
+  r: u32 = f(42)
+  i32(u8_trunc_u32(seen + r - 42))
+}
