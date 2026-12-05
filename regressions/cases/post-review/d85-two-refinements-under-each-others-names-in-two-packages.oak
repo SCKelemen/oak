@@ -1,0 +1,31 @@
+// Two refinements under each other's builtin names are refused in one
+// file as types that hold each other (OAK-T0902; docs/spec/20-types.md
+// section 11.0c). In two packages with one import they are another
+// arrangement: `b` has nothing in scope under `u8`, so its base is the
+// builtin, and the base `u16` that `a` writes alone where a type stands
+// is the builtin too (docs/spec/83-modules.md section 7). No reading
+// closes a cycle, the module builds, and every mode of `oak prove` ends.
+// The case holds that: a change that makes a reading close the cycle
+// here shows as a lane that does not end.
+// finding: library-language-requests-2026-11 D85
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module b {
+  pub u16: type = u8 where value > 5
+  pub one: (): i32 = 1
+}
+
+module a {
+  { u16, one } := import("main/b")
+  pub u8: type = u16 where value > 5
+  pub keep: (x: u16): Bool = u8(x) == x
+  pub run: (): i32 = (one() == 1 && keep(300)) ? 42 | 9
+}
+
+held: theorem (x: u16) { x <= 5 || a.keep(x) }
+
+main: (): i32 = a.run()
