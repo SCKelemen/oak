@@ -1180,8 +1180,9 @@ generic type; and also for the scalars the list does not name: `u128`, the
 8-bit floats, a refinement of a scalar, which is a typedef of its base,
 and the integers and floats of the `c` library other than `c.Size` and
 `c.Bool`. A type the emitter has no case for therefore takes an
-initializer that is right for it. A function type is `= 0`, the null pointer; no checked
-program declares one without a value (`OAK-T0801`, `10-syntax.md` §2).
+initializer that is right for it. A function type is `= 0`, the null
+pointer; no checked program declares one without a value (`OAK-T0801`,
+`10-syntax.md` §2).
 
 Two functions used to decide it. A global asked the syntax of its
 annotation and took `= 0` unless the type was an index expression,
