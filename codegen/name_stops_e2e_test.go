@@ -358,3 +358,151 @@ program.c:6:1: note: in expansion of macro 'OAK_NAME_IS_FREE'
 		}
 	}
 }
+
+// hostNamedRows are the kinds of name a unit writes as a header's or the
+// host's own, or under a form of the emitter's, and not as the program
+// spelled a value (docs/spec/90-backend.md, "C identifier mangling"). A
+// stop line asks whether a value name of the program is a macro of a
+// header, so none of these may have one: the first row is the usual way to
+// name a target constant, and with a line for it the constant's own header
+// stopped every C compiler. Each row is named like a macro of its own
+// header where the kind has one to be named like.
+//
+// unasked are the names the unit must hold no line for, asked the value
+// names beside them that it must hold one for, and exit what the built
+// program gives; a row with a negative exit is read and not built.
+//
+// The kinds, and what the unit writes for each:
+//
+//   - a target constant: a static under oak_const_ and the name, whose
+//     initializer is the header's identifier, and every read under the
+//     same prefix;
+//   - an extern binding: a declaration under oak_extern_ and the name,
+//     and the symbol in its assembler label, where the preprocessor reads
+//     it (a host may redirect a binding; a header's object-like macro of
+//     the symbol renames it, which is listed for the FFI);
+//   - an export: its wrapper under oak_export_ and the symbol, the symbol
+//     as a string in the wrapper's label, and the symbol once in
+//     parentheses, declared (compiler/e2e_c_export_labels_test.go holds an
+//     export under each kind of macro);
+//   - main, a function, a type, a method and a package: under oak_ and
+//     the name, or the C entry point;
+//   - the unit's own names (oak_..., u8, Bool, the members tag and payload
+//     of a sum type): the emitter's, with no line; a value of the program
+//     spelled like one of the plain ones is the program's and has a line.
+//
+// The language has no extern variable and names no type of a header: a
+// type of the `c` library is spelled from the checker's table.
+var hostNamedRows = []struct {
+	kind, source   string
+	unasked, asked []string
+	exit           int
+}{
+	{"a target constant under the name of the macro it reads", `
+CLOCK_REALTIME: c.Int = c.const("CLOCK_REALTIME", "<time.h>")
+
+zq_is: (zq_id: c.Int): Bool = i32(zq_id) == i32(CLOCK_REALTIME)
+
+main: (): i32 {
+  zq_is(CLOCK_REALTIME) ? 42 | 7
+}
+`, []string{"CLOCK_REALTIME"}, []string{"zq_id"}, 42},
+	{"a target constant under another name", `
+zq_realtime: c.Int = c.const("CLOCK_REALTIME", "<time.h>")
+
+zq_is: (zq_id: c.Int): Bool = i32(zq_id) == i32(zq_realtime)
+
+main: (): i32 {
+  zq_is(zq_realtime) ? 42 | 7
+}
+`, []string{"zq_realtime", "CLOCK_REALTIME"}, []string{"zq_id"}, 42},
+	{"an extern binding under the name of its symbol", `
+abs: (zq_v: c.Int): c.Int = c.extern("abs")
+
+main: (): i32 = i32(abs(c.Int(-42)))
+`, []string{"abs"}, []string{"zq_v"}, 42},
+	{"an extern binding under a name that <stdio.h> may define as a function-like macro", `
+putchar_unlocked: (zq_ch: c.Int): c.Int = c.extern("putchar_unlocked")
+
+main: (): i32 = i32(putchar_unlocked(c.Int(42)))
+`, []string{"putchar_unlocked"}, []string{"zq_ch"}, 42},
+	{"extern bindings under names that a header may define as object-like macros", `
+stdin: (): c.Ptr = c.extern("stdin")
+errno: (): c.Int = c.extern("errno")
+
+main: (): i32 = 42
+`, []string{"stdin", "errno"}, nil, -1},
+	{"an export, its symbol and its wrapper", `
+export("zq_d73_symbol") pub zq_exported: (zq_x: u32): u32 = zq_x + 40
+
+main: (): i32 = i32_bits_u32(zq_exported(2))
+`, []string{"zq_d73_symbol", "zq_exported"}, []string{"zq_x"}, 42},
+	{"main", `
+main: (): i32 = 42
+`, []string{"main"}, nil, 42},
+	{"a function and a type under names that <stdio.h> may define as macros", `
+P_tmpdir: (zq_seed: u32): u32 = zq_seed + 2
+
+L_ctermid: type = struct {
+  zq_v: u32
+}
+
+main: (): i32 {
+  zq_r: L_ctermid = L_ctermid { zq_v: P_tmpdir(40) }
+  i32_bits_u32(zq_r.zq_v)
+}
+`, []string{"P_tmpdir", "L_ctermid"}, []string{"zq_seed", "zq_v", "zq_r"}, 42},
+	{"values of the program spelled like the plain names of the unit's own records", `
+ZqCell: type = struct {
+  tag: u32
+  payload: u32
+}
+
+main: (): i32 {
+  value: ZqCell = ZqCell { tag: 40, payload: 2 }
+  res: u32 = value.tag + value.payload
+  i32_bits_u32(res)
+}
+`, []string{"ZqCell"}, []string{"tag", "payload", "value", "res"}, 42},
+}
+
+func TestANameTheUnitWritesAsTheHostsHasNoStopLine(t *testing.T) {
+	cc := hostCompiler(t)
+	dir := t.TempDir()
+	for _, row := range hostNamedRows {
+		generated, err := emitProgram(dir, row.source)
+		if err != nil {
+			t.Errorf("%s: the program does not compile: %v", row.kind, err)
+			continue
+		}
+		names, _, _ := unitStops(t, generated)
+		stopped := map[string]bool{}
+		for _, name := range names {
+			stopped[name] = true
+		}
+		for _, name := range row.unasked {
+			if stopped[name] {
+				t.Errorf("%s: the unit holds a stop line for %s, which it does not write as a value of the program", row.kind, name)
+			}
+		}
+		for _, name := range row.asked {
+			if !stopped[name] {
+				t.Errorf("%s: the unit holds no stop line for %s, which it writes as the program spelled it", row.kind, name)
+			}
+		}
+		if len(names) != len(row.asked) {
+			t.Errorf("%s: the unit holds stop lines for %v, want %v and no other", row.kind, names, row.asked)
+		}
+		if row.exit < 0 {
+			continue
+		}
+		status, _, stoppedAt := runC(t, cc, dir, "row", generated)
+		if stoppedAt != "" {
+			t.Errorf("%s: the C compiler stops at the unit:\n%s", row.kind, stoppedAt)
+			continue
+		}
+		if status != row.exit {
+			t.Errorf("%s: the built program exits %d, want %d", row.kind, status, row.exit)
+		}
+	}
+}
