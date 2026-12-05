@@ -47,6 +47,10 @@ type outcome struct {
 
 var codeOf = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
 
+// minusInAName finds a name of the emitted C that holds a minus sign: the
+// name of an instance at a negative argument.
+var minusInAName = regexp.MustCompile(`\boak_[A-Za-z0-9_]*_-[0-9]+`)
+
 // firstLine is the first line of an error that names a code, without the
 // directory.
 func firstLine(err error, dir string) string {
@@ -68,8 +72,9 @@ func firstLine(err error, dir string) string {
 }
 
 // run checks the program as `oak vet` does, emits its C as a build does,
-// and runs its main in the interpreter.
-func run(dir, source string) (out outcome) {
+// and runs its main in the interpreter. With checkOnly it checks the
+// program as a command that generates no code does, and emits nothing.
+func run(dir, source string, checkOnly bool) (out outcome) {
 	outer := ice.Current()
 	defer func() {
 		if value := recover(); value != nil {
@@ -84,12 +89,24 @@ func run(dir, source string) (out outcome) {
 	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		return outcome{verdict: "internal: " + err.Error()}
 	}
-	model, err := compiler.New().WithFile(path, source).WithCodegenChecks().SemanticModel().Get()
+	compilation := compiler.New().WithFile(path, source)
+	if !checkOnly {
+		compilation = compilation.WithCodegenChecks()
+	}
+	model, err := compilation.SemanticModel().Get()
 	if err != nil {
 		return outcome{verdict: "refused: " + firstLine(err, dir), text: err.Error()}
 	}
-	if _, err := compiler.New().WithFile(path, source).WithCodegenChecks().EmitC().Get(); err != nil {
-		return outcome{verdict: "emit: " + firstLine(err, dir), text: err.Error()}
+	if !checkOnly {
+		emitted, err := compilation.EmitC().Get()
+		if err != nil {
+			return outcome{verdict: "emit: " + firstLine(err, dir), text: err.Error()}
+		}
+		// An instance is named by its arguments, and the C compiler is
+		// not run here: a name it would stop at is found in the text.
+		if name := minusInAName.FindString(emitted); name != "" {
+			return outcome{verdict: "emit: the emitted C names " + name + ", which no C compiler takes"}
+		}
 	}
 	out.verdict = "ok"
 	env := object.NewEnvironment()
@@ -218,7 +235,7 @@ func TestAValueArgumentIsHeldToItsKind(t *testing.T) {
 	// A place whose control is refused takes no value argument.
 	places := map[string]outcome{}
 	for index, place := range valueargs.Places() {
-		places[place.Name] = run(filepath.Join(base, fmt.Sprintf("control-%02d", index)), valueargs.Control(place))
+		places[place.Name] = run(filepath.Join(base, fmt.Sprintf("control-%02d", index)), valueargs.Control(place), place.CheckOnly)
 	}
 	results := make([]outcome, len(rows))
 	jobs := make(chan int)
@@ -228,7 +245,7 @@ func TestAValueArgumentIsHeldToItsKind(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			for index := range jobs {
-				results[index] = run(filepath.Join(base, fileName(rows[index].Name())), rows[index].Source)
+				results[index] = run(filepath.Join(base, fileName(rows[index].Name())), rows[index].Source, rows[index].Place.CheckOnly)
 			}
 		}()
 	}
@@ -300,7 +317,7 @@ func TestAnArgumentIsALiteral(t *testing.T) {
 	base := t.TempDir()
 	var lines []string
 	for index, form := range valueargs.Forms() {
-		got := run(filepath.Join(base, fmt.Sprintf("form-%02d", index)), form.Source)
+		got := run(filepath.Join(base, fmt.Sprintf("form-%02d", index)), form.Source, false)
 		accepted := got.verdict == "ok" && got.value == fmt.Sprint(valueargs.Gives)
 		class := held
 		switch {
@@ -322,6 +339,38 @@ func TestAnArgumentIsALiteral(t *testing.T) {
 	}
 	if out := os.Getenv(envOut); out != "" {
 		if err := os.WriteFile(out+".forms", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAnArgumentNamesItsInstance holds the instances to their arguments
+// (docs/spec/20-types.md section 11.0): one number written two ways is one
+// instance, two numbers are two, and each is named by the number the
+// program wrote, in a name a C compiler takes.
+func TestAnArgumentNamesItsInstance(t *testing.T) {
+	base := t.TempDir()
+	var lines []string
+	for index, pair := range valueargs.Pairs() {
+		got := run(filepath.Join(base, fmt.Sprintf("pair-%02d", index)), pair.Source, false)
+		class := held
+		switch {
+		case pair.Accepted && strings.HasPrefix(got.verdict, "refused: "):
+			class = refusedWithin
+		case pair.Accepted && got.verdict != "ok":
+			class = stopped
+		case pair.Accepted && got.value != fmt.Sprint(valueargs.Gives):
+			class = otherValue
+		case !pair.Accepted && !strings.HasPrefix(got.verdict, "refused: "):
+			class = acceptedPast
+		}
+		lines = append(lines, fmt.Sprintf("pair\t%s\t%t\t%s\t%s", pair.Name, pair.Accepted, class, got))
+		if class != held && os.Getenv(envOut) == "" {
+			t.Errorf("%s: %s: %s", pair.Name, class, got)
+		}
+	}
+	if out := os.Getenv(envOut); out != "" {
+		if err := os.WriteFile(out+".pairs", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

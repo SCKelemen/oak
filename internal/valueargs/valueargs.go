@@ -150,6 +150,12 @@ type Place struct {
 	Length bool
 	// Code is the code a refusal at this place has.
 	Code string
+	// CheckOnly says that no compiled lane takes the place, whatever the
+	// argument (a type declared in a body, OAK-C0303; a method whose
+	// receiver is no declared sum type, OAK-C0304): a check that
+	// generates no code takes it, `oak prove` and a session, and the
+	// place is tried as they try it (docs/spec/90-backend.md section 5b).
+	CheckOnly bool
 }
 
 const (
@@ -196,6 +202,10 @@ func Places() []Place {
 		typed("a function type", "read: (t: Tag[{V}]): u8 = t.x\nmain: (): i32 {\n  f: (Tag[{V}]) -> u8 = read\n  42\n}\n"),
 		typed("a parameter of a theorem", "holds: theorem (t: Tag[{V}]) { t.x == t.x }\nmain: (): i32 = 42\n"),
 		typed("a parameter of a function literal", "main: (): i32 {\n  f := fn(t: Tag[{V}]): u8 = t.x\n  42\n}\n"),
+		{Name: "a type declared in a body", Group: TypeApplication, Code: "OAK-T1501", CheckOnly: true,
+			Source: "main: (): i32 {\n  Tag[N: {K}]: type = struct { x: u8 }\n  t: Tag[{V}] = Tag { x: 42 }\n  i32(t.x)\n}\n"},
+		{Name: "the receiver of a method", Group: TypeApplication, Code: "OAK-T1501", CheckOnly: true,
+			Source: tagged + "fn (t: Tag[{V}]) get() -> u8 = t.x\nmain: (): i32 = 42\n"},
 
 		called("a call", "count[N: {K}]: (): {H} = {H}(N)\nmain: (): i32 = count[{V}]() == {E} ? 42 | 7\n", false),
 		called("a call, returned at the kind", "count[N: {K}]: (): {K} = N\nmain: (): i32 {\n  n := count[{V}]()\n  42\n}\n", false),
@@ -338,4 +348,43 @@ func Forms() []Form {
 		}
 	}
 	return forms
+}
+
+// Pair is a program that gives a value parameter two arguments, or one
+// argument written two ways.
+type Pair struct {
+	Name, Source string
+	// Accepted says that the program is accepted and gives 42; otherwise
+	// it hands a value of one instance where another stands and is
+	// refused.
+	Accepted bool
+}
+
+// Pairs lists the programs that hold an instance to its argument: one
+// number is one instance however it is written, two numbers are two
+// instances, and each has a name of its own that a C compiler takes
+// (docs/spec/20-types.md section 11.0: an instance is a distinct nominal
+// type). The instance at 18446744073709551615 was named by the literal's
+// low 64 bits read as signed, `Tag_-1`.
+func Pairs() []Pair {
+	const (
+		byteTag = "Tag[N: u8]: type = struct { x: u8 }\n"
+		wideTag = "Tag[N: u64]: type = struct { x: u8 }\n"
+		top     = "18446744073709551615"
+		half    = "9223372036854775808"
+	)
+	return []Pair{
+		{Name: "one number in two bases", Accepted: true,
+			Source: byteTag + "read: (t: Tag[255]): u8 = t.x\nmain: (): i32 {\n  a: Tag[0xFF] = Tag { x: 42 }\n  i32(read(a))\n}\n"},
+		{Name: "one number of 2^63 and above in two bases", Accepted: true,
+			Source: wideTag + "read: (t: Tag[" + top + "]): u8 = t.x\nmain: (): i32 {\n  a: Tag[0xFFFFFFFFFFFFFFFF] = Tag { x: 42 }\n  i32(read(a))\n}\n"},
+		{Name: "two numbers of 2^63 and above, each its own instance", Accepted: true,
+			Source: wideTag + "first: (t: Tag[" + top + "]): u8 = t.x\nsecond: (t: Tag[" + half + "]): u8 = t.x\nmain: (): i32 {\n  a: Tag[" + top + "] = Tag { x: 40 }\n  b: Tag[" + half + "] = Tag { x: 2 }\n  i32(first(a)) + i32(second(b))\n}\n"},
+		{Name: "two numbers of 2^63 and above, one where the other stands", Accepted: false,
+			Source: wideTag + "read: (t: Tag[" + half + "]): u8 = t.x\nmain: (): i32 {\n  a: Tag[" + top + "] = Tag { x: 42 }\n  i32(read(a))\n}\n"},
+		{Name: "2^64-1 and one, one where the other stands", Accepted: false,
+			Source: wideTag + "read: (t: Tag[1]): u8 = t.x\nmain: (): i32 {\n  a: Tag[" + top + "] = Tag { x: 42 }\n  i32(read(a))\n}\n"},
+		{Name: "two instances of a function at 2^63 and above", Accepted: true,
+			Source: "count[N: u64]: (): u64 = N\nmain: (): i32 = count[" + top + "]() - count[" + half + "]() == u64(9223372036854775807) ? 42 | 7\n"},
+	}
 }
