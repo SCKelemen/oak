@@ -611,6 +611,12 @@ func formatProtocolLensTitle(ps *proverState, digests packageDigestInfo, props [
 	if open > 0 {
 		return fmt.Sprintf("○ open (%d open, %d decided)", open, decided)
 	}
+	// A property that has no verdict yet, one of another file after a
+	// call that proved one theorem alone, is not said decided with the
+	// rest.
+	if cached < len(props) {
+		return fmt.Sprintf("▶ Prove protocol (%d of %d properties decided)", decided, len(props))
+	}
 	return fmt.Sprintf("✓ decided (%d properties)", decided)
 }
 

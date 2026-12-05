@@ -178,7 +178,10 @@ func TestTheLensOfAProtocolSaysWhatTheCallsRowsSay(t *testing.T) {
 // lens of its protocol (library request D105): the program that was
 // reported. One invariant stands beside the protocol and holds; another
 // stands in a second file and is broken. The call refutes the second, and
-// the lens over the protocol said `✓ decided (1 properties)`.
+// the lens over the protocol said `✓ decided (1 properties)`. It counts
+// the protocol's properties with the verdicts it has: where one has none
+// yet, it says how many of them are decided, and not that the protocol
+// is.
 func TestTheLensCountsAnInvariantOfAnotherFile(t *testing.T) {
 	files := map[string]string{
 		"oak.mod": "module example.com/held\noak 0.1.0\n",
@@ -198,6 +201,14 @@ func TestTheLensCountsAnInvariantOfAnotherFile(t *testing.T) {
 		"laws.oak": "package main\n\nbroken: theorem (s: GateState, d: GateData) { d.n <= u8(3) }\n",
 	}
 	session := openDocuments(t, files, "main.oak")
+	// One theorem proved alone: the protocol's other invariant has no
+	// verdict yet, and the lens does not say the protocol decided.
+	if rows, failure, _ := session.prove(cmdProveTheorem, session.uri("main.oak"), "kept"); failure != "" || len(rows) != 1 || rows[0].Status != prove.Decided {
+		t.Fatalf("the call for the theorem beside the protocol: %+v (%s); want it decided", rows, failure)
+	}
+	if want, got := "▶ Prove protocol (1 of 2 properties decided)", session.lenses("main.oak")[3]; got != want {
+		t.Errorf("after one theorem is proved alone, the lens of the protocol is %q, want %q", got, want)
+	}
 	rows, failure, published := session.prove(cmdProveFile, session.uri("main.oak"))
 	said := map[string]prove.Status{}
 	for _, row := range rows {
