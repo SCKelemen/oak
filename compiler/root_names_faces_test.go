@@ -306,6 +306,13 @@ func TestAGivenUpNameIsPrintedAsTheProgramWroteIt(t *testing.T) {
 				if model == nil {
 					t.Fatalf("%s: no model and no error", form)
 				}
+				// What the language server, a layout note and a report ask
+				// the checker for: the spelling of a declared type's name.
+				for _, stmt := range model.Tree.Root.Statements {
+					if declared, isType := stmt.(*ast.ADTType); isType && declared.Name != nil {
+						holds("the checker's spelling of a declared type", model.TypeChecker.SourceSpellingOfName(declared.Name.Value))
+					}
+				}
 				for what, emit := range map[string]func() (string, error){
 					"the emitted C":       func() (string, error) { return compilation().WithCodegenChecks().EmitC().Get() },
 					"the header":          func() (string, error) { return compilation().WithCodegenChecks().EmitHeader().Get() },
