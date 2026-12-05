@@ -235,18 +235,19 @@ func writtenRows() []writtenRow {
 		twinIm:     importer{imports: []string{imp("gw")}, run: "gw.probe() + 40"},
 	})
 
-	// The abstract type of a sealed import: the instance holds the type
-	// the importer names, which is the fresh one.
+	// The abstract type of a sealed import. The importer names its fresh
+	// type (section 6.3), which is opaque for the importer and for no
+	// other package: whether an instance may hold it is not settled, and
+	// an argument named through a sealed import is refused until it is.
 	sealedLib := "package t\n\npub Key: type = struct { v: u16 }\npub make: (v: u16): Key = Key { v: v }\npub read: (k: Key): u16 = k.v\n"
 	sealed := "h: { Key: type, make: (u16) -> Key, read: (Key) -> u16 } = " + imp("t")
 	rows = append(rows, writtenRow{
-		kind:       "sealed",
-		use:        "an-abstract-type-passed-through",
-		generic:    map[string]string{"g/g.oak": "package g[T]\n\npub probe: (x: T): T = x\n"},
-		others:     map[string]string{"t/t.oak": sealedLib},
-		im:         importer{imports: []string{sealed, one("h.Key")}, run: "u32(h.read(inst.probe(h.make(42))))"},
-		twinOthers: map[string]string{"t/t.oak": sealedLib},
-		twinIm:     importer{imports: []string{sealed}, run: "u32(h.read(h.make(42)))"},
+		kind:    "sealed",
+		use:     "an-abstract-type-passed-through",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\npub probe: (x: T): T = x\n"},
+		others:  map[string]string{"t/t.oak": sealedLib},
+		im:      importer{imports: []string{sealed, one("h.Key")}, run: "u32(h.read(inst.probe(h.make(42))))"},
+		code:    NotAnArgument,
 	})
 
 	// A parameter of a function of the package under the name of the
@@ -311,9 +312,41 @@ func writtenRows() []writtenRow {
 		},
 	)
 	rows = append(rows, ownLabels()...)
+	rows = append(rows, lostUses()...)
 	rows = append(rows, behindThePass()...)
 	rows = append(rows, asACallSays()...)
 	return rows
+}
+
+// lostUses are the rows of the one form the copy cannot keep: the
+// parameter written as a callee, or as a type argument in brackets after
+// a callee, inside the scope of a value the function binds under the
+// parameter's spelling. The checker reads a builtin's forms before it
+// asks the scope, so at a builtin the instance used to read the type
+// there; a copy that leaves the name to the function's binder would call
+// the binder. The package is refused as a generic function is for a
+// binder under its type parameter's name (OAK-T1007,
+// docs/spec/20-types.md section 11.2), at a builtin and at a declared
+// type alike.
+func lostUses() []writtenRow {
+	callee := "pub probe: (): u32 {\n  T: u32 = 40\n  u32(T(2)) + T\n}\n"
+	applied := "same[X]: (v: X): X = v\npub probe: (): u32 {\n  T: u32 = 40\n  u32(same[T](2)) + T\n}\n"
+	lost := func(use, text, arg string, decls []string) writtenRow {
+		return writtenRow{
+			kind:    "lost-use",
+			use:     use,
+			generic: map[string]string{"g/g.oak": "package g[T]\n\n" + text},
+			im:      importer{imports: []string{one(arg)}, decls: decls, run: "inst.probe()"},
+			code:    "OAK-T1007",
+		}
+	}
+	own := []string{refinementOf("Ow", "u16", "1")}
+	return []writtenRow{
+		lost("a-callee-under-a-local-at-a-builtin", callee, "u16", nil),
+		lost("a-callee-under-a-local-at-a-declared-type", callee, "Ow", own),
+		lost("a-type-argument-under-a-local-at-a-builtin", applied, "u16", nil),
+		lost("a-type-argument-under-a-local-at-a-declared-type", applied, "Ow", own),
+	}
 }
 
 // ownLabels are the rows of a label of the generic package under the

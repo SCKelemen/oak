@@ -452,6 +452,34 @@ var arguments = []argument{
 	},
 }
 
+// NotAnArgument is the code of an import whose argument is none of what
+// section 6.7 lists.
+const NotAnArgument = "OAK-M0302"
+
+// held says what a row of the generated part of the table is held to
+// where it is not its twin.
+//
+// A generic package that hands its own parameter on: section 6.7 lists
+// what an argument is, and a parameter of the importing package is not on
+// the list; whether an instance's own imports take its arguments is not
+// said. The import is refused with the chapter's code, in the file of
+// the package that writes it, until that is decided.
+//
+// A builtin beside a declaration of the root under its name, read as a
+// value: the instance's `u16(42)` is a call, and a refinement the root
+// declares under the name takes a call of it in any package of the
+// program (library request D94). The row is counted until that is
+// repaired; with the declaration in any other package it is its twin.
+func held(row Row) Row {
+	switch {
+	case row.Importer == HandsOn:
+		row.Code, row.Twin = NotAnArgument, nil
+	case row.Kind == "builtin-beside-a-declaration" && row.Importer == Root && row.Use == "value":
+		row.Open, row.Twin = "a refinement of the root under a builtin's name takes a call of the name in another package (D94)", nil
+	}
+	return row
+}
+
 // Rows is the table.
 func Rows() []Row {
 	var rows []Row
@@ -469,7 +497,7 @@ func Rows() []Row {
 				}
 				tim, tfiles := twin(u, where)
 				row.Twin = place(where, tim, tfiles)
-				rows = append(rows, row)
+				rows = append(rows, held(row))
 			}
 		}
 	}
@@ -481,7 +509,7 @@ func Rows() []Row {
 			row.Files = place(where, importer{imports: []string{line}, run: u.calls(alias, "")}, generics(u, where))
 			tim, tfiles := builtinTwin(u, where, "42", nil)
 			row.Twin = place(where, tim, tfiles)
-			rows = append(rows, row)
+			rows = append(rows, held(row))
 		}
 	}
 	rows = append(rows, written()...)
