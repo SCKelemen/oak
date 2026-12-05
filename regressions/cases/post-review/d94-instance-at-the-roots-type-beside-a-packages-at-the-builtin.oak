@@ -1,0 +1,38 @@
+// The same two instances with the generic record in another package: a
+// function of the package takes `Pair[u8]` at the builtin type, and the
+// root makes the record at a refinement it declares under `u8`, which
+// only an inferred argument can name (docs/spec/20-types.md section
+// 11.0c). The package's parameter is the instance at the builtin type,
+// under the spelling the application gives, on every lane; the root's
+// instance has a name no application spells (docs/spec/83-modules.md
+// section 3.4). Before the root's declaration was kept to the root the
+// program was refused (OAK-T1101).
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided each_its_own
+module p {
+  pub Pair[T]: type = struct { a: T, b: u8, c: u32 }
+
+  pub of_builtin: (q: Pair[u8]): u32 = u32(q.a) + u32(q.b) + q.c
+
+  pub make: (x: u8, y: u8, z: u32): Pair[u8] = Pair { a: x, b: y, c: z }
+}
+
+u8: type = u16 where value < 300
+
+wrap[T]: (x: T, y: u8, z: u32): p.Pair[T] = p.Pair { a: x, b: y, c: z }
+
+second[T]: (q: p.Pair[T]): u32 = u32(q.b) + q.c
+
+own: (): u32 {
+  q := wrap(u8(293), 3, 4)
+  u32(u16(q.a)) + second(q)
+}
+
+each_its_own: theorem () { own() == 300 && p.of_builtin(p.make(200, 2, 3)) == 205 }
+
+main: (): i32 = own() == 300 ? (p.of_builtin(p.make(200, 2, 3)) == 205 ? 42 | 2) | (p.of_builtin(p.make(200, 2, 3)) == 205 ? 1 | 3)
