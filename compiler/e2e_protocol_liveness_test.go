@@ -85,9 +85,12 @@ main: (): i32 = 0
 		t.Errorf("no data: got %v", err)
 	}
 
-	jar := os.Getenv("OAK_TLA2TOOLS_JAR")
-	if _, err := exec.LookPath("java"); err != nil || jar == "" {
-		t.Skip("set OAK_TLA2TOOLS_JAR (and have java) to model-check the generated module")
+	// The runtime and the jar are the ones LocateTLC finds, so the test
+	// runs where `oak protocol --conform --tlc` would run TLC and skips
+	// with the locator's reason where it would not.
+	java, jar, reason := LocateTLC()
+	if reason != "" {
+		t.Skip(reason)
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Quantum.tla"), []byte(module), 0o644); err != nil {
@@ -98,7 +101,7 @@ main: (): i32 = 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "java", "-cp", jar, "tlc2.TLC", "-deadlock", "Quantum.tla")
+	cmd := exec.CommandContext(ctx, java, "-cp", jar, "tlc2.TLC", "-deadlock", "Quantum.tla")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "No error has been found") {
@@ -110,7 +113,7 @@ main: (): i32 = 0
 	if err := os.WriteFile(filepath.Join(dir, "Quantum.tla"), []byte(unfair), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd = exec.CommandContext(ctx, "java", "-cp", jar, "tlc2.TLC", "-deadlock", "Quantum.tla")
+	cmd = exec.CommandContext(ctx, java, "-cp", jar, "tlc2.TLC", "-deadlock", "Quantum.tla")
 	cmd.Dir = dir
 	out, _ = cmd.CombinedOutput()
 	// TLC 2.19 says "Temporal properties were violated", later releases

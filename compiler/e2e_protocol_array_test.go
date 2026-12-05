@@ -81,11 +81,13 @@ func TestProtocolArrayTLAModule(t *testing.T) {
 			t.Errorf("module lacks %q:\n%s", want, module)
 		}
 	}
-	// With TLC available, the generated module model-checks as is.
-	jar := os.Getenv("OAK_TLA2TOOLS_JAR")
-	java := "java"
-	if _, err := exec.LookPath(java); err != nil || jar == "" {
-		t.Skip("set OAK_TLA2TOOLS_JAR (and have java) to model-check the generated module")
+	// With TLC available, the generated module model-checks as is. The
+	// runtime and the jar are the ones LocateTLC finds, so the test runs
+	// where `oak protocol --conform --tlc` would run TLC and skips with the
+	// locator's reason where it would not.
+	java, jar, reason := LocateTLC()
+	if reason != "" {
+		t.Skip(reason)
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Slots.tla"), []byte(module), 0o644); err != nil {
