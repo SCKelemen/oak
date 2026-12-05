@@ -1303,6 +1303,9 @@ func (comp Compilation) EmitCBuild() Stage[CBuildOutput] {
 }
 
 func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[CBuildOutput] {
+	if comp.options.VerifiedProfile {
+		return Failure[CBuildOutput](fmt.Errorf("verified profile: %s uses the C backend, which is outside the verified native profile (--verified)", entry))
+	}
 	if _, err := comp.requireBackend(target.BackendC, entry); err != nil {
 		return Failure[CBuildOutput](err)
 	}
@@ -1494,7 +1497,13 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	held := map[string][]string{}
 	total := 0
 	for name, verdict := range lowered.Model.NativeVerdicts {
-		if verdict.Kind == asm.VerdictProven && len(verdict.SystemEffects) == 0 {
+		if verdict.Kind == asm.VerdictProven && len(verdict.SystemEffects) == 0 && !verdict.Beyond() {
+			continue
+		}
+		if verdict.Kind == asm.VerdictProven && verdict.Beyond() {
+			key := "proven using an unverified spelling rule beyond the bit-level decider"
+			held[key] = append(held[key], printed(name))
+			total++
 			continue
 		}
 		held[verdictReason(verdict)] = append(held[verdictReason(verdict)], printed(name))

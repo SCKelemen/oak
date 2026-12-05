@@ -223,10 +223,14 @@ func (x *pathExecutor) stepRV64Float(instr Instruction, state *symbolicState) (s
 			target = 64
 		}
 		op := "fcvtzs"
+		nanMax := (uint64(1) << uint(target-1)) - 1
 		if base[6] == 'u' {
 			op = "fcvtzu"
+			nanMax = mask(target)
 		}
-		value := floatTerm(op, target, truncate(a, source))
+		src := truncate(a, source)
+		ordered, _ := floatCompare("==", src, src, source)
+		value := iteTerm(ordered, floatTerm(op, target, src), constTerm(nanMax, target))
 		if target == 32 {
 			value = extendTerm(value, 32, 64, true)
 		} else {
@@ -283,16 +287,13 @@ func (x *pathExecutor) frameAccessRV64Float(reg Register, mem Memory, width int,
 		if !ok {
 			return "unbound floating-point register read", false
 		}
-		state.frame[addr] = frameSlot{value: truncate(value, 8*width), width: width}
+		state.storeSlot(addr, truncate(value, 8*width), int64(width))
 		return "", true
 	}
-	slot, stored := state.frame[addr]
-	if !stored {
+	loaded, ok := x.loadFrame(state, addr, int64(width))
+	if !ok {
 		return "a load from a frame slot never stored on this path", false
 	}
-	if slot.width != width {
-		return "a load whose width differs from the slot's store", false
-	}
-	state.write(reg, truncate(slot.value, 8*width))
+	state.write(reg, truncate(loaded, 8*width))
 	return "", true
 }

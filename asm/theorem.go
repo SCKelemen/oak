@@ -556,13 +556,27 @@ func (lo *oakLowering) dischargeObligations(assume *term) (refusal *Decision, re
 func unsignedDivisionFacts(roots []*term) *term {
 	facts := constTerm(1, 1)
 	seen := map[*term]bool{}
-	var walk func(*term)
-	walk = func(t *term) {
-		if t == nil || seen[t] {
+	var walk func(*term, map[string]bool)
+	walk = func(t *term, bound map[string]bool) {
+		if t == nil {
 			return
 		}
-		seen[t] = true
-		if t.kind == termFloat && (t.op == "udiv" || t.op == "rv.udiv") && t.left != nil && t.right != nil && t.cond == nil {
+		if len(bound) == 0 {
+			if seen[t] {
+				return
+			}
+			seen[t] = true
+		}
+		if t.kind == termQuant {
+			nextBound := make(map[string]bool, len(bound)+1)
+			for name := range bound {
+				nextBound[name] = true
+			}
+			nextBound[t.name] = true
+			walk(t.left, nextBound)
+			return
+		}
+		if t.kind == termFloat && (t.op == "udiv" || t.op == "rv.udiv") && t.left != nil && t.right != nil && t.cond == nil && !termMentionsAny(t, bound) {
 			a, b, w := t.left, t.right, t.width
 			zero := constTerm(0, w)
 			remainder := binaryTerm("sub", a, binaryTerm("mul", t, b))
@@ -570,15 +584,15 @@ func unsignedDivisionFacts(roots []*term) *term {
 			bounded := binaryTerm("or", cmpTerm("eq", b, zero), cmpTerm("ls", t, a))
 			facts = binaryTerm("and", facts, binaryTerm("and", truncate(divides, 1), truncate(bounded, 1)))
 		}
-		walk(t.left)
-		walk(t.right)
-		walk(t.cond)
+		walk(t.left, bound)
+		walk(t.right, bound)
+		walk(t.cond, bound)
 		for _, arg := range t.args {
-			walk(arg)
+			walk(arg, bound)
 		}
 	}
 	for _, root := range roots {
-		walk(root)
+		walk(root, nil)
 	}
 	return truncate(facts, 1)
 }

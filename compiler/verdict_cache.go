@@ -521,7 +521,7 @@ func verdictCacheKeyChecked(
 		}
 	}
 	write("compiler-sha256", compiler)
-	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), description, sourceText, declarations)
+	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), strconv.FormatBool(asmFn.System), asmFn.ResultSlot, description, sourceText, declarations)
 	// The decider's budget setting: a verdict under the escalated budget
 	// (OAK_VERIFY_BUDGET) is not a verdict under the base one.
 	write("verify-budget", os.Getenv("OAK_VERIFY_BUDGET"))
@@ -530,16 +530,51 @@ func verdictCacheKeyChecked(
 	}
 	globals := make([]string, 0, len(asmFn.Globals))
 	for name, global := range asmFn.Globals {
-		globals = append(globals, fmt.Sprintf("%s=%s/%d", name, global.Type, global.Bits))
+		globals = append(globals, fmt.Sprintf("%s=%s/%d/%t/%d", name, global.Type, global.Bits, global.Aggregate, global.Size))
 	}
 	sort.Strings(globals)
+	write("globals")
 	write(globals...)
 	composites := make([]string, 0, len(asmFn.Composites))
 	for name, comp := range asmFn.Composites {
 		composites = append(composites, fmt.Sprintf("%s=%+v", name, comp))
 	}
 	sort.Strings(composites)
+	write("composites")
 	write(composites...)
+	if len(asmFn.Externs) > 0 {
+		externs := make([]string, 0, len(asmFn.Externs))
+		for name, ext := range asmFn.Externs {
+			externs = append(externs, fmt.Sprintf("%s=%+v", name, ext))
+		}
+		sort.Strings(externs)
+		write("externs")
+		write(externs...)
+	}
+	if len(asmFn.Constants) > 0 {
+		constants := make([]string, 0, len(asmFn.Constants))
+		for name, c := range asmFn.Constants {
+			constants = append(constants, fmt.Sprintf("%s=%+v", name, c))
+		}
+		sort.Strings(constants)
+		write("constants")
+		write(constants...)
+	}
+	if len(asmFn.Tables) > 0 {
+		tables := make([]string, 0, len(asmFn.Tables))
+		for name, tbl := range asmFn.Tables {
+			tables = append(tables, fmt.Sprintf("%s=%+v", name, tbl))
+		}
+		sort.Strings(tables)
+		write("tables")
+		write(tables...)
+	}
+	if len(asmFn.FrameObjects) > 0 {
+		write("frame-objects")
+		for _, fo := range asmFn.FrameObjects {
+			write(fmt.Sprintf("%+v", fo))
+		}
+	}
 	// Collect direct callee roots from the source body, any verified rewrite
 	// body, and direct machine calls; each root's Merkle digest folds in its
 	// entire transitive call subgraph.
