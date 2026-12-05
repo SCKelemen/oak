@@ -624,8 +624,7 @@ func assignedOrAddressed(program *ast.Program, includeReadOnlyViews bool) map[st
 					return
 				}
 			case *ast.InvocationExpression:
-				fn, direct := node.Function.(*ast.Identifier)
-				if !includeReadOnlyViews && direct && fn.Value == "view" && len(node.Arguments) == 1 {
+				if !includeReadOnlyViews && builtinCall(node, "view") && len(node.Arguments) == 1 {
 					if addr, ok := node.Arguments[0].(*ast.PrefixExpression); ok && addr.Operator == "&" {
 						walk(reflect.ValueOf(addr.Right))
 						return

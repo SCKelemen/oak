@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/buildcache"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -868,10 +869,15 @@ func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if err := os.MkdirAll(dir, 0o700); err != nil || !trustedVerdictDir(dir) {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, key+".*.tmp")
+	// The temporary file is scratch, recorded where it is made: a signal
+	// or a limit that ends the command before the rename removes it
+	// (internal/childproc). Once renamed the name is gone, and the
+	// deferred removal finds nothing.
+	tmp, remove, err := childproc.CreateScratch(dir, key+".*.tmp")
 	if err != nil {
 		return
 	}
+	defer remove()
 	_, writeErr := tmp.Write(data)
 	closeErr := tmp.Close()
 	if writeErr != nil || closeErr != nil {

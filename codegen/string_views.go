@@ -8,7 +8,7 @@ import (
 // Definitions are inserted with slice helpers after the runtime/types and before
 // Oak functions. Function arguments evaluate once; neither bridge copies bytes.
 func (cg *CodeGenerator) emitStringViewCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	name, ok := call.Function.(*ast.Identifier)
+	name, ok := builtinCallee(call)
 	if !ok || len(call.Arguments) != 1 {
 		return false
 	}

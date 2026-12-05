@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -154,9 +155,13 @@ func commandRole(scenario string) int {
 		killDelay = time.Hour
 	case "nohup":
 		signal.Ignore(syscall.SIGHUP)
+	case "ending":
+		// The end waits for this command to be unwound, however long the
+		// machine takes to run it.
+		unwindDelay = time.Hour
 	}
 	switch scenario {
-	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited":
+	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice":
 		// Deferred first, as a command does, so that it runs last.
 		defer HandleSignals()()
 	}
@@ -220,6 +225,69 @@ func commandRole(scenario string) int {
 		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
 			Checkpoint()
+		}
+	case "made":
+		// Held where its scratch path has just been made: the path
+		// exists, and the command's next instruction has not run.
+		TestPoint = func(point, path string) {
+			if point == PointMade {
+				fmt.Printf("made %s\n", path)
+				time.Sleep(childLife)
+			}
+		}
+		_, _, err = MkdirScratch(windowDir(), "window-")
+		fmt.Println("went on")
+	case "making":
+		// Held where it is about to make a scratch path, until the
+		// process has removed what it had recorded. The sweep then waits
+		// for the command to go as far as it gets: until the path is made
+		// or could not be, or until the command waits for the lock.
+		release, went := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		TestPoint = func(point, _ string) {
+			switch point {
+			case PointMaking:
+				fmt.Println("making")
+				select {
+				case <-release:
+				case <-time.After(childLife):
+				}
+			case PointMade, PointUnmade, PointLocking:
+				select {
+				case <-release:
+					once.Do(func() { close(went) })
+				default:
+				}
+			case PointSwept:
+				close(release)
+				<-went
+			}
+		}
+		_, _, err = MkdirScratch(windowDir(), "window-")
+		fmt.Println("went on")
+	case "ending":
+		// In its own code when the end begins, and then asks for a
+		// scratch path: it is unwound there, and no path is made.
+		fmt.Println("busy")
+		select {
+		case <-super.ending:
+		case <-time.After(childLife):
+		}
+		_, _, err = MkdirScratch(windowDir(), "window-")
+		fmt.Println("went on")
+	case "twice":
+		// Records its scratch directory a second time, removes it through
+		// that record, and makes it again as the holder of the first
+		// record would go on using it: it is still recorded.
+		again := Scratch(os.Getenv(scratchEnv))
+		again()
+		if err := os.MkdirAll(filepath.Join(os.Getenv(scratchEnv), "nested"), 0o700); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		fmt.Println("busy")
+		for started := time.Now(); time.Since(started) < childLife; {
+			time.Sleep(time.Millisecond)
 		}
 	case "unwaited":
 		// As `oak test` keeps a worker: started, and not waited for while
@@ -302,6 +370,12 @@ func commandRole(scenario string) int {
 	}
 	fmt.Printf("returned %v\n", err)
 	return 0
+}
+
+// windowDir is where a command role makes a scratch path of its own: the
+// directory the test gave it its scratch directory in.
+func windowDir() string {
+	return filepath.Dir(os.Getenv(scratchEnv))
 }
 
 // awaitWatchdog returns the watchdog's process once it runs, or 0 after
@@ -766,6 +840,209 @@ func TestRunReportsTheChildsOwnEnd(t *testing.T) {
 	super.mu.Unlock()
 	if left != 0 {
 		t.Errorf("%d children are still recorded after they were collected", left)
+	}
+}
+
+// windowLeft lists the scratch paths a command role made for itself and
+// left.
+func windowLeft(t *testing.T, r *running) []string {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(r.scratch), "window-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
+// wentOn reports whether the command role printed that the call that
+// makes its scratch path returned. The command has ended.
+func wentOn(r *running) bool {
+	for _, fields := range r.skipped {
+		if len(fields) == 2 && fields[0] == "went" && fields[1] == "on" {
+			return true
+		}
+	}
+	for line := range r.lines {
+		if line == "went on" {
+			return true
+		}
+	}
+	return false
+}
+
+// A command that is ended where its scratch path has just been made
+// leaves nothing: the path was recorded in the step that made it. The
+// command is held there, so no moment is waited for. Found on 2026-12-04:
+// a path was made and recorded in two steps, and one that the end found
+// between the two stayed.
+func TestScratchMadeIsRecorded(t *testing.T) {
+	for _, c := range []struct {
+		sig    syscall.Signal
+		status int
+	}{{syscall.SIGTERM, 143}, {syscall.SIGINT, 130}} {
+		t.Run(c.sig.String(), func(t *testing.T) {
+			r := startCommand(t, "made")
+			made := r.line("made")
+			if len(made) != 2 {
+				t.Fatalf("the command reported %q, want its path", made)
+			}
+			if _, err := os.Stat(made[1]); err != nil {
+				t.Fatalf("the command is held where it made %s, and the path is not there: %v", made[1], err)
+			}
+			if err := syscall.Kill(r.cmd.Process.Pid, c.sig); err != nil {
+				t.Fatal(err)
+			}
+			if status := r.exit(); status != c.status {
+				t.Errorf("exit status %d, want %d", status, c.status)
+			}
+			if left := windowLeft(t, r); len(left) != 0 {
+				t.Errorf("left: %v", left)
+			}
+			scratchGone(t, r)
+		})
+	}
+}
+
+// A command that is about to make a scratch path when the process ends
+// makes none: let go once the sweep has removed what was recorded, it
+// waits for the lock the sweep holds to the exit. In two steps the path
+// was made behind the sweep and stayed.
+func TestNoScratchIsMadeBehindTheSweep(t *testing.T) {
+	r := startCommand(t, "making")
+	r.line("making")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	if left := windowLeft(t, r); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+	if wentOn(r) {
+		t.Error("the call that makes a scratch path returned behind the sweep")
+	}
+	scratchGone(t, r)
+}
+
+// A command that asks for a scratch path once the process has begun to
+// end is unwound there, as it is in Start: its deferred functions run and
+// no path is made.
+func TestNoScratchIsMadeOnceTheEndHasBegun(t *testing.T) {
+	r := startCommand(t, "ending")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	if left := windowLeft(t, r); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+	if wentOn(r) {
+		t.Error("the call that makes a scratch path returned once the end had begun")
+	}
+	scratchGone(t, r)
+	unwound(t, r)
+}
+
+// A path recorded twice stays recorded until each record's function has
+// run: removed through one record and made again, it goes with the sweep.
+func TestScratchRecordedTwiceGoesWithTheSweep(t *testing.T) {
+	r := startCommand(t, "twice")
+	r.line("busy")
+	if _, err := os.Stat(filepath.Join(r.scratch, "nested")); err != nil {
+		t.Fatalf("the command made its scratch directory again, and it is not there: %v", err)
+	}
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	scratchGone(t, r)
+}
+
+// recorded is how many times path is recorded.
+func recorded(path string) int {
+	super.mu.Lock()
+	defer super.mu.Unlock()
+	return super.scratch[path]
+}
+
+// The three ways to a scratch path make it and record it once, and the
+// function each returns removes the path and forgets it. A path that
+// could not be made is not recorded.
+func TestScratchIsMadeAndRecorded(t *testing.T) {
+	dir := t.TempDir()
+	directory, removeDirectory, err := MkdirScratch(dir, "directory-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, removeFile, err := CreateScratch(dir, "file-*.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	named := filepath.Join(dir, "named")
+	made, removeNamed, err := MakeScratch("named", func() (string, error) { return named, os.WriteFile(named, nil, 0o600) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made != named {
+		t.Errorf("MakeScratch returned %s, want the path its function made, %s", made, named)
+	}
+	for _, c := range []struct {
+		path   string
+		remove func()
+	}{{directory, removeDirectory}, {file.Name(), removeFile}, {named, removeNamed}} {
+		if _, err := os.Lstat(c.path); err != nil {
+			t.Errorf("%s was not made: %v", c.path, err)
+		}
+		if n := recorded(c.path); n != 1 {
+			t.Errorf("%s is recorded %d times, want once", c.path, n)
+		}
+		c.remove()
+		if _, err := os.Lstat(c.path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there after its removal (stat: %v)", c.path, err)
+		}
+		if n := recorded(c.path); n != 0 {
+			t.Errorf("%s is still recorded after its removal", c.path)
+		}
+	}
+	before := len(super.scratch)
+	if _, _, err := MkdirScratch(filepath.Join(dir, "missing"), "directory-"); err == nil {
+		t.Error("a directory was made in one that does not exist")
+	}
+	if after := len(super.scratch); after != before {
+		t.Errorf("%d paths are recorded after a making that failed, %d before", after, before)
+	}
+}
+
+// The function that removes a recorded path removes it first and forgets
+// it after: while it is at work the path is still recorded, so that a
+// sweep that begins meanwhile removes the path as well.
+func TestScratchIsRecordedWhileItIsRemoved(t *testing.T) {
+	path, remove, err := MkdirScratch(t.TempDir(), "directory-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	during := -1
+	system := removeAll
+	removeAll = func(removed string) error {
+		if removed == path {
+			during = recorded(path)
+		}
+		return system(removed)
+	}
+	defer func() { removeAll = system }()
+	remove()
+	if during != 1 {
+		t.Errorf("the path was recorded %d times while it was removed, want once", during)
+	}
+	if n := recorded(path); n != 0 {
+		t.Errorf("the path is still recorded %d times after its removal", n)
 	}
 }
 

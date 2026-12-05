@@ -101,6 +101,17 @@ no part of the helper (`20-types.md` §11.2). A helper that a kernel
 reaches used to be refused for the statement, and once more for a
 `lane()` in a declaration that nothing instantiates (`OAK-K0101`).
 
+The construction of a refinement, `Slot(v)` (`20-types.md` §12), is
+outside the subset in a kernel and in a helper, whatever the refinement
+is named. The emitter asks the checker what a call is before it reads the
+callee's name (`ast.CallBinding`). A program may declare a refinement
+under the name of a builtin type, `u8: type = u16 where value > 5`, and
+the emitter took `u8(x[gid])` there for the conversion of the table
+below: it wrote the cast `(uchar)`, without the predicate, and on the
+device the kernel stored 44 for 300 and raised no fault, where its host
+realization stored 300. Under a name of its own the same construction
+was refused, as no function of the program.
+
 Inside the subset:
 
 | Oak | Metal Shading Language |
@@ -121,22 +132,60 @@ Inside the subset:
 | `other(gid, buffers...)`, a call of another ordinary kernel at this position | the callee inlined as a `static inline` helper taking the position, its buffers, and the fault word — **fusion** (section 2b) |
 | `simd_shuffle_xor(v, off)` | `simd_shuffle_xor(v, off)`: lane `lane ^ off`'s value of the scalar local `v`, `off` a literal power of two below 32, in a top-level statement (section 2a) |
 | locals `x: T = e`, `x := e`, assignment | the same, scalars only |
-| `x[i]`, `y[i] = v` | `x[oak_check(i, x_len, oak_fault)]` — the index is checked against the length and a miss raises the fault word (section 3) |
+| `x[i]`, `y[i] = v` | `x[oak_check(i, x_len, oak_fault)]` — the index is checked against the length and a miss raises the fault word (section 3); an index of a 64-bit type is fitted to the 32 bits of a length first, `x[oak_check(oak_fit((ulong)i, 1u, oak_fault), x_len, oak_fault)]`, and one that does not fit is a miss |
 | `len(x)` | `x_len` |
-| `+ - *` on integers | wrapping in the operand's width: plain for `u32`/`u64`; narrow and signed types compute in the unsigned carrier and cast back, so no signed overflow is ever evaluated |
+| `+ - *` on integers | wrapping in the width of the operator's type: plain for `u32`/`u64`, where Metal computes in the wider of its two operands' types and each operand stands at the type the checker recorded for it (below); narrow and signed types compute in the unsigned carrier and cast back, so no signed overflow is ever evaluated |
 | `/ %` on integers | `oak_div_T` / `oak_rem_T`: a zero divisor raises the fault; `MIN / -1` gives `MIN` and remainder `0` (`20-types.md` section 11.1) |
 | `<< >>` | `oak_shl_T` / `oak_shr_T`: a count reaching the width raises the fault |
 | `& \| ^`, prefix `^`, prefix `-` | the operators, cast to the operand's width; negation is two's complement |
 | `+ - * /` on `f32`, comparisons, `&& \|\| !` | the operators |
 | `T(x)` widening and float constructors; `T_trunc_S`, same-width `T_bits_S` between integers, `f32_bits_u32`/`u32_bits_f32`, `f32_round_S` from an integer | casts, `as_type<T>` for float bits |
 | `fma sqrt abs copysign floor ceil trunc round round_even min max min_num max_num is_nan is_finite is_infinite is_normal` | `fma`, `precise::sqrt`, `fabs`, `copysign`, `floor`, `ceil`, `trunc`, `round`, `rint`, `oak_fmin`/`oak_fmax` (NaN-propagating, IEEE 754-2019 `minimum`/`maximum`), `fmin`/`fmax`, `isnan`, `isfinite`, `isinf`, `isnormal` |
-| `cond ? a \| b` | `if`/`else` in statement position (an empty else is dropped), `cond ? a : b` in value position with expression arms |
+| `cond ? a \| b` | `if`/`else` in statement position (an empty else is dropped), `cond ? a : b` in value position with expression arms, converted to the conditional's type where an arm's own type is narrower: `((ulong)(c ? n : m))` under a `u64` with `n, m: u32` (below) |
 | `while cond { }`, `break` | the same |
 | a call to a helper | a call to the emitted `static inline` function under a private compiler name, buffers passed as pointer and length, the fault word last; `plus` cannot collide with `metal::plus` (F30) |
 | a helper with function-valued parameters, called with named functions (`r.tree(part, zero, add)`) | the helper is emitted once **per binding**, under a distinct private name, with calls through the parameter replaced by calls to the bound function; the argument must name a function of the program (no function pointers reach the GPU) |
-| `w: []T = subslice(buf, start, n)`, `v: []T = buf` | a **window**: `device const T* w = buf + oak_subslice(start, n, buf_len, fault); uint w_len = n;` — `start + n <= len` is checked in 64-bit and a miss raises fault 4; a bare name aliases the buffer whole; a span window needs a span source |
+| `w: []T = subslice(buf, start, n)`, `v: []T = buf` | a **window**: `device const T* w = buf + oak_subslice(start, n, buf_len, fault); uint w_len = n;` — `start + n <= len` is checked in 64-bit and a miss raises fault 4; a start or a count of a 64-bit type is fitted to 32 bits first, `oak_fit((ulong)n, 4u, oak_fault)`, and one that does not fit is a miss; a bare name aliases the buffer whole; a span window needs a span source |
 | `a: [N]T = [ ... ]`, `a: [N]T` | a thread-private fixed array, `T a[N] = { ... };` (zeroed when uninitialized), indexed with the check against `N` unless proven |
 | `cond ? a \| { stmts; v }` in result position | `if`/`else` whose arms return, the block's statements emitted in place |
+
+**Every expression is written at the type the checker recorded for it.**
+An operator of the table reads its operands as Metal types them, and ends
+in a conversion to its own type or computes in it. That is the operator
+at the checker's type as long as each operand has, in Metal, the type the
+checker gave it: a name is declared with it, a literal carries its
+suffix, a call returns it. A conditional and a block are the two
+expressions for which the emitter writes no type. `c ? a : b` has in
+Metal the common type of its arms, and the checker's type for a
+conditional is the type its position expects, with each arm checked
+against that type (`20-types.md` §3.1): under a `u64`, `(c ? n | m)` with
+`n, m: u32` is a `u64` to the checker and a `uint` to Metal. So the
+emitter converts a conditional or a block of an integer type to its
+recorded type wherever a part's own recorded type is another, and writes
+it as it was where every part has that type already; floats and `Bool` do
+not widen. Where the checker recorded no type for one, the kernel is
+refused (`OAK-K0101`, "has no recorded type"): the emitter takes neither
+Metal's type nor the type the position asks for.
+
+Until 2026-12-04 the conditional was written as its arms type it
+(`docs/notes/library-language-requests-2026-11.md`, D65). With
+`n, m: u32` and `y: [*]u64`, `y[gid] = (c ? n | m) + (c ? n | m)` was
+`((c ? n : m) + (c ? n : m))`, a `uint` sum that wraps at 32 bits: for
+`n = 4294967290` the device stored 4294967284 where the C realization,
+which calls the helper of the recorded type, stores 8589934580, and a
+Launch target said `device divergence`. The difference and the product
+were wrong the same way, and the complement, `(ulong)(~(c ? n : m))`, was
+the complement of 32 bits. Two `u8` or `u16` arms were wrong where what
+reads the result does not convert it to an unsigned type: Metal promotes
+them to `int`, and `f32_round_u32((c ? n | m) - m)` with 3 and 5 was the
+float of the `int` -2, where the host has 4294967294. Of 2,078 generated
+kernels that the checker accepts (the operators of this table over each
+operand a context can widen, at twelve pairs of types and in every
+position a kernel expects a type from), the host had the value the
+checker's types give in all, and the device another in 81: `+`, `-` and
+`*` and the complement over `u32` arms under a `u64`, the minus over one
+of those, and the two narrow rows. With the conversion the device has the
+host's value in all 2,078.
 
 Outside the subset, each failing closed by name: `f64`, `f16`/`bf16`,
 records inside records, fixed arrays as parameters, ADTs and variant
@@ -215,7 +264,18 @@ reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
   belong to a kernel body, never a helper; a kernel with a barrier or a
   threadgroup array declares its group through `lane(G)`; a threadgroup
   array's initializer may not mention `lane()`; a local living across a
-  barrier is annotated and scalar.
+  barrier is annotated and scalar. A call of `lane`, `barrier` or
+  `simd_shuffle_xor` in a program that declares no kernel is in no kernel
+  body either, and is refused the same way for every command, at the
+  call: the rule was asked only of a program with a kernel, so `oak vet`
+  accepted `lane(64)` without one, no backend had a lowering for the
+  call, every build stopped in the C compiler on a function nothing
+  declares, and a theorem that reached the call stayed open. The rule is
+  of the calls the checker bound to the builtin: a function or a value
+  of the program under one of the three names is called by its name
+  (`83-modules.md` §3.4). Threadgroup memory in a program without a
+  kernel is not asked yet: `tile: [4]f32 (threadgroup)` in an ordinary
+  function of such a program is declared as an ordinary local.
 
 - **`simd_shuffle_xor(v, off)`** (increment (c)) is the value of the
   top-level scalar local `v` in lane `lane ^ off`, `off` an integer
@@ -303,6 +363,37 @@ upper bound for indices into `x`, `bound_through_upper`). The emitted form
 keeps the cost visible — a compare per access the author has not
 discharged — which is the fight for performance this design asks the
 author to win with a proof rather than a flag.
+
+**What the check compares.** A buffer's length is a `uint` on the device,
+and the checked index (`oak_check`) and the window (`oak_subslice`) take
+`uint`s. An index, a start or a count whose type is 64 bits wide is not
+handed to them as it stands, since Metal converts a `ulong` argument to a
+`uint` parameter by dropping its high half. It goes through
+`oak_fit(value, code, fault)` first, which raises the fault of its place
+(1 for an index, 4 for a window) for a value that 32 bits do not hold and
+yields zero, as the check itself does on a miss. Such a value is past the
+end of every buffer, so the device faults where the C realization, which
+compares in 64 bits, traps; a negative `i64` is such a value on both. A
+file carries `oak_fit` only where one of its kernels needs it, every
+other index, start and count is written as it was, and an index the
+checker discharged is the raw access at any width. The width is the
+checker's for the expression. An integer literal that nothing types has no
+record and is an `int` (`25-type-inference.md` §3a), which 32 bits hold;
+any other index, start or count without a recorded type is refused
+(`OAK-K0101`, "has no recorded type"), as a conditional without one is
+(§2).
+
+Until 2026-12-04 a 64-bit index, start or count was converted by the call
+(`docs/notes/library-language-requests-2026-11.md`, D65). With
+`x = [10, 20, 30, 40]`, `x[i]` for `i: u64 = 4294967297` read `x[1]` on
+the device with the fault word at zero; an `i64` of -4294967295 did the
+same, and so did an index into a fixed array of the body, read or stored
+through; and `subslice(x, s, n)` made a window of one element for
+`n = 4294967297` and a window at 0 for `s = 4294967296`. The host traps on
+each. A Launch target did not say so: it replays on the device the
+launches the host finished (`110-testing.md`, "Launch targets"), and the
+host does not finish these. `compiler/kernel_operator_width_test.go`
+launches them through the runner and reads the fault word.
 
 ## 4. Floating point
 
