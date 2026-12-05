@@ -826,6 +826,21 @@ schema — is **exported** when prefixed with `pub`; otherwise it is private to
 its package. A qualified reference to a private member is rejected
 (`OAK-M0106`); to a non-existent member, `OAK-M0105`.
 
+What a protocol and a `literals` declaration project are declarations of
+the package too (`112-protocols.md` §2, `113-literals.md` §2): each projected
+function, value and type is a member of it, exported when the declaration is
+`pub` and private otherwise, given the package's internal name (section 7),
+and named by an importer as any member is: through the import's alias
+(`m.name_legal`, `m.NameState`), or with no qualifier where a selective or an
+open import binds it (section 3.2). No package writes a projection of another
+with no qualifier that it has not bound, and none writes what the root
+projects (section 7). Two packages may each declare a protocol, a `literals`
+declaration or a concurrent test (`110-testing.md`) of one name. One kind of
+projection keeps its name in every package: the marker types of a resource
+that carries its protocol's state in its type are named by the states
+(`112-protocols.md` §5a), and two packages whose protocols over such
+resources share a state's name are refused (`OAK-M0301`).
+
 ```oak
 pub make: (x: i32, y: i32): Point = Point { x: x, y: y }
 abs: (v: i32): i32 = v < 0 ? 0 - v | v        // private helper

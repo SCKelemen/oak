@@ -34,6 +34,12 @@ documentation, and compiler-generated symbol names are excluded.
 
 The highest-severity individual change determines the package release.
 
+A `pub` protocol is one export of kind `protocol`, and a `pub` `literals`
+declaration one of kind `literals`: its identity is the declaration (the
+machine's shape; the strings in their order). What either projects
+(`112-protocols.md` §2, `113-literals.md` §2) is a function of the
+declaration and is not listed beside it.
+
 A `pub(opaque)` type (`83-modules.md` section 6.2) exports a name and nothing
 else: its snapshot entry has kind `opaque type`, no definition, and no ABI,
 and every signature that mentions a declared record or struct spells it by
