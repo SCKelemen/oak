@@ -181,17 +181,17 @@ func inspect(id, arch, op, name, first, second, source, imagePath, sourcePath st
 		stub, size, machine, flags = 16, 36, 243, 4
 	}
 	loadSize := (stub + size + 15) / 16 * 16
-	if e.Class != elf.ELFCLASS64 || e.Data != elf.ELFDATA2LSB || e.Type != elf.ET_EXEC || e.Entry != 0x10000 || len(e.Sections) != 6 || len(e.Progs) != 1 || len(f.Symbols) != 2 || t.Offset != 4096 || t.Size != stub+size || f.Machine != machine || f.Flags != flags {
+	if e.Class != elf.ELFCLASS64 || e.Data != elf.ELFDATA2LSB || e.Type != elf.ET_EXEC || e.Entry != 0x11000 || len(e.Sections) != 6 || len(e.Progs) != 1 || len(f.Symbols) != 2 || t.Offset != 4096 || t.Size != stub+size || f.Machine != machine || f.Flags != flags {
 		fatal(fmt.Errorf("%s: production executable shape drift", id))
 	}
 	p := e.Progs[0]
-	if p.Type != elf.PT_LOAD || p.Flags != 5 || p.Off != 4096 || p.Vaddr != 0x10000 || p.Paddr != 0x10000 || p.Filesz != loadSize || p.Memsz != loadSize || p.Align != 4096 {
+	if p.Type != elf.PT_LOAD || p.Flags != 5 || p.Off != 4096 || p.Vaddr != 0x11000 || p.Paddr != 0x11000 || p.Filesz != loadSize || p.Memsz != loadSize || p.Align != 65536 {
 		fatal(fmt.Errorf("%s: load profile drift", id))
 	}
 	for i, s := range f.Symbols {
-		want, value, extent := "_start", uint64(0x10000), stub
+		want, value, extent := "_start", uint64(0x11000), stub
 		if i == 1 {
-			want, value, extent = "oak_"+name, 0x10000+stub, size
+			want, value, extent = "oak_"+name, 0x11000+stub, size
 		}
 		if s.Name != want || s.Info != 18 || s.Other != 0 || s.Section != 1 || s.Value != value || s.Size != extent {
 			fatal(fmt.Errorf("%s: symbol drift: %+v", id, s))
@@ -248,7 +248,7 @@ func inspect(id, arch, op, name, first, second, source, imagePath, sourcePath st
 		{Name: "program_writable", Family: "program", Kind: "set_le", Offset: 68, Width: 4, Value: 7},
 		{Name: "function_short_prefix", Family: "extent", Kind: "set_le", Offset: int(sym.Offset) + 48 + 16, Width: 8, Value: size - 4},
 		{Name: "function_extended", Family: "extent", Kind: "set_le", Offset: int(sym.Offset) + 48 + 16, Width: 8, Value: size + 4},
-		{Name: "function_shifted", Family: "extent", Kind: "set_le", Offset: int(sym.Offset) + 48 + 8, Width: 8, Value: 0x10000 + stub + 4},
+		{Name: "function_shifted", Family: "extent", Kind: "set_le", Offset: int(sym.Offset) + 48 + 8, Width: 8, Value: 0x11000 + stub + 4},
 		{Name: "function_alias_start", Family: "symbols", Kind: "set_le", Offset: int(sym.Offset) + 48, Width: 4, Value: 1},
 		{Name: "function_undefined", Family: "symbols", Kind: "set_le", Offset: int(sym.Offset) + 48 + 6, Width: 2, Value: 0},
 		{Name: "function_wrong_section", Family: "symbols", Kind: "set_le", Offset: int(sym.Offset) + 48 + 6, Width: 2, Value: 2},
@@ -302,7 +302,7 @@ func main() {
 		GoVersion     string    `json:"go_version"`
 		Scope         string    `json:"scope"`
 		Fixtures      []fixture `json:"fixtures"`
-	}{1, "EmitNativeObject(ELF) -> untrusted complete-body proposal -> asm.WriteExecutable(linux,Base=0 selecting0x10000,RV64FloatABI=double)", runtime.Version(), "Diagnostics only. Lean independently validates the complete final image; no Go-supplied address or extracted final body is trusted.", fs}
+	}{1, "EmitNativeObject(ELF) -> untrusted complete-body proposal -> asm.WriteExecutable(linux,Base=0 selecting0x11000,RV64FloatABI=double)", runtime.Version(), "Diagnostics only. Lean independently validates the complete final image; no Go-supplied address or extracted final body is trusted.", fs}
 	b, err := json.MarshalIndent(manifest, "", "  ")
 	fatal(err)
 	write(filepath.Join(*out, "manifest.json"), append(b, '\n'))

@@ -42,7 +42,7 @@ func TestImageEmbeddedClosureCustody(t *testing.T) {
 		t.Fatal("object roots leaked into image closure")
 	}
 	for path, hash := range map[string]string{
-		"Oak/NativeBitwiseImage.lean":            "23547baa9c33065e1a64c8f7dbbd1c8682cfdef3c1d3542da0b1671ea30590fc",
+		"Oak/NativeBitwiseImage.lean":            "afa4bfc53132f51baf2c8a49be83a16ea1f04a06bd4cc922756eaa2825697b12",
 		"Oak/BitwiseSourceImageParity.lean":      "baaa703678adf45c0398892edd4240cf1b9c2ace22f00cda69c6e7ce4e65ab29",
 		"Oak/BitwiseSourceImageParityAudit.lean": "aae3a66847ee2793dc1fdaf1c08c54a9e8dbdec55cd972a18c0f426ff7f1db08",
 	} {
