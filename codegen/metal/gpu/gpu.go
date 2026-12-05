@@ -36,7 +36,7 @@ var (
 	runnerPath  string
 	unavailable string
 	// language is the language version the runner's probe said its
-	// framework compiles at, and "" where the probe said none.
+	// framework compiles at.
 	language string
 )
 
@@ -69,9 +69,7 @@ func build() {
 	if err != nil {
 		base = os.TempDir()
 	}
-	sum := sha256.Sum256([]byte(runnerSource))
-	dir := filepath.Join(base, "oak", "metal-runner-"+hex.EncodeToString(sum[:8]))
-	binary := filepath.Join(dir, "oak_metal_run")
+	dir, binary := place(base)
 	if _, err := os.Stat(binary); err != nil {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			unavailable = fmt.Sprintf("cannot create %s: %v", dir, err)
@@ -96,19 +94,45 @@ func build() {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
-	// The tree's own runner always says which language version its
-	// framework compiles at (runner.m.txt), and one that is too old is
-	// refused here. A runner that says none is taken as it is: it is no
-	// runner of this source, and what its device says of a text is its
-	// own answer.
-	if version, said := probedLanguage(string(out)); said {
-		if reason := LanguageReason(version); reason != "" {
-			unavailable = reason
-			return
-		}
-		language = version
+	// The runner says at its probe which language version its framework
+	// compiles at (runner.m.txt). One that says none is refused, as one
+	// whose version is too old is. The directory is named by the runner's
+	// source, so the program in it is the runner of this source, which
+	// says a version at every probe, or another program in its place, and
+	// nothing says what that one compiles.
+	version, reason := languageOf(string(out))
+	if reason != "" {
+		unavailable = reason
+		return
 	}
+	language = version
 	runnerPath = binary
+}
+
+// place is where the runner of this source is kept under the cache
+// directory base: a directory named by the source, so that a runner built
+// from another source is never taken for this one, and the runner in it.
+func place(base string) (dir, binary string) {
+	sum := sha256.Sum256([]byte(runnerSource))
+	dir = filepath.Join(base, "oak", "metal-runner-"+hex.EncodeToString(sum[:8]))
+	return dir, filepath.Join(dir, "oak_metal_run")
+}
+
+// languageOf reads the lines of a probe: the language version the runner
+// says its framework compiles at, or why a runner that says these lines
+// is refused. It is refused where it says no version, where it says one
+// that nobody can read, and where it says one older than the emitted
+// kernels need (LanguageReason).
+func languageOf(probe string) (version, reason string) {
+	version, said := probedLanguage(probe)
+	if !said {
+		need := metal.LanguageVersion
+		return "", fmt.Sprintf("the Metal runner says no language version at its probe, and the emitted kernels need %d.%d or later (docs/spec/56-kernels.md section 5)", need[0], need[1])
+	}
+	if reason := LanguageReason(version); reason != "" {
+		return "", reason
+	}
+	return version, ""
 }
 
 // probedLanguage is the language version among the lines of a probe, and

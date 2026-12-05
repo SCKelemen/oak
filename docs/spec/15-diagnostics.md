@@ -1417,6 +1417,30 @@ evaluate these programs as before.
 | accepted by `oak vet`; the C compiler stopped in every build (`variable has incomplete type 'void'`) | `OAK-C0302`, at the inspected value | A match that inspects a value of type `()`. |
 | accepted by `oak vet`; the C compiler stopped in every build (`expected expression`), or the code generator did with no code (`no statement position`) | `OAK-C0302`, at the argument | An argument of type `()`, the payload of a constructor among them, that only statements can make: a conditional whose arm is a block of statements, a match with a pattern that names a variant or binds, a match whose inspected value is held. A call, and a conditional whose arms are calls, is evaluated where it stands and is built as before. |
 
+### 2026-12-05: a `try` means in a package what it means in one file
+
+The lowering of a `try`, and the reading of a protocol's fallible
+transition, read the name at the head of a function's result by the text
+of the identifier, after the module pass had given the members of every
+package but the root their internal names (`10-syntax.md` §2d,
+`112-protocols.md` §5a; requests note, D86). One text had two verdicts by
+the package it stands in, and where the root refused it the other
+packages refused it with another code, in another phase. The name is read
+from the declaration the pass resolved the identifier to. No code is new
+and none is renumbered: every row is a text that is told, in a package
+that is not the root, in a module nested in a file and in a root that
+imports the type, what it is told as one file.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0401`, `try here does not return from the function: the function's result is written example.com/m.Result[u32, u32] …`, from `oak vet`, every build, `oak run`, both provers and the session | accepted, and built with the value the text has as one file | A `try` in a function whose result is the `Result` or the `Option` of a package that is not the root: the function's own package, a nested module, or a package it imports by name, opens or names through its alias (`held.Result[u32, u32]`). The same package given alone to a command (`oak vet m/`, `oak prove m/`) was accepted. That includes such a package's own `Result` beside its import of the library: the root's is `OAK-T1003` there, before and after, and a package that is not the root is not held to that check (requests note, D86). |
+| `OAK-M0401`, phase `try` | `OAK-M0402`, phase `typecheck`, once, at the `try` | The same where the type under the name cannot propagate (other variants, a third variant, an `Err` that carries nothing, a record, an alias under the name): what the text is told as one file. |
+| `OAK-M0401` | `OAK-T1004`, `OAK-T1101`, where the result is written | The same where the function's result is a type parameter under the name with an argument. |
+| `OAK-M0401`, `… the function's result is written Result[u32, u32], and a try propagates only from a function whose result is written Result[…] or Option[…]` | `OAK-T1002`, where the name is written and at the `try` | A package that binds nothing under `Result` (or `Option`), beside a root that declares a type of the name. Beside a root that declares none it was `OAK-T1002`, as in one file. |
+| `OAK-M0401` | `OAK-T1004` | A package's function with a type parameter under the name and an argument (`wrap[Result]: (…): Result[u32]`), beside such a root. |
+| `OAK-M0401` | `OAK-M0110`, once, at the `try` | A `try` in a function whose result is a `pub(opaque)` type of another package under the name: the rule of `83-modules.md` §6.2 for the match the `try` stands for. |
+| `OAK-B0112` (`resource argument 1 to "main/m.evict" requires consuming authority, but its resource provenance is not traceable`) | accepted, and built | A fallible transition of a protocol, `Result[Handle[To], Handle[From]]`, over the `Result` of a package that is not the root: the handle an arm of the result binds, given to the next transition. |
+
 ### 2026-12-04: a command does not write over what it read
 
 A command wrote the path it was given over a file it had just read: `oak

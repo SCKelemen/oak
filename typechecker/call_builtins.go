@@ -105,6 +105,27 @@ func ConstructorTypeName(name string) bool {
 	return false
 }
 
+// WrittenBuiltinName reports whether a call `name(...)` that the compiler
+// writes into generated text can be promised to the builtin of that name
+// (ast.InvocationExpression.Written): the checker types such a call by the
+// builtin's own rule before it looks the name up, so with the program's
+// refinements out of the way nothing of the program stands before it. That
+// is a builtin by the spelling of its callee (CallBuiltinName) and the
+// construction of a primitive type (ConstructorTypeName).
+//
+// A floating-point intrinsic is not one: it steps aside for a binding of
+// the program (checkFloatIntrinsic), and which of the two a call means is
+// then the program's to say. Nor is a layout query, whose plain call was
+// always a call of the program's function (resolveLayoutBuiltin). A
+// generator that needs one of them needs a rule that this function does
+// not give, and is refused here before it can rely on it in silence.
+func WrittenBuiltinName(name string) bool {
+	if FloatIntrinsicName(name) || LayoutQueryName(name) {
+		return false
+	}
+	return CallBuiltinName(name) || ConstructorTypeName(name)
+}
+
 // noteBuiltinNamedCallee adds, to the diagnostic just reported for a call,
 // what the callee means when its package declares a function under a
 // builtin's name: the call is of that function, and a reader who wrote the
