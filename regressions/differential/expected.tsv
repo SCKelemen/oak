@@ -103,6 +103,10 @@ cases/post-review/d07-signed-atomic-i16-division.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i16-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i32-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i8-widening.oak	built	42	e3b0c44298
+cases/post-review/d101-array-with-an-inner-dimension-of-no-elements.oak	built	42	e3b0c44298
+cases/post-review/d101-global-scalar-declared-without-a-value.oak	built	42	e3b0c44298
+cases/post-review/d101-global-simd-vector-declared-without-a-value.oak	built	42	e3b0c44298
+cases/post-review/d101-realization-declares-a-scalable-vector-without-a-value.oak	built	42	e3b0c44298
 cases/post-review/d11-zero-length-array-field.oak	refused-oak	-	-
 cases/post-review/d18-global-named-like-callee-parameter.oak	built	42	e3b0c44298
 cases/post-review/d19-language-effect-names-are-declared.oak	built	42	e3b0c44298

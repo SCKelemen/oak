@@ -1,0 +1,52 @@
+// A global of a simd vector declared without a value has every lane zero,
+// as a local of the type has, and so has one in a field or in an element
+// of a global. Found after the review: the C backend wrote the zero of a
+// global by the syntax of its annotation and the zero of a local by the C
+// type, and a global whose type was neither a builtin type's name nor a
+// name the program declares was `= 0`. A simd vector is a struct of its
+// lanes: `words: simd.U32x4` was `static u32x4 words = 0;`, and every
+// build of the program stopped in the C compiler ("initializing 'u32x4'
+// (aka 'struct oak_u32x4') with an expression of incompatible type
+// 'int'"), `--native` with them, where the same declaration as a local
+// built. No global of a simd vector could be written another way, since a
+// vector has no constant initializer (OAK-T0501). One function writes the
+// zero in both places now (docs/spec/90-backend.md section 6).
+//
+// The theorem is decided where the interpreter has the zero of a vector
+// (request D99) and left open where it has none; it is never refuted.
+// finding: library-language-requests-2026-11 D101
+// roadmap: A13
+// probe: fixes/probes/batch10/c-backend-zeroes-a-global-of-any-type/programs/simd-u32x4.g.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|open is_zero
+Holder: type = struct { v: simd.U32x4, n: u8 }
+
+bytes: simd.U8x16
+halves: simd.U16x8
+words: simd.U32x4
+doubles: simd.U64x2
+singles: simd.F32x4
+reals: simd.F64x2
+held: Holder
+row: [2]simd.U32x4
+
+of_integers: (): u32 {
+  simd.movemask_u8x16(bytes) + (simd.any_u16x8(halves) ? u32(1) | u32(0)) + (simd.any_u32x4(words) ? u32(1) | u32(0)) + (simd.any_u64x2(doubles) ? u32(1) | u32(0))
+}
+
+of_floats: (): u32 {
+  u32(0) + (simd.extract_f32x4(singles, u32(3)) == 0.0 ? u32(0) | u32(1)) + (simd.extract_f64x2(reals, u32(1)) == 0.0 ? u32(0) | u32(1))
+}
+
+of_places: (): u32 {
+  u32(0) + (simd.any_u32x4(held.v) ? u32(1) | u32(held.n)) + (simd.any_u32x4(row[1]) ? u32(1) | u32(0))
+}
+
+probe: (): u32 = of_integers() + of_floats() + of_places()
+
+is_zero: theorem () { probe() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(probe())) + 42

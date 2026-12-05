@@ -1,0 +1,61 @@
+// A global of `u128`, of an 8-bit float or of a scalar of the c library
+// declared without a value is zero, and the C compiler says nothing of its
+// initializer. Found after the review: the C backend wrote the zero of a
+// global and of a local with two functions, and for these eighteen types
+// a global was `= 0` where a local was `= {0}`. Both are zero in C (C99
+// 6.7.8p11), and both built. One function writes both now, and the global
+// takes the braces of the local (docs/spec/90-backend.md section 6): this
+// case holds that the program builds without a line from the C compiler
+// and reads zero from each.
+//
+// The theorem about the c scalars is decided where the interpreter has
+// the zero of a c type (request D99) and left open where it has none; it
+// is never refuted.
+// finding: library-language-requests-2026-11 D101
+// roadmap: A13
+// probe: fixes/probes/batch10/c-backend-zeroes-a-global-of-any-type/programs/u128.g.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided oak_scalars_are_zero
+// prove: decided|open c_scalars_are_zero
+wide: u128
+narrow: f8e4m3
+narrower: f8e5m2
+character: c.Char
+int8: c.Int8
+int16: c.Int16
+int32: c.Int32
+int64: c.Int64
+uint8: c.UInt8
+uint16: c.UInt16
+uint32: c.UInt32
+uint64: c.UInt64
+cint: c.Int
+cuint: c.UInt
+clong: c.Long
+culong: c.ULong
+single: c.Float
+real: c.Double
+
+of_oak: (): u32 {
+  u32(0) + (wide == u128(0) ? u32(0) | u32(1)) + (f32(narrow) == 0.0 ? u32(0) | u32(1)) + (f32(narrower) == 0.0 ? u32(0) | u32(1))
+}
+
+of_c_integers: (): u32 {
+  no_long: c.Long
+  no_ulong: c.ULong
+  u32(0) + (u8(character) == u8(0) ? u32(0) | u32(1)) + (i8(int8) == i8(0) ? u32(0) | u32(1)) + (i16(int16) == i16(0) ? u32(0) | u32(1)) + (i32(int32) == i32(0) ? u32(0) | u32(1)) + (i64(int64) == i64(0) ? u32(0) | u32(1)) + (u8(uint8) == u8(0) ? u32(0) | u32(1)) + (u16(uint16) == u16(0) ? u32(0) | u32(1)) + (u32(uint32) == u32(0) ? u32(0) | u32(1)) + (u64(uint64) == u64(0) ? u32(0) | u32(1)) + (i32(cint) == i32(0) ? u32(0) | u32(1)) + (u32(cuint) == u32(0) ? u32(0) | u32(1)) + (clong == no_long ? u32(0) | u32(1)) + (culong == no_ulong ? u32(0) | u32(1))
+}
+
+of_c_floats: (): u32 {
+  u32(0) + (f32(single) == 0.0 ? u32(0) | u32(1)) + (f64(real) == 0.0 ? u32(0) | u32(1))
+}
+
+probe: (): u32 = of_oak() + of_c_integers() + of_c_floats()
+
+oak_scalars_are_zero: theorem () { of_oak() == u32(0) }
+
+c_scalars_are_zero: theorem () { of_c_integers() + of_c_floats() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(probe())) + 42
