@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -267,11 +268,11 @@ func oakSolverPrivateDir() (string, error) {
 	oakSolverPrivate.Lock()
 	defer oakSolverPrivate.Unlock()
 	if oakSolverPrivate.dir == "" {
-		dir, err := os.MkdirTemp("", "oak-solver-")
+		dir, remove, err := childproc.MkdirScratch("", "oak-solver-")
 		if err != nil {
 			return "", err
 		}
-		oakSolverPrivate.dir, oakSolverPrivate.remove = dir, childproc.Scratch(dir)
+		oakSolverPrivate.dir, oakSolverPrivate.remove = dir, remove
 	}
 	return oakSolverPrivate.dir, nil
 }
@@ -333,7 +334,9 @@ func oakSolverCCReport(driver string) (string, error) {
 	if report, ok := oakSolverCCReports.Load(question); ok {
 		return report.(string), nil
 	}
-	out, err := exec.Command(driver, "--version").Output()
+	// The driver is a child of the command while it answers, as it is
+	// while it compiles: it ends with the command (internal/childproc).
+	out, err := childproc.Output(exec.Command(driver, "--version"))
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", driver, err)
 	}
@@ -435,7 +438,12 @@ func oakSolverCacheEntry(dir, key string) (string, bool) {
 func oakSolverCachedBinary(dir, key string, build func(string, string) error) (string, error) {
 	oakSolverCacheMu.Lock()
 	defer oakSolverCacheMu.Unlock()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// The entry's directory is made in a parent that exists, or the
+	// request fails: the solver cache's, which was made for this request,
+	// or the directory of this run alone. That one is scratch, and once
+	// the process has removed it as it ends it is not made again, as
+	// os.MkdirAll would make it (internal/childproc).
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	if err := buildcache.CheckPrivateDir(dir); err != nil {
@@ -445,11 +453,11 @@ func oakSolverCachedBinary(dir, key string, build func(string, string) error) (s
 		return binary, nil
 	}
 	manifestPath := filepath.Join(dir, "manifest.json")
-	work, err := os.MkdirTemp(dir, "build-")
+	work, removeWork, err := childproc.MkdirScratch(dir, "build-")
 	if err != nil {
 		return "", err
 	}
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	staging := filepath.Join(work, "solver")
 	if err := build(work, staging); err != nil {
 		return "", err
@@ -620,11 +628,11 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cancellation, err := os.CreateTemp("", "oak-cancel-*")
+	cancellation, removeCancellation, err := childproc.CreateScratch("", "oak-cancel-*")
 	if err != nil {
 		return nil, err
 	}
-	defer childproc.Scratch(cancellation.Name())()
+	defer removeCancellation()
 	defer cancellation.Close()
 	if err := cancellation.Truncate(int64(len(theorems))); err != nil {
 		return nil, err
@@ -1025,13 +1033,13 @@ func runOakClausesWithin(problem asm.Problem, budget int) (OakClauseRun, error) 
 		return OakClauseRun{}, err
 	}
 	encoded := encodeOakClauseProblem(problem, budget)
-	recordFile, err := os.CreateTemp("", "oak-record-")
+	recordFile, removeRecord, err := childproc.CreateScratch("", "oak-record-")
 	if err != nil {
 		return OakClauseRun{}, err
 	}
+	defer removeRecord()
 	recordPath := recordFile.Name()
 	recordFile.Close()
-	defer childproc.Scratch(recordPath)()
 	run := exec.Command(solver)
 	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+recordPath)
 	run.Stdin = bytes.NewReader(encoded)

@@ -52,7 +52,7 @@ func (em *emitter) collectTypes(program *ast.Program) {
 		if _, exists := em.adts[mangled]; exists {
 			continue
 		}
-		if specialized, ok := specializeADT(template, inst); ok {
+		if specialized, ok := specializeADT(em.tc, template, inst); ok {
 			em.adts[mangled] = specialized
 			em.typeOrder = append(em.typeOrder, mangled)
 		}
@@ -67,7 +67,7 @@ func (em *emitter) collectTypes(program *ast.Program) {
 // specializeADT substitutes an instantiation's argument atoms into the
 // template's variant payloads and record fields (typechecker.SubstituteTypeAST
 // is the single substitution authority, as in codegen/mono.go).
-func specializeADT(template *ast.ADTType, inst typechecker.Instantiation) (*ast.ADTType, bool) {
+func specializeADT(tc *typechecker.TypeChecker, template *ast.ADTType, inst typechecker.Instantiation) (*ast.ADTType, bool) {
 	if len(template.TypeParams) != len(inst.Args) {
 		return nil, false
 	}
@@ -85,7 +85,19 @@ func specializeADT(template *ast.ADTType, inst typechecker.Instantiation) (*ast.
 		Name:     &ast.Identifier{Token: template.Name.Token, Value: inst.MangledName()},
 	}
 	for _, variant := range template.Variants {
-		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+		// The payload takes the arguments in the order the variant's
+		// result names the parameters (docs/spec/90-backend.md section
+		// 5c), as in codegen/mono.go.
+		payloadBindings := bindings
+		if variant != nil && variant.Name != nil {
+			if moved, isMoved := tc.MovedPayloadArguments(inst, variant.Name.Value); isMoved {
+				payloadBindings = make(map[string]ast.Expression, len(moved))
+				for i, param := range template.TypeParams {
+					payloadBindings[param.Name.Value] = atomExpression(moved[i])
+				}
+			}
+		}
+		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 		if !ok {
 			return nil, false
 		}
@@ -112,6 +124,10 @@ func specializeADT(template *ast.ADTType, inst typechecker.Instantiation) (*ast.
 		}
 		specialized.Variants = append(specialized.Variants, &ast.ADTVariant{
 			Token: variant.Token, Name: variant.Name, Payload: payload, Literal: literal,
+			// Whether the instance has the variant is the checker's
+			// answer (docs/spec/90-backend.md section 5c). The inductive
+			// type is emitted with every constructor all the same.
+			Excluded: tc != nil && variant.Name != nil && tc.VariantExcluded(specialized.Name.Value, variant.Name.Value),
 		})
 	}
 	return specialized, true
@@ -520,6 +536,13 @@ func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
 	case *ast.InvocationExpression:
 		id, ok := x.Function.(*ast.Identifier)
 		if !ok || len(x.Arguments) != 1 || em.functions[id.Value] != nil {
+			return false
+		}
+		// The construction of a refinement fails where the predicate
+		// does, whatever the refinement is named: one declared under a
+		// builtin type's name is no conversion (em.call), and a helper
+		// that makes one is not total.
+		if x.CheckedBinding == ast.CallRefinement {
 			return false
 		}
 		switch id.Value {

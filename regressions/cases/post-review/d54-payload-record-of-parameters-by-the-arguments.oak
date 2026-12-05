@@ -1,0 +1,31 @@
+// The same with a payload that is a record of the parameters: in Rel[u8, i64]
+// the payload of Pair is a Two[i64, u8]. Found after the review: `oak vet`
+// accepted it and the build stopped in the C compiler on an incompatible type.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e12-payload-record-of-parameters.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Two[X, Y]: type = struct { x: X, y: Y }
+
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Pair: Two[A, B] => Rel[B, A]
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Pair(p) => p.x
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Pair(Two { x: 300, y: 7 })
+  get(r) == 300 ? 30 | (get(r) == 44 ? 44 | 1)
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

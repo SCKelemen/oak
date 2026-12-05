@@ -1,0 +1,33 @@
+// A match that binds a name under a nested variant pattern is refused
+// for the compiled lanes where a lane lowers it
+// (docs/spec/90-backend.md section 5a). A generic function that nothing
+// instantiates is lowered nowhere (docs/spec/20-types.md section 11.2):
+// `unused` holds such a match, and the program exits 42. Found after the
+// review: the check left a generic function of the package to its
+// instances and read one declared in a body, so `oak vet` and every
+// build refused the program (OAK-C0301).
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/nested-pattern.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+Opt[A]: type =
+  | Some: A
+  | None
+
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    inner: Opt[u32] = .Some(u32(1))
+    outer: Opt[Opt[u32]] = .Some(inner)
+    outer ?
+      | .Some(.Some(w)) => v
+      | _ => v
+  }
+  x
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

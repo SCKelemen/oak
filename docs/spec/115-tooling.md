@@ -19,8 +19,11 @@ conventions (github.com/SCKelemen/clix): a long flag takes two dashes,
 `--target linux/riscv64` or `--target=linux/riscv64`, and a few have a
 one-letter short, `-o` for `--output`, `-l`/`-w` for `oak fmt`'s
 `--list`/`--write`, `-v` for `oak test`'s `--verbose`; shorts cluster
-(`-lw`). Flags may stand before or after positional arguments; `--` ends
-them, and everything after it is positional. The Go flag package's
+(`-lw`). A flag that takes a value says what it takes in the help of its
+command, after its name: `--metal <file>`, `--target <os/arch>`, `--runs
+<n>`; a flag that shows nothing there is a switch, and a word after it is
+not its value (section 1c). Flags may stand before or after positional
+arguments; `--` ends them, and everything after it is positional. The Go flag package's
 single-dash long spelling (`-target`) is retired: it is a usage error that
 names the two-dash spelling. Every command answers `-h`/`--help` and `oak
 help <command>` with its usage and flags, a group such as `oak mod` shows
@@ -49,14 +52,24 @@ argument names itself is a program, a pattern beside it or not: without
 checked whatever became of the others, and the status is 0 only when none
 failed. `oak run` and `oak install` take one package, and a pattern is a
 usage error. **A single file** stands for a package where a
-command takes `file.oak`: a file whose only imports are `import(std)` and
-`import(testing)` compiles alone, and a file that imports a package by path
-(`import("host")`) compiles as a root package of that one file, its imports
-resolved through the module enclosing its directory and the standard
-library; sibling files are not part of it. Either way it is a file under
-the import rules of `83-modules.md` §3, as the same file in a directory is:
-its imports precede its declarations (`OAK-M0111`), and an import it does
-not use is an error (`OAK-M0107`). **The data model** of a
+command takes `file.oak`: it is the root package of that one file
+(`83-modules.md` §2), loaded as the directory that holds it is loaded,
+with the one file for its sources. Its imports resolve through the module
+enclosing its directory and the standard library, it may declare nested
+modules (`83-modules.md` §3.5), and the loader that holds the files of a
+directory to the rules of a file holds it to them: its package clause
+(`OAK-M0103`), its imports before its declarations (`OAK-M0111`), no
+import it does not use (`OAK-M0107`). So a file and the directory that
+holds only that file have one answer on every command: both are accepted
+or both refused, with the same codes at the same places, and the program
+built is the same. What a directory has beside its files is not the
+file's: sibling files are not part of it, nor are `*_test.oak` files, nor
+the assembler units beside it (`94-assembler.md` §7). Whether those units
+should join a file given alone is not settled; they do not. A file used to
+compile without the loader when its only imports were `import(std)` and
+`import(testing)`: a nested module in it was refused with the fallback
+code where its directory built, its package clause was not read, and the
+manifest above it did not apply. **The data model** of a
 command that checks, evaluates or documents a program is its target's
 (`90-backend.md` §2a): `int`, `uint`, `ptr`, and `uptr` have the widths of
 the target `--target` names where the command has the flag, and the
@@ -75,7 +88,8 @@ offline unless this chapter says otherwise; external programs (the C
 compiler, Lean) are invoked with fixed argument lists and never through a
 shell. A command writes to the paths it names, the module cache, and the
 cache root and proof-cache directory (section 3); the runner for Metal
-kernels is kept under the user cache directory (`56-kernels.md` §9).
+kernels is kept under the user cache directory (`56-kernels.md` §9). It
+writes none of those paths over a file it read (section 1b).
 Anything else is scratch: a file or directory created under a fresh name,
 in the system temporary directory unless this chapter places it elsewhere,
 and removed before the command exits (a file that a debugging variable
@@ -86,7 +100,7 @@ asks to keep stays).
 | `oak build [-o out] [--entry name] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [--debug] [--sanitize[=list]] [--generated] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. A pattern builds the packages under it that declare `main` and checks the others without linking them (above, "Package patterns"). `--entry name` selects a top-level `(): i32` function as the process entry for a C or Oak-linked executable. Calls to `main` retain their source meaning, and native entry reachability starts at the selected function. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, an ad-hoc signed Mach-O executable that dyld enters at `main` on darwin/arm64, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub (refused for darwin); the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body in the proof-cache directory (section 3.2; `compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). `--lines` puts `#line` directives in the C so C diagnostics name Oak lines; `--debug` also writes DWARF debug information that maps the executable to Oak source lines for lldb and gdb: absolute `#line` files and the C compiler's `-g`, the `.dSYM` bundle beside the executable on macOS, debug sections kept on WASI (`90-backend.md` §10). `--debug` needs the C link: with `--link oak` or `--verified` it is refused, since the Oak assembler writes no DWARF yet. `--sanitize` instruments the executable with sanitizers (section 1a). `--generated` is internal: it says that the one input file is a file `oak` itself wrote, as the prover's shell writes its witness driver, so that its identifiers may contain the reserved sequence `__` (`83-modules.md` §7); it takes one file, builds through C, and is not for a program. |
 | `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [--sanitize[=list]] [dir\|file.oak] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). `--sanitize` runs the program under sanitizers (section 1a). |
 | `oak install [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
-| `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). The program is also held to what the code generator lowers (`90-backend.md` §5a and §5b) and lays out (`40-records.md` §6, `90-backend.md` §6b) and to the lengths its lanes hold (`90-backend.md` §6d), so a program vet accepts is not one a build then refuses for a match shape, a value, a record the backend lacks, a type too large for the host or a length that is no `u32`. One of them is also the build's to say: `oak build`, `oak run` and `oak install` print a tail cycle the backend left as calls (`OAK-D0102`, `85-discipline.md` §2) on standard error, once the build has succeeded. |
+| `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). The program is also held to what the code generator lowers (`90-backend.md` §5a and §5b) and lays out (`40-records.md` §6, `90-backend.md` §6b) and to the lengths its lanes hold (`90-backend.md` §6d), so a program vet accepts is not one a build then refuses for a match shape, a value, a record the backend lacks, a type too large for the host, a length that is no `u32` or a static initializer that is no constant or has no value (`OAK-T0501`, `60-effects-allocation.md` §10a). One of them is also the build's to say: `oak build`, `oak run` and `oak install` print a tail cycle the backend left as calls (`OAK-D0102`, `85-discipline.md` §2) on standard error, once the build has succeeded. |
 | `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU; `--sanitize` runs the cases under sanitizers (section 1a). Theorems in the test files are listed (`--list`) and counted, not discharged. |
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
@@ -103,17 +117,17 @@ asks to keep stays).
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
-**Signals.** `oak build`, `oak run`, `oak install`, `oak prove` and `oak
-test` start other programs: the target's C compiler, the program, the
-solver, an external SAT solver, Lean, the test program and its resident
-workers. None of them outlives the command. On SIGINT,
+**Signals.** `oak build`, `oak run`, `oak install`, `oak prove`, `oak
+test` and `oak protocol` start other programs: the target's C compiler,
+the program, the solver, an external SAT solver, Lean, the test program
+and its resident workers, the runner of Metal kernels and the compiler
+that builds it, Java and TLC. None of them outlives the command. On SIGINT,
 SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
 signal to every program it started and kills what is still running half a
 second later, or at once when a second signal arrives; it removes its
 scratch files and directories; and it exits with 128 plus the signal's
 number, the status a shell reports for a command the signal killed: 130
-for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A signal the command was
-started ignoring (SIGHUP under `nohup`) stays ignored. A program oak runs
+for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A program oak runs
 on its own behalf gets a session of its own, so the signal reaches its
 whole process group (a compiler driver's subprocesses) and the terminal's
 signals and job control do not reach it. The program of `oak run` stays in
@@ -124,6 +138,90 @@ started are killed all the same, by a watchdog process (`oak
 --ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
 files stay. The watchdog starts once a program has run for a quarter of a
 second.
+
+**A signal the command was started ignoring.** A SIGINT or a SIGHUP that a
+command was started ignoring stays ignored for the life of the command. A
+shell without job control starts a command of the background ignoring
+SIGINT, so that the terminal's interrupt key ends what is in the
+foreground and nothing else (an `oak build` that a script puts in the
+background), and `nohup` starts its command ignoring SIGHUP. Such a
+command does not end on that signal; the programs it starts are started
+ignoring it as well, and oak sends it to none of them; and the command's
+exit status is the one it has without the signal. That is so for every
+command of oak: the six above, the session, and the commands that start
+no program. A second, different signal is not ignored with it: a command
+that goes on after the SIGINT it was started ignoring ends on SIGTERM with
+143. SIGTERM itself ends a command whatever it was started with, since the
+language runtime oak is built with replaces that disposition before the
+program runs.
+
+**What an ended command leaves.** Of its scratch, nothing, wherever the
+signal or the limit finds it: while it waits for a program, or in its own
+code. A scratch file or directory is made and recorded for removal in one
+step, which no signal and no limit comes between, and a command that has
+begun to end makes no scratch: the step that would make one ends the
+command there, as the start of a program does, and once the recorded
+scratch is being removed that step waits for the exit. So a scratch path
+is made before the end began, and is removed with the rest, or it is not
+made. What a command makes by name inside such a path it makes only while
+the path is there: the directory of a solver built for one run is not made
+again once it has been removed. Two places still make a directory and
+record it in two steps, and a signal or a limit that comes between the two
+leaves it: the directory an external SAT solver is run in (`oak-sat-*`)
+and the work directory of `oak prove --explore` (`oak-explore-*`).
+
+A command that is still at work in its own code may write a file by name
+into a scratch directory while that directory is being removed. A write
+that lands after the directory's entries were removed, and before the
+directory is, makes that removal fail on a directory that is not empty;
+the removal is then made again, four times at most, and the command does
+not wait for a writer that keeps writing: it exits, and what the last
+write made stays.
+
+**What an ended command ends.** Every program it started, whichever part
+of the command started it: each is started through the one supervisor,
+which knows it from its start, signals it, kills what is left of its
+process group and collects it. A session does the same for the program it
+starts (`:lean check`). The only programs started any other way are those
+of the bitwise checker, which no command reaches.
+
+Found after the review. The making and the record were two steps
+everywhere, and the command that ends removes what is recorded and exits.
+A command whose own compilation was still under way when a limit expired
+or a signal came made a directory after that removal, or between the
+making and the record: `oak prove --solver self --timeout 3s` left an
+`oak-build-*` directory in the temporary directory once in some hundreds
+of runs, when the limit expired a moment before the solver's build stage
+began. Three places recorded nothing, and removed their path in a deferred
+call, which does not run for a command that is ended in its own code: the
+directory of a Metal check (`oak build --metal-check`), the directory of a
+Metal run (`oak test` with a launch), and the file a verdict of the native
+lane is written through.
+
+Found after that. Nine calls that a command reaches started a program
+without the supervisor: the compiler that builds the runner of Metal
+kernels and the runner's four runs (`oak build --metal-check`, `oak
+test`), the C driver asked for its version (`oak prove`, where the driver
+is the platform's compiler launcher), Lean in a session, and Java and TLC
+(`oak protocol --conform`). A signal or a time limit ended the command
+and left its program running to its own end. `oak protocol` took no
+signal of its own: on SIGINT and SIGTERM it ended when its program did,
+after as long as TLC's limit of five minutes, went on meanwhile and
+printed its report; SIGHUP killed it and left the program. It takes the
+three signals now as the other commands do, with the statuses it had, and
+prints nothing after one. A removal of the sweep that a late write made
+fail was not made again, and the directory stayed with the file in it.
+
+Found beside those rows. A command that was started ignoring SIGINT
+ended on it: at once and with 130 where it is one of the six or a session,
+and with 130 once it had returned where it is any other, whose own status
+that replaced. The command-line library notes SIGINT and SIGTERM for
+every command before the command runs, and a signal that is noted is no
+longer ignored; oak asked after that whether the signal was ignored, and
+was told that it was not. What the process was started ignoring is now
+read once, before anything has noted a signal, and asked there; and a
+process that was started ignoring SIGINT does not enter through the
+library's entry point, which would note it.
 
 A process group is ended as a whole. Where the system can miss a process
 that is being forked while its group is signaled (Darwin does; Linux
@@ -191,7 +289,9 @@ anything ends the session with 130, as a second signal hurries the other
 commands. SIGTERM and SIGHUP end an interactive session with 143 and 129,
 the terminal left as it was found. A session that is not interactive ends
 on SIGINT, SIGTERM or SIGHUP as the other commands do, with 128 plus the
-signal's number.
+signal's number. A signal that ends a session ends the program the session
+had started for `:lean check`, and removes the directory that check was
+made in.
 
 ### 1a. Sanitizers
 
@@ -271,6 +371,169 @@ an error in the program: exit status 1`. `oak test` fails the case with the
 report, and gives a sanitized case ten times the default timeout, at least
 20 seconds, unless `--timeout` is set.
 
+### 1b. A command does not write over what it read
+
+A command writes the paths it is asked to write, and never one of the
+files it read. Before it writes, replaces or removes a path, it asks one
+function, `Inputs.Check` of `internal/outpath`, whether the path is one
+of its inputs:
+
+- the sources and the assembler units of the packages it loaded and the
+  manifests it consulted, which the loader tells it of as it reads them;
+- the objects and archives that those manifests link (`83-modules.md`
+  4.6);
+- a file it was given alone, whatever the file is called;
+- a file that another flag names and the command reads: the snapshot of
+  `oak mod pack --previous`, and the module, the configuration and the
+  mapping file of `oak protocol --conform`.
+
+The answer is about the file and not about its name. A path is an input
+when it names the same file by any spelling: `p.oak`, `./p.oak`,
+`d/../p.oak`, the absolute path, `P.OAK` on a volume that ignores case, a
+symbolic link to the file and a hard link to it. A path that is a
+directory is refused when an input lies under it, by any spelling of the
+directory. A path at which nothing is replaces nothing.
+
+The path that is asked about is the path that is written, however the
+command came by it:
+
+| How the path is named | The paths |
+|---|---|
+| A flag names it. | `oak build -o`, `--header`, `--lean`, `--metal`; `oak protocol -o`, `--cfg`; `oak prove --lean`, in every mode of `--solver`; the trace file of `oak prove --explore --replay-trace`; `oak mod pack -o`. |
+| No flag names it. | What `oak build` names after the package when `-o` is absent (`prog`, `prog.c`, `prog.o`, `prog.wasm`, `out.wasm`), which for one file without the `.oak` suffix is the name of the file; the C that `oak file.oak` writes beside the file; the archive that `oak mod pack` names after the module and its version; the executable of `oak install` in `$OAKBIN`. |
+| The command makes it from a flag's value. | The executable of `--link oak -o name.o`, which is written as `name`, and the image of `--link oak-image -o name`, written as `name.elf`; the debug map `<output>.dSYM` that a `--debug` build on macOS removes and writes again; the replay artifact beside a trace file (the trace's name with `.replay.json` for its suffix) and each file of a trace directory; the file `<theorem>.cnf` of each theorem in the directory of `oak prove --cnf`; the four modules in the directory of `oak protocol --out-dir`. |
+| An environment variable names it. | `OAK_SOLVER_DUMP`, a debugging variable of the solver's shell, which appends to its file. It is not one of the variables `oak help environment` lists. |
+| A directive of a session names it. | `:lean <file>` and `:lean check [file]` of `oak repl`: the session's inputs are what its imports made it read. |
+
+A path that is refused is reported as a diagnostic with the code
+`OAK-C0501` (`15-diagnostics.md` §2.1), on one line of standard error. The
+line names the path as it was given and says which input it is, by that
+input's own name where the two differ:
+
+```text
+error[OAK-C0501]: --metal kernels.oak is a source file this command reads; nothing is written
+error[OAK-C0501]: -o alias is the source file p.oak, which this command reads; nothing is written
+error[OAK-C0501]: the default output prog is a source file this command reads; nothing is written
+error[OAK-C0501]: the executable t.oak of -o t.oak.o is a source file this command reads; nothing is written
+error[OAK-C0501]: the debug map ../prog.dSYM of -o ../prog is a directory that holds the manifest oak.mod, which this command reads; nothing is written
+```
+
+The command then writes nothing and removes nothing. A command that
+writes several files (`oak build --header h --lean l -o prog`) asks about
+each of them before it writes the first, once it has read its program,
+and its exit status is the one it has for a path it cannot write: 1, and
+2 from `oak prove`, whose 1 is a verdict. In a session the directive
+fails as any other input does. A build that the cache serves is held to
+what the recorded build read, so it is refused as the build that
+compiles is. Two things are narrower than the rule. The default name of a
+package that only a pattern reached is asked about when the build knows
+that the package is linked and not just checked (section 1), which is
+after a `--header`, `--lean` or `--metal` of the same command has been
+written. And `oak protocol --out-dir d` puts the hand-written module into
+`d` under its own name, beside the three modules it generates. Where `d`
+is the directory the module lies in, that file is the module itself: the
+check reads it where it lies and does not write it, since a write of the
+bytes just read from a file truncates the file before it fills it, and
+the report says so (`Door.tla is the module that was given: it is read
+where it lies and was not written`).
+
+A link to an input is refused whether the write would follow it or
+replace it. A file that is written in place (the C, the header, the Lean
+and Metal texts, an archive, a trace) follows a symbolic link and a hard
+link, and destroyed the input behind either. An executable is delivered
+by a rename (section 3.1), which replaced the link and left the input:
+that is refused too, so that the answer does not depend on how a command
+happens to write.
+
+What is not asked, because the path cannot be an input or is meant to
+be one:
+
+- `oak fmt -w`, `oak mod edit`, `oak mod tidy -w` and `oak mod vendor`
+  rewrite what they are given, which is what they are for.
+- `oak test --emit-fuzz-harness` creates its file and refuses a path at
+  which anything is; `oak mod init` refuses a directory that has an
+  `oak.mod`; the state of `oak test --campaign` and a replay artifact
+  under `testdata/oak/` are renamed into place under names that hold a
+  digest.
+- The caches (section 3) and scratch (section 1) are written under names
+  the command makes.
+
+**Not settled.** These are as they were, and each is the maintainer's to
+decide.
+
+- *An existing file that is no input is replaced without a word* by every
+  path of the table but `--emit-fuzz-harness`: `oak build -o notes.txt`
+  replaces `notes.txt`. Section 3.1 says so for an executable; no chapter
+  says it for the other outputs. `go build` refuses to replace a file that
+  is not an object file; a C compiler replaces it.
+- *A directory at `<output>.dSYM` that holds no input* and is no debug map
+  of an earlier build is removed with what it holds by `oak build --debug`
+  on macOS, before the new map is copied.
+- *`oak mod pack` carries every regular file of the module's tree*, the
+  archive of an earlier run among them when it lies in the tree, as the
+  default name does. Its inputs here are the manifests and the sources in
+  the archive and the snapshot of `--previous`. So `oak mod pack -o
+  notes.txt` over a carried file that is no source still replaces it;
+  refusing every carried file would refuse the second `oak mod pack` in a
+  directory. And the archive of that second run holds the first, which is
+  a defect of its own.
+- *Three debugging variables of the native lane's verifier* name a file
+  that is created, appended to or truncated: `OAK_VERIFY_OBLIGATION_DUMP`,
+  `OAK_VERIFY_CONJUNCT_DUMP` and `OAK_VERIFY_CULPRIT_DUMP`. They are not
+  asked about.
+
+Found after the review. `oak build -o p.oak p.oak` replaced the source
+with the executable and `oak build --emit-c -o p.oak p.oak` with the C,
+each with exit status 0 and `Built p.oak -> p.oak`; `oak build --lean
+p.oak .`, `--header` and `--metal` replaced it and then reported the
+syntax of what they had written. `oak build --metal kernels.oak`, with no
+package named, took the file for the path to write and the working
+directory for the package. Of 260 commands that were run with a path set
+to a source of the package, a source of an imported package, the manifest,
+a directory, another file, a new path and six other spellings of the
+source, 121 left an input with other bytes or without the file, 86 of
+them with exit status 0: 77 of `oak build`, 17 of `oak prove`, 14 of `oak
+protocol`, 11 of `oak mod pack` and 2 of the single-file mode. One removed
+the package: `oak build --debug -o ../prog .` in a directory named
+`prog.dSYM`.
+
+### 1c. What a flag takes
+
+The help of a command lists each flag by its names and, for a flag that
+takes a value, by what the value is: `-o, --output <file>`, `--target
+<os/arch>`, `--runs <n>`. A switch shows no such word, and what follows a
+switch on a command line is an argument and not its value: `oak build
+--emit-c out.c` builds the package `out.c`. An argument can be given by
+its name as well, and is listed there with the word the ARGUMENTS section
+has for it: `--dir <dir>`.
+
+The word is part of the flag's declaration: the usage text of a flag that
+takes a value begins with it, `<file> output file: ...`, and the help
+prints it after the names and the rest of the text beside them. A flag of
+one name may take another kind of value in another command (`oak mod edit
+--require <path@version>`, `oak prove --require <mode>`), and each is shown
+as its own command declares it.
+
+The command-line library has no name for a flag's value. A row of its
+help is the flag's names and the usage text; a flag's declaration has no
+field for the word, and the row no hook that is given the flag. What the
+library does have is a style for each column of the row, a function from
+the text of the column to the text that is printed, and one for the usage
+line of the command, which it prints first. `internal/cliapp` installs
+three: the style of the usage line notes which command's help is being
+printed, the style of the names adds the word, and the style of the usage
+text leaves it out. A value name on the flag in the library would make
+the three unnecessary.
+
+`TestEveryFlagThatTakesAValueShowsIt` renders the help of every command
+and fails for a flag that takes a value and declares or shows no word for
+it, for a switch that shows one, and for an argument that is not shown by
+its name; `TestHelpShowsAValueNameEitherWay` holds `oak help build` to
+`oak build --help`.
+
+Found after the review, with section 1b: the help of `oak build` listed
+`--metal`, `--lean` and `-o, --output` as it lists a switch.
+
 ## 2. Module maintenance
 
 | Subcommand | Go counterpart | Chapter |
@@ -339,7 +602,9 @@ delivered. An output path that is absent or a regular file is replaced
 atomically, by a rename from a temporary file beside it that exists for the
 length of the copy (a symbolic link to a regular file is itself replaced),
 so a failed build leaves the previous output and two builds of one output
-never see each other's partial file. An output that is a device or a FIFO is
+never see each other's partial file. An output path that is one of the
+build's inputs is refused before the compile, a link to one included
+(section 1b). An output that is a device or a FIFO is
 written through and never replaced: `-o /dev/null` checks that a program
 compiles, and stores the executable for the next build. A directory is
 refused. The delivered file has the mode the C toolchain gives its own
@@ -466,7 +731,7 @@ command prints the counts of its process on one line of standard error
 when its handler returns:
 
 ```text
-oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
+oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 return-copies=0 condition-derivations=12 call-checks=143 scope-steps=0 alloc-bytes=14747720 mallocs=83095
 ```
 
 Each field is `name=value`, the value a decimal count; fields are
@@ -487,6 +752,10 @@ builds) prints its own line and the child prints its own.
 | `literal-only-visits` | Nodes visited to answer whether an operand is built from literals alone (`25-type-inference.md` §3a), by the checker, the C backend and the static assertions. |
 | `inline-call-site-scans`, `inline-candidate-checks`, `inline-caller-scopes` | The inliner's: call sites looked at, callees considered, and scopes of callers built. |
 | `c-functions`, `c-bytes` | Functions the C backend emitted with a body, and bytes of C it produced. |
+| `return-copies` | Syntax nodes the lowering of early returns copied (`10-syntax.md` §2e): the rest of a block, once before it is moved into the arm that goes on and once more for each further arm that goes on, and the deferred statements each return runs. |
+| `condition-derivations` | Conditions whose facts were derived (`50-borrowing.md`, "Extent facts and proof-based bounds-check elision"): each comparison, each Bool binding and each conjunction, once for each time it is asked. |
+| `call-checks` | Calls type checked. A call that is checked twice is counted twice: a uniform call `x.f()` is checked as written and as the call `f(x)` it is rewritten into (`10-syntax.md` §13). |
+| `scope-steps` | Scopes passed on the way to the binding of a name, by the lookups that passed more than 8: a body is as deep in scopes as it has early returns in a row (`10-syntax.md` §15), and a lookup that passed more than 32 leaves what it found for the next one. Counted by the checker, by the call graph and by the effect analysis, each over its own scopes. |
 | `alloc-bytes`, `mallocs` | The bytes and the objects the process allocated, as the Go runtime counts them. |
 
 The counters repeat exactly from run to run. The runtime's two do not
@@ -507,7 +776,15 @@ tests.
 
 - **Growth.** Six generated programs (`internal/scaling`) are compiled
   with 500 functions and with 2,000; no count may be more than 4.4 times
-  as large for four times the program.
+  as large for four times the program. Ten more grow one function by
+  what stands in a row in the source and nests nothing (guard clauses,
+  whichever branch returns; conditionals both of whose paths go on; the
+  operands of a line of `&&`; the calls of `x.f().f()`; propagations;
+  the arms of a match): each is checked, as
+  `oak vet` checks it, at 50, 200 and 650 terms, and what the 600 terms
+  after the first 50 cost may be at most 4.5 times what the 150 after
+  them do. A pass that reads the row once for each of its terms costs
+  eleven times as much.
 - **A baseline.** `compiler/testdata/counters/baseline.txt` records, for a
   hello world, a program that imports one library package, and the
   package `prove/solver`, the number of type checks and what each

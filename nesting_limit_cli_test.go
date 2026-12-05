@@ -189,15 +189,17 @@ func guardClauses(n int) string {
 // TestGuardClausesInARowCompile: a run of guard clauses is flat in the
 // source. The statements follow one another, and the nesting is what the
 // lowering of early returns makes of them (section 2e), so the nesting
-// limit does not count it. Two thousand guard clauses in a row, about twice
-// as many as the limit has levels, go through every pass behind the parser
-// on the same stack, and the program they build answers for the first
-// clause, for the last, and for an argument no clause tests.
+// limit does not count it. Three thousand guard clauses in a row, about
+// three times as many as the limit has levels, go through every pass
+// behind the parser on the same stack, and the program they build answers
+// for the first clause, for the last, and for an argument no clause tests.
+// The C they are emitted as is flat too (docs/spec/90-backend.md section
+// 15a): with a block for each clause the C compiler refused the 2,048th.
 func TestGuardClausesInARowCompile(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler")
 	}
-	const clauses = 2000
+	const clauses = 3000
 	if clauses < parser.MaxNestingDepth {
 		t.Fatalf("%d guard clauses are fewer than the nesting limit has levels", clauses)
 	}
@@ -235,9 +237,11 @@ holds: theorem (x: u8) { main() == 42 }
 // operator holds what stands on its left, so the nesting limit does not
 // count it. A line of 1,200 additions, more than the limit has levels,
 // goes through every pass behind the parser and the program it builds
-// runs; a line of 4,000 is checked and proved. The C compiler itself stops
-// at a line of about two thousand terms (road map CP-12), so the longer
-// line is not built.
+// runs, and so does a line of 4,000. The terms of these lines are
+// literals, which the C backend folds; a line over names is emitted
+// through temporaries past the depth a C compiler reads
+// (docs/spec/90-backend.md section 15a), and the tests of the code
+// generator build and run one of 2,000 for each operator.
 func TestALineOfOperatorsCompiles(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler")
@@ -251,13 +255,14 @@ func TestALineOfOperatorsCompiles(t *testing.T) {
 	}
 	root := writeTree(t, map[string]string{"line.oak": line(built), "longer.oak": line(checked)})
 	t.Chdir(root)
-	out := filepath.Join(root, "line")
+	out, longer := filepath.Join(root, "line"), filepath.Join(root, "longer")
 	for _, args := range [][]string{
 		{"vet", "line.oak"},
 		{"prove", "--solver", "go", "line.oak"},
 		{"build", "-o", out, "line.oak"},
 		{"vet", "longer.oak"},
 		{"prove", "--solver", "go", "longer.oak"},
+		{"build", "-o", longer, "longer.oak"},
 	} {
 		var (
 			status int
@@ -270,6 +275,9 @@ func TestALineOfOperatorsCompiles(t *testing.T) {
 	}
 	if status := exitCode(t, exec.Command(out).Run()); status != 42 {
 		t.Errorf("the program of a line of %d operators exits %d, want 42", built, status)
+	}
+	if status := exitCode(t, exec.Command(longer).Run()); status != 42 {
+		t.Errorf("the program of a line of %d operators exits %d, want 42", checked, status)
 	}
 }
 

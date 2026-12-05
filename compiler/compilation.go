@@ -155,6 +155,9 @@ type Compilation struct {
 	// buildSnapshot belongs to one emission or BuildInputs call.
 	buildSnapshot *buildSourceSnapshot
 	sessionFiles  map[string]string
+	// rootFile is the file of a root package that is one file given alone
+	// (WithFile, compiler/modules.go), as the command named it.
+	rootFile string
 	// replaces overlays `replace` directives on the root manifest in memory
 	// (oak mod try, docs/spec/82-package-semver.md section 8).
 	replaces map[string]string
@@ -166,6 +169,9 @@ type Compilation struct {
 	// or not — how a driver surfaces informational findings such as the
 	// assembler's verification verdicts (docs/spec/94-assembler.md §8).
 	diagnosticSink func(*diagnostic.Diagnostic)
+	// inputObserver is told each file of the disk the compilation reads
+	// while it loads its program (WithInputObserver).
+	inputObserver func(InputKind, string)
 	// syntaxRewrites run on the parsed tree before checking, in order: how
 	// a driver adds declarations the program did not write, such as the
 	// prover's protocol obligations (docs/spec/125-verification.md §2a).
@@ -188,6 +194,10 @@ type Compilation struct {
 	// unrepairedNames names the passes a test runs without their repair
 	// (compiler/moved_names.go). Never set by a command.
 	unrepairedNames map[string]bool
+	// rewritesUnheld runs the rewrites after the check without their rule
+	// (compiler/rewritten_types.go), so that a test can show what the
+	// check of the rewritten program then finds. Never set by a command.
+	rewritesUnheld bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -199,6 +209,11 @@ type Compilation struct {
 	// program that was rejected (compiler/diagnostic_hygiene_test.go). No
 	// command sets it.
 	checkerObserver func(*typechecker.TypeChecker)
+	// typedObserver is handed the tree every stage after the type checker
+	// reads, once the checker has accepted it and before the first of them
+	// runs. A test changes the tree there to learn what those stages read
+	// of it (compiler/templates_of_bodies_test.go). No command sets it.
+	typedObserver func(*ast.Program, *typechecker.TypeChecker)
 	// names finishes the diagnostics of the check that is running: how each
 	// names an instance of a generic declaration and where it places a
 	// cause in the spliced library (compiler/diagnostic_names.go). A check
@@ -224,6 +239,39 @@ func (comp Compilation) WithEntryFunction(name string) Compilation {
 // (including informational ones that never reject) to sink.
 func (comp Compilation) WithDiagnosticSink(sink func(*diagnostic.Diagnostic)) Compilation {
 	comp.diagnosticSink = sink
+	return comp
+}
+
+// InputKind says what a file a compilation read from the disk is to it
+// (WithInputObserver).
+type InputKind int
+
+const (
+	// InputSource is a source file or an assembler unit of a package the
+	// program is made of.
+	InputSource InputKind = iota
+	// InputManifest is an oak.mod the loader consulted.
+	InputManifest
+	// InputLinked is an object or an archive that a `link` line of a
+	// manifest names (docs/spec/83-modules.md section 4.6). The loader does
+	// not read it: the C compiler links it.
+	InputLinked
+)
+
+// WithInputObserver returns a compilation that tells observe the absolute
+// path of every file it reads from the disk while it loads its program,
+// when it reads it: the sources and the assembler units of its packages
+// and the manifests it consults (ModuleInfo.SourceFiles), and, once the
+// packages are loaded, the objects and archives its manifests link. A
+// compilation of one text (WithSource) loads nothing and tells nothing;
+// whoever read that text knows its file.
+//
+// A command that writes files asks what it read this way, and not by
+// loading the program once more (BuildInputs): it holds the paths it is
+// about to write to the files it read (docs/spec/115-tooling.md section
+// 1b), and a second load would be work the first already did.
+func (comp Compilation) WithInputObserver(observe func(kind InputKind, path string)) Compilation {
+	comp.inputObserver = observe
 	return comp
 }
 
@@ -597,7 +645,7 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		p := parser.New(tokens)
 		// The identifiers the file spells are read before a return is
 		// lowered, as the loader reads a package's (parseSource): check
-		// holds a file that compiles alone to the reserved spellings
+		// holds a bare source to the reserved spellings
 		// (compiler/reserved_names.go).
 		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
@@ -637,11 +685,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
 		if tree.Modules == nil {
-			// A file that compiles alone is the root package of one file
-			// (docs/spec/83-modules.md section 2), and a package declares a
-			// name once: the loader's rule for the files of a directory,
-			// asked here of the one file (compiler/redeclaration.go). The
-			// files `oak test` joins are one package too. The file is also
+			// A bare source has no loader (WithSource): the files `oak test`
+			// joins, a text a tool compiles. It is one package of one text,
+			// which loads no other: an import by path and a nested module
+			// are refused where they stand (bareSourceDiagnostics). Its
+			// declarations are one package's (docs/spec/83-modules.md
+			// section 2), and a package declares a name once: the loader's
+			// rule for the files of a directory, asked here of the one text
+			// (compiler/redeclaration.go). A file given alone is not such a
+			// source: it is loaded as its directory is (WithFile), and the
+			// loader holds it to these rules and to the ones that have no
+			// copy here. The source is also
 			// held to the place of its imports as each file of a package is
 			// (section 3.2, compiler/import_rules.go), and to the reserved
 			// spellings: no identifier of the source contains `__` or ends
@@ -649,7 +703,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The rules are read off the file as written, before a driver's
 			// rewrites add to it: the names a rewrite generates are the
 			// compiler's to spell.
-			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
+			issues := bareSourceDiagnostics(tree.Root, tree.Source.Path, !comp.joinedFiles)
+			issues = append(issues, redeclarationDiagnostics(tree.Root, tree.Source.Path)...)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
@@ -671,7 +726,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 		if tree.Modules == nil {
-			// A single file is the root package: its functions spelled like
+			// A bare source is the root package: its functions spelled like
 			// a builtin take their internal names before any stage reads
 			// the tree (compiler/builtin_shadow.go). The module loader does
 			// the same for the root of a package build.
@@ -851,6 +906,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the two lists are compared as they will be printed.
 			comp.names.finish(tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
+			// An error that only the expanded program has is the
+			// compiler's (compiler/inline_validation.go).
+			sourceCheck.refuseExpansion("the type checker", typeDiagnostics)
 			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				// A variable of type `()` named main is the entry point's
 				// to report (compiler/entry_point.go).
@@ -860,6 +918,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// its two typed boundaries, or the compiler stops here
 			// (compiler/inline_validation.go).
 			checkInlineSeams(tc, sourceCheck.seams)
+		}
+		if comp.typedObserver != nil {
+			comp.typedObserver(tree.Root, tc)
 		}
 		// A build that links an executable needs an entry point its entry
 		// code can serve; reported here, before any backend runs
@@ -876,7 +937,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// one of the expression nodes it already typed.
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Optimize)
-			post := optimizeAfterSpecialization(tree.Root, tc)
+			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld)
 			if len(post.Remarks) != 0 {
 				// A canonical rewrite also requires fresh loan checking.
 				sourceCheck.unchanged = nil
@@ -892,12 +953,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				checked.AdoptLayoutQueries(tc)
 				checked.AdoptSpecializationNames(tc)
 				checkTypes(checked, candidate)
-				if errors := diagnosticErrors(checked.Diagnostics()); len(errors) != 0 {
-					if err := comp.gate("optimizer", errors, tree.Modules); err != nil {
-						return nil, err
-					}
-					return nil, fmt.Errorf("compiler: post-specialization optimizer produced an invalid program")
-				}
+				// The program was accepted before the rewrites: a check
+				// that refuses the rewritten one, or types a rewritten
+				// declaration otherwise, has found the compiler wrong, and
+				// the compilation stops there as the compiler's own
+				// failure (compiler/rewritten_types.go).
+				rewritten.hold(tc, checked, comp.names)
 				optimizations = mergeOptimizationReports(optimizations, post)
 			}
 		}
@@ -959,6 +1020,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			layouts := append(checkSelfNamedTypes(tree.Root), checkTypeSizes(tree.Root, tc, comp.options.Target)...)
 			layouts = append(layouts, checkRecordLayouts(tree.Root, tc)...)
 			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
+			// And a type that a body declares and the program names
+			// (compiler/body_types.go, docs/spec/90-backend.md section
+			// 5b): the C backend emits the types of a package ahead of
+			// its functions and has no place for one of a body.
+			layouts = append(layouts, checkBodyTypes(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
 			}
@@ -1001,6 +1067,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			loans := checkProgramLoans(tree.Root, tc)
 			comp.names.finish(loans)
 			borrowDiagnostics := additionalInlineDiagnostics(loans, sourceCheck.diagnostics)
+			sourceCheck.refuseExpansion("the borrow checker", borrowDiagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
 			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
 				return nil, err
@@ -1038,6 +1105,18 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		model.Diagnostics = append(model.Diagnostics, kernelDiagnostics...)
 		if err := comp.gate("kernels", kernelDiagnostics, tree.Modules); err != nil {
 			return nil, err
+		}
+
+		// A top-level initializer that is no compile-time constant
+		// (compiler/static_initializers.go): the compiled lanes run none
+		// at load, so a compilation held to what the code generator lowers
+		// refuses the binding. It is the last gate, as the code generator's
+		// refusal was the last thing a build said: a program with another
+		// error is told that one first, as before.
+		if comp.codegenChecks {
+			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tree.Root, tc), tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		// What the model keeps is what a command lists for a program it
@@ -1249,13 +1328,25 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		generator.SetLineDirectives(comp.options.LineDirectives)
 		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
 		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
-		generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		// The text gives a token without an end position its range, read
+		// at the token's byte offsets (codegen.getSourceLocation): the
+		// fallback of a bare source. A package has no one text, and a file
+		// given alone is a package (WithFile): the C of the file is the C
+		// of the directory that holds only it, byte for byte, so the file
+		// is given no text, as the directory has none. With it, the comment
+		// above a helper the compiler derives named another place for the
+		// file (`// @source: main.oak:0:23`) than for the directory
+		// (`main.oak:-1:22`), neither of them one the program wrote.
+		if lowered.Model.Tree.Modules == nil {
+			generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		}
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
 			return CBuildOutput{}, err
@@ -1557,6 +1648,9 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 				// this build can stand in for.
 				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
 			}
+			if reason, clash := tableNamedAsFunction(lowered.Root, d); clash {
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
+			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", ast.SourceSpelling(d.Name.Value))
 		}
 	}
@@ -1609,6 +1703,20 @@ func (comp Compilation) EmitAsmObject(format asm.ObjectFormat) Stage[[]byte] {
 	})
 }
 
+// rootFileDir is the directory of the one file of a root package given
+// alone (WithFile), as the loader resolved it, and "" for any other tree:
+// the directory the generated C spells the program's other files against.
+func rootFileDir(tree *SyntaxTree) string {
+	if tree == nil || tree.Modules == nil || tree.Modules.RootFile == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(filepath.Dir(tree.Modules.RootFile))
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
 // EmitHeader emits the C header of the program's exported surface: the
 // generated C's typedefs, every declared type with its layout assertions,
 // and a prototype per `pub` function (docs/spec/92-ffi.md section 2.6).
@@ -1617,6 +1725,7 @@ func (comp Compilation) EmitHeader() Stage[string] {
 		ice.Enter(ice.Codegen)
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}

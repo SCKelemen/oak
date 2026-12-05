@@ -1,0 +1,25 @@
+// A call that stands above a method the body declares is a call of the
+// package's method: the body's is in scope from its declaration on, as a
+// function a body declares is (docs/spec/10-syntax.md section 3). Every
+// lane calls the package's method, the program builds as it did, and the
+// body's method, which nothing calls, is a function nothing reaches.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided gives
+S: type = | A | B: u32
+
+fn (v: S) get() -> u32 = u32(42)
+
+probe: (): u32 {
+  s: S = .A
+  r: u32 = s.get()
+  fn (v: S) get() -> u32 = u32(7)
+  r
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

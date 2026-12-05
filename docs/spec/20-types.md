@@ -87,7 +87,10 @@ specified conversion/satisfaction rule:
 
 - an exact type flows without conversion;
 - `never <= T` flows in every expected position because no runtime value is
-  produced;
+  produced. A lane writes the expression, and where its value would stand
+  a trap that nothing reaches (`90-backend.md` §5d); the arm of a match
+  that no position types flows the same way into the type the other arms
+  give the match;
 - numeric widening, refinement erasure, record-shape satisfaction, function
   facts, and view/span alignment use their separately specified directional
   rules rather than pretending opaque lattice atoms are ordered;
@@ -137,7 +140,7 @@ is undecided:
 | An extensible record as the type of a binding, `e: { r \| a: u8 } = s` | `OAK-T0901` | Whether an extensible record is ever storage. `40-records.md` §15 specifies it as a constraint on the parameter of a function. | A declared record, or a function declared with that parameter. |
 | A composed record as a value, `p: Point3 = Point3 { x: 1, y: 2, z: 3 }` with `Point3: type = Point2 & { z: i32 }` | `OAK-T0901` | Which representation a composition has: §7 and `40-records.md` §10 leave it to a selection that no form makes yet. | A `struct` declared with those fields. The composed name is a constraint on every lane. |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
-| A binding of `()`, or of an array of it: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Whether a binding may hold the unit value. §2 gives unit one value; it is a value type, and the type of a result on every lane. | The expression alone, `log(n)`. |
+| A value of `()`, or of an array of it, where it would be stored: a binding (`x := log(n)`, `x: () = log(n)`), a parameter, the value a match inspects, an argument made by a conditional of blocks or by a match | `OAK-C0302` | Whether a name or a temporary may hold the unit value: whether `()` has a placement of no bytes (road map, question 79). §2 gives unit one value; it is a value type, the type of a result on every lane, and a payload of it is built. | The expression alone, `log(n)`, before what takes its value. |
 
 Three more restrictions of the compiled lanes are about type arguments and
 not about the kind of a type (`90-backend.md` §5b lists them with the
@@ -574,6 +577,151 @@ refuses the same mistakes as `OAK-T0602` (§12.1). A constraint is not a
 type application: it names a record shape or an interface (`10-syntax.md`
 §9), so a generic type's name there is `OAK-T0101`.
 
+### 11.0b The name of a type parameter
+
+Inside the declaration that has it, the name of a type parameter is the
+parameter: in a payload, a field, a parameter's type, a result, and in
+every type the declaration applies to it. That holds whatever else is
+spelled the same way, a builtin type (`Plain[u8, B]`, `same[int]`) or a
+type the program declares, and it holds for every judgment about the
+declaration and its instances: what a payload stores, what a value
+borrows (`50-borrowing.md` §8b), what storage declared without a value
+holds (`30-adts-patterns.md` §9.2), which types are value types, what an
+instance's layout is. The checker answers it in one place for the
+payloads a sum type's declaration records and for the type variables of a
+generic function (`typechecker/sum_instances.go`, `templateParameter`);
+an instance and a specialization are the declaration's syntax with each
+parameter replaced by its argument, and the replacement asks the
+parameter's name first. Outside the declaration the spelling means what
+it means there: in a sibling declaration without such a parameter, and in
+the fields of a record template that a payload applies, `u8` is the byte.
+
+One form cannot be given the parameter's meaning, and is refused where
+the declaration stands, for every command (`OAK-T1003`): a record
+template applied, in a payload of a sum type, to a parameter of that sum
+type that is spelled like a type in scope, at any depth (`Hold: Box[u8]`,
+`Hold: [4]Box[u8]`, `Hold: Box[Opt[u8]]` in `Plain[u8, B]`). An instance
+of a record is named by the spelling of its arguments (§11.2), and its
+fields are resolved from that spelling, so the record over the parameter
+and the record over the byte are one instance, the byte's: the payload
+would hold what that holds whatever the argument of an instance of the
+sum type is. The parameter alone, an array, a view, a span, a function
+type and a generic sum type over it have no such name and are the
+parameter's; a generic record that declares the parameter itself
+(`Rec[u8]: type = struct { v: Box[u8] }`) is resolved at each instance
+with the parameter replaced, and is accepted. The refusal names the
+parameter, the type of its spelling and the record; under another name
+the declaration is the one it reads as.
+
+That refusal is the narrow form of a question that is **not settled**:
+whether a parameter may take the spelling of a builtin type or of a
+declared type at all. `83-modules.md` §3.4 says that an identifier means
+one thing "in this order of existence and never of precedence (Oak has no
+shadowing)", and a function under the name of a primitive type is
+refused (`OAK-T1003`); a type parameter under one is accepted by every
+command but for the form above, and so is one under the name of a
+declared type. Until that is decided the checker's one answer is the
+answer of every judgment.
+
+### 11.0c A builtin type's name where a type is written
+
+This section states what every stage does today with a name that is a
+builtin type's and that a program also declares a type under. It decides
+neither question the name raises: whether a declaration may take a
+builtin type's name at all is road map decision Q74 (the question §11.0b
+leaves open for a type parameter, `83-modules.md` §3.4), and what the
+four names of the target's width (`int`, `uint`, `ptr`, `uptr`) are in a
+record is road map decision Q4.
+
+A builtin type needs no declaration: the integer widths, the
+floating-point formats, `Bool`, `byte`, `rune`, `string`, `never`, `any`,
+the unit, and the four names of the target's width. A program can today
+declare a type under such a name as well: a type that is another type
+(`int: type = i64`), a refinement, a struct, a sum type. Written alone
+where a type stands, the name is then read as the builtin type, whatever
+the program declares under it: in the annotation of a field, of a
+payload, of a parameter, of a result and of a local, in the element type
+of an array, in an argument of a generic record or of a generic call, and
+in the argument of `size_of`. The declaration is what its own
+constructors make and match: a call of a refinement's name (§12), a
+record literal of a struct's name, a variant of a sum type's. Inside a
+declaration that has a type parameter of the name, the name is the
+parameter (§11.0b).
+
+The rule is the same in every package. A package that is not the root may
+declare the type, and a file may import the name or open its package; the
+pass that gives a package's declarations their internal names leaves a
+builtin type's name as it is written where a type stands
+(`83-modules.md` §7), so the position is the builtin there as it is in
+one file: a field annotated `u8` in a package that declares
+`u8: type = u16 where value > 5` is a byte, and 300 is no value of it.
+The same holds inside a type that holds another: the parameters and the
+result of a function type, the fields of a record type written in place,
+the element of an array type and the arguments of a type application. A
+call of the name is the declaration's where the declaration in scope is a
+refinement, whose construction a call is in every scope (§12), and the
+builtin's conversion beside any other declaration of the name, in a
+package as in one file. A qualified name (`m.u8`) is the declaration,
+written with its package.
+
+Every stage reads the name so: the type the checker gives the position,
+the layout of a record and of a tagged union with such a field or payload
+(`40-records.md` §6), the number `size_of` returns, the bytes the size
+limit of the compiled lanes counts for a type (`90-backend.md` §6b), the
+member and the layout agreement the C backend emits, and the type that
+backend gives a name no annotation writes one for: the name a match
+binds to a value of the type (`30-adts-patterns.md`) is a value of the
+builtin, whether the value is a local, a parameter, the result of a
+call, an element, a field or a global. A protocol declaration is read so
+in every form it has: the type of a payload, of a record payload's field
+and of a field of its data is the builtin in the projection, in the
+typed-command derive and in the model-checker module with its
+configuration (`112-protocols.md` §1, §4). The checker's
+list of the names is the one place that says which names these are
+(`typechecker.BuiltinType`), and a stage that places, counts, classes or
+spells a type by the name it is written with asks it before it looks for
+a declaration of the name. A field annotated `u32` beside
+`u32: type = u64 where value > 5` is four bytes wide, in the model and in
+the emitted struct. A record with a field `held: int` is the same record
+with and without `int: type = i64` beside it: today it is refused either
+way (`OAK-R0305`, the name has no established placement), and where the
+program declares a type under the name the diagnostic names the
+declaration and says which of the two types of that spelling the position
+is read as. A derived function is written for the builtin as well: the
+type of its request, a member, a payload and an argument of an instance
+are asked of that list before the program's declarations
+(`83-modules.md` §6.6).
+
+The search for a type that holds itself by value (`OAK-T0902`) and the
+order the declarations are checked in read the name so where it is
+written in a declaration under a name of its own:
+`Rec: type = struct { n: u32, m: u16 }` holds a builtin `u32`, and beside
+`u32: type = First | Second: Rec` nothing holds itself. Inside a
+declaration under a builtin type's name that search follows the name to
+the declaration, as it did before the rest of this section was true of
+it. So a declaration that writes its own builtin name
+(`u8: type = u8 where value > 5`) and declarations under each other's
+builtin names are refused as types that hold themselves, although each
+name is the builtin where it is written. That is what the stages do
+today and no rule of the language: accepted, such a program builds, and
+the default mode of `oak prove` does not end on it. Whether it should be
+accepted belongs to road map decision Q74. In a package that is not the
+root the search follows the name in the package's scope, to its own
+declaration of the spelling or to the one it imports under it, so the
+same declarations are refused there as in one file. Two packages with one
+import are another arrangement and no cycle: where `a` imports `u16`
+from `b` and declares `u8: type = u16 where value > 5`, and `b` declares
+`u16: type = u8 where value > 5`, nothing under `u8` is in scope in `b`,
+each base is the builtin, and the module is accepted.
+
+`internal/builtinnamed` holds this reading with a table: each kind of
+declaration under each such spelling in each position a type is written
+in, written once for the declaration and once for the builtin, and in
+each position a match binds a name to a value of the type, each
+beside the same program with the declaration under a name of its own.
+The table holds that the stages agree, and nothing about what the name
+should mean.
+
 ### 11.1 Explicit integer conversions
 
 Implicit conversion is limited to value-preserving widening within one
@@ -736,6 +884,75 @@ operation illegal for the concrete type fails at that instantiation
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
+The declaration of a template that is declared inside a body stays in the
+body beside its specializations (below), and it is still no function of
+the program. **No stage after the checker reads it**: not its signature,
+whose types are over its type parameters, and not its body, which no
+checker typed. What the declaration holds is read in each specialization,
+where there is one, and is no part of the program where there is none. A
+call cycle or a loop in it is none of the program's (`85-discipline.md`
+§2 and §3); what it calls is performed by a specialization or by nothing,
+and a function value in it enters no position (`60-effects-allocation.md`
+§2 and §2a); a borrow, a store, a claim, a match and a local in it are
+checked, decided, lowered and laid out in the specialization
+(`50-borrowing.md`, `40-records.md` §6b, `90-backend.md` §5a and §6b);
+and no emitter writes anything for it (`90-backend.md` §9,
+`95-extraction.md` §4, `56-kernels.md` §2, `91-wasm.md` §2.2). So a template
+declared in a body is, to every stage, what the same template of the
+package is, and a program that declares one and never instantiates it is
+the program without the declaration. A stage asks one question of a
+function statement it meets in a body, whether it declares a template
+(`typechecker.DeclaresTemplate`), and reads nothing of one that does.
+
+The stages before the checker read a template as they read any
+declaration, in a body as at package level: there the declaration is all
+there is of the function, and a specialization is a copy of what they
+leave. The lowerings of an early return and of `try` rewrite it
+(`10-syntax.md` §2e and §2d), the reserved spellings are refused in it
+(`83-modules.md` §7), its clauses declare and use effect names
+(`60-effects-allocation.md` §2c), and the source inliner copies it with
+the body of a helper that declares it and judges the helper by all it
+copies (`90-backend.md` §12). So a helper is expanded into its callers
+less often for a template in its body: where the template holds a loop, a
+local of its type parameter, a pattern or anything else the inliner does
+not splice, the helper stays a call, and the C emitted for a program that
+declares a template nothing instantiates is not always the C of the
+program without the declaration. Which calls are expanded is all that
+differs. The checker reads the declaration where it
+stands for two rules, stated below: a template with a constraint is
+checked against its contract there, and a template that reads a binding
+of the function around it is refused there for the compiled lanes
+(`OAK-T0401`).
+
+Each stage after the checker that walks a body used to read the
+declaration, most of them as a function of that body
+(`docs/notes/library-language-requests-2026-11.md`, D56). The discipline
+analysis refused a recursion in a template that nothing instantiates
+(`OAK-D0101`), refused every template of a body whose own call is a tail
+call, recorded its loops for the function around it (`OAK-D0103`), and
+counted a call in it among the calls of the function it names, so that a
+function whose only call of itself is a tail call was no loop. The layout
+checks refused a generic sum type at the template's own parameter
+(`OAK-R0305`), a claim over it (`OAK-R0302`), a local over the size limit
+(`OAK-R0306`), a match the code generator does not lower (`OAK-C0301`)
+and a type of a body that the declaration alone names (`OAK-C0303`). The
+borrow checker checked the declaration without types (`OAK-B0000` for
+`view(&a)` over a local `[2]T`) and counted its stores for the callers of
+the function around it (`OAK-B0103`). The row checks held a function
+value in it to its row (`OAK-E0105`). The C backend defined `[2]T` in its
+signature over a C type that nothing declares, and made a function of
+the unit of a function declared inside it: both passed `oak vet` and
+stopped in the C compiler. The Lean extraction, the WebAssembly backend
+and the Metal emitter had no case for the statement and left the function
+around it outside their subsets.
+
+One difference is left, and **not settled**. A generic function of the
+package that holds an unsafe block is fixed at its first instantiation
+(`25-type-inference.md` §7): a second one at another type is refused. One
+declared in a body is not held to that, and every lane runs it at each
+type it is called at. Which of the two holds for a generic function
+declared in a body is the maintainer's; the programs keep running.
+
 Call sites are rewritten to a call of the instance by name. The checker
 and every stage after it find what a callee means by looking its spelling
 up where the call stands: among the builtins, which are told from a
@@ -914,6 +1131,25 @@ One that reads a binding of the function around it is refused where code
 is generated, at the template's declaration and whether or not anything
 calls it (`OAK-T0401`, `60-effects-allocation.md` §11), and a session and
 `oak prove` run it in the environment it was declared in.
+
+The call of an instance is recorded as what the instance is
+(`83-modules.md` §3.4): a declaration of the package for an instance that
+is a function of the program, the function's own call inside it, and a
+value in scope for an instance that is a function of a body, as the call
+of any function declared in a body is. The record does not depend on a
+contract. It did: the call of a constrained function is typed under the
+name the program wrote and respelled afterwards, and it kept that name's
+record, so the instance of a constrained function declared in a body,
+which is a function of the program where the template reads nothing of
+the body, was called as a value.
+
+A template that calls the function around it reads the binding that
+function's body holds for its own call, and so has its instances in that
+body like one that reads any other binding there, with a contract or
+without. A cycle through such an instance goes through a function of a
+body, which is not lowered to a loop (`85-discipline.md` §2): the tail
+cycle that is one loop, or a record `OAK-D0102`, for the same template at
+the package is refused (`OAK-D0101`) for the template in the body.
 
 The body of an instance was read at package level, with the generic
 functions around its template and nothing else of the body. A template
@@ -1537,6 +1773,55 @@ predicate (`none`, the trap, otherwise), and gives a theorem over a
 refined parameter the predicate as a hypothesis (`125-verification.md`
 §5).
 
+**A refinement under the name of a builtin type.** A function may not
+take the name of a primitive type (`OAK-T1003`, `83-modules.md` §3.4).
+Nothing refuses a type that does: `u8: type = u16 where value < 300` is
+accepted, and the compiler's own tests declare it
+(`compiler/e2e_refinement_globals_test.go`). The name then means two
+things by where it stands. A call of it, `u8(x)`, is the construction of
+the refinement, in every scope. Where a type is written, `x: u8`, a
+parameter, a result, a field, an element, a payload, a type argument, it
+is the builtin, so no annotation names the refinement: a value of it is
+held by a binding whose type is inferred, and flows to its base.
+
+Every stage reads which of the two a call is from the checker
+(`ast.CallBinding`), never from the callee's name, and holds the value as
+its base, never as the builtin of its name: the interpreter, the C
+backend (`90-backend.md` §5b, §6a), the evaluation of top-level
+initializers (`60-effects-allocation.md` §10a), the Lean extraction
+(`95-extraction.md` §4), and the analyses between the checker and the
+backends, the borrow checker, the discipline analysis and the effect
+analysis (`83-modules.md` §3.4). The same holds under the name of any
+builtin, not only of a type: `view: type = u16 where value > 5` is
+accepted, `view(x)` constructs it, and the borrow checker, which read the
+callee's spelling, refused the construction by the builtin's rule
+(`OAK-B0000`; `OAK-B0109` under `str_bytes`). A kernel has no
+construction of a refinement
+under any name (`56-kernels.md` §2). Stages that read the name first had
+each a program of their own: the C backend declared an inferred local of
+`uint: type = u64 where value > 5` at the builtin's 32 bits, and the
+elements of a list of the `u8` above as bytes; the extraction stated
+`u32(u8(x))` as the builtin's conversions, a definition under which a
+theorem that is false of the program holds; the Metal emitter stored 44
+for 300 on the device.
+
+Whether a type may take the name of a builtin type at all is **not
+settled**, and a program that declares one is refused today where it does
+not name the type at all. What the compiler writes for a program it writes
+with the builtin's name, as a call: the zero of the cell an early return
+stores to, in a function whose result is the builtin, and the conversions
+of the code generated for `derive.hash`. Both are the refinement's
+construction in such a program, and both are refused for every command
+(`OAK-T1101`, "expected type u8 ..., got u8 ..."; `OAK-T1103`), whether or
+not the program constructs the refinement. So is an instance of a generic
+type or function at such a refinement: the checker spells the argument by
+the refinement's name and reads the builtin back (`OAK-T1101`). A type
+that is another type under such a name, `int: type = i64`, is accepted and
+then ignored where the name is written; a record field or a payload
+annotated with it stops a build in the C compiler on the layout
+agreement, where the name's builtin and its declaration disagree about a
+size.
+
 Static discharge: when the facts in scope prove the predicate of the
 argument, the construction is emitted as a plain conversion with no guard.
 The predicate is read by shape, and each shape is discharged by a law the
@@ -1591,6 +1876,37 @@ in (`fill < 63 ? { fill = Fill(fill + 1) } | { compress; fill = Fill(0) }`).
 
 `oak vet` reports the count of constructions discharged statically and
 guarded at run time, so the checks a program still pays are never hidden.
+
+**What a predicate may hold** is **not settled**: the sentence at the head
+of this section says an expression over `value`, and not what else is in
+scope. The checker types a predicate with the candidate, the const
+parameters of a generic refinement (§12.1), the types of the package, the
+compiler-known libraries and the builtins in scope, and nothing else of
+the package. So it accepts operators, literals and conversions over the
+candidate, the construction of another refinement, a member of a library
+(`arm64.rev32(u32(value)) > 5`, and `u64(value) < arm64.read_cntvct_el0()`,
+which reads a register of the machine), a function literal called in
+place, an index into an array literal, and the length of a literal's
+text. It refuses, as an unbound name (`OAK-T1001`), a function of the
+package, an extern binding, a binding or an array of the package, a
+method of one of its types, and the refinement itself; an atomic load of
+a cell of the package has no cell to name (`OAK-T0000`), and a register
+is made only in an `unsafe` block, which a predicate cannot hold
+(`OAK-B0124`). A test holds these forms one by one
+(`compiler/refinement_reach_test.go`).
+
+The borrow checker reads a predicate, since a construction runs it and
+nothing else: a construction reaches the owners its predicate names and
+calls what the predicate calls (`50-borrowing.md` §2). With the forms
+above no owner can be named, so a construction whose predicate holds only
+operators, literals, builtins that reach nothing and the constructions of
+other such refinements may stand while a package array is lent; any other
+form leaves the construction a call of something unknown, which may reach
+every owner. Three of the accepted forms are not built by the C backend
+today, a member of a library, a function literal and an index into a
+literal in a predicate: `oak vet` accepts the program and a build stops
+in the C compiler at the guard of the refinement (`call to undeclared
+function`).
 
 ### 12.1 Generic refinements
 

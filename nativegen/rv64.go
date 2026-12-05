@@ -264,7 +264,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	if usesFloat {
 		g.saveAreaV = 8 * int64(len(rvFCallee))
 	}
-	g.hasCalls = mentionsCall(fn.Body)
+	g.hasCalls = mentionsCall(fn.Body, g.functions)
 	// The outgoing argument area at the frame's bottom: the bytes the
 	// body's calls pass beyond the eight argument registers, in XLEN-sized
 	// slots (the LP64 psABI; asm.LayoutArguments unpacked).
@@ -559,9 +559,11 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 		out.Clobbers = append(out.Clobbers, rvReg(r))
 	}
 	resultRegs := 0
-	if g.result != nil {
+	if g.result != nil && !g.result.isFloat && !g.result.isVec {
+		// A float or a vector result returns in fa0 or v0: a0 is an
+		// argument register a call writes (generator.compile).
 		resultRegs = 1
-	} else if g.resultRecord != nil && !g.resultIndirect {
+	} else if g.result == nil && g.resultRecord != nil && !g.resultIndirect {
 		resultRegs = g.resultRecord.chunks()
 	}
 	if g.hasCalls {
@@ -1150,7 +1152,7 @@ func (g *rvGenerator) effect(expr ast.Expression) error {
 	if !isCall {
 		return unsupported("an expression statement that is not a call")
 	}
-	if member, isSimd := simdCallee(call.Function); isSimd {
+	if member, isSimd := simdCallee(call); isSimd {
 		r, err := g.rvSimdOp(member, call.Arguments)
 		if err != nil {
 			return err
@@ -1591,7 +1593,7 @@ func (g *rvGenerator) expr(expr ast.Expression, hint *scalar) (int, error) {
 	case *ast.IndexExpression:
 		return g.element(e)
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			return g.rvSimdOp(member, e.Arguments)
 		}
 		ident, isIdent := e.Function.(*ast.Identifier)
@@ -1625,8 +1627,8 @@ func (g *rvGenerator) expr(expr ast.Expression, hint *scalar) (int, error) {
 		if target, isConv := scalars[ident.Value]; isConv && len(e.Arguments) == 1 && ident.Value != "byte" {
 			return g.convert(e.Arguments[0], target)
 		}
-		if targetName, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
-			return g.convertOp(e.Arguments[0], scalars[targetName], op)
+		if targetName, op, sourceName, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
+			return g.convertOp(e.Arguments[0], scalars[targetName], op, namedSource(sourceName))
 		}
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			if _, shadowed := g.functions[ident.Value]; !shadowed {
@@ -2012,15 +2014,19 @@ func (g *rvGenerator) prefix(e *ast.PrefixExpression, typ scalar) (int, error) {
 // convert lowers `T(x)`, `T_trunc_S(x)`, `T_bits_S(x)`: the operand in its
 // own form, adapted to the target's.
 func (g *rvGenerator) convert(operand ast.Expression, target scalar) (int, error) {
-	return g.convertOp(operand, target, "")
+	return g.convertOp(operand, target, "", nil)
 }
 
 // convertOp lowers a conversion with its operation name ("" for a
 // constructor, else trunc/bits/round/saturating).
-func (g *rvGenerator) convertOp(operand ast.Expression, target scalar, op string) (int, error) {
+// named is the operand type a named conversion states (generator.convert).
+func (g *rvGenerator) convertOp(operand ast.Expression, target scalar, op string, named *scalar) (int, error) {
 	source, err := g.typeOf(operand, &target)
 	if err != nil {
 		return 0, err
+	}
+	if named != nil && !source.isVec && !named.isVec && source.isFloat == named.isFloat {
+		source = *named
 	}
 	r, err := g.expr(operand, &source)
 	if err != nil {
@@ -2104,7 +2110,7 @@ func (g *rvGenerator) callWith(e *ast.InvocationExpression, recordResult *record
 	// before it would be overwritten by the nested call's own arguments.
 	laterCalls := make([]bool, len(e.Arguments)+1)
 	for i := len(e.Arguments) - 1; i >= 0; i-- {
-		laterCalls[i] = laterCalls[i+1] || mentionsCall(e.Arguments[i])
+		laterCalls[i] = laterCalls[i+1] || mentionsCall(e.Arguments[i], g.functions)
 	}
 	if callee.ReturnType != nil && callee.ReturnType.String() != "()" {
 		if name, isRecord := g.recordTypeName(callee.ReturnType); isRecord {
@@ -2809,7 +2815,7 @@ func (g *rvGenerator) element(e *ast.IndexExpression) (int, error) {
 // The place is computed once to learn its type — that computation is
 // rolled back — then again after the value.
 func (g *rvGenerator) placeStore(s *ast.IndexAssignmentStatement) error {
-	if !mentionsCall(s.Value) {
+	if !mentionsCall(s.Value, g.functions) {
 		target, err := g.placeOf(s.Target)
 		if err != nil {
 			return err

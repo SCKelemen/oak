@@ -95,14 +95,82 @@ that loads after it multiplies is emitted loading after it multiplies
 compiler reorders afterward is behind the language's memory model and
 changes no result; the author's order is the program's order.
 
-Inside the subset:
+The declaration of a generic function inside the body of a helper is no
+statement of that body: nothing is emitted for it, and what it holds is
+no part of the helper (`20-types.md` §11.2). A helper that a kernel
+reaches used to be refused for the statement, and once more for a
+`lane()` in a declaration that nothing instantiates (`OAK-K0101`).
+
+The construction of a refinement, `Slot(v)` (`20-types.md` §12), is
+outside the subset in a kernel and in a helper, whatever the refinement
+is named. The emitter asks the checker what a call is before it reads the
+callee's name (`ast.CallBinding`). A program may declare a refinement
+under the name of a builtin type, `u8: type = u16 where value > 5`, and
+the emitter took `u8(x[gid])` there for the conversion of the table
+below: it wrote the cast `(uchar)`, without the predicate, and on the
+device the kernel stored 44 for 300 and raised no fault, where its host
+realization stored 300. Under a name of its own the same construction
+was refused, as no function of the program.
+
+**A call is what the checker bound it to.** A call written `name(...)`
+is a call of a declaration of the program before it is a call of a
+builtin (`83-modules.md` §3.4), and the float intrinsics of the table
+below are no reserved words: each steps aside for a binding of the
+program under its name (`20-types.md` §11.3.5). The emitter reads no
+callee by its spelling. It reads what the checker wrote on the call, in
+one place (`codegen/metal/callee.go`, whose sources
+`callee_sites_test.go` holds to that), as the C backend does
+(`90-backend.md` §5b):
+
+- a call the checker bound to a builtin is written in the builtin's form
+  of the table, and refused where the table has none (`total_order`);
+- a call it bound to a function of the program is a call of that
+  function, as a helper or, for a kernel, as the fusion of section 2b,
+  whatever the function is named;
+- a call through a function parameter of a helper is a call of the
+  function bound to the parameter where the helper is called, and a call
+  through any other value is refused;
+- one call carries no binding: the rewrite of an operator that the
+  program binds to a function writes a call of that function
+  (`10-syntax.md` §14), which is read as the call of a declaration that
+  it is. A call without a binding that names no function of the program
+  is refused by name.
+
+Until 2026-12-04 the callee's spelling decided
+(`docs/notes/library-language-requests-2026-11.md`, D68). With
+`min: (a: f32, b: f32): f32 = a + b + 100.0` in the program, a kernel's
+`min(x[gid], 3.0)` was `oak_fmin(x[gid], 3.0f)`: for an element of 2.25
+the device stored 2.25 where the C realization, which calls the function,
+stores 105.25, and a Launch target said `device divergence`. So for each
+of the seventeen intrinsics of the table as a function of the program,
+and for a helper's function parameter under such a name, which was the
+intrinsic and not the function bound to it. Where an imported library
+calls an intrinsic that the root package also declares, the root's
+function takes an internal name (`83-modules.md` §7), and that name is
+no intrinsic's spelling: with `is_nan`, which the testing library calls,
+the same kernel had the host's value under `oak test` and another
+without the import. A kernel named `min` could not be fused into another,
+its call being refused as the intrinsic over buffers; an operator bound
+to a function named `max` was `oak_fmax` over two records, which the
+device rejects; and a function named `total_order` was refused as the
+intrinsic is. The functions under the names that the compiler renames
+before it checks (`len`, `lane`, `assert`, a conversion's name;
+`83-modules.md` §3.4) were right.
+
+Inside the subset are the forms of the table below. Its right column
+writes a name of the program bare, so that the forms can be read: `x`
+for a parameter or a local `x`, `x_len` for the length of a buffer `x`,
+`t__data` for the field `data` of a record parameter `t`,
+`tensor__Tensor2` for a record. In the emitted text each stands under a
+prefix of the emitter's own, and a `Bool` that crosses to the device
+crosses in the host's size (section 5).
 
 | Oak | Metal Shading Language |
 | --- | --- |
 | `u8 u16 u32 u64` / `i8 i16 i32 i64` / `f32` / `Bool` | `uchar ushort uint ulong` / `char short int long` / `float` / `bool` |
 | `[]T` parameter | `device const T* x [[buffer(n)]], constant uint& x_len [[buffer(n+1)]]` |
 | `[*]T` parameter | `device T* y [[buffer(n)]], constant uint& y_len [[buffer(n+1)]]` |
-| scalar parameter | `constant T& s [[buffer(n)]]` |
+| scalar parameter | `constant T& s [[buffer(n)]]`; a `Bool` arrives in its carrier and the first line of the body reads it, `bool s = (s__in != (uint)0);` with the layout model as it is (section 5) |
 | record parameter `t: Tensor2[R]` | its fields **flattened** into consecutive buffers in declaration order (`t.data view f32 buffer 0,1; t.rows scalar u32 buffer 2; …` in the descriptor) and rebuilt as a struct local, `tensor__Tensor2 t = { t__data, t__data_len, t__rows, … };`, for the body |
 | a record in a helper: parameter, result, local, literal | the MSL `struct` of the record (a buffer field is a pointer and its length), passed and returned by value; `Tensor2 { data: v, rows: r, … }` is `tensor__Tensor2{ v, v_len, r, … }` |
 | `t.rows`, `t.data[i]`, `len(t.data)`, `t.data[i] = v` | the struct field; a buffer field is indexed, measured, windowed, or passed on like a buffer parameter |
@@ -115,22 +183,60 @@ Inside the subset:
 | `other(gid, buffers...)`, a call of another ordinary kernel at this position | the callee inlined as a `static inline` helper taking the position, its buffers, and the fault word — **fusion** (section 2b) |
 | `simd_shuffle_xor(v, off)` | `simd_shuffle_xor(v, off)`: lane `lane ^ off`'s value of the scalar local `v`, `off` a literal power of two below 32, in a top-level statement (section 2a) |
 | locals `x: T = e`, `x := e`, assignment | the same, scalars only |
-| `x[i]`, `y[i] = v` | `x[oak_check(i, x_len, oak_fault)]` — the index is checked against the length and a miss raises the fault word (section 3) |
+| `x[i]`, `y[i] = v` | `x[oak_check(i, x_len, oak_fault)]` — the index is checked against the length and a miss raises the fault word (section 3); an index of a 64-bit type is fitted to the 32 bits of a length first, `x[oak_check(oak_fit((ulong)i, 1u, oak_fault), x_len, oak_fault)]`, and one that does not fit is a miss |
 | `len(x)` | `x_len` |
-| `+ - *` on integers | wrapping in the operand's width: plain for `u32`/`u64`; narrow and signed types compute in the unsigned carrier and cast back, so no signed overflow is ever evaluated |
+| `+ - *` on integers | wrapping in the width of the operator's type: plain for `u32`/`u64`, where Metal computes in the wider of its two operands' types and each operand stands at the type the checker recorded for it (below); narrow and signed types compute in the unsigned carrier and cast back, so no signed overflow is ever evaluated |
 | `/ %` on integers | `oak_div_T` / `oak_rem_T`: a zero divisor raises the fault; `MIN / -1` gives `MIN` and remainder `0` (`20-types.md` section 11.1) |
 | `<< >>` | `oak_shl_T` / `oak_shr_T`: a count reaching the width raises the fault |
 | `& \| ^`, prefix `^`, prefix `-` | the operators, cast to the operand's width; negation is two's complement |
 | `+ - * /` on `f32`, comparisons, `&& \|\| !` | the operators |
 | `T(x)` widening and float constructors; `T_trunc_S`, same-width `T_bits_S` between integers, `f32_bits_u32`/`u32_bits_f32`, `f32_round_S` from an integer | casts, `as_type<T>` for float bits |
-| `fma sqrt abs copysign floor ceil trunc round round_even min max min_num max_num is_nan is_finite is_infinite is_normal` | `fma`, `precise::sqrt`, `fabs`, `copysign`, `floor`, `ceil`, `trunc`, `round`, `rint`, `oak_fmin`/`oak_fmax` (NaN-propagating, IEEE 754-2019 `minimum`/`maximum`), `fmin`/`fmax`, `isnan`, `isfinite`, `isinf`, `isnormal` |
-| `cond ? a \| b` | `if`/`else` in statement position (an empty else is dropped), `cond ? a : b` in value position with expression arms |
+| the float intrinsics `fma sqrt abs copysign floor ceil trunc round round_even min max min_num max_num is_nan is_finite is_infinite is_normal`, where the checker bound the call to the intrinsic (above) | `fma`, `precise::sqrt`, `fabs`, `copysign`, `floor`, `ceil`, `trunc`, `round`, `rint`, `oak_fmin`/`oak_fmax` (NaN-propagating, IEEE 754-2019 `minimum`/`maximum`), `fmin`/`fmax`, `isnan`, `isfinite`, `isinf`, `isnormal` |
+| `cond ? a \| b` | `if`/`else` in statement position (an empty else is dropped), `cond ? a : b` in value position with expression arms, converted to the conditional's type where an arm's own type is narrower: `((ulong)(c ? n : m))` under a `u64` with `n, m: u32` (below) |
 | `while cond { }`, `break` | the same |
-| a call to a helper | a call to the emitted `static inline` function under a private compiler name, buffers passed as pointer and length, the fault word last; `plus` cannot collide with `metal::plus` (F30) |
+| a call to a helper | a call to the emitted `static inline` function under the emitter's prefix for helpers (section 5), buffers passed as pointer and length, the fault word last; `plus` cannot collide with `metal::plus` (F30) |
 | a helper with function-valued parameters, called with named functions (`r.tree(part, zero, add)`) | the helper is emitted once **per binding**, under a distinct private name, with calls through the parameter replaced by calls to the bound function; the argument must name a function of the program (no function pointers reach the GPU) |
-| `w: []T = subslice(buf, start, n)`, `v: []T = buf` | a **window**: `device const T* w = buf + oak_subslice(start, n, buf_len, fault); uint w_len = n;` — `start + n <= len` is checked in 64-bit and a miss raises fault 4; a bare name aliases the buffer whole; a span window needs a span source |
+| `w: []T = subslice(buf, start, n)`, `v: []T = buf` | a **window**: `uint w_len = n; device const T* w = buf + oak_subslice(start, w_len, buf_len, fault);` — `start + n <= len` is checked in 64-bit, and a miss raises fault 4 and leaves the window empty at the buffer's start (section 3); a start or a count of a 64-bit type is fitted to 32 bits first, `oak_fit((ulong)n, 4u, oak_fault)`, and one that does not fit is a miss; a bare name aliases the buffer whole; a span window needs a span source |
 | `a: [N]T = [ ... ]`, `a: [N]T` | a thread-private fixed array, `T a[N] = { ... };` (zeroed when uninitialized), indexed with the check against `N` unless proven |
 | `cond ? a \| { stmts; v }` in result position | `if`/`else` whose arms return, the block's statements emitted in place |
+
+**Every expression is written at the type the checker recorded for it.**
+An operator of the table reads its operands as Metal types them, and ends
+in a conversion to its own type or computes in it. That is the operator
+at the checker's type as long as each operand has, in Metal, the type the
+checker gave it: a name is declared with it, a literal carries its
+suffix, a call returns it. A conditional and a block are the two
+expressions for which the emitter writes no type. `c ? a : b` has in
+Metal the common type of its arms, and the checker's type for a
+conditional is the type its position expects, with each arm checked
+against that type (`20-types.md` §3.1): under a `u64`, `(c ? n | m)` with
+`n, m: u32` is a `u64` to the checker and a `uint` to Metal. So the
+emitter converts a conditional or a block of an integer type to its
+recorded type wherever a part's own recorded type is another, and writes
+it as it was where every part has that type already; floats and `Bool` do
+not widen. Where the checker recorded no type for one, the kernel is
+refused (`OAK-K0101`, "has no recorded type"): the emitter takes neither
+Metal's type nor the type the position asks for.
+
+Until 2026-12-04 the conditional was written as its arms type it
+(`docs/notes/library-language-requests-2026-11.md`, D65). With
+`n, m: u32` and `y: [*]u64`, `y[gid] = (c ? n | m) + (c ? n | m)` was
+`((c ? n : m) + (c ? n : m))`, a `uint` sum that wraps at 32 bits: for
+`n = 4294967290` the device stored 4294967284 where the C realization,
+which calls the helper of the recorded type, stores 8589934580, and a
+Launch target said `device divergence`. The difference and the product
+were wrong the same way, and the complement, `(ulong)(~(c ? n : m))`, was
+the complement of 32 bits. Two `u8` or `u16` arms were wrong where what
+reads the result does not convert it to an unsigned type: Metal promotes
+them to `int`, and `f32_round_u32((c ? n | m) - m)` with 3 and 5 was the
+float of the `int` -2, where the host has 4294967294. Of 2,078 generated
+kernels that the checker accepts (the operators of this table over each
+operand a context can widen, at twelve pairs of types and in every
+position a kernel expects a type from), the host had the value the
+checker's types give in all, and the device another in 81: `+`, `-` and
+`*` and the complement over `u32` arms under a `u64`, the minus over one
+of those, and the two narrow rows. With the conversion the device has the
+host's value in all 2,078.
 
 Outside the subset, each failing closed by name: `f64`, `f16`/`bf16`,
 records inside records, fixed arrays as parameters, ADTs and variant
@@ -209,7 +315,18 @@ reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
   belong to a kernel body, never a helper; a kernel with a barrier or a
   threadgroup array declares its group through `lane(G)`; a threadgroup
   array's initializer may not mention `lane()`; a local living across a
-  barrier is annotated and scalar.
+  barrier is annotated and scalar. A call of `lane`, `barrier` or
+  `simd_shuffle_xor` in a program that declares no kernel is in no kernel
+  body either, and is refused the same way for every command, at the
+  call: the rule was asked only of a program with a kernel, so `oak vet`
+  accepted `lane(64)` without one, no backend had a lowering for the
+  call, every build stopped in the C compiler on a function nothing
+  declares, and a theorem that reached the call stayed open. The rule is
+  of the calls the checker bound to the builtin: a function or a value
+  of the program under one of the three names is called by its name
+  (`83-modules.md` §3.4). Threadgroup memory in a program without a
+  kernel is not asked yet: `tile: [4]f32 (threadgroup)` in an ordinary
+  function of such a program is declared as an ordinary local.
 
 - **`simd_shuffle_xor(v, off)`** (increment (c)) is the value of the
   top-level scalar local `v` in lane `lane ^ off`, `off` an integer
@@ -286,6 +403,42 @@ Oak trap is unreachable; a host that reads them anyway has left the
 language. The C realization traps at the same conditions, on the thread
 that meets them.
 
+**What a failed check leaves.** A check that fails raises the fault word
+and yields zero, and the thread goes on: a failed index reads or stores
+element 0 of its buffer, a window that does not fit is empty (below), a
+value that does not fit 32 bits is 0. An access the checker discharged
+stands under a bound it derived from a length, and every length on the
+device is the buffer's own, or a window's, which is no greater. So no
+access of a faulted thread is past the end of a buffer that has an
+element. A buffer of no elements has no element 0, and the access is
+made all the same, into the buffer the host bound: the host binds, for
+every view and span, an empty one too, a buffer that holds at least one
+element (section 5).
+The device's runner binds sixteen bytes for an empty buffer and hands a
+span back at the length it was given (section 9); until 2026-12-04 it
+handed all sixteen back, and a Launch target with an empty span failed
+with a divergence of the runner's own, `span z has 16 bytes on the
+device, 0 on the host`, for a kernel that is right
+(`docs/notes/library-language-requests-2026-11.md`, D68). The C
+realization makes no such access: it traps at the index.
+
+**A window that does not fit is empty from then on.** Its check raises
+fault 4, and the window it yields begins at the buffer's start and has no
+element: `len(w)` is 0, an index into it fails its own check, as an index
+past any buffer does, and a guard against its length holds for no index.
+The check is handed the window's count by reference and leaves it zero.
+Until 2026-12-04 the window kept the count the check had refused
+(`docs/notes/library-language-requests-2026-11.md`, D68). After
+`w: []u32 = subslice(x, 0, 100)` over eight elements `len(w)` was 100 on
+the device, and `w[i]` passed its check for every `i` below 100. Under a
+guard `i < len(w)`, which discharges the access (below), `w[i]` was the
+raw load of `x[i]`: for an `i` of 8 and more the device read past the end
+of the buffer, with no second fault and no check. The fault word was
+raised in both, and the launch is a trap in both; what changed is what
+the thread reads after it. A kernel does not window a span (`OAK-K0104`,
+section 6: the window would hide the span's indices), so nothing was
+stored through such a window.
+
 A buffer access the checker has **discharged** (`50-borrowing.md` §8,
 `typechecker/extents.go`, laws in `Oak.Extents`) is emitted as the raw
 load or store; every other access goes through the check. The forms a
@@ -297,6 +450,37 @@ upper bound for indices into `x`, `bound_through_upper`). The emitted form
 keeps the cost visible — a compare per access the author has not
 discharged — which is the fight for performance this design asks the
 author to win with a proof rather than a flag.
+
+**What the check compares.** A buffer's length is a `uint` on the device,
+and the checked index (`oak_check`) and the window (`oak_subslice`) take
+`uint`s. An index, a start or a count whose type is 64 bits wide is not
+handed to them as it stands, since Metal converts a `ulong` argument to a
+`uint` parameter by dropping its high half. It goes through
+`oak_fit(value, code, fault)` first, which raises the fault of its place
+(1 for an index, 4 for a window) for a value that 32 bits do not hold and
+yields zero, as the check itself does on a miss. Such a value is past the
+end of every buffer, so the device faults where the C realization, which
+compares in 64 bits, traps; a negative `i64` is such a value on both. A
+file carries `oak_fit` only where one of its kernels needs it, every
+other index, start and count is written as it was, and an index the
+checker discharged is the raw access at any width. The width is the
+checker's for the expression. An integer literal that nothing types has no
+record and is an `int` (`25-type-inference.md` §3a), which 32 bits hold;
+any other index, start or count without a recorded type is refused
+(`OAK-K0101`, "has no recorded type"), as a conditional without one is
+(§2).
+
+Until 2026-12-04 a 64-bit index, start or count was converted by the call
+(`docs/notes/library-language-requests-2026-11.md`, D65). With
+`x = [10, 20, 30, 40]`, `x[i]` for `i: u64 = 4294967297` read `x[1]` on
+the device with the fault word at zero; an `i64` of -4294967295 did the
+same, and so did an index into a fixed array of the body, read or stored
+through; and `subslice(x, s, n)` made a window of one element for
+`n = 4294967297` and a window at 0 for `s = 4294967296`. The host traps on
+each. A Launch target did not say so: it replays on the device the
+launches the host finished (`110-testing.md`, "Launch targets"), and the
+host does not finish these. `compiler/kernel_operator_width_test.go`
+launches them through the runner and reads the fault word.
 
 ## 4. Floating point
 
@@ -327,20 +511,124 @@ data then length; a scalar one; a record parameter is its fields as
 `name.field`), then the fault buffer, the independence shape, and for a
 group kernel `threadgroup G`: the host dispatches `positions * G` threads
 in threadgroups of `G`, and each position is one threadgroup. The
-kernel's function in the source has the kernel's name. Where MSL cannot
-spell that name, the line ends with `entry F` and the function is `F`: a
-word MSL reserves takes an underscore after it, and a character outside
-ASCII is written as the C backend writes it, `_U` and six hexadecimal
-digits (`90-backend.md`, "C identifier mangling"), since the Metal
-compiler refuses the characters a C compiler does. Parameters, locals and
-the fields of a record are spelled the same way in the source, and the
-descriptor names them as the program does. The same information is `compiler.
-Compilation.EmitMetal()`'s `Result.Kernels` for tools in Go, whose
-`Kernel.Entry()` is the function's name. The host binds
+descriptor names the kernel, its parameters and a record's fields as the
+program does. The same information is `compiler.
+Compilation.EmitMetal()`'s `Result.Kernels` for tools in Go. The host binds
 each view or span as a buffer of `element` values plus a `uint` length —
 `c.span_of`/`c.mut_span_of` (`92-ffi.md` section 2.5) are the Oak side of
 that boundary — scalars as single-value buffers, and a zeroed `uint` for
-the fault word; dispatches `grid` threads; checks the fault word.
+the fault word; dispatches `grid` threads; checks the fault word. A view
+or a span of no elements is bound as a buffer that holds at least one
+element and a length of zero: a trapping access is made at element 0
+(section 3).
+
+**The host asks for a kernel by its name.** A kernel's function carries
+`[[host_name("relu")]]` (Metal Shading Language Specification, §5.1.10),
+and that string is the name the compiled library knows the function by
+(`newFunctionWithName:`): the kernel's own. A kernel named `float`,
+`main` or `class` is asked for by that name. The attribute takes no
+string that is not an identifier of the device's language, and an
+identifier of Oak may hold a character it refuses (a zero width joiner),
+so a name outside ASCII is given as the C backend spells it, `_U` and six
+hexadecimal digits for each such character (`90-backend.md`, "C
+identifier mangling"), and the descriptor's line ends with `entry F`, the
+name to ask for: `größe` is asked for as `gr_U0000f6_U0000dfe`. A line
+without `entry` is asked for by the kernel's name, and `Kernel.Entry()`
+answers for both. A kernel of an imported package has the name its
+package gives it (`83-modules.md` §7), which no kernel of another package
+has, so the kernels of one file have distinct host names; a helper, and a
+kernel as it is fused into another (section 2b), is a `static inline`
+function and has no host name.
+
+Until 2026-12-04 the function itself had the kernel's name, and
+`entry F` was also written for a kernel named like a word of a list the
+emitter kept, whose function took an underscore (`class_`). A reader that
+follows `entry` where a line has it reads both forms.
+
+**Names in the emitted text.** No name of the program is written as the
+program spells it. Each stands under a prefix of the emitter's own, in a
+family of its own (`codegen/metal/names.go`):
+
+| A name of the program | In the Metal |
+| --- | --- |
+| a local, a parameter, a record's field as the member of its struct | `oak_id_` and the name as the C backend spells it: `oak_id_x` |
+| the length of a buffer | the buffer's spelling and `__len`: `oak_id_x__len` |
+| a scalar that crosses in another type than it has in the kernel (below) | the scalar's spelling and `__in`: `oak_id_on__in` |
+| the field `data` of a record parameter `t` | the two spellings with `__` between them: `oak_id_t__oak_id_data`, and its length `oak_id_t__oak_id_data__len` |
+| a record | `oak_ty__` and the escaped name: `oak_ty__tensor_u_uTensor2` |
+| a kernel's function | `oak_kernel__` and the escaped name: `oak_kernel__relu` |
+| a helper | `oak_helper__` and the escaped name: `oak_helper__clamp_urelu`; an instance for the functions bound to its function parameters adds `__`, the parameter, `__` and the function, each escaped |
+
+The C spelling and the escape (`83-modules.md` §7) are injective. An
+identifier of Oak holds no `__` (`OAK-M0108`), the escape writes none,
+and the C spelling writes two underscores together only before the `U`
+of a character it escapes (`a_é` is `a__U0000e9`), which none of `len`,
+`in` and `oak_id_` begins with. So two names of one kernel are two names
+in its Metal, whatever they are.
+And no name of the program can be a word of the device's language, a
+keyword, a type or a function of its library, a macro of its headers, in
+the language a system has or in a later one. The runtime of an emitted
+file is the emitter's own text, the same in every file, and what the
+emitter writes of the device's language after it is a closed list of
+words. It refuses a file in which, after the runtime, an identifier
+stands that is neither under its prefix nor on that list, so a name
+that reached the text bare would stop the build and not the device
+(`BareNames`).
+
+Until 2026-12-04 a name was written as the program spelled it, with an
+underscore after a word of a list of some hundred and after a name
+ending in `_len` (`docs/notes/library-language-requests-2026-11.md`,
+D68). Two names met: with locals `class` and `class_` in nested blocks
+of one kernel both were `class_`, the inner declaration hid the outer
+one, and for an element of 100 and an inner 7 the device stored 14 where
+the C realization stores 107; `n_len` and `n_len_` the same. And the
+list was not the device's: a local named `signed` or `INT_MAX`, a field
+named `class`, a kernel named `uint2` and a record named `sampler` passed
+`oak vet` and were rejected by the device. Of the 4,843 identifier-shaped
+words of the Metal Shading Language Specification (Version 4.1) and of
+the keywords of C++17, which it takes by reference, a device's compiler
+knows or rejects 610 that a program can spell, as a name in some place,
+and 147 more that the specification does not hold: the constants of C's
+limits and float headers, a library of type traits, the vector types of
+its framework. `codegen/metal/testdata/msl_words.tsv` keeps the 757 with
+the device's answers, for the two tests that no word of them begins as
+the emitter's spellings do and that each is a name in every place.
+
+**The language version.** The emitted text needs Metal language version
+2.2 or later, and its header says so: the 64-bit integers `long` and
+`ulong` and the host name of a function are of that version
+(Specification §2.1, §5.1.10). The runner of section 9, `--metal-check`
+and the Launch targets compile with the framework's default options,
+which is the newest language the system has, and nothing in the tree
+sets an older one. A system whose framework reports a language older
+than 2.2 is refused with that message before anything is compiled
+(`gpu.Available`); a host that compiles the file itself at an older
+version is stopped by the device's compiler, which names the attribute.
+
+**What crosses.** The host hands the device its own memory: a view or a
+span as a buffer of its elements, a scalar as a buffer of one value, a
+record as its fields, each a buffer of its own, so no padding of a record
+crosses in either direction. An element has on the device the layout the
+host's realization gives it, which is the layout model's (`40-records.md`
+§6): the emitter, the runner and the launch harness ask one table for an
+element's size (`codegen/metal`, `ElementSize`), and a C compiler that
+sizes an element otherwise stops the build where a program asks for a
+size and where a launch is recorded (`codegen/layout_agreement.go`,
+`codegen/launch.go`). Each scalar of the subset but `Bool` has in Metal a
+type of the model's size and crosses in it. A `Bool` whose size on the
+host is not that of Metal's `bool` crosses in the unsigned integer of the
+host's size and is read against zero: a scalar by the first line of the
+body, an element at each read, with a conversion to the carrier at each
+store. Inside the kernel it is a `bool`. What a `Bool` is in memory is
+the layout model's to say, and the boundary follows the model.
+
+Until 2026-12-04 a `Bool` crossed as Metal's `bool`, where the host has
+the C backend's enumeration (D68). A view of `[true, true, false, true]`
+was `[true, false, false, false]` on the device and longer than the
+host's, a store into a span of `Bool` wrote a part of an element, and a
+Launch target with a `Bool` scalar or a record with a `Bool` field could
+not be launched: the harness recorded the host's value and the runner
+sized a `Bool` as Metal's.
 
 ## 6. Order independence (Lean)
 
@@ -641,8 +929,9 @@ on the device, binds buffers by the launch descriptor (§5), dispatches, and
 writes the spans and the fault word back:
 
 - `gpu.Available()` says why kernels cannot run here (not macOS, no C
-  compiler, the runner does not build, no device), or `""`; tests skip on a
-  reason, tools report it.
+  compiler, the runner does not build, no device, a Metal framework whose
+  language is older than the emitted text needs, section 5), or `""`;
+  tests skip on a reason, tools report it.
 - `gpu.Check(ctx, source)` compiles the source on the device and returns
   the driver's errors. `oak build --metal out.metal --metal-check` runs it
   after writing the file: exit 0 and the device's name on success, exit 1
@@ -653,8 +942,9 @@ writes the spans and the fault word back:
   `threadgroup` for a group kernel (§7) — with one argument per view, span,
   and scalar parameter by name (a record parameter's fields as
   `name.field`, as the descriptor spells them), and returns every span's
-  bytes and the fault word. A nonzero fault word is the trap (§3); the
-  spans of a faulted launch are not a result.
+  bytes, at the length the span was handed, and the fault word. A nonzero
+  fault word is the trap (§3); the spans of a faulted launch are not a
+  result.
 
 `compiler/e2e_kernels_gpu_test.go` runs the chapter's kernels on the
 device and checks them against what the C realization computed in the

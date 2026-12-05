@@ -21,6 +21,9 @@ package typechecker
 // (adt-patterns-records F5).
 
 import (
+	"fmt"
+	"sort"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
 )
@@ -43,6 +46,10 @@ type sumInstances struct {
 	// arguments that are not all concrete. An application that mentions
 	// one of them is not an instance.
 	parameters map[string]bool
+	// parameterNames are the identifiers that stand for one of those
+	// parameters: the ones the declaration's own payloads write
+	// (templateParameter).
+	parameterNames map[*ast.Identifier]bool
 	// declaring is set while the program's type declarations are checked.
 	// An instance recorded then may precede its own declaration (a cycle
 	// between declarations falls back to source order) and waits in
@@ -96,13 +103,181 @@ func (tc *TypeChecker) withTemplateParameters(parameters map[string]bool, resolv
 	return resolve()
 }
 
+// templateParameter is what a name written in a type position stands for
+// when it is a parameter of the sum type whose declaration is being
+// resolved, and nil for any other name. A parameter stands for itself in
+// the payloads the declaration records (declaredPayloadType): a nominal
+// type of the parameter's name, under which every judgment that reads a
+// recorded payload finds the argument of an instance (the borrow storage
+// and paths, the walks of a zero value, the substitution of an open
+// application).
+//
+// Inside its declaration the name is the parameter whatever else is
+// spelled that way, so this is asked before the builtin types and before
+// the declared ones. Asked after them, a parameter spelled `u8`, or like a
+// struct or a refinement of the program, was that type in the recorded
+// payload, and no argument was looked at: a view in such a payload held no
+// borrow and left the function that owned what it was of, storage declared
+// without a value held a refinement outside its predicate, and a function
+// that is no function was called (docs/spec/20-types.md section 11.0b,
+// docs/spec/50-borrowing.md section 8b).
+// An instance resolves its payloads from the declaration's syntax with
+// the parameters replaced (SubstituteTypeAST, which asks the parameter's
+// name first), as a generic record and a generic function do, and was
+// right.
+//
+// The answer is given for the identifiers the declaration wrote
+// (markParameterNames) and not for a spelling: while a payload is
+// resolved, a record template it applies resolves its own fields, and a
+// field written `u8` there is the byte.
+//
+// A generic function's parameters are type variables of its signature's
+// environment, and of its body's where the body is checked against a
+// constraint (bindConstrainedTypeVars). The variable is the name's
+// meaning there before a builtin type is: read as the builtin type, a
+// record applied to such a parameter in a signature, `Box[int]` in
+// `wrap[int]: (x: int): Box[int]`, was an instance at the machine word,
+// which has no layout, and the function was refused where the same text
+// with another name is accepted.
+func (tc *TypeChecker) templateParameter(name *ast.Identifier) Type {
+	if name == nil {
+		return nil
+	}
+	if tc.sums.parameterNames[name] {
+		return &ADTType{Name: name.Value}
+	}
+	if tc.env != nil {
+		if bound, exists := tc.env.GetType(name.Value); exists {
+			if variable, isVariable := bound.(*TypeVar); isVariable {
+				return variable
+			}
+		}
+	}
+	return nil
+}
+
+// markParameterNames marks the identifiers of the type expression expr
+// that are spelled like one of parameters as standing for it, and returns
+// what takes the marks away again. The shapes are those a parameter is
+// substituted in (SubstituteTypeAST).
+func (tc *TypeChecker) markParameterNames(expr ast.Expression, parameters map[string]bool) func() {
+	var marked []*ast.Identifier
+	var walk func(ast.Expression)
+	walk = func(expr ast.Expression) {
+		switch t := expr.(type) {
+		case *ast.Identifier:
+			if t != nil && parameters[t.Value] && !tc.sums.parameterNames[t] {
+				if tc.sums.parameterNames == nil {
+					tc.sums.parameterNames = make(map[*ast.Identifier]bool)
+				}
+				tc.sums.parameterNames[t] = true
+				marked = append(marked, t)
+			}
+		case *ast.IndexExpression:
+			if t != nil {
+				walk(t.Left)
+				walk(t.Index)
+			}
+		case *ast.FunctionTypeExpression:
+			if t != nil {
+				for _, parameter := range t.Parameters {
+					walk(parameter)
+				}
+				walk(t.Return)
+			}
+		case *ast.InfixExpression:
+			if t != nil {
+				walk(t.Left)
+				walk(t.Right)
+			}
+		case *ast.RecordLiteral:
+			if t != nil {
+				for _, field := range t.FieldOrder {
+					walk(field.Value)
+				}
+			}
+		}
+	}
+	if len(parameters) != 0 {
+		walk(expr)
+	}
+	return func() {
+		for _, name := range marked {
+			delete(tc.sums.parameterNames, name)
+		}
+	}
+}
+
+// builtinTypeSpellings are the names parseTypeExpression reads as a type
+// of the language without a declaration.
+var builtinTypeSpellings = map[string]bool{
+	"i8": true, "i16": true, "i32": true, "i64": true,
+	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
+	"f32": true, "f64": true, "f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
+	"int": true, "uint": true, "ptr": true, "uptr": true,
+	"byte": true, "rune": true, "string": true, "Bool": true, "never": true, "any": true,
+}
+
+// refuseRecordOfAmbiguousParameter refuses the application of the record
+// template name to args, written at application in a payload of the sum
+// type whose declaration is being resolved, where an argument mentions a
+// parameter of that sum type which is spelled like a type in scope
+// (docs/spec/20-types.md section 11.0b).
+//
+// A record instance is named by the spelling of its arguments, and its
+// fields are resolved from that spelling: `Box[u8]` over a parameter
+// spelled `u8` and `Box[u8]` over the byte are one instance, the byte's.
+// So the payload `Hold: Box[u8]` of `Plain[u8, B]` cannot be given the
+// parameter's meaning, and read as the byte's record it held no borrow,
+// no refinement and no function whatever the instance's argument was: a
+// function returned `Plain[[]u16, u32]` with a view of its own local in
+// the record. The declaration is refused where it stands, on the side
+// that fails closed; under another name for the parameter it is the
+// declaration it reads as. A generic sum applied to a parameter is no
+// instance until it has its arguments, and an array, a view, a span and a
+// function type have no name: those are the parameter's.
+func (tc *TypeChecker) refuseRecordOfAmbiguousParameter(application ast.Expression, name string, args []Type) {
+	if len(tc.sums.parameters) == 0 || len(tc.sums.parameterNames) == 0 {
+		return
+	}
+	parameters := make([]string, 0, len(tc.sums.parameters))
+	for parameter := range tc.sums.parameters {
+		parameters = append(parameters, parameter)
+	}
+	sort.Strings(parameters)
+	for _, parameter := range parameters {
+		what := ""
+		switch {
+		case builtinTypeSpellings[parameter]:
+			what = "the builtin type " + parameter
+		case tc.declaresTypeNamed(parameter):
+			what = "the type " + parameter + " that the program declares"
+		default:
+			continue
+		}
+		outer := tc.sums.parameters
+		tc.sums.parameters = map[string]bool{parameter: true}
+		mentioned := tc.mentionsTemplateParameter(args...)
+		tc.sums.parameters = outer
+		if !mentioned {
+			continue
+		}
+		d := tc.addTypeDiagnostic(application, CodeRedeclared, fmt.Sprintf("type parameter %s cannot be told from %s where the record %s is applied to it: a record's instance is named by the spelling of its arguments", parameter, what, name))
+		d.AddNote(fmt.Sprintf("%s over the parameter and over %s would be one instance, the one at %s, and this payload would hold what that holds whatever the argument of an instance is. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are the parameter's under this name (docs/spec/20-types.md section 11.0b)", application.String(), what, what))
+		d.AddHelp(fmt.Sprintf("give the parameter %s a name that no type in scope has", parameter))
+		return
+	}
+}
+
 // declaredPayloadType resolves a payload as the declaration stmt writes
 // it. In a generic sum the parameters stand for themselves.
 func (tc *TypeChecker) declaredPayloadType(stmt *ast.ADTType, payload ast.Expression) Type {
 	if len(stmt.TypeParams) == 0 {
 		return tc.parseTypeExpression(payload)
 	}
-	return tc.withTemplateParameters(sumParameters(stmt), func() Type {
+	parameters := sumParameters(stmt)
+	defer tc.markParameterNames(payload, parameters)()
+	return tc.withTemplateParameters(parameters, func() Type {
 		return tc.parseTypeExpression(payload)
 	})
 }
@@ -329,6 +504,15 @@ func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string,
 		}
 		return
 	}
+	// The payload of a variant whose result names a parameter at another
+	// place takes the instance's arguments in that order
+	// (payload_arguments.go), and which variants the instance has is a
+	// question of the results too: both wait until every type a result
+	// names is declared.
+	if tc.sums.declaring && tc.indexed.declarations[inst.ADT] {
+		tc.sums.pending = append(tc.sums.pending, pendingSumInstance{inst: inst, symbol: symbol, args: args})
+		return
+	}
 	spellings, ok := tc.sumArgumentSpellings(template, args)
 	if !ok {
 		return
@@ -337,9 +521,24 @@ func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string,
 		return
 	}
 	defer tc.leaveInstance(template)
+	declaration := tc.adtTypes[inst.ADT]
 	for _, variant := range template.Variants {
 		if variant == nil || variant.Name == nil || variant.Payload == nil {
 			continue
+		}
+		// The instances a payload names are recorded as the instance is
+		// laid out: under the arguments in the order this variant takes
+		// them. What is kept under the instance's symbol is the payload
+		// under its arguments in the declaration's order, which is what
+		// instancePayload looks up by, so a payload in another order is
+		// resolved and not kept there.
+		if candidate, found := tc.findADTVariant(inst.ADT, variant.Name.Value); found && declaration != nil {
+			if moved, isMoved := tc.payloadArguments(declaration, candidate, args); isMoved {
+				if movedSpellings, ok := tc.sumArgumentSpellings(template, moved); ok {
+					tc.resolveInstancePayload(variant.Payload, movedSpellings)
+				}
+				continue
+			}
 		}
 		if _, done := tc.sums.payloads[symbol][variant.Name.Value]; done {
 			continue

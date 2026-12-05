@@ -39,7 +39,20 @@ func (cg *CodeGenerator) specializeADT(template *ast.ADTType, inst typechecker.I
 		Name:     &ast.Identifier{Token: template.Name.Token, Value: inst.MangledName()},
 	}
 	for _, variant := range template.Variants {
-		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+		// A variant whose result names a parameter at another place takes
+		// the arguments in that order: the payload a construction and an
+		// arm were typed with, which is the checker's to say
+		// (docs/spec/90-backend.md section 5c).
+		payloadBindings := bindings
+		if variant != nil && variant.Name != nil {
+			if moved, isMoved := cg.typeChecker.MovedPayloadArguments(inst, variant.Name.Value); isMoved {
+				payloadBindings = make(map[string]ast.Expression, len(moved))
+				for i, param := range template.TypeParams {
+					payloadBindings[param.Name.Value] = argumentExpression(moved[i])
+				}
+			}
+		}
+		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 		if !ok {
 			return nil, false
 		}
@@ -76,8 +89,13 @@ func (cg *CodeGenerator) specializeADT(template *ast.ADTType, inst typechecker.I
 			Name:    variant.Name,
 			Payload: payload,
 			Literal: literal,
-			// Indexed results (GADTs) are a checker concept; representation
-			// is the enclosing instantiation.
+			// An indexed result (docs/spec/30-adts-patterns.md section 9)
+			// is not carried: the instance has no parameters. What it
+			// says of this instance is whether the instance has the
+			// variant, which the checker decided. The variant is emitted
+			// either way, so the tags and the layout are those of every
+			// instance (docs/spec/90-backend.md section 5c).
+			Excluded: cg.typeChecker != nil && variant.Name != nil && cg.typeChecker.VariantExcluded(specialized.Name.Value, variant.Name.Value),
 		})
 	}
 	return specialized, true
@@ -364,6 +382,15 @@ func (cg *CodeGenerator) heldTypeName(typeExpr ast.Expression) (string, bool) {
 		typeExpr = index.Left
 	}
 	if ident, isIdent := typeExpr.(*ast.Identifier); isIdent {
+		// A name the checker reads as a builtin type holds no declared
+		// type, whatever the program declares under it
+		// (docs/spec/20-types.md section 11.0c). Taken for the
+		// declaration, a field annotated `u32` beside a sum type declared
+		// under that name put the sum type's definition ahead of the
+		// record's: the same definitions in another order.
+		if typechecker.BuiltinType(ident.Value) {
+			return "", false
+		}
 		return ident.Value, true
 	}
 	return "", false

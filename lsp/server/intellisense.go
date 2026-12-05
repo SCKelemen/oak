@@ -1248,11 +1248,17 @@ func formatADTHeader(adt *ast.ADTType) string {
 			if v == nil || v.Name == nil {
 				continue
 			}
+			variant := v.Name.Value
 			if v.Payload != nil {
-				variants = append(variants, fmt.Sprintf("%s: %s", v.Name.Value, v.Payload.String()))
-			} else {
-				variants = append(variants, v.Name.Value)
+				variant = fmt.Sprintf("%s: %s", v.Name.Value, v.Payload.String())
 			}
+			// The result of an indexed constructor is part of what the
+			// declaration says: which instances have the variant
+			// (docs/spec/30-adts-patterns.md section 9).
+			if v.Result != nil {
+				variant += " => " + v.Result.String()
+			}
+			variants = append(variants, variant)
 		}
 		if len(variants) > 0 {
 			return fmt.Sprintf("%s: type = %s", prefix, strings.Join(variants, " | "))

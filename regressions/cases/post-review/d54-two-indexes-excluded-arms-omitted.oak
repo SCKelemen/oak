@@ -1,0 +1,45 @@
+// A value of an indexed sum type with two indexes, matched without the arm of
+// the variant the instance excludes: no Rel[i64, i64] is a Mixed or a Left,
+// the match is exhaustive, and every lane gives each variant the instance has
+// its arm. Found after the review: the native lane refused the match, "the
+// machine traps where Oak yields a value" at the excluded tag, because nothing
+// behind the checker knew which variants the instance has.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/two-indexes.omit.oak
+// frontend: accept
+// build: exit 44
+// native: exit 44
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Rel[A, B]: type =
+  | Same: i64 => Rel[i64, i64]
+  | Mixed: Bool => Rel[i64, Bool]
+  | Left: A => Rel[A, Bool]
+  | Both: B
+  | Twice: A => Rel[A, A]
+  | Turn: i64 => Rel[B, A]
+
+value: (e: Rel[i64, i64]): i32 = e ?
+  | .Same(p0) => 1
+  | .Both(p3) => 4
+  | .Twice(p4) => 5
+  | .Turn(p5) => 6
+
+run: (): i32 {
+  c0: Rel[i64, i64] = .Same(7)
+  c1: Rel[i64, i64] = .Both(7)
+  c2: Rel[i64, i64] = .Twice(7)
+  c3: Rel[i64, i64] = .Turn(7)
+  value(c0) + value(c1) * 16 + value(c2) * 256 + value(c3) * 4096
+}
+
+holds: theorem (e: Rel[i64, i64]) { value(e) == 1 || value(e) == 4 || value(e) == 5 || value(e) == 6 }
+fails: theorem (e: Rel[i64, i64]) { value(e) != 1 }
+fails_other: theorem (e: Rel[i64, i64]) { value(e) == 1 }
+closed: theorem () { run() == 25921 }
+
+main: (): i32 = run() == 25921 ? 44 | 1

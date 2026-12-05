@@ -366,6 +366,9 @@ func (cg *CodeGenerator) programMentionsSimdLocals(program *ast.Program) bool {
 				found = true
 			}
 		case *ast.FunctionStatement:
+			if templateOfBody(s) {
+				return
+			}
 			if block, isBlock := s.Body.(*ast.BlockExpression); isBlock && block.Block != nil {
 				for _, inner := range block.Block.Statements {
 					scanStmt(inner)

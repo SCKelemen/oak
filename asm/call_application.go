@@ -273,7 +273,7 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		if node.ResolvedMethod != "" {
 			return false
 		}
-		if member, simd := simdMember(node.Function); simd {
+		if member, simd := simdMember(node); simd {
 			_, scalar := simdScalarWidth(member)
 			return readOnlyHeaderSIMD(member) || !allowReadOnlyViews && scalar
 		}
@@ -293,7 +293,7 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		if nested := lo.functions[ident.Value]; nested != nil {
 			return lo.pureCallWithMemo(nested, visiting, allowReadOnlyViews, memo)
 		}
-		return lo.externs[ident.Value] == nil && finiteApplicationBuiltin(ident.Value, node)
+		return lo.externs[ident.Value] == nil && !lo.refinementCall(node) && finiteApplicationBuiltin(ident.Value, node)
 	}
 
 	return record(lo.pureCallBody(callee.Body, locals, allowReadOnlyViews, call))

@@ -200,7 +200,10 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 				}
 			}
 		}
-		if ident, ok := node.Function.(*ast.Identifier); ok {
+		// What the call is a call of is the checker's to say, and is read
+		// in callee.go: a builtin's by the binding, and by the name only
+		// for a call that carries none.
+		if ident, ok := builtinCallee(node); ok {
 			// Layout introspection (docs/spec/40-records.md section 6b):
 			// the checker recorded the query at the callee and the
 			// compiler's layout model answered it. Nothing is evaluated;
@@ -224,7 +227,7 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 			}
 		}
 		// Check if this is a primitive type constructor: u32(x), u64(y), etc.
-		if ident, ok := node.Function.(*ast.Identifier); ok {
+		if ident, ok := builtinCallee(node); ok {
 			if result := evalPrimitiveConstructor(ident.Value, node.Arguments, env); result != nil {
 				return result
 			}
@@ -247,30 +250,23 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		// Compiler-known library calls (docs/spec/92-ffi.md,
 		// docs/spec/93-simd.md): arm64 instruction functions and simd
 		// operations run natively in the interpreter; c conversions are
-		// value-preserving; extern is native-backend only. A local binding
-		// named c/arm64/simd shadows the library.
-		if member, _, isForeign := typechecker.ForeignBorrowCall(node); isForeign {
-			if _, bound := env.Get("c"); !bound {
-				// Inbound buffers (docs/spec/92-ffi.md section 2.7) address
-				// runtime-owned memory, which the interpreter does not have.
-				return newError("c.%s requires the native backend; the interpreter has no foreign memory to borrow", member)
-			}
+		// value-preserving; extern is native-backend only. A binding named
+		// c/arm64/simd takes the library's name where it is in scope, and
+		// whether one is where the call is written is the checker's to say
+		// (callee.go): the scope the call runs in also holds what the body
+		// around a function declares below it.
+		if member, isForeign := foreignBorrowCallee(node, env); isForeign {
+			// Inbound buffers (docs/spec/92-ffi.md section 2.7) address
+			// runtime-owned memory, which the interpreter does not have.
+			return newError("c.%s requires the native backend; the interpreter has no foreign memory to borrow", member)
 		}
-		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
-			if base, isIdent := indexExpr.Left.(*ast.Identifier); isIdent && typechecker.CompilerKnownLibrary(base.Value) {
-				if _, bound := env.Get(base.Value); !bound {
-					if member, isIdent := indexExpr.Index.(*ast.Identifier); isIdent {
-						return evalLibraryCall(base.Value, member.Value, node.Arguments, env)
-					}
-				}
-			}
+		if library, member, isLibrary := libraryCallee(node, env); isLibrary {
+			return evalLibraryCall(library, member, node.Arguments, env)
 		}
 		// An Objective-C message send (docs/spec/92-ffi.md section 2.12)
 		// calls the runtime's objc_msgSend; the interpreter has no runtime.
-		if _, isSend := typechecker.MessageSendCallee(node.Function); isSend {
-			if _, bound := env.Get("c"); !bound {
-				return newError("c.msg_send requires the native backend; the interpreter cannot call the Objective-C runtime")
-			}
+		if messageSendCallee(node, env) {
+			return newError("c.msg_send requires the native backend; the interpreter cannot call the Objective-C runtime")
 		}
 		// Check if this is a method call: recv.method(args). The dotted
 		// form is one; an index in callee position, `fs[i](x)`, is a call
@@ -308,6 +304,8 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic {
 			if builtin, found := getBuiltin(id.Value); found {
 				function = builtin
+			} else if unevaluatedBuiltin(id.Value) {
+				return newError("%s(...) is the builtin's call here, and the interpreter has no evaluation of it", id.Value)
 			}
 		}
 		if function == nil {
@@ -319,6 +317,14 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		args := evalExpressions(node.Arguments, env)
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
+		}
+		// assert_eq and assert_ne name both values where they fail, each as
+		// its type reads it: the checker recorded the operands' type at the
+		// callee (docs/spec/85-discipline.md section 5).
+		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic && (id.Value == "assert_eq" || id.Value == "assert_ne") {
+			if operandType, recorded := env.ArithmeticWidth(id.Token); recorded {
+				return evalAssertValues(id.Value, id.Value == "assert_eq", args, operandType)
+			}
 		}
 		return call(function, args, env.Evaluation(), tail)
 
@@ -677,10 +683,10 @@ func builtinFunctions() map[string]object.BuiltinFunction {
 		// assert_eq / assert_ne (docs/spec/85-discipline.md section 5): a
 		// failure names both values, exactly as the compiled helper does.
 		"assert_eq": func(args ...object.Object) object.Object {
-			return evalAssertValues("assert_eq", true, args)
+			return evalAssertValues("assert_eq", true, args, "")
 		},
 		"assert_ne": func(args ...object.Object) object.Object {
-			return evalAssertValues("assert_ne", false, args)
+			return evalAssertValues("assert_ne", false, args, "")
 		},
 		"is_valid_utf8": func(args ...object.Object) object.Object {
 			// docs/spec/70-strings.md: validate bytes against the well-formed
@@ -1685,6 +1691,10 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 				variantDef.Payload = ident.Value
 			}
 		}
+		// The result a constructor states says which argument of an
+		// instance each parameter takes in its payload, and the zero
+		// value of an instance is built from it (evaluator/zero.go).
+		variantDef.ResultIndices = typechecker.ConstructorResultIndices(variant.Result)
 
 		if variant.Literal != nil {
 			// Check if this is a record type definition (record literal in type context)
@@ -2162,26 +2172,21 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 }
 
 func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) object.Object {
-	// Check if this is Type.Variant (ADT constructor) rather than field access
-	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
-	if leftIdent, ok := ie.Left.(*ast.Identifier); ok && !notTypeCached(leftIdent, env) {
-		adtTypeName := leftIdent.Value
-		if _, ok := env.GetADTType(adtTypeName); ok {
-			// This is Type.Variant - convert to VariantExpression for evaluation
-			if variantIdent, ok := ie.Index.(*ast.Identifier); ok {
-				// Create a VariantExpression and evaluate it
-				ve := &ast.VariantExpression{
-					Token:    ie.Token,
-					TypeName: leftIdent,
-					Variant:  variantIdent,
-					Payload:  nil, // No payload for simple variants
-				}
-				return evalVariantExpression(ve, env)
-			}
+	// A variant of a type without a payload, `Shape.Dot`, where the
+	// checker read one (index_reading.go). The pass that rewrites the
+	// variants of the program's types before the checker reads them
+	// (compiler/variants.go) leaves the variant of a type declared in a
+	// body, and a tree no checker read holds every one as it was written.
+	if indexReading(ie, env) == ast.IndexVariant {
+		typeName, named := ie.Left.(*ast.Identifier)
+		variant, isVariant := ie.Index.(*ast.Identifier)
+		if named && isVariant {
+			return evalVariantExpression(&ast.VariantExpression{Token: ie.Token, TypeName: typeName, Variant: variant}, env)
 		}
 	}
 
-	// Not an ADT constructor, evaluate as normal index expression
+	// An element or a field of a value: the name before the dot or the
+	// bracket is a binding of the scope, whatever type has its name.
 	left := Eval(ie.Left, env)
 	if isAbrupt(left) {
 		return left
@@ -2192,8 +2197,10 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 // evalIndexOf indexes left, the value of ie.Left, which is already
 // evaluated: a field of a record, or an element of an array or a view.
 func evalIndexOf(ie *ast.IndexExpression, left object.Object, env *object.Environment) object.Object {
-	// Check if this is record field access (index is identifier) or array indexing
-	if fieldName, ok := ie.Index.(*ast.Identifier); ok {
+	// A name after a dot is the name of a field. A name in brackets is an
+	// expression, the index of an element, whatever it is spelled like
+	// (indexedByName).
+	if fieldName, ok := ie.Index.(*ast.Identifier); ok && !indexedByName(ie, left, env) {
 		// Special case: raw() method on ADT values. A record may declare a
 		// field of its own named raw (Idx[P]: type = struct { raw: u32 }),
 		// which is plain field access.

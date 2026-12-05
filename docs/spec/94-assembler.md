@@ -230,6 +230,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   as its fallback body. Verification verdicts (§8) are informational
   diagnostics the CLI prints as `asm: …` lines; a mismatch is an error.
   `examples/asm` is the reference: four kernels, all proven, run both ways.
+  A file given alone takes no unit: it is the root package of one file
+  (`115-tooling.md` §1), and a unit beside it may realize a declaration of
+  a file that is not part of it. Whether it should take the units that
+  pair with its own declarations is not settled.
   **Library units.** A standard library package may carry units too
   (`stdlib/hash.arm64.oakasm`, embedded as `stdlib.AsmUnits`): the module
   loader attaches them when the package is imported, rewriting each unit
@@ -2662,8 +2666,39 @@ native `total` — the accumulator in `d8`/`fs0`, the counter in
 mismatch and the swapped `v[i] + acc` evidence only (another
 application of `fadd`, which the witnesses cannot tell apart:
 `asm/float_loop_test.go`). What stays trusted: the rounding intrinsics
-(`floor`, `ceil`, `trunc`, `round`), a float converted to `u8` or `u16`
-(the narrow saturation), and a loop body that stores (`fill_f64`).
+(`floor`, `ceil`, `trunc`, `round`, `round_even`) and a loop body that
+stores (`fill_f64`). A float converted to a narrow integer was trusted
+until 2026-12-03 (below).
+
+**A float converted to a narrow integer (2026-12-03;
+`asm/floats_lowering.go`).** `fcvtzs` and `fcvtzu` saturate at the width
+of their result, 32 or 64 bits, so a conversion to `u8`, `i8`, `u16` or
+`i16` is the 32-bit conversion, in which every value of the target's
+range is exact, and then one more step. The saturating rows and the
+constructor clamp the 32-bit result to the target's range. The `trunc`
+rows trap on NaN and outside the target's open interval and keep the low
+bits. The Oak side stated both (`floatToInteger`, `truncRangeTrap`) for
+the theorem decider and declined them for the verifier, with the reason
+`the narrow saturation is not modeled`, from the day floats came to the
+lane, when the machine side had no reading of the clamp. It has had one
+since: the clamp is `cmp` and `csel` over the conversion's term and the
+narrowing is `and` or a sign extension, each an instruction the verifier
+reads everywhere else. So the sixteen bodies (two operations, four
+targets, two sources) were trusted although no instruction in them is
+without a model. The Oak side lowers them now.
+
+On the AArch64 lane all sixteen are proven: the saturating rows by the
+same term on both sides or at the bit level, the `trunc` rows with their
+trap domain. On the RV64 lane the `trunc` rows are proven and the
+saturating rows agree on every witness and are labeled evidence (the
+bit-level decision passes its node budget), where they were trusted. A
+body that clamps at another bound, clamps with the other signedness,
+converts with the other signedness, leaves a clamp out or narrows to
+another width is a mismatch with the input that shows it. A `trunc` body
+without its range check is not proven and its verdict says the trap
+domain is not, as for the 32-bit conversion
+(`asm/narrow_float_conversion_test.go`). The verdict cache's namespace
+moved (29): a stored verdict for such a body is the trusted one.
 
 **Mixed-width float operands (2026-12-01; `asm/floats_lowering.go`
 `lowerFloatOperands`, `nativegen` `floatWidens`).** An operator or a float
@@ -2837,7 +2872,10 @@ canonical rewrites (`compiler/canonical.go`, `canonical_integer.go`)
 change the tree after the check, and only by putting an operand the
 checker typed in the place of an operator whose checked type is the
 operand's (`x + 0` becomes `x`, `b == true` becomes `b`); every node left
-keeps the type the checker gave it. The operator-definition rewrite
+keeps the type the checker gave it. An integer operand is put there only
+where it owns that type: one that has it from the zero or the one beside
+it, as the literal of `u64(0) + 4294967295` has, stays under its
+operator (`90-backend.md`, the table of source rules). The operator-definition rewrite
 replaces an infix node with a new invocation, which has no entry, over
 the operands, which keep theirs. The native lane's own rewrites copy
 before they change anything. *Independence.* The lowering has always read
@@ -2981,6 +3019,121 @@ verifier's verdict for a body, its kind and its text, is a function of
 the body and the compiler, not of the scheduler. The bit level runs
 several variable orders over the same terms at once, and two things
 followed the order that happened to finish first.
+
+**A library call is the checker's fact (2026-12-02;
+`ast.InvocationExpression.LibraryMember`).** The native lane and its
+verifier read a call as `arm64.<member>`, `simd.<member>` or a `c.`
+wrapper in seven places: `instructionFunction`,
+`binaryInstructionFunction` and the wrapper in `lowerExternArgument`
+(`asm/verify.go`), `simdMember` (`asm/verify_simd.go`),
+`systemEffectMember` (`asm/system_effects.go`), `libraryMember`
+(`nativegen/nativegen.go`) and `simdCallee` (`nativegen/simd.go`). Each
+read the callee's spelling. A library's name steps aside for a binding of
+its spelling (`92-ffi.md` §2), so under a local `arm64` of a sum type
+with a method `rev32`, `arm64.rev32(y)` is the method: the lane lowered
+the instruction, the verifier read the Oak body the same way and proved
+the two equal, and the program returned another value than the C lane's
+under a proven verdict. The same reading refused, with a checker finding
+on a vector register, a method named as a `simd` operation.
+
+**A vector access through a view of an array (2026-12-03;
+`nativegen/simd.go`, `vecArrayOperand`, `vecViewedArray` and
+`vecOverArray`; `asm/verify_simd.go`, `vectorLoad`).** A `simd.load_*` or
+`simd.store_*` through a local view or span of an owned array (`v: []u32
+= view(&arr)`, or the span parameter of a function the lane expands at a
+call that passes `view(&arr)`) is an access of the array. With a literal
+index whose sixteen bytes lie inside the array the lane addresses the
+array at the constant offset, as it does for `view(&arr)` written in the
+call, and no guard runs. With any other index the lane has no form the
+checker admits: the view's base is the array's address, a region and not
+a span, and an element's address in a region stands for that element's
+bytes alone, so sixteen bytes through it are refused. The lane then gives
+the function up (a function expanded at the call is called instead; a
+load written in the body leaves the body to the C backend), and the
+build does not end in the checker's error. The lane used to lower every
+such access the span's way and the build ended in "ldr touches record
+bytes [0, 16) ... outside its 4 bytes" on programs the C lane runs. On
+RV64 the constant offset is a frame slot, so it is taken for an array of
+the frame alone; an array addressed through a register goes the span's
+way. The verifier's Oak side reads a vector load through a derived span
+at the root span's elements, start + i, as it reads one element: before,
+it named the derived span itself, and a body the lane lowered through
+the array disagreed with it without a real difference. A store through a
+span local is not followed by the verifier, and its verdict is the
+trusted one (§5).
+`TestE2ENativeVectorAccessThroughAViewOfAnArray` and
+`TestE2ENativeVectorLoadAtAComputedIndexOfAnArrayView`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A slack fact names a live length (2026-12-03; `asm/check.go`,
+`lengthBeside`).** The slack idiom `sub wT, wL, #k` over a span whose
+length wL holds records wT = len - k. Every length register of a span
+holds the one length, and the fact was stated against the primary of
+them. Over a `subslice` local the lane compares the count in a scratch
+register, which the derivation makes the primary, copies it to the
+span's home and then writes the difference to the freed scratch
+register: the fact named the register its own instruction overwrote and
+was dropped with it, so a vector load through the derived span was
+refused ("memory operands go through the declared sp frame or a bound
+span base"). The fact is now stated against the primary where the write
+leaves it, and otherwise against the lowest of the other registers that
+hold the length, the one the span's primary settles on after the write.
+No access is admitted that a guard against the length does not cover,
+because the registers of `lenRegs` hold one value. That is established
+where a register joins the set: the bound pair's length at `bind`, a
+`mov wD, wS` of a register that holds the length, and the derivation of
+a subslice. The derivation did not establish it: every register proven
+at most len - start became a length register, and two counts guarded
+for one subslice may differ. A proof of four elements against the larger
+and a slack difference of the smaller, which wraps, then admitted
+sixteen bytes at any index: an out-of-bounds read in a body written by
+hand (the lane guards one count). The derived span's length is now one
+count, the lowest such register, and another register stays beside it
+only where both hold one known constant. `TestSlackFactOverADerivedSpan`
+(`asm/slack_length_test.go`) hands the checker seventeen bodies: five it
+admits, twelve it refuses, the two-count bodies among them. `TestE2ENativeVectorLoadThroughASubsliceLocal`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A vector store through a derived span (2026-12-03;
+`asm/verify_simd.go`, `simdStore`).** The verifier's Oak side logged the
+lanes of `simd.store_*(part, i, x)` over a derived span in the root
+span's write log at i. The store is at start + i of the root, as an
+element assignment through the derived span is logged
+(`spanIndex`). The model was wrong by the start: a body that stored at
+the root's i would have agreed with it, and the lane's body, which
+stores at start + i, disagreed, so the build failed once the checker
+admitted the access. No unit of the standard library stores a vector
+through a derived span (its verdicts did not move). The verdict cache
+namespace moves (28). `TestE2ENativeVectorStoreThroughASubsliceLocal`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A part of a view of an array (2026-12-03; `nativegen/nativegen.go`,
+`span.overArray`; `nativegen/simd.go`, `vecOverArray`).** A `subslice` of
+a view or span of an owned array that is not a fixed subrange of the
+frame has a base derived from the array's address: a region to the
+checker, as the view's own base is. A vector access through it has no
+form the checker admits, and the lane gives the function up as it does
+for the view itself: a kernel expanded at a call that passes
+`view(&arr)` and takes a part of it is called instead. The kernel's own
+body, over its span parameter, is the derived span above and is lowered.
+
+All seven now go through one function, which answers only for a call
+that carries the checker's record (`ast.CallLibrary`). There is no
+condition on whether the tree was checked: a call without the record is
+not a library call, so a body no checker typed holds none, and what the
+lane then does with the dotted call is what it does with any call
+through a value. The lane's own rewrites set the record where they
+write a `simd` call, and the realization search where it parses a
+realization (`92-ffi.md` §2).
+
+A test that hands the lane parsed, unchecked Oak stands in for the
+checker and says so: `asmtest.MarkLibraryCalls` (`asm/asmtest`) sets the
+record by spelling, and `TestOnlyTestsImportThisPackage` fails if a file
+of the module that is not a test imports that package.
+`compiler.TestE2ENativeLibraryNameUnderABinding` holds the behavior (a
+method under a local and under a parameter, a `simd`-named method, and a
+library helper expanded under a caller's binding of the library's name);
+it fails on all four with the record not asked.
 
 The first was the text of a proof: it named the winning order and the
 size of its diagram. The proven text of the bit level now says the
@@ -8407,6 +8560,147 @@ itself. The generator retains arrays referenced by a table-address
 instruction even when compiled C has no use for them. On AArch64 it
 spells the page and low-offset relocations for the platform assembler.
 
+**Names the lane reads twice (2026-12-03).** Three names had two readings
+inside the lane, and the two met in a program the C backend builds. In
+each the seam checker or the object writer refused what the lane made, so
+no wrong program was built and the build ended in an error. Each has one
+reading now.
+
+- **A function under a float intrinsic's name.** The intrinsics of
+  `20-types.md` §11.3.5 are names a program may declare a function under,
+  and the function is then what a call names. The lowering read the call
+  so; the test for a body that calls (`mentionsCall`), which decides
+  whether the body has a frame record and which operands outlive a call,
+  read every such name as the instruction. A caller of the program's
+  `max` was lowered as a leaf with a `bl` in it, and the checker refused
+  it (`bl in a returning function before saving the link register`). The
+  test takes the program's functions and reads the name as the lowering
+  does.
+- **A local of the name of an array that went out of scope.** An array
+  lowered as its elements (`scalarArrays`) stayed bound when its block
+  ended, as no other kind of local does. A local of the same name in a
+  sibling block, a span for one, was then read as the first array's
+  elements, whose homes were gone, and the checker refused the body (`read
+  of w9 before any write or binding`). The binding ends with its scope.
+  One name declared twice in nested scopes is refused by the front end, so
+  sibling blocks are the whole case.
+- **A table beside a function of its symbol.** The table `t` has the data
+  symbol `data_t`, and a function may be spelled `data_t`. A unit, the
+  checker and the object know a symbol by its name alone, and the object
+  writer refused the pair (`symbol oak_data_t defined twice`). Such an
+  array is no table of the lane: nothing is laid out for it, a body that
+  names it is left to the C backend as for any global the lane does not
+  hold, and the function keeps its symbol. A natively linked program, which
+  has no C backend, is refused with the reason (`the global t is a table
+  whose data symbol data_t is the name of a function of the program`).
+  The clash is a limit of the symbol's spelling and not of the language. A
+  spelling no identifier has would remove it, and is not here.
+
+Pinned by `compiler/e2e_native_names_test.go`.
+
+**A sum type stored through a span (2026-12-03).** The verifier reads a
+span of records or of a sum type as one memory for each leaf of the
+element: `items.tag`, `items.Circle`, `items.Square` for `[*]Shape` with
+`Circle: i32 | Square: i32 | Empty`. The payloads of a sum type's variants
+share their bytes, so two of those memories were one place, and the two
+sides did not agree on it. The machine side finds a leaf by its place (the
+offset and the size of the access) and knew one leaf there, the first. The
+Oak side wrote a variant's value leaf by leaf: the payload to its
+variant's memory and zero to the others', which is the value's convention
+for an inactive variant. So a callee that stores `.Circle(6)` through its
+span parameter, lowered as it should be (the eight bytes of the value,
+filled with zero, then the tag and the payload, stored to the element
+under its bounds check), disagreed with its Oak body in `items.Square`,
+and its caller, which takes the callee at its Oak body and writes the
+result back to its own frame leaf by leaf, had the zero of the last leaf
+where the payload was: `asm yields 9, Oak yields 15`. A disagreement ends
+a build, so a program the C backend runs was refused. No wrong program was
+built, and a body that only reads such a span was proven before and is
+now.
+
+The leaves of one place and one width have one memory, named for the
+first (`recordSpanArg.leafMemory`), on both sides. A value written to an
+element, or written back to a caller's frame after a call
+(`frameBorrow.writeBack`), is written once for each place, as its leaves'
+terms joined with `or` (`leavesByPlace`): a value carries the active
+variant's payload and zero for the others, and a value read from memory
+carries the same bytes under each name. A variant without a payload
+therefore leaves zero in the shared bytes, which is what the lane's fill
+of the value does; a body that writes the tag alone and leaves the
+payload's bytes is a mismatch, not a proof. Variants whose payloads share
+bytes without sharing a place (a `u8` and a `u32` at one offset, or leaves
+inside one another) have no single memory. The machine side declines the
+store that covers them and the call summary declines the write-back, each
+with the reason, and the bodies are trusted and labeled so; before, such a
+program was refused as the others were.
+
+Pinned by `asm/union_span_store_test.go` (four stores proven; six that
+differ in the tag, in the payload, in which half is written or in what a
+variant without a payload leaves are mismatches) and
+`compiler/e2e_native_union_span_test.go`. The verdict cache's namespace
+moved (30).
+
+**A variant an instance excludes (2026-12-03).** The decision is over
+well-typed inputs: a tag parameter is one of its variants' tags
+(`recordTagDomains`, `domainCondition`, `inDomain`, and the theorem
+decider's `tagsNameVariants`). An instance of an indexed sum type has
+variants no value of it is (`Flag` in `Expr[i64]`, with
+`Flag: Bool => Expr[Bool]`; `30-adts-patterns.md` §9), and the readers
+counted their tags as values. A match that omits the excluded arm is
+exhaustive and its lowering traps at that tag, so the verifier refused
+the build ("the machine traps where Oak yields a value"), and the theorem
+decider refuted a theorem that holds with the excluded tag as its
+counterexample.
+
+The checker marks such a variant on the instance's declaration
+(`ast.ADTVariant.Excluded`, `90-backend.md` §5c), and both readers now
+leave a marked variant's tag, and the inputs under its payload, out of
+the domain. The variant keeps its tag and its place in the layout. An
+instance every variant of which is excluded has no value, and no input is
+inside its domain. A variant that is not marked stays in: where the
+checker has not decided, the variant is a possible value.
+
+This is an assumption of the decision, as the tag domain is, and it is
+the typing rule of the source. What makes it true is stated in
+`90-backend.md` §5c: storage whose zero value would be an excluded
+variant is refused (`OAK-T0303`), and the C caller of an exported
+function is trusted to pass a value of the parameter's type, as it is
+trusted with the tag of any sum type (`92-ffi.md` §2.3). That last trust
+is not checked by anything.
+
+Pinned by `asm/excluded_variant_test.go` (the domain, its condition and
+the theorem hypothesis at each tag, with none, one, the first and every
+variant excluded) and by the `d54-*` cases of `regressions/cases/
+post-review`: seven `prove` lines left the ledger and twenty cases gained
+a `native` line. The verdict cache's namespace moved (31).
+
+**A narrow constant under a wider operator (2026-12-03).** The lane reads
+a constant operand at the type of the operator it is an operand of
+(`constantOperand`), and folded an operator inside it at that same type.
+A side narrower than its operator is not of that type: in `a + (b + c)`
+with `a: u16` and `b, c: u8` the inner sum is a `u8`, which wraps before
+it widens (docs/spec/20-types.md §11.1). With literal arguments the
+expanded call is `u16(1) + (u8(255) + u8(1))`, the inner sum was folded
+as a `u16`, and the lane had 257 where the C lane and the interpreter
+have 1. The verifier compares against the body as written and refused the
+build where it reads the caller; where the caller is trusted (it prints)
+the wrong value was built. With operands read at run time the
+instructions wrap, and the value was right.
+
+An operator is now folded at its own type, which the checker recorded,
+whatever type its reader passes, and each side of it at the side's own. An
+unsigned side narrower than its operator folds at its width and widens by
+zeros. A signed side of another type is not folded (its widening extends
+the sign, which the fold does not model) and is left to the instructions.
+Without a checker (a direct `CompileFor`), an operator whose two sides do
+not have one type structurally is not folded, and an explicit conversion
+of a compound operand is refused as before. Unknown is not folded.
+
+Pinned by `compiler/e2e_native_narrow_constant_test.go`: 72 constant
+calls over the six pairs of widths, signed and unsigned, `+`, `-` and `*`,
+the narrow operator on either side, from a caller the verifier reads and
+from one that is trusted. 20 of them had another value before.
+
 **Bounds on what is laid out (2026-12-02).** The lane's work on an array
 grows with the array where it writes the whole of it, and those places had
 no bound. Each has one now, a named constant of `nativegen` that is checked
@@ -8502,6 +8796,343 @@ on RV64). Pinned: `compiler/e2e_native_tables_test.go` (both lanes
 native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
+
+**The type of a conditional's arms (2026-12-04).** The arms of a
+conditional widen into its type (`20-types.md` §11.1): `c ? n | x` with
+an `i32` `n` and an `i64` `x` is an `i64`. In value position the lane
+read a conditional at its first arm's type (`typeOf`), lowered every arm
+at that type and widened the result: the wider arm was cut to the first
+arm's width and what was left extended, so `4294967294` came out as `-2`.
+A function whose body is such a conditional returns each arm on its own
+path and was right; the expansion of a call with literal arguments, and a
+local declared with the conditional, were not. Where the verifier reads
+the unit the build was refused ("asm yields 7, Oak yields 42"); in a unit
+that is trusted the wrong value was built. The type is now the one every
+arm widens into (`joinArmTypes`): a literal arm takes the type of the
+arms beside it, an arm without a type of its own has no say, and arms
+neither of which widens into the other leave the function to the C
+backend. Both lanes share the reading. Pinned:
+`compiler/e2e_native_conditional_arm_width_test.go` (every pair of
+widths, both orders, a caller the verifier reads and one that is
+trusted).
+
+**A refinement named like a primitive (2026-12-04).** A refinement may
+carry a primitive's name (`u8: type = u32 where value > 5`); in a type
+position the name is still the primitive, and the call `u8(x)` is the
+refinement's construction, which the checker marks
+(`ast.CallRefinement`). The lowering of a theorem took the construction
+by its guard and so had its value, but gave the call the width of its
+spelling where a context asked for the operand's own width
+(`operandContract`): `u32(u8(x))` was widened from 8 bits, so `oak prove`
+decided `f(x) < 256` for `f: (x: u32): u32 = u32(u8(x))`, which is false
+at 300, and refuted `f(x) == x`, which holds. A construction now has its
+base's width, signedness, and kind wherever a call is read: its
+contract, whether it is a float, a constant index through it, and, where
+no guard was handed over, the constructor's own case, which refuses it.
+The Go serializer of the lowering written in Oak (`asm/syntax.go`)
+leaves a theorem with a construction to the Go lowering, as it does one
+under any other name. No call is read by its spelling once the checker
+has marked it: a constant index through a construction (`t[u8(1)]`,
+whose predicate fails) was read as the constant, and the theorem
+decided where the program traps. The functions of `asm/` that read a
+call or a type by its name are listed with what keeps a refinement from
+each (`asm/call_by_name_sites_test.go`); one that is not listed fails
+the test. On the native lane a refinement under a primitive's name
+left the function to the C backend (`NativePrimitiveRefinement`); one
+under a conversion's name did not, so `u8_trunc_u32: type = u32 where
+value > 5` was lowered as the truncation and its unit proven against an
+Oak body read the same way: 300 came out as 44. The check now takes
+every name the lane reads as a builtin (`nativeBuiltinSpelling`: the
+scalars, the named conversions, the checked arithmetic family, the
+float intrinsics, the atomics, and `len`, `assert`, `span`, `view`,
+`subslice`), and every function of `nativegen/` that starts a lowering
+asks it, the unused entry `Compile` included, which did not
+(`nativegen/call_by_name_sites_test.go` holds both, and the list of the
+lane's functions that read a call by its name). Pinned:
+`compiler/e2e_native_refinement_named_conversion_test.go`,
+`prove/refinement_named_like_a_primitive_test.go`
+(over `u32` and `u16`, beside the same program under another name and,
+over `u16`, the enumeration of every value).
+
+**A value of a refinement (2026-12-04).** A refinement is its base
+(`20-types.md` §12): the C backend passes `S: type = u64 where value <
+4` in one register. Its declaration has the shape of a sum type of one
+variant whose payload is the base, and the lane laid a value of it out
+as one (`adtLayoutOf`): a tag and a payload, sixteen bytes in two
+registers. A unit with a parameter of the type took its next parameter
+from the register after, where the C backend's caller had passed
+nothing: `second: (g: S, x: u64): u64 = x` was proven against a model of
+the same layout and returned what `x2` held. The lane and its callers
+in C agree on no value of the type, so a function that takes, holds, or
+returns one is left to the C backend ("a value of the refinement S"),
+and the verifier reads no refinement as a sum type (`namedType`). The
+verified profile had refused such a program already, its caller being
+the C backend's. The fault needs one side of a call in C, so every
+kind of type the lane places by a rule of its own goes through that
+boundary both ways, as a parameter before another one and as a result
+(`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
+with and without a payload, of bare variants, of payloads of two
+widths; records of one field, of one byte, of two halves, with padding,
+of three words, nested, and with a `Bool` field (four bytes on both
+sides); an array of two words; `Bool`; the narrow
+integers of both signs; and a refinement. All have the C backend's
+value; the refinement by being left to it. Not in the table: floats and
+records of them, vectors, spans and views, and function values, whose
+functions the lane's marker for "the C backend's" does not reach or
+which have their own tests. Pinned:
+`compiler/e2e_native_refinement_value_test.go`.
+
+**A literal-only operand (2026-12-04).** An operand built from literals
+alone has no type of its own; beside a typed operand it takes that
+operand's (`25-type-inference.md`). For an operator the checker left no
+record for, the lane typed the expression by its left operand
+(`typeOf`), and a bare literal with no context reads `i32`: `q := 7 | x`
+over a `u64` `x` made `q` a 32-bit local, and a value past 32 bits lost
+its upper half; `(0 | ^3)` beside a `u16` was compared signed at 32 bits
+(`operandType`, which took only a bare literal for untyped). The unit
+of the first is trusted, its inferred local being one the verifier does
+not type, so the wrong value was built; the second was refused. The
+lane now reads a literal-only expression as the checker does
+(`literalOnly`, the rule of `typechecker.literalOnlyWalk`): beside a
+typed operand the operator has that operand's type, and a literal-only
+side of a comparison is untyped as a bare literal is. Pinned:
+`compiler/e2e_native_literal_left_operand_test.go` (four operators, a
+literal and a difference of literals on either side, at `u64` and
+`u16`, bound without an annotation, over a conditional, and under a
+comparison; a caller the verifier reads and one that is trusted).
+
+**The result of an expanded helper (2026-12-04).** The lane expands a
+small helper over aggregates in its caller (`aggregateHelper`), the
+callee's body in place of the call. It took every type name that is not
+a scalar it places for a record's, the builtins it does not place among
+them (`u128`, `int`, `uint`), so `pub H: (): u128 = 18446744073709551610`
+was a helper returning an aggregate, and its body stood in `H() > 3`
+without the type the helper gave it: two literals, compared signed at
+32 bits. The caller is trusted, its comparison having no operand the
+verifier types, and the wrong value was built; a helper with a record
+parameter and a literal body made the same comparison, which the
+verifier refused where it read the caller. A builtin's name is not an
+aggregate's (`typechecker.BuiltinTypeName`), and a helper whose result
+the checker types by its context (an expression of literals, or a
+conditional or block of them: `contextTypedResult`) is not expanded:
+the call stays, with the callee's declared type. Pinned:
+`compiler/e2e_native_expanded_helper_result_test.go`.
+
+**A negative constant in a narrow comparison (2026-12-04).** A value of
+a signed type narrower than its register sits there extended by its
+sign: an `i8` -4 is `0xfffffffc`. The AArch64 lane folds a constant
+operand to its bits at the type's width (`constantOperand`: 252), which
+serves as the immediate of a sum or a difference, the result being
+normalized after it, and not of a comparison, which reads the register
+as it is: `cmp w9, #252` against -4 is not equal, so
+`assert((y + (3 - 10)) == (y + (3 - 10)))` at `i8` trapped. The
+verifier refused such a unit ("the machine traps where Oak yields a
+value"); a trusted one would have trapped. A constant that is negative
+at a narrow signed type (`narrowNegative`) is no longer a comparison's
+immediate, in a branch, a value, or a select: it is materialized
+extended, as a literal is (`constant`). The RV64 lane compares
+registers and was right. Pinned:
+`compiler/e2e_native_narrow_signed_compare_test.go` (five spellings of
+the constant at `i8` and `i16`; asserted, as a Bool, and selecting a
+value; three comparisons at a value below, at, and above the constant;
+a caller the verifier reads and one that is trusted).
+
+**The inputs of a witness (2026-12-04).** A loop the verifier does not
+prove is run on concrete inputs, on both sides, and the unit is
+"witness-checked" where the runs agree. The inputs were a grid: every
+scalar parameter drawn from one set of nineteen small non-negative
+values (0 to 81), whatever its type. So a signed parameter was never
+negative on a witness, none was above 81, and a constant the body
+compares with was among them only by chance: a lane that compared an
+`i8` with -4 wrongly agreed with its Oak body on all 293 inputs that ran
+("A negative constant in a narrow comparison"), and the wrong program
+was built. After the grid the witness now runs the edges
+(`loopWitnessEdgeInputs`): for each integer parameter, at its own width,
+the edges of its type (all ones and the value below, the top bit and the
+value below it) and the integer constants of the body and its callees
+(`witnessConstants`: literals, negated ones, and expressions of
+literals folded) with their neighbours, each in three inputs of the
+grid in the parameter's place. The constants a comparison or a pattern
+reads are drawn first, whatever their size, since they decide a branch;
+then the others, nearest zero first, up to sixteen in all; where a body
+holds more, its line says how many were not drawn ("; k constants of
+the body were not drawn"), and how many of those a comparison reads
+where the compared ones alone pass the limit (", c of them compared").
+The callees are the ones the body reaches, call by call. The line also
+says how many of the agreeing inputs stand at an edge or a constant
+("(e of them at an edge or a constant of the body)"), and where such
+inputs were made and none ran to an end, each driving a loop past the
+unrolling budget or trapping on both sides, it says that ("(none of the
+m at an edge or a constant of the body ran to an end)"): the unit's
+agreement is then the grid's alone. They run under a
+work allowance of their own, so a body that spends the grid's on a few
+inputs still runs them; an input that drives a loop past the unrolling
+budget ends without a verdict, as before. With the lane's fault put
+back, that unit is refused at `a=252, n=1`. "Witness-checked" remains
+agreement on inputs, not proof: what it now says is that the inputs
+reach the type's edges and the body's own constants, one parameter at a
+time. The two witnesses that look for a trap on one side alone
+(`oakTrapsWhereMachineYields`, `machineTrapsWhereOakYields`) still draw
+from the grid, 48 inputs and 6 runs: a unit that traps on the machine
+for a negative or a large input where Oak yields a value, in a body the
+verifier does not otherwise read, is not seen by them. That is the next
+step. Pinned: `asm/loop_witness_edges_test.go`.
+
+**The operand of a named conversion (2026-12-04).** A named conversion
+`{T}_{row}_{S}` states its operand's type, and the checker types the
+operand by it (`20-types.md` §11.3.4). The lane typed the operand by the
+target (`convert`, `convertOp`): under a float target an integer literal
+had no integer type to take and was an `i32`, so
+`f32_round_u64(18446744073709551614)` converted the low 32 bits as
+signed, -2.0 where the value is 2^64; every literal of 2^31 or more
+under `u32`, `u64` and `i64` rows to `f32` and `f64` was wrong. Where
+the verifier reads the unit it refused; in a function with an effect,
+whose unit is trusted, the wrong value was built. The operand is now
+lowered at the type the name states, on both lanes. A literal below
+2^31, a typed local, a constant, and a literal in a constructor were
+right and are unchanged. Pinned:
+`compiler/e2e_native_named_conversion_literal_test.go` (22 literals
+across seven rows, each against the same value from a typed local; a
+caller the verifier reads and one that is trusted).
+
+**The first integer register of a function with a float result
+(2026-12-04).** A function with a float or a vector result returns in
+`v0` (`fa0` on RV64), so `x0` (`a0`) is to it an argument register like
+any other, and a call in it that passes an integer writes it. Both lanes
+left the first integer register out of such a function's clobbers, as
+the place of its result, whatever the result's kind, and the lane's own
+check of its lowering refused the body: "write to undeclared register
+w0". A build that stopped, on programs every other lane builds: a float
+result through a generic callee, a constructor, or any call that takes
+an integer. The register is left out only where the result is an
+integer's. Pinned: `compiler/e2e_native_float_result_call_test.go`
+(both lanes).
+
+**A body the verifier does not type (2026-12-04).** A unit the verifier
+declines is trusted, with its reason (§5). Among the reasons are those
+that say the verifier could not give an operand of the body a type or a
+width: an inferred local without an unambiguous source primitive type,
+a comparison with no parameter operand, a conditional or block the
+checker types by its context, a float literal outside a float context,
+a negation or an arithmetic operand of unknown type or width, a
+conversion from an operand of unknown width (`asm` `untypedBodyReasons`).
+Such a unit is not like one declined for a call it cannot follow or a
+budget: the lane lowered the body at a type of its own choosing, and
+nothing checked the choice. Three wrong values of the lane stood in
+such units ("A literal-only operand", "The result of an expanded
+helper"). A function whose unit is declined for one of these reasons in
+its own body is left to the C backend (`asm.UntypedBody`), the line
+reading "left to the C backend (the verifier does not type its body:
+…)"; a caller, whose reason is its callee's body, stays the lane's. The
+checker knows the types the verifier lacks; handing them to both the
+lane and the verifier is the repair that gives these functions back.
+Pinned: `asm/untyped_body_test.go` (the list; a body that reaches each
+of the eight reasons where the verifier is handed it without the
+checker's types; and that every reason of the lowering that speaks of
+an unknown type or width is in the list),
+`compiler/e2e_native_untyped_body_test.go`.
+
+**A builtin type's name where a type is written (2026-12-04).** Where
+a type is written, a builtin's name is the builtin, whatever the
+program declares under it (`typechecker.BuiltinTypeName`): with `uint:
+type = | A: u64 | B: u8` a parameter `f: uint` is a `uint`. Two readers
+here took the declaration instead, for the builtins they do not place
+as scalars of their own (`int`, `uint`, `ptr`, `uptr`, `u128`, the
+storage floats, `string`, `never`, `any`).
+The native lane resolved such a name through the program's records and
+sum types (`layoutOf`), so the parameter was the declared type, sixteen
+bytes in two registers, and the parameter after it was taken one
+register late; the verifier's `namedType` read the same declaration
+and proved the unit. `second: (f: uint, g: u64): u64 = g`, called from a
+function of the C backend's, returned what `x2` held: a proven unit and
+a wrong value. Under a refinement the lane was right only because a
+refinement's value is left to the C backend ("A value of a
+refinement").
+The theorem lowering read the name through the decider's guards
+(`oakTypeOf`), so with `int: type = u32 where value > 5` a field `f:
+int` was the refinement's base under its predicate, and a theorem over
+the record assumed `value > 5` of a field that holds -3: `r.f > 5` was
+decided.
+A builtin's name is now read through neither a guard nor a declaration
+in a type position: the lane leaves a function with a value of such a
+type to the C backend ("a value of the builtin type uint"), and the
+lowering has no model of the type, so a theorem over it is not decided
+by the Go ladder. The fixed-width names were taken before either reader
+and are unchanged; a call of the name is still the declaration's
+("A refinement named like a primitive"). Pinned:
+`compiler/e2e_native_builtin_type_name_test.go` (three names under a
+record, a sum type and a refinement, as a parameter, a local's type and
+a result, the caller in C), `asm/builtin_type_name_test.go` (ten
+builtin names beside a refinement, a record and a sum type under each:
+neither the name nor a record with a field of it is read; a fixed
+width is the builtin; a refinement under its own name is its base).
+
+**The flag of a joined return (2026-12-04).** A function without a value,
+or with a scalar one, whose returns stand in conditionals of two paths is
+joined by the lowering (docs/spec/10-syntax.md section 15): each return
+sets a flag, and a test of the flag follows the conditional. The Oak side
+of the verifier joined the flag as it joins any local, `has > i ? (x == i
+? 1 : done) : done`, a conditional that holds the flag before it twice.
+The terms are shared, so that is one more node for each return; every
+reading of a term as a tree, and every rewrite that does not keep the
+sharing, is twice the size for each. A body of sixteen such returns took
+the native build a minute, one of twenty passed 3 GB in eight minutes,
+and one of ninety did not end. Three things changed, none of them what is proven:
+
+- **One conditional for a shared second arm** (`iteTerm`). `c ? (g ? a :
+  d) : d` is built as `(c and g) ? a : d`, for every term and not for the
+  flag alone: the two are equal on every assignment
+  (`asm/conditional_shared_else_test.go`, which also holds that a chain of
+  forty such links grows by a constant for each).
+- **A path is read whole before it is split** (`sourceTrapProof.onPath`).
+  The trap-domain obligation decides each machine end on its path, and
+  split the path on every conditional among its facts, to a depth of
+  eight: 255 walks for an end whose trap did not turn on any of them.
+  The path is read first with its conditionals as facts, as the leaf of
+  a split already reads them, and split only where that does not prove
+  it.
+- **What is normalized once is kept** (`sourceTrapProof`, `guardChain`,
+  `pruneUnderFactsIn`, `respellIn`). The walks of one proof share a
+  canonical table and a respelling memo, and the converse direction
+  reads the machine trap's ends once for a body and not once for each
+  source trap. `canonicalMemo` and `canonicalLinear` are functions of
+  their term alone, so a table that is kept gives what a fresh one gave.
+
+Sixteen returns build in six seconds and thirty-two in twenty-four, each
+unit proven as before (`compiler/e2e_native_guarded_returns_test.go`).
+Ninety build, proven, in seven minutes and 3.2 GB: the decisions of the
+stores' values, one for each store over the stores before it, are what
+is left, and they are not bounded as a whole. The allowance of the path
+walks (`trapWorkLimit`) still counts the nodes it is handed and not the
+ones it builds. On the standard library no verdict moved and the object
+is the same bytes. The verdict cache's namespace moved (32).
+
+**Leaves at one offset (2026-12-04).** The payloads of a union's variants
+share their bytes, so the leaves of a by-reference record may stand at one
+offset, each under its tag. Where a caller hands such a record on to a
+callee, the verifier built the callee's parameter from one leaf for each
+offset, the last the layout named: for `Both: i64` beside a record whose
+first field is an `i64`, the callee's `Both` was the record's field under
+the record's tag, which is zero where the value is a `Both`. The unit of a
+function that hands a sum type on (`same: (a: Rel, b: Rel): Bool =
+derive.equal` calls the derived function) was refused with a
+counterexample the machine code does not have; where the widths differed
+it was left trusted. The callee's leaf is now the bytes the record holds
+there (`leafBytes`): every leaf of the caller's that stands in the range,
+under its guards, a wider one's bytes there and narrower ones placed, as a
+load reads them. A load of a range inside a leaf, which was outside the
+subset ("a load from a record argument cutting through a field"), is the
+leaf's bytes there: a derived function reads a `u8` payload where an `i64`
+of another variant stands. A range that cuts through a leaf, and a
+callee's leaf where none of the caller's starts, fail closed as before.
+The model is the one a load had: a leaf is zero where its tag does not
+hold. Pinned: `asm/shared_offset_leaves_test.go`,
+`compiler/e2e_native_shared_offset_test.go`. On the standard library four
+units that were trusted for a load inside a field are proven
+(`varint_ok`, `varint_value`, `varint_signed_ok`, `varint_signed_value`),
+no other verdict moved, and the object is 144 bytes smaller (458,984),
+the proven units taking their optimized bodies. The verdict cache's
+namespace moved (33).
 
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is

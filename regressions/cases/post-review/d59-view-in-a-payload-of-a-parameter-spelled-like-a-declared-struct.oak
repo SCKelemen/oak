@@ -1,0 +1,27 @@
+// A type parameter may be spelled like a type the program declares, and
+// inside its declaration the name is the parameter: the payload of Hold in
+// Plain[[]u16, u32] is the view, and no Taken. A function may not return a
+// value that holds a view of its own local (OAK-B0109). Found after the
+// review: the payload the declaration records was resolved by the name alone,
+// the struct was found in the environment, and the borrow judgment read the
+// payload as the struct, which holds no borrow.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f8-parameter-spelled-like-a-declared-struct.named.oak
+// frontend: reject OAK-B0109
+Taken: type = struct { x: u32 }
+
+Plain[Taken, B]: type =
+  | Hold: Taken
+
+leak: (): Plain[[]u16, u32] {
+  a: [4]u16 = [1, 2, 3, 4]
+  r: Plain[[]u16, u32] = .Hold(view(&a))
+  r
+}
+
+main: (): i32 {
+  r: Plain[[]u16, u32] = leak()
+  r ?
+    | .Hold(v) => (v[0] == u16(1) ? 42 | 1)
+}

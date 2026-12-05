@@ -21,6 +21,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/callgraph"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -305,7 +306,25 @@ var inlineShapeWork atomic.Uint64
 // sits in no call cycle) and contains no while statement. Together with a
 // size bound this is the shape the backend emits as a forced-inline helper,
 // so composing small named operations costs nothing at any optimization level.
+//
+// fn is a function of the checked program. A template its body declares is
+// no part of its shape (templateOfBody): the loop of a generic function
+// that nothing instantiates kept the function around it from being a
+// helper, where the same generic function at package level did not.
 func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	return inlineHelperShape(fn, functions, walkSyntax)
+}
+
+// DeclaredHelperShape is InlineHelperShape for a function of a program no
+// checker has specialized, which the source inliner asks before it copies
+// the function's body into a caller (compiler/inline.go). What is copied
+// is the body as it is declared, the templates it declares among the rest,
+// so the judgment is of all of it.
+func DeclaredHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	return inlineHelperShape(fn, functions, walkDeclared)
+}
+
+func inlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
 	if fn == nil || fn.Body == nil {
 		return false
 	}
@@ -314,7 +333,7 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 			return false
 		}
 	}
-	if bodyHasLoopOrIndirectCall(fn) {
+	if bodyHasLoopOrIndirectCall(fn, walk) {
 		return false
 	}
 	return len(collectCallEdges(fn, functions)) == 0
@@ -322,8 +341,10 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 
 // bodyHasLoopOrIndirectCall reports whether fn's body contains a while loop
 // or invokes a method, function literal, or function value (anything other
-// than a direct identifier call or field accessor).
-func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
+// than a direct identifier call or field accessor). walk is the walk of the
+// body: walkSyntax for the checked program, walkDeclared for a program no
+// checker has specialized.
+func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
 	found := false
 	var localBuf [8]string
 	locals := localBuf[:0]
@@ -352,7 +373,7 @@ func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 		}
 	}
 	var visited uint64
-	walkSyntax(fn.Body, func(node ast.Node) bool {
+	walk(fn.Body, func(node ast.Node) bool {
 		if found {
 			return false
 		}
@@ -380,17 +401,15 @@ func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 				found = true
 				return false
 			}
-			switch callee := n.Function.(type) {
+			switch n.Function.(type) {
 			case *ast.Identifier:
-				if isLocal(callee.Value) || n.CheckedBinding == ast.CallValue {
+				if valueCallee(n, isLocal) {
 					found = true
 					return false
 				}
 			case *ast.IndexExpression:
-				if callee.Dot {
-					if base, ok := callee.Left.(*ast.Identifier); ok && !isLocal(base.Value) && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
-						return true
-					}
+				if _, isLibrary := libraryCallee(n, isLocal); isLibrary {
+					return true
 				}
 				found = true
 				return false
@@ -522,23 +541,6 @@ func typeSyntax(expr ast.Expression) string {
 		return "()"
 	}
 	return expr.String()
-}
-
-// resultInvocationOfAny returns the invocation of any member sitting in the
-// body's result position, if any.
-func resultInvocationOfAny(body ast.Expression, members map[string]bool) *ast.InvocationExpression {
-	expr := body
-	if block, ok := body.(*ast.BlockExpression); ok {
-		expr = block.Result()
-	}
-	inv, ok := expr.(*ast.InvocationExpression)
-	if !ok || inv.ResolvedMethod != "" {
-		return nil
-	}
-	if ident, ok := inv.Function.(*ast.Identifier); ok && members[ident.Value] {
-		return inv
-	}
-	return nil
 }
 
 func selfTailLoop(fn *ast.FunctionStatement) bool {
@@ -743,8 +745,8 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 		case *ast.ArrayLiteral:
 			return isCallerBorrowedType(e.Type)
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
-				switch id.Value {
+			if builtin, ok := builtinCallee(e); ok {
+				switch builtin {
 				case "address_of":
 					if len(e.Arguments) > 0 {
 						if root, ok := rootIdentOf(e.Arguments[0]); ok && frameVars[root] {
@@ -805,11 +807,8 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 		case *ast.Identifier:
 			return viewLocals[e.Value]
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
-				switch id.Value {
-				case "subslice", "view_as", "span_as", "core_slice":
-					return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
-				}
+			if builtinCall(e, "subslice", "view_as", "span_as", "core_slice") {
+				return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
 			}
 		case *ast.SliceExpression:
 			return exprIsView(e.Seq)
@@ -998,7 +997,7 @@ func rootIdentOf(expr ast.Expression) (string, bool) {
 		case *ast.SliceExpression:
 			expr = e.Seq
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok && (id.Value == "core_index" || id.Value == "core_slice") && len(e.Arguments) > 0 {
+			if builtinCall(e, "core_index", "core_slice") && len(e.Arguments) > 0 {
 				expr = e.Arguments[0]
 				continue
 			}
@@ -1024,13 +1023,8 @@ func containsArrayLiteral(expr ast.Expression) bool {
 			}
 		}
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok {
-			switch id.Value {
-			case "view", "span", "subslice", "view_as", "span_as", "core_slice":
-				if len(e.Arguments) > 0 {
-					return containsArrayLiteral(e.Arguments[0])
-				}
-			}
+		if builtinCall(e, "view", "span", "subslice", "view_as", "span_as", "core_slice") && len(e.Arguments) > 0 {
+			return containsArrayLiteral(e.Arguments[0])
 		}
 	}
 	return false
@@ -1199,15 +1193,59 @@ type nameScope struct {
 	name      string
 	nestedKey string // non-empty when bound to a nested FunctionStatement
 	outer     *nameScope
+	// far is what a long walk from this binding found for a name: the
+	// binding of it, or nil where nothing binds it (lookup).
+	far map[string]*nameScope
 }
 
+// farScope is the number of bindings a lookup passes before what it finds
+// is kept in the binding it started from, and countedScope the number it
+// passes before they are counted (internal/stats: scope-steps).
+const (
+	farScope     = 32
+	countedScope = 8
+)
+
+// lookup finds the nearest binding of name from s outward. A binding and
+// what is around it never change once made, so what a walk found from a
+// binding is what every later walk from it finds: a walk that passed more
+// than farScope bindings leaves its answer where it started, and a walk
+// that comes to such a binding ends there. The binders of a row of
+// matches, one in the arm of another, are a chain as long as the row
+// (docs/spec/10-syntax.md section 15), and every name read at its end
+// walked it: the square of the row for the body.
 func (s *nameScope) lookup(name string) (*nameScope, bool) {
+	steps := 0
 	for cur := s; cur != nil; cur = cur.outer {
 		if cur.name == name {
+			s.keep(name, cur, steps)
 			return cur, true
 		}
+		if cur.far != nil {
+			if found, kept := cur.far[name]; kept {
+				s.keep(name, found, steps)
+				return found, found != nil
+			}
+		}
+		steps++
 	}
+	s.keep(name, nil, steps)
 	return nil, false
+}
+
+// keep records what a walk of steps bindings from s found for name.
+func (s *nameScope) keep(name string, found *nameScope, steps int) {
+	if steps <= countedScope {
+		return
+	}
+	stats.ScopeSteps.Add(uint64(steps))
+	if steps <= farScope {
+		return
+	}
+	if s.far == nil {
+		s.far = make(map[string]*nameScope)
+	}
+	s.far[name] = found
 }
 
 func pushParams(scope *nameScope, receiver *ast.FunctionParameter, params []*ast.FunctionParameter) *nameScope {
@@ -1301,7 +1339,10 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 			switch n := node.(type) {
 			case *ast.BlockStatement:
 				for _, stmt := range n.Statements {
-					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+					// A template declared in the block is no function of
+					// it and no node of the graph: its instances are
+					// (templateOfBody).
+					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil && !templateOfBody(fnStmt) {
 						key := fmt.Sprintf("%s::%s@%d:%d", enclosing, fnStmt.Name.Value, fnStmt.Token.Line, fnStmt.Token.Column)
 						if _, seen := g.functions[key]; !seen {
 							g.order = append(g.order, key)
@@ -1322,6 +1363,13 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 				cur := scope
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						if templateOfBody(fnStmt) {
+							// The name is in scope and names no function:
+							// the checker has made every call of it a call
+							// of an instance.
+							cur = &nameScope{name: fnStmt.Name.Value, outer: cur}
+							continue
+						}
 						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
 						g.nestedScope[fnStmt] = cur
 						if fnStmt.Body != nil {
@@ -1465,7 +1513,10 @@ func (g *callGraph) collectValueTargets(program *ast.Program) {
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
 						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
-						if fnStmt.Body != nil {
+						// A function named as a value in a template
+						// declared here is named by no lane: an instance
+						// names it, where there is one (templateOfBody).
+						if fnStmt.Body != nil && !templateOfBody(fnStmt) {
 							walk(fnStmt.Body, pushParams(cur, fnStmt.Receiver, fnStmt.Parameters))
 						}
 						continue
@@ -1665,10 +1716,8 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 	// Dotted call without ResolvedMethod: foreign/intrinsic namespace, untyped
 	// method call (when tc == nil), or indirect call through a record field.
 	if idx, isDot := inv.Function.(*ast.IndexExpression); isDot && idx.Dot {
-		if base, isIdent := idx.Left.(*ast.Identifier); isIdent {
-			if _, shadowed := scope.lookup(base.Value); !shadowed && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
-				return
-			}
+		if _, isLibrary := libraryCallee(inv, func(name string) bool { _, bound := scope.lookup(name); return bound }); isLibrary {
+			return
 		}
 		if g.tc == nil {
 			if member, ok := idx.Index.(*ast.Identifier); ok {
@@ -1687,7 +1736,10 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 	// Plain identifier callee: intrinsic, local/parameter/nested binding,
 	// top-level function, or package-level function variable.
 	if ident, isIdent := inv.Function.(*ast.Identifier); isIdent {
-		if g.tc != nil && inv.CheckedBinding == ast.CallIntrinsic {
+		// A builtin's call and the construction of a refinement reach no
+		// function, whatever the body or the package declares under the
+		// name (callee.go).
+		if inv.CheckedBinding == ast.CallIntrinsic || inv.CheckedBinding == ast.CallRefinement {
 			return
 		}
 		if binding, shadowed := scope.lookup(ident.Value); shadowed {
@@ -1698,7 +1750,7 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 			g.recordIndirectCall(inv, skipIndirect, edges)
 			return
 		}
-		if g.functions[ident.Value] != nil && !builtinCallees[ident.Value] {
+		if g.functions[ident.Value] != nil && !untypedBuiltin(inv) {
 			*edges = append(*edges, callEdge{callee: ident.Value, tail: tail, site: inv})
 			return
 		}

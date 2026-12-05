@@ -92,6 +92,11 @@ type BorrowChecker struct {
 	localBindings   map[string]int
 	globalAccesses  map[string]map[string]bool
 	globalOwners    map[string]bool
+	// refinements are the refinements the program declares, by name, and
+	// refinementReaches what the predicate of each reaches
+	// (borrowchecker/refinement_reach.go).
+	refinements       map[string]*ast.ADTType
+	refinementReaches map[string]*predicateReach
 	// callBindings holds what the global-effects summary resolved at the
 	// calls of each function body (borrowchecker/global_effects.go).
 	callBindings map[*ast.InvocationExpression]callBinding
@@ -335,6 +340,18 @@ func ownsArrayStorage(typ typechecker.Type) bool {
 func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment) {
 	// Check for nil function statement or name before altering checker state.
 	if stmt == nil || stmt.Name == nil {
+		return
+	}
+	// A template declared inside a body is checked as its instances, as
+	// one of the package is (docs/spec/20-types.md section 11.2): the
+	// checker replaces a template by its instances and leaves the
+	// declaration of this one in the body beside them, typed by nothing
+	// (typechecker.DeclaresTemplate). Read as it is declared, its
+	// parameters and locals have no types here: `view(&a)` over a local
+	// `[2]T` was refused as a borrow of no owner (OAK-B0000), in a generic
+	// function that builds at package level, and a conflict of borrows in
+	// one that nothing instantiates was the program's.
+	if typechecker.DeclaresTemplate(stmt) {
 		return
 	}
 	// Extern bindings have no Oak body and their c.* signatures carry no
@@ -1352,8 +1369,11 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 	// supplies the borrow provenance rather than another argument loan.
 	namedView := ast.ViewedSpan(call) != nil
 	skipDerivationSource := false
-	if ident, ok := call.Function.(*ast.Identifier); ok && targetVar != "" && len(call.Arguments) > 0 {
-		switch ident.Value {
+	// The builtin the checker bound the call to, or "": a declaration of
+	// the program under a builtin's name is no borrow builtin (callee.go).
+	builtin, _ := builtinCallee(call)
+	if targetVar != "" && len(call.Arguments) > 0 {
+		switch builtin {
 		case "subslice", "view_as", "span_as":
 			if firstIdent, ok := call.Arguments[0].(*ast.Identifier); ok {
 				_, skipDerivationSource = bc.activeBorrows[firstIdent.Value]
@@ -1408,13 +1428,11 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		}
 	}
 	ordinaryCall := !namedView
-	if callee, named := call.Function.(*ast.Identifier); named {
-		// A builtin that derives or observes a descriptor checks its
-		// source itself. An ordinary callee receives the loan.
-		switch callee.Value {
-		case "subslice", "view_as", "span_as", "len", "str_bytes", "str_from_utf8":
-			ordinaryCall = false
-		}
+	// A builtin that derives or observes a descriptor checks its source
+	// itself. An ordinary callee receives the loan.
+	switch builtin {
+	case "subslice", "view_as", "span_as", "len", "str_bytes", "str_from_utf8":
+		ordinaryCall = false
 	}
 	var namedSpans []string
 	for i, arg := range call.Arguments {
@@ -1541,7 +1559,11 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		d.AddNote("the assumption is the binding author's, as for an extern prototype (docs/spec/92-ffi.md section 2.10); a NULL pointer traps at c.fn_at, and every call passes exactly the annotated argument types")
 		return
 	}
-	if member, _, isForeign := typechecker.ForeignBorrowCall(call); isForeign && targetVar != "" {
+	// The form is the one the type checker marked as the library's
+	// (ast.CallLibrary): a call through an element of a field named
+	// `borrow`, under a binding named `c`, is written the same way and
+	// borrows nothing foreign.
+	if member, _, isForeign := typechecker.ForeignBorrowCall(call); isForeign && call.CheckedBinding == ast.CallLibrary && targetVar != "" {
 		if member == "own" {
 			// An owned foreign buffer (docs/spec/92-ffi.md section 2.8):
 			// the binding is an owner, registered by its declaration; the
@@ -1599,7 +1621,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 	// 2. Then apply borrow-sensitive builtins
 	// Arguments are already validated, so we can safely create borrows
 	if ident, ok := call.Function.(*ast.Identifier); ok {
-		switch ident.Value {
+		switch builtin {
 		case "str_from_utf8", "str_bytes":
 			bc.checkStringViewCall(call, env, targetVar)
 		case "view":
@@ -1641,28 +1663,15 @@ func boundarySpanOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false, false
 	}
-	access, isAccess := call.Function.(*ast.IndexExpression)
-	if !isAccess {
+	member, isLibrary := cLibraryMember(call, env)
+	if !isLibrary || (member != "span_of" && member != "span_mut_of") {
 		return nil, false, false
 	}
-	library, isIdent := access.Left.(*ast.Identifier)
-	member, memberIsIdent := access.Index.(*ast.Identifier)
-	if !isIdent || !memberIsIdent || library.Value != "c" {
-		return nil, false, false
-	}
-	if _, bound := env.Get("c"); bound {
-		return nil, false, false
-	}
-	switch member.Value {
-	case "span_of", "span_mut_of":
-	default:
-		return nil, false, false
-	}
-	operand, isIdent = call.Arguments[0].(*ast.Identifier)
+	operand, isIdent := call.Arguments[0].(*ast.Identifier)
 	if !isIdent {
 		return nil, false, false
 	}
-	return operand, member.Value == "span_mut_of", true
+	return operand, member == "span_mut_of", true
 }
 
 // cStringOperand recognizes `c.cstr(v)` in argument position
@@ -1674,22 +1683,13 @@ func cStringOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (opera
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false, false
 	}
-	access, isAccess := call.Function.(*ast.IndexExpression)
-	if !isAccess {
-		return nil, false, false
-	}
-	library, isIdent := access.Left.(*ast.Identifier)
-	member, memberIsIdent := access.Index.(*ast.Identifier)
-	if !isIdent || !memberIsIdent || library.Value != "c" || member.Value != "cstr" {
-		return nil, false, false
-	}
-	if _, bound := env.Get("c"); bound {
+	if member, isLibrary := cLibraryMember(call, env); !isLibrary || member != "cstr" {
 		return nil, false, false
 	}
 	if _, literal := call.Arguments[0].(*ast.StringLiteral); literal {
 		return nil, true, true
 	}
-	operand, isIdent = call.Arguments[0].(*ast.Identifier)
+	operand, isIdent := call.Arguments[0].(*ast.Identifier)
 	if !isIdent {
 		return nil, false, false
 	}
@@ -1703,16 +1703,7 @@ func cLibraryMemberCall(arg ast.Expression, member string, arity int, env *typec
 	if !isCall || len(call.Arguments) != arity {
 		return nil, false
 	}
-	access, isAccess := call.Function.(*ast.IndexExpression)
-	if !isAccess {
-		return nil, false
-	}
-	library, isIdent := access.Left.(*ast.Identifier)
-	name, nameIsIdent := access.Index.(*ast.Identifier)
-	if !isIdent || !nameIsIdent || library.Value != "c" || name.Value != member {
-		return nil, false
-	}
-	if _, bound := env.Get("c"); bound {
+	if name, isLibrary := cLibraryMember(call, env); !isLibrary || name != member {
 		return nil, false
 	}
 	return call, true
@@ -1868,7 +1859,7 @@ func (bc *BorrowChecker) checkViewAsCall(call *ast.InvocationExpression, env *ty
 	// view_as[U](view(&owner)): the scalar view borrows the owner whole,
 	// exactly as view(&owner) does (docs/spec/50-borrowing.md section 8d).
 	if inner, isCall := call.Arguments[0].(*ast.InvocationExpression); isCall {
-		if callee, isIdent := inner.Function.(*ast.Identifier); isIdent && callee.Value == "view" && len(inner.Arguments) == 1 {
+		if builtinCall(inner, "view") && len(inner.Arguments) == 1 {
 			bc.checkViewCall(inner, env, targetVar)
 			return
 		}
@@ -1915,7 +1906,7 @@ func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *ty
 	// span_as[U](span(&owner)) transfers the inline whole-owner loan to
 	// the result. Scalar offsets use a different unit from record offsets.
 	if inner, ok := call.Arguments[0].(*ast.InvocationExpression); ok {
-		if callee, named := inner.Function.(*ast.Identifier); named && callee.Value == "span" && len(inner.Arguments) == 1 {
+		if builtinCall(inner, "span") && len(inner.Arguments) == 1 {
 			bc.checkSpanCall(inner, env, targetVar)
 			if loan, tracked := bc.activeBorrows[targetVar]; tracked {
 				loan.region = nil
@@ -2281,12 +2272,21 @@ func custodyTransitionOperand(call *ast.InvocationExpression, env *typechecker.T
 	if !isIdent || env == nil {
 		return "", false
 	}
-	scheme, bound := env.Get(callee.Value)
-	if !bound || scheme == nil {
-		return "", false
+	// The callee's type is the type of what the call is bound to. A call
+	// through a value in scope is typed where it stands: the binder of an
+	// arm may carry the name of a function of the package
+	// (docs/spec/83-modules.md section 3.4), and the environment holds
+	// the function under that name.
+	var fn *typechecker.FunctionType
+	if call.CheckedBinding == ast.CallValue {
+		fn, _ = env.CheckedExpressionType(callee).(*typechecker.FunctionType)
 	}
-	fn, isFn := scheme.Type.(*typechecker.FunctionType)
-	if !isFn {
+	if fn == nil && (call.CheckedBinding != ast.CallValue || env.CheckedExpressionType(callee) == nil) {
+		if scheme, bound := env.Get(callee.Value); bound && scheme != nil {
+			fn, _ = scheme.Type.(*typechecker.FunctionType)
+		}
+	}
+	if fn == nil {
 		return "", false
 	}
 	if _, returnsBuffer := fn.ReturnType.(*typechecker.BufferType); !returnsBuffer {
@@ -2307,6 +2307,13 @@ func custodyTransitionOperand(call *ast.InvocationExpression, env *typechecker.T
 }
 
 func foreignDisownOperand(call *ast.InvocationExpression) (string, bool) {
+	// `c.disown(b)` hands a buffer back where the type checker marked the
+	// call as the library's (ast.CallLibrary): under a binding named `c` it
+	// is a method of the binding's type or a function `disown`, and moves
+	// nothing.
+	if call.CheckedBinding != ast.CallLibrary {
+		return "", false
+	}
 	access, isAccess := call.Function.(*ast.IndexExpression)
 	if !isAccess || len(call.Arguments) != 1 {
 		return "", false

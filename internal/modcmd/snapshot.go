@@ -5,14 +5,20 @@ package modcmd
 // `try`.
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/outpath"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/packageapi"
 )
@@ -49,18 +55,14 @@ func apiPackage(stdout, stderr io.Writer, name, version, target string) int {
 	if version == "" {
 		version = "0.0.0"
 	}
-	comp := compiler.New().WithPackageName(name)
-	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		comp = comp.WithPackageDir(target)
-	} else {
-		source, err := os.ReadFile(target)
-		if err != nil {
-			fmt.Fprintf(stderr, "oak mod api: %v\n", err)
-			return 1
-		}
-		comp = comp.WithSource(target, string(source))
+	// A directory, or a file as the root package of one file
+	// (internal/pkgargs), as `oak build` and `oak vet` take either.
+	comp, err := pkgargs.Compilation(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak mod api: %v\n", err)
+		return 1
 	}
-	snapshot, err := comp.APISnapshot(version).Get()
+	snapshot, err := comp.WithPackageName(name).APISnapshot(version).Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod api: %v\n", err)
 		return 1
@@ -218,8 +220,22 @@ func pack(stdout, stderr io.Writer, dir, output, previousPath, location string) 
 		fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
 		return 1
 	}
+	// The archive is not written over a source or a manifest it holds, nor
+	// over the snapshot it was compared with (internal/outpath).
+	read, err := packedSources(dir, wrapper, archive)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
+		return 1
+	}
+	read.AddNamed("--previous", previousPath)
+	written := outpath.Flag("-o", output)
 	if output == "" {
 		output = wrapper + ".tar.gz"
+		written = outpath.Default(output)
+	}
+	if err := read.Check(written); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	if err := os.WriteFile(output, archive, 0o644); err != nil {
 		fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
@@ -228,6 +244,43 @@ func pack(stdout, stderr io.Writer, dir, output, previousPath, location string) 
 	fmt.Fprintf(stdout, "wrote %s (%d bytes, %d packages)\n", output, len(archive), len(snapshot.Packages))
 	fmt.Fprintf(stdout, "require %s %s %s %s\n", manifest.Path, manifest.Version, location, digest)
 	return 0
+}
+
+// packedSources is what `oak mod pack` read of the module as a program:
+// the manifests and the sources among the files the archive holds, each
+// at its place under dir. The archive is asked, so the answer is what
+// modules.Pack read whatever its rules for a tree are. Every other regular
+// file of the tree is in the archive too, the archive of an earlier run
+// among them when it lies in the tree; those are carried, not compiled,
+// and are not entered: the second `oak mod pack` in a directory replaces
+// the archive of the first.
+func packedSources(dir, wrapper string, archive []byte) (*outpath.Inputs, error) {
+	read := &outpath.Inputs{}
+	unzipped, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	members := tar.NewReader(unzipped)
+	for {
+		header, err := members.Next()
+		if err == io.EOF {
+			return read, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		name, inside := strings.CutPrefix(header.Name, wrapper+"/")
+		if !inside || header.Typeflag != tar.TypeReg {
+			continue
+		}
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		switch {
+		case path.Base(name) == modules.ManifestFile:
+			read.Add(outpath.Manifest, file)
+		case strings.HasSuffix(name, ".oak") || strings.HasSuffix(name, ".oakasm"):
+			read.Add(outpath.Source, file)
+		}
+	}
 }
 
 // upgrade picks, among candidate snapshots of one dependency, the highest

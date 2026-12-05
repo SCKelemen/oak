@@ -53,7 +53,7 @@ func compareExchangeSpecsUsed(program *ast.Program) []semir.AtomicBuiltinSpec {
 	visitExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
+			if id, ok := builtinCallee(e); ok {
 				if spec, found := semir.LookupAtomicBuiltin(id.Value); found && spec.Kind == semir.AtomicBuiltinCompareExchange && !seen[spec.Name] {
 					seen[spec.Name] = true
 					result = append(result, spec)
@@ -111,7 +111,9 @@ func compareExchangeSpecsUsed(program *ast.Program) []semir.AtomicBuiltinSpec {
 			visitExpr(s.Target)
 			visitExpr(s.Value)
 		case *ast.FunctionStatement:
-			visitExpr(s.Body)
+			if !templateOfBody(s) {
+				visitExpr(s.Body)
+			}
 		case *ast.WhileStatement:
 			visitExpr(s.Condition)
 			if s.Body != nil {

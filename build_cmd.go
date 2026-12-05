@@ -17,6 +17,7 @@ import (
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -55,31 +56,31 @@ func newBuildCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
-	str(&wasmExports, "wasm-exports", "", "comma-separated function names to export from core/wasm32")
-	str(&o.entry, "entry", "", "process entry: a top-level function of type (): i32 (default main)")
-	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
+	str(&wasmExports, "wasm-exports", "", "<names> comma-separated function names to export from core/wasm32")
+	str(&o.entry, "entry", "", "<name> process entry: a top-level function of type (): i32 (default main)")
+	str(&o.output, "output", "o", "<file> output file: an executable, or C when it ends in .c")
 	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
 	cliapp.CPUFlag(fs, &o.cpu)
 	cliapp.OptFlag(fs, &o.opt)
 	boolean(&o.emitC, "emit-c", "write C instead of an executable")
-	str(&o.header, "header", "", "write the C header of the exported surface (docs/spec/92-ffi.md section 2.6)")
-	str(&o.lean, "lean", "", "write the Lean 4 extraction of the package (docs/spec/95-extraction.md)")
-	str(&o.leanNamespace, "lean-namespace", "", "namespace for --lean (default: Oak.<package directory>; docs/spec/95-extraction.md)")
+	str(&o.header, "header", "", "<file> write the C header of the exported surface (docs/spec/92-ffi.md section 2.6)")
+	str(&o.lean, "lean", "", "<file> write the Lean 4 extraction of the package (docs/spec/95-extraction.md)")
+	str(&o.leanNamespace, "lean-namespace", "", "<name> namespace for --lean (default: Oak.<package directory>; docs/spec/95-extraction.md)")
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:     "lean-floats",
-			Usage:    "how --lean renders f32 arithmetic: bits for Oak.FloatOps' bit-level operations (docs/spec/95-extraction.md section 3)",
+			Usage:    "<mode> how --lean renders f32 arithmetic: bits for Oak.FloatOps' bit-level operations (docs/spec/95-extraction.md section 3)",
 			Validate: oneOf("bits"),
 		},
 		Value: &o.leanFloats,
 	})
-	str(&o.metal, "metal", "", "write the Metal Shading Language of the package's kernels (docs/spec/56-kernels.md)")
+	str(&o.metal, "metal", "", "<file> write the Metal Shading Language of the package's kernels (docs/spec/56-kernels.md)")
 	boolean(&o.metalCheck, "metal-check", "with --metal, compile the emitted kernels on this machine's GPU device and report the driver's errors (docs/spec/56-kernels.md section 9)")
 	cliapp.ProfileFlag(fs, &o.profile)
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:     "asm",
-			Usage:    "asm units: native (Oak assembler companion object) or c (inline __asm__; default native where the target has a lane; docs/spec/94-assembler.md section 9)",
+			Usage:    "<mode> asm units: native (Oak assembler companion object) or c (inline __asm__; default native where the target has a lane; docs/spec/94-assembler.md section 9)",
 			Validate: oneOf("native", "c"),
 		},
 		Value: &o.asm,
@@ -95,7 +96,7 @@ func newBuildCommand() *clix.Command {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:     "link",
-			Usage:    "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, an ad-hoc signed Mach-O executable that dyld starts on darwin/arm64, a relocatable object on a freestanding target; implies --native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board); default c",
+			Usage:    "<mode> link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, an ad-hoc signed Mach-O executable that dyld starts on darwin/arm64, a relocatable object on a freestanding target; implies --native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board); default c",
 			Validate: oneOf("c", "oak", "oak-image"),
 		},
 		Default: "c",
@@ -347,6 +348,12 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 					output = hit.defaultOutput
 				}
 				if output != "" {
+					// The cache recorded what the build read, and the
+					// output is held to that (outputs.go).
+					if err := hit.read.Check(namedOutput(o, output)); err != nil {
+						fmt.Fprintln(stderr, err)
+						return 1
+					}
 					delivered, err := deliverCachedArtifact(hit.binary, output, hit.drvObject)
 					if err != nil {
 						fmt.Fprintf(stderr, "oak build: %v\n", err)
@@ -365,16 +372,19 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 	}
 	frontendCompiles.Add(1)
-	comp, err := pkgargs.Compilation(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak build: %v\n", err)
-		return 1
-	}
+	var comp compiler.Compilation
+	var err error
 	if o.generated {
 		// The file is not read from the build cache either, above: a
 		// recorded build of it would let the same bytes through without
 		// the option.
-		comp = comp.WithGeneratedSource()
+		comp, err = pkgargs.GeneratedFile(dir)
+	} else {
+		comp, err = pkgargs.Compilation(dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
 	}
 	// A build that succeeds says which tail calls it left as calls
 	// (buildReports; docs/spec/85-discipline.md section 2).
@@ -386,7 +396,14 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			notes.flush()
 		}
 	}()
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink).WithTarget(tgt).WithEntryFunction(o.entry)
+	// What the build reads is entered as it is read, and every path the
+	// build writes is held to it before the first of them is written
+	// (outputs.go; docs/spec/115-tooling.md section 1b).
+	read := &outpath.Inputs{}
+	if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+		read.Add(outpath.Source, dir)
+	}
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(notes.sink).WithTarget(tgt).WithEntryFunction(o.entry).WithInputObserver(readInto(read))
 	output := o.output
 	if tgt.CoreWasm() {
 		module, err := comp.WithWasmExports(o.wasmExports...).EmitWasm().Get()
@@ -396,6 +413,10 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		if output == "" {
 			output = "out.wasm"
+		}
+		if err := read.Check(namedOutput(o, output)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
 		if err := os.WriteFile(output, module.Bytes, 0o644); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -431,6 +452,60 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		comp = comp.WithVerifiedProfile()
 	}
 	emitC := o.emitC || strings.HasSuffix(output, ".c")
+	if output == "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		output = strings.TrimSuffix(filepath.Base(abs), ".oak")
+		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+			if name, nameErr := executableName(dir); nameErr == nil {
+				output = name
+			}
+		}
+		if emitC {
+			output += ".c"
+		} else if tgt.Freestanding() {
+			output += ".o"
+		} else if tgt.WASI() {
+			output += ".wasm"
+		}
+	}
+	// The paths this build writes, in the order it writes them. The build
+	// has read its whole program before the first write, so it asks about
+	// all of them there and writes none when one is refused. The program
+	// itself joins the list here when it is sure to be written: a package
+	// that only a pattern reached and that declares no entry is checked
+	// and not linked, and its name is asked about below, once that is
+	// known.
+	var planned []outpath.Output
+	if o.lean != "" {
+		planned = append(planned, outpath.Flag("--lean", o.lean))
+	}
+	if o.metal != "" {
+		planned = append(planned, outpath.Flag("--metal", o.metal))
+	}
+	if o.header != "" {
+		planned = append(planned, outpath.Flag("--header", o.header))
+	}
+	program := programOutputs(o, tgt, output, emitC)
+	if o.output != "" || !fromPattern || emitC {
+		planned = append(planned, program...)
+	}
+	// Each path is asked about once, before the first write after it
+	// joined the list: the answer does not change while the build writes
+	// paths that are none of its inputs.
+	asked := 0
+	allowed := func() bool {
+		for ; asked < len(planned); asked++ {
+			if err := read.Check(planned[asked]); err != nil {
+				fmt.Fprintln(stderr, err)
+				return false
+			}
+		}
+		return true
+	}
 	// The C is emitted once, by emitFor below in the chosen asm mode; only
 	// --emit-c needs it here (the inline-__asm__ form). Compiling the
 	// program up front as well ran the native backend and its verifier
@@ -454,6 +529,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
+		if !allowed() {
+			return 1
+		}
 		if err := os.WriteFile(o.lean, []byte(extracted), 0o644); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 1
@@ -467,6 +545,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 		if len(result.Kernels) == 0 {
 			fmt.Fprintf(stderr, "oak build: %s declares no kernels\n", dir)
+			return 1
+		}
+		if !allowed() {
 			return 1
 		}
 		if err := os.WriteFile(o.metal, []byte(result.Source), 0o644); err != nil {
@@ -497,32 +578,18 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
+		if !allowed() {
+			return 1
+		}
 		if err := os.WriteFile(o.header, []byte(api), 0o644); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 1
 		}
 	}
-	if output == "" {
-		abs, err := filepath.Abs(dir)
-		if err != nil {
-			fmt.Fprintf(stderr, "oak build: %v\n", err)
+	if emitC {
+		if !allowed() {
 			return 1
 		}
-		output = strings.TrimSuffix(filepath.Base(abs), ".oak")
-		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-			if name, nameErr := executableName(dir); nameErr == nil {
-				output = name
-			}
-		}
-		if emitC {
-			output += ".c"
-		} else if tgt.Freestanding() {
-			output += ".o"
-		} else if tgt.WASI() {
-			output += ".wasm"
-		}
-	}
-	if emitC {
 		if err := os.WriteFile(output, []byte(code), 0o644); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 1
@@ -569,6 +636,10 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			return 0
 		}
 	}
+	if fromPattern && o.output == "" {
+		// The package a pattern reached is written after all.
+		planned = append(planned, program...)
+	}
 	if o.link == "oak" && tgt.Freestanding() {
 		// A freestanding module realized by the Oak assembler alone: one
 		// relocatable object of natively lowered bodies, no C compiled
@@ -576,6 +647,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		object, err := comp.EmitNativeObject(compiler.ObjectFormat(tgt)).Get()
 		if err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		if !allowed() {
 			return 1
 		}
 		if err := os.WriteFile(output, object, 0o644); err != nil {
@@ -593,9 +667,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
 			return 1
 		}
-		output = strings.TrimSuffix(output, ".o")
-		if o.link == "oak-image" && !strings.HasSuffix(output, ".elf") {
-			output += ".elf"
+		output = oakLinkedName(output, o.link)
+		if !allowed() {
+			return 1
 		}
 		if err := os.WriteFile(output, image, 0o755); err != nil {
 			fmt.Fprintf(stderr, "oak build: %v\n", err)
@@ -637,6 +711,12 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	if objectOutput {
 		drv.Object = true
+	}
+	// Asked before the C compiler runs: the delivery replaces the output,
+	// and with --debug on macOS it removes the debug map beside it before
+	// it copies the new one (compileCWithKey).
+	if !allowed() {
+		return 1
 	}
 	cached, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, output)
 	if err != nil {

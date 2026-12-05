@@ -1,6 +1,7 @@
 # Regression suites of the v1 readiness review
 
-Five suites live here. Each is a test of this Go package, and each drives
+Six suites live here, and one comparison beside them ("A file and its
+directory", below). Each is a test of this Go package, and each drives
 the `oak` command from outside, as a user does.
 
 | Suite | Holds | What a pass says | Takes |
@@ -10,12 +11,14 @@ the `oak` command from outside, as a user does.
 | The result differential ([differential/README.md](differential/README.md)) | `differential/`: 1,015 single-file programs of the reviewers, and `expected.tsv`, which records what the compiler does **today** with each of them and with each case of the corpus. | A change alters the programs it is about, and no others. | About two minutes at four jobs, five on a busy host. On request. |
 | The value differential ([values/README.md](values/README.md)) | `values/`: the builtin operations on scalars, as the type checker gives them, and a list of float literals; the classes of their inputs; and `ledger.tsv`, the inputs on which the lanes are known to disagree. Its programs are generated. | For an operation at an input, every lane gives the same value or the same trap: the C lane at three optimization levels and for WASI, the native lane, a constant initializer, the REPL and three modes of `oak prove`. | Six to ten minutes at four jobs. On request. |
 | The twins ([twins/README.md](twins/README.md)) | `twins/`: the ways the suite rewrites a program that the specification says keep its meaning (its names spelled another way; its declarations in another order or in two files; a declaration that nothing uses added or taken away; an operand bound to a local first; a conditional as a match; a block of its own; a loop body by indentation; parentheses), and `ledger.tsv`, the twins that are known to differ. The twins are generated from the programs of the result differential. | A program that builds, and each of its twins, give the result that `expected.tsv` records for the program: what every lane shares is held too. When the session lane is asked for, the session says of a twin what it says of the program. | About 13 minutes of processor time, and 6 more with the session lane. On request. |
+| The catalog sweep ([catalog/README.md](catalog/README.md)) | `catalog/`: one generated program for every member of the `simd` and `arm64` catalogs, as the type checker declares them; the value each program gives, computed from the specification; `lanes.tsv`, what the lanes that may have nothing to say said of each member; and `ledger.tsv`, the lanes that are known to differ. | For a member of a catalog, every lane gives the value the specification gives: the C lane at three optimization levels and under the sanitizers, the native lane, `oak run`, the interpreter and two modes of `oak prove`. The census of instruction forms lowers the same programs (`asm/census/README.md`). | Seven to seventeen minutes at four jobs, by how busy the host is. On request. |
 
 ```sh
 go test ./regressions                                   # the corpus and the nine programs
 OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
 OAK_REGRESSIONS_VALUES=1 go test ./regressions -run TestValues -count=1 -timeout 90m
 OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
+OAK_REGRESSIONS_CATALOG=1 go test ./regressions -run '^TestCatalog$' -count=1 -timeout 60m
 ```
 
 The times are those of a 16-core darwin/arm64 host with other work on it.
@@ -27,7 +30,52 @@ compiler does, right or wrong, and fails when that changes. The value
 differential holds the lanes to each other: it fails when two of them give
 different outcomes for a row that its ledger does not hold. The twins hold
 what the lanes share, the front end: they fail when a program and the same
-program written another way give different results.
+program written another way give different results. The catalog sweep
+holds every lane to the specification on the members of the `simd` and
+`arm64` libraries, which the value differential leaves out for their
+vectors: it fails when a lane does not give a member the value the suite
+computes for it.
+
+## A file and its directory
+
+A file given alone is the root package of one file
+(`docs/spec/83-modules.md` section 2), so a program is the same program
+as the directory that holds only its file, and every command is held to
+giving the two one answer. Two tests hold it, over the programs of the
+result differential, and the second also over the one-file programs of
+`golden`, `compiler/testdata/syntax` and `examples`:
+
+- the twins build each program that builds as that directory, and hold
+  it to the recorded result (`directory-of-one`,
+  [twins/README.md](twins/README.md));
+- `TestRoutes` (`routes_run_test.go`) gives every program, the refused
+  ones too, to `oak vet` as its file and as that directory: both accept
+  it or both refuse it, and each diagnostic of the one is a diagnostic of
+  the other, with its code, at its line and column and in the same file.
+
+```sh
+OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
+```
+
+`TestRoutes` starts the compiler twice for each program. By default it
+compares the cases of the corpus, so a case is compared the day it is
+added: 428 cases on 2026-12-03, about twenty seconds at four jobs on a
+busy host, where the default run of this package takes five and a half
+minutes with them and without them. With `OAK_REGRESSIONS_ROUTES=1` it
+compares every program named above: 1,604, of which 747 are accepted on
+both ways and 857 refused on both, in about a minute, and in four and a
+half beside another suite. It has no ledger: a difference is a defect,
+of the compiler or of this test. The way a file is named is not
+compared, only which file it is: a diagnostic names a file by the path
+the command was given for a file, and by its absolute path for a
+directory (`docs/spec/15-diagnostics.md` section 2).
+`OAK_REGRESSIONS_OAK`, `OAK_REGRESSIONS_JOBS` and `OAK_REGRESSIONS_KEEP`
+are read as the other suites read them.
+
+Until 2026-12-03 a file took a way of its own to the compiler, chosen by
+what it imports, and the package loader was not on it for a file that
+imports no package by path: a nested module was refused in the file with
+the fallback code and built in the directory.
 
 The suites are item 3 of "What to do first" in the road map
 (`docs/notes/v1-roadmap-2026-11.md` section 5; rows A18 and A21). Until CI
@@ -59,6 +107,7 @@ OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_VALUES=1 go test ./regression
 | The result differential | A program's result is not its line of `expected.tsv`. | Decide, program by program, whether the change is about that program. If it is, record the new line and say why in the pull request; if it is not, the change has a defect ([differential/README.md](differential/README.md), "When a line changes"). |
 | The value differential | Two lanes give different outcomes for a row that `values/ledger.tsv` does not hold, or a line of it no longer holds. | A disagreement is a finding: report it, say in `values/findings.txt` what the specification gives for it, and record the row. A repair takes its lines out of the ledger in the same change ([values/README.md](values/README.md), "When the lanes disagree" and "When a line changes"). |
 | The twins | A twin does not give the result recorded for its program, or the session does not say of it what it says of the program, and `twins/ledger.tsv` does not hold the difference; or a line of it no longer differs. | Decide whether the transformation keeps the meaning of that program. If it does not, the suite is repaired. If it does, the difference is a finding: report it, say in `twins/findings.txt` what the specification gives, and record the line ([twins/README.md](twins/README.md), "When a twin differs"). |
+| The catalog sweep | A lane does not give a member the value its program states, or a prover refutes the theorem that states it or settles the one that denies it, and `catalog/ledger.tsv` does not list the lane; or a lane of the ledger agrees now; or a lane says another thing of a member than `catalog/lanes.tsv` records. | A difference is a finding: report it, say in `catalog/findings.txt` what the specification gives, and record the lane. A repair takes its lines out of the ledger in the same change ([catalog/README.md](catalog/README.md), "When a lane differs" and "When a line changes"). |
 
 A step that hit a time limit on a loaded machine is run again alone before
 it is believed. A test that is skipped says why with `go test -v`: a lane or

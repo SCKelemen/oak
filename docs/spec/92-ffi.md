@@ -30,6 +30,71 @@ variable name — and the library interpretation applies only where no such
 binding is in scope. The same rules govern the architecture libraries
 (`arm64`).
 
+Which of the two a call is, is decided once, by the type checker, which
+has the scope: `arm64.rev32(x)` under a local `arm64` is a method of the
+local's type or a function `rev32` with the local as its first argument
+(`10-syntax.md` §13), and its spelling is that of the library's member.
+The checker records a call it types as a member of a compiler-known
+library on the call (`ast.CallLibrary`): a call of `c`, of `arm64` or of
+`simd` (`93-simd.md`), the forms it reads only as the argument of a
+foreign call (§2.5), the definition of an extern binding (§2.3), the
+initializer of a target constant (§2.11), and the forms that carry a
+bracket (§2.7, §2.8, §2.12). A call through a binding carries no such
+record. A rewrite that copies a call copies the record, and one that
+writes a call of a library after the checker has run sets it where it
+writes the call. A stage after the checker asks the record and not the
+spelling of the receiver: the effect analysis, the C backend, the borrow
+checker, the discipline analysis, the lowering and the interpreter do,
+and the native lane and its verifier ask the record and never the
+spelling (`94-assembler.md` §9, "A library call is the checker's fact").
+The interpreter, which `oak prove` and a session evaluate with, asked the
+scope the call runs in until it read the record
+(`docs/notes/library-language-requests-2026-11.md`, D76). That scope
+holds what a body declares below a function of the body, which the scope
+the call is written in does not (`10-syntax.md` §3):
+
+```oak
+f: (x: u32): u32 {
+  g: (y: u32): u32 = arm64.rev32(y)
+  arm64: Kind = .Near
+  g(x)
+}
+```
+
+In `g` the name is the library's, and every build reverses the bytes of
+`x`. The interpreter found the local in the frame `g` closes over and
+called the method `rev32` of `Kind`: `oak prove` decided a theorem about
+`f` that the built program contradicts, in both modes, and a session
+printed the method's value. The same for a function literal bound above
+the local, for a function of an inner body, for a function of the body
+that a function of the package is handed and calls, and for `simd` and
+`c`. With a record for the local, whose member is a function that takes
+it first, the evaluation stopped and the theorem stayed open. The other
+way round, a call the checker bound to a method of a binding of the
+package ran as the library's while the binding's initializer had not
+run: a program no lane builds (`60-effects-allocation.md` §10a), of which
+the provers decided a theorem by the library's value. The interpreter
+reads the spelling, with the scope the call runs in, only for a call that
+carries no record: one of a program no checker typed. The decision
+procedures of `oak prove` that read the tree themselves still read the
+spelling (D46). The
+declaration of a generic function declared in a body stays in the body
+beside its instances and is never typed, so its calls carry no record.
+No stage after the checker reads it, for what it calls or for anything
+else: a template performs nothing, and every stage reads its instances,
+which the checker types (`20-types.md` §11.2, `60-effects-allocation.md`
+§2).
+
+A declaration that takes a library's name takes it for every member. So
+`arm64.rev32(x)` under a record type `arm64`, or under a binding whose
+type has no method `rev32`, is a uniform call that finds no function
+(`OAK-T1001`, `10-syntax.md` §13), and the diagnostic says that the
+declaration takes the name of the compiler-known library, so that the
+refusal does not read as if the library lacked the member. Two things
+that bind a name in a package may not take a library's: an import's
+alias (`OAK-M0107`, `83-modules.md` §3.3) and a nested module
+(`OAK-M0116`, `83-modules.md` §3.5).
+
 ### 2.1 Types
 
 | Oak spelling | C spelling | Notes |

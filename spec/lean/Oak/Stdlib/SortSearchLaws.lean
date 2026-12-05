@@ -6,9 +6,9 @@ Lean's linear `Array.findIdx`. Each probe halves the remaining interval, so
 
 namespace Oak.Stdlib.SortU32
 
-local notation "boundLoop" => oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1
-local notation "boundFrom" => oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey
-local notation "boundBy" => oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey
+local notation "boundLoop" => oak_apply__0spec_usort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1
+local notation "boundFrom" => oak_apply__0spec_usort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey
+local notation "boundBy" => oak_apply__0spec_usort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey
 
 private theorem mid_nat (lo hi : UInt32) (h : lo ≤ hi) :
     (lo + (hi - lo) / 2).toNat = lo.toNat + (hi.toNat - lo.toNat) / 2 := by
@@ -34,7 +34,7 @@ private theorem probe (xs : Array UInt32) (key : UInt16) (upper : Bool) (lo hi :
       if (xs.getD mid.toNat 0).toNat < threshold key upper then boundLoop xs key upper (mid+1) hi fuel
       else boundLoop xs key upper lo mid fuel := by
   dsimp only
-  rw [oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+  rw [oak_apply__0spec_usort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
   simp only [h, decide_true, ↓reduceIte, sort_compare_key, pure_bind]
   generalize xs.getD (lo + (hi - lo) / 2).toNat 0 = x
   by_cases less : x < key.toUInt32
@@ -96,7 +96,7 @@ private theorem bound_loop_spec (xs : Array UInt32) (key : UInt16) (upper : Bool
     boundLoop xs key upper lo hi (steps + 1) = some (cut, cut) := by
   apply bisect_to xs.size cut (boundLoop xs key upper) _ _ steps lo hi left right inside width
   · intro i f
-    simp [oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+    simp [oak_apply__0spec_usort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
   · intro lo hi f h hm
     rw [probe xs key upper lo hi h]
     simp only [midpoint] at hm ⊢
@@ -185,7 +185,7 @@ private theorem bound_from_spec (xs : Array UInt32) (key : UInt16) (upper : Bool
   have loop := bound_loop_spec xs key upper k.toUInt32
     (fun i hi => by rw [kn]; exact cut_partition xs key upper sorted i hi)
     32 start xs.size.toUInt32 (by rw [kn]; exact before) (by omega) (by omega) (by omega)
-  unfold oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey
+  unfold oak_apply__0spec_usort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey
   dsimp only
   rw [loop]
   rfl
@@ -194,13 +194,13 @@ private theorem bound_from_spec (xs : Array UInt32) (key : UInt16) (upper : Bool
 theorem sort_lower_bound_by_spec (xs : Array UInt32) (key : UInt16)
     (fits : xs.size < 2^32) (sorted : SortedPrefix xs xs.size) :
     sort_u32_lower_bound_by xs key 33 = some (firstGE xs key).toUInt32 := by
-  simp [sort_u32_lower_bound_by, oak_apply__sort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey, bound_from_spec xs key false 0 fits sorted (by simp), cut_lower]
+  simp [sort_u32_lower_bound_by, oak_apply__0spec_usort_ulower_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey, bound_from_spec xs key false 0 fits sorted (by simp), cut_lower]
 
 /-- The upper insertion position is the first strictly greater element. -/
 theorem sort_upper_bound_by_spec (xs : Array UInt32) (key : UInt16)
     (fits : xs.size < 2^32) (sorted : SortedPrefix xs xs.size) :
     sort_u32_upper_bound_by xs key 33 = some (firstGT xs key).toUInt32 := by
-  simp [sort_u32_upper_bound_by, oak_apply__sort_uupper_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey, bound_from_spec xs key true 0 fits sorted (by simp), cut_upper]
+  simp [sort_u32_upper_bound_by, oak_apply__0spec_usort_uupper_ubound_uby_uu32_uu16__compare__sort_ucompare_ukey, bound_from_spec xs key true 0 fits sorted (by simp), cut_upper]
 
 /-- A hit is the first equal record. The end sentinel and a greater record
 both produce None. -/
@@ -214,7 +214,7 @@ theorem sort_search_by_spec (xs : Array UInt32) (key : UInt16)
   have sn := ofNat_exact xs.size fits
   have bound : boundBy xs key 33 = some (firstGE xs key).toUInt32 := by
     simpa [sort_u32_lower_bound_by] using sort_lower_bound_by_spec xs key fits sorted
-  unfold sort_u32_search_by oak_apply__sort_usearch_uby_uu32_uu16__compare__sort_ucompare_ukey
+  unfold sort_u32_search_by oak_apply__0spec_usort_usearch_uby_uu32_uu16__compare__sort_ucompare_ukey
   rw [bound]
   by_cases inside : firstGE xs key < xs.size
   · have guard := UInt32.lt_iff_toNat_lt.mpr (show (firstGE xs key).toUInt32.toNat < xs.size.toUInt32.toNat by omega)
@@ -261,7 +261,7 @@ private theorem compare_equal (x : UInt32) (key : UInt16) (fuel : Nat) :
   · subst x; simp [sort_compare_key]; rfl
   · by_cases lt : x < key.toUInt32 <;> simp [sort_compare_key, h, lt] <;> rfl
 
-local notation "scanLoop" => oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1
+local notation "scanLoop" => oak_apply__0spec_usort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1
 
 -- After lower_bound, scanning to the local limit stops at min(limit, upper_bound).
 private theorem scan_spec (xs : Array UInt32) (key : UInt16) (sorted : SortedPrefix xs xs.size)
@@ -272,7 +272,7 @@ private theorem scan_spec (xs : Array UInt32) (key : UInt16) (sorted : SortedPre
   induction fuel generalizing i with
   | zero => omega
   | succ fuel ih =>
-    rw [oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+    rw [oak_apply__0spec_usort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey.loop1]
     by_cases inWindow : i < limit
     · have pos := UInt32.lt_iff_toNat_lt.mp inWindow
       have member := equal_range_membership xs key sorted i.toNat (by omega)
@@ -325,7 +325,7 @@ theorem sort_equal_range_by_spec (xs : Array UInt32) (key : UInt16)
     simpa [sort_u32_lower_bound_by] using sort_lower_bound_by_spec xs key fits sorted
   have scan := scan_spec xs key sorted limit stop (by omega) st 33 a.toUInt32
     (by rw [an]; exact Nat.le_refl _) (by omega) (by omega)
-  unfold sort_u32_equal_range_by oak_apply__sort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey
+  unfold sort_u32_equal_range_by oak_apply__0spec_usort_uequal_urange_uby_uu32_uu16__compare__sort_ucompare_ukey
   dsimp only [limit] at scan
   simp only [lower, Bind.bind, Option.bind, scan]
   by_cases more : stop = limit ∧ stop < xs.size.toUInt32

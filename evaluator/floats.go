@@ -335,8 +335,20 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 	if !typechecker.FloatIntrinsicName(name) {
 		return nil, false
 	}
-	if _, bound := env.Get(name); bound {
-		return nil, false
+	// An intrinsic steps aside for a binding of its name, and the checker
+	// says which the call is where the call stands (ast.CallIntrinsic): a
+	// binding takes the name from its declaration to the end of its block
+	// and not above it (docs/spec/10-syntax.md section 3,
+	// docs/spec/83-modules.md section 3.4). The environment a call runs in
+	// holds what the body declared below the function the call stands in
+	// as well, so asking it took the call in `use: (a: f64, b: f64): f64 =
+	// min(a, b)` for a call of the local `min: f64 = 5.0` declared after
+	// `use`: "not a function: FLOAT", and the theorem about the function
+	// stayed open. Only a call no checker typed is read by the name.
+	if call.CheckedBinding != ast.CallIntrinsic {
+		if _, bound := env.Get(name); bound {
+			return nil, false
+		}
 	}
 	width := 64
 	if recorded, ok := env.ArithmeticWidth(call.Token); ok && recorded == "f32" {

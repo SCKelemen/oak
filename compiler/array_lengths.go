@@ -83,7 +83,7 @@ func checkArrayLengths(root *ast.Program, tc *typechecker.TypeChecker) []*diagno
 				}
 			}
 		}
-		walkNodes(statement, func(node ast.Node) {
+		walkLoweredNodes(statement, func(node ast.Node) {
 			switch expression := node.(type) {
 			case *ast.InvocationExpression:
 				check.call(expression)
@@ -97,8 +97,8 @@ func checkArrayLengths(root *ast.Program, tc *typechecker.TypeChecker) []*diagno
 
 // call checks `len(a)`, `view(&a)` and `span(&a)`.
 func (c *arrayLengthCheck) call(call *ast.InvocationExpression) {
-	callee, named := call.Function.(*ast.Identifier)
-	if !named || len(call.Arguments) != 1 {
+	callee, builtin := checkedBuiltin(call)
+	if !builtin || len(call.Arguments) != 1 {
 		return
 	}
 	switch callee.Value {
@@ -159,8 +159,8 @@ func constantBound(bound ast.Expression) (uint64, bool) {
 		}
 		return uint64(written.Value), true
 	case *ast.InvocationExpression:
-		callee, named := written.Function.(*ast.Identifier)
-		if !named || len(written.Arguments) != 1 {
+		callee, builtin := checkedBuiltin(written)
+		if !builtin || len(written.Arguments) != 1 {
 			return 0, false
 		}
 		switch callee.Value {

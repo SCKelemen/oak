@@ -973,11 +973,16 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string, 
 	name := ident(fn.Name.Value)
 	// A parameter of a refinement type carries its predicate as a
 	// hypothesis: the theorem is about the values the construction admits
-	// (docs/spec/20-types.md section 12).
+	// (docs/spec/20-types.md section 12). An annotation spelled like a
+	// builtin type is the builtin, whatever the program declares under
+	// the name (typechecker.BuiltinTypeName): with
+	// `u8: type = u16 where value > 5`, the parameter of
+	// `theorem (x: u8)` ranges over every byte, and the theorem has no
+	// hypothesis the program did not write.
 	var hypotheses []string
 	for _, p := range fn.Parameters {
 		typeName, isIdent := p.Type.(*ast.Identifier)
-		if !isIdent {
+		if !isIdent || typechecker.BuiltinTypeName(typeName.Value) {
 			continue
 		}
 		if _, predicate, isRefinement := em.tc.Refinement(typeName.Value); isRefinement {
@@ -1284,6 +1289,17 @@ func (em *emitter) statementInner(stmt ast.Statement, lines *[]string) error {
 		return fmt.Errorf("expression statement %s is outside the extracted subset", s.Expression.String())
 	case *ast.BlockStatement:
 		return em.block(s.Statements, lines)
+	case *ast.FunctionStatement:
+		// A template declared in the body is no statement of it: the
+		// checker has made each call of it a call of an instance, which is
+		// a function of the program and is extracted as one where the
+		// extraction reaches it (docs/spec/20-types.md section 11.2). The
+		// function around a generic function that a body declares was
+		// outside the subset, where the same generic function at package
+		// level left it in.
+		if typechecker.DeclaresTemplate(s) {
+			return nil
+		}
 	}
 	return fmt.Errorf("statement %T is outside the extracted subset", stmt)
 }
@@ -2337,6 +2353,19 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 	if !ok {
 		return "", fmt.Errorf("call through %s is outside the extracted subset", call.Function.String())
 	}
+	// What the call is, the checker says (ast.CallBinding), before any
+	// name below is read. A program may declare a refinement under the
+	// name of a builtin type, `u8: type = u16 where value > 5`, and
+	// `u8(x)` is then the checked construction of that refinement and no
+	// conversion (docs/spec/20-types.md section 12). Read by its name
+	// first, it was extracted as the conversion to eight bits, without
+	// the predicate: a definition of another function than the program's.
+	if call.CheckedBinding == ast.CallRefinement {
+		if term, constructed, err := em.refinementConstruction(callee.Value, call); constructed {
+			return term, err
+		}
+		return "", fmt.Errorf("the construction %s(...) of a refinement is outside the extracted subset", callee.Value)
+	}
 	switch callee.Value {
 	case "str_bytes":
 		// The bytes of a string are the string's carrier
@@ -2522,36 +2551,46 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 	if _, shadowed := em.functions[callee.Value]; !shadowed && typechecker.FloatIntrinsicName(callee.Value) {
 		return em.floatIntrinsic(callee.Value, call, want)
 	}
-	// A refinement's construction Name(v): the value when the predicate
-	// holds, no result (the trap) otherwise, bound like a call
-	// (docs/spec/20-types.md section 12).
-	if base, predicate, isRefinement := em.tc.Refinement(callee.Value); isRefinement && len(call.Arguments) == 1 {
-		baseLean, ok := primitiveLean[base]
-		if !ok {
-			return "", fmt.Errorf("refinement %s over %s is outside the extracted subset", callee.Value, base)
-		}
-		value, err := em.expr(call.Arguments[0], baseLean)
-		if err != nil {
-			return "", err
-		}
-		if em.hoisted == nil {
-			return "", fmt.Errorf("construction of %s in a position that cannot bind its result", callee.Value)
-		}
-		result := em.freshTemp()
-		*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet %s : %s := %s", em.indent, result, baseLean, value))
-		em.scope.declare(result, baseLean)
-		cond, err := em.predicateTerm(predicate, result)
-		if err != nil {
-			return "", err
-		}
-		*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet () ← (if %s then pure () else none)", em.indent, cond))
-		return result, nil
+	if term, constructed, err := em.refinementConstruction(callee.Value, call); constructed {
+		return term, err
 	}
 	fn, known := em.functions[callee.Value]
 	if !known {
 		return "", fmt.Errorf("call to %s is outside the extracted subset", callee.Value)
 	}
 	return em.extractedCall(callee.Value, ident(callee.Value), fn.Parameters, call.Arguments)
+}
+
+// refinementConstruction extracts a refinement's construction Name(v): the
+// value when the predicate holds, no result (the trap) otherwise, bound
+// like a call (docs/spec/20-types.md section 12). constructed is false
+// when name is no refinement of the program or the call is not one
+// argument.
+func (em *emitter) refinementConstruction(name string, call *ast.InvocationExpression) (term string, constructed bool, err error) {
+	base, predicate, isRefinement := em.tc.Refinement(name)
+	if !isRefinement || len(call.Arguments) != 1 {
+		return "", false, nil
+	}
+	baseLean, ok := primitiveLean[base]
+	if !ok {
+		return "", true, fmt.Errorf("refinement %s over %s is outside the extracted subset", name, base)
+	}
+	value, err := em.expr(call.Arguments[0], baseLean)
+	if err != nil {
+		return "", true, err
+	}
+	if em.hoisted == nil {
+		return "", true, fmt.Errorf("construction of %s in a position that cannot bind its result", name)
+	}
+	result := em.freshTemp()
+	*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet %s : %s := %s", em.indent, result, baseLean, value))
+	em.scope.declare(result, baseLean)
+	cond, err := em.predicateTerm(predicate, result)
+	if err != nil {
+		return "", true, err
+	}
+	*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet () ← (if %s then pure () else none)", em.indent, cond))
+	return result, true, nil
 }
 
 // extractedCall applies an extracted definition to its arguments, bound

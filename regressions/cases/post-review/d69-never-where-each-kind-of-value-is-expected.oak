@@ -1,0 +1,49 @@
+// The value the C backend writes where a value of type `never` would
+// stand is the zero of the type the position expects, after a trap that
+// nothing reaches (docs/spec/90-backend.md section 5d): here a function
+// value, a float, a `u128`, a `Bool`, a refinement that excludes zero,
+// an instance of a generic sum, an owned array and a string, each as an
+// argument. Found after the review: every build stopped in the C compiler
+// for the function value, the instance, the array and the string.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/neverwide/call.argument.function.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Above: type = u32 where value > 5
+
+Got[T]: type = | Some: T | None
+
+stop: (): never = stop()
+
+ident: (v: u32): u32 = v
+
+of_function: (v: (u32) -> u32): u32 = v(1)
+
+of_float: (v: f32): u32 effects { } = v > 0.5 ? 1 | 0
+
+of_wide: (v: u128): u32 effects { } = u32_trunc_u128(v)
+
+of_bool: (v: Bool): u32 effects { } = v ? 1 | 0
+
+of_refined: (v: Above): u32 effects { } = v
+
+of_instance: (v: Got[u32]): u32 effects { } = v ? .Some(w) => w | .None => 0
+
+of_array: (v: [2]u32): u32 effects { } = v[0]
+
+of_string: (v: string): u32 effects { } = len(v)
+
+f: (k: u32): u32 {
+  k > 100 ? of_function(stop()) + of_float(stop()) + of_wide(stop()) + of_bool(stop()) + of_refined(stop()) + of_instance(stop()) + of_array(stop()) + of_string(stop()) | k
+}
+
+gives: theorem () { f(42) == 42 }
+
+misses: theorem () { f(42) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(42)))

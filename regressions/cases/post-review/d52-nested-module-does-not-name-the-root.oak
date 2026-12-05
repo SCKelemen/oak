@@ -1,0 +1,18 @@
+// A nested module of the root is a package like any other, and a package
+// names nothing of the package that declares it (docs/spec/83-modules.md
+// sections 3.4 and 3.5): `helper` is unbound in `m`, OAK-T1001 at the
+// name. It is the rule of the case `d45-package-does-not-name-its-
+// importers-function`, in a file that imports nothing. Found after the
+// review: such a file was refused for the module itself, with the
+// fallback code.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/a09-module-names-root.oak
+// frontend: reject OAK-T1001
+module m {
+  pub g: (a: u32): u32 = helper(a)
+}
+
+helper: (a: u32): u32 = a + u32(40)
+
+main: (): i32 = i32_bits_u32(m.g(u32(2)))

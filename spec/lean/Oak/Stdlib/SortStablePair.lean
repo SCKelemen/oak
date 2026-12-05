@@ -3,10 +3,10 @@ import Oak.Stdlib.SortStableMerge
 /-! The public packed-record sort through the first merge pass. -/
 namespace Oak.Stdlib.SortU32
 
-local notation "blocks" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
-local notation "passes" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
-local notation "pairs" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3
-local notation "mergeRuns" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
+local notation "blocks" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "passes" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "pairs" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3
+local notation "mergeRuns" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
 
 -- The boundary check can skip the merge entirely. Only the adjacent
 -- comparison straddling the two runs needs a new ordering fact.
@@ -44,19 +44,19 @@ private theorem one_pass (l r : List UInt32) (n : UInt32) (scratch : Array UInt3
     have small : ¬(16 : UInt32) < n-16 := UInt32.not_lt.mpr (UInt32.le_iff_toNat_le.mpr bounded)
     simp [sort_stable_end, small]
   have finishPair (items space : Array UInt32) : pairs items space n 16 n (f+1) = some (items, space, n) := by
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]; simp
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]; simp
   have finishPass (items space : Array UInt32) : passes items space n n n (f+2) = some (items, space, n, n) := by
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]; simp
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]; simp
   obtain ⟨o, cmp, gt⟩ := sort_record_order_greater (rows.getD 15 0) (rows.getD 16 0) (f+1)
   have schedule (out space : Array UInt32)
       (step : (if o == Ordering.Greater then
         (do let (_, xs, sc) ← mergeRuns rows scratch 0 16 n (f+1); pure (xs, sc))
         else some (rows, scratch)) = some (out, space)) :
       passes rows scratch n 16 n (f+3) = some (out, space, n, n) := by
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]
     simp only [live, decide_true, ↓reduceIte]
     rw [show pairs rows scratch n 16 0 (f+2) = some (out, space, n) from by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]
       simp only [UInt32.sub_zero, live, decide_true, ↓reduceIte, UInt32.zero_add, endRun,
         Option.bind_eq_bind, Option.bind_some, show (16-1 : UInt32).toNat = 15 by decide,
         show (16 : UInt32).toNat = 16 by decide, cmp,
@@ -103,13 +103,13 @@ theorem sort_stable_first_pass_spec (xs scratch : Array UInt32) (bounded : xs.si
     simp [sort_stable_scratch_len, sort_stable_scratch_len.loop1, sort_stable_block,
       UInt32.not_le.mpr live, tailBound, positive]
   obtain ⟨b, check, iff⟩ := sort_records_sorted_spec_of_fuel xs fits (f+3) (by dsimp [f]; omega)
-  have scan : oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs (f+3) = some b := by
+  have scan : oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs (f+3) = some b := by
     simpa [sort_u32_records_sorted] using check
   change ∃ out space, sort_u32_stable_records xs scratch (f+3) = some (.Ok n, out, space) ∧ _
   cases b with
   | true =>
     refine ⟨xs, scratch, ?_, iff.mp rfl, .refl _, fun _ => rfl, rfl⟩
-    simp [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+    simp [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
       ← show n = xs.size.toUInt32 from rfl, need, spaceOK, scan]
   | false =>
     let l := xs.toList.take 16
@@ -135,15 +135,15 @@ theorem sort_stable_first_pass_spec (xs scratch : Array UInt32) (bounded : xs.si
     have endFirst : sort_stable_end 0 16 n (f+2) = some 16 := by simp [sort_stable_end, live]
     have endSecond : sort_stable_end 16 16 n (f+1) = some n := by simp [sort_stable_end, tailBound]
     have stop : blocks (left++right).toArray n 16 n (f+1) = some ((left++right).toArray, n) := by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]; simp
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]; simp
     have block2 : blocks (left++r).toArray n 16 16 (f+2) = some ((left++right).toArray, n) := by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
       simp only [live, decide_true, ↓reduceIte, endSecond, Option.bind_eq_bind, Option.bind_some, second, stop]
     have block1 : blocks xs n 16 0 (f+3) = some ((left++right).toArray, n) := by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
       simp only [starts, decide_true, ↓reduceIte, endFirst, Option.bind_eq_bind, Option.bind_some, first, block2]
     refine ⟨out.toArray, space, ?_, order, ?_, ?_, by simpa only [rightLength] using unused⟩
-    · simp [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+    · simp [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
         ← show n = xs.size.toUInt32 from rfl, need, spaceOK, scan, sort_stable_block, block1, pass]
     · simpa only [List.toList_toArray, ← split_] using perm.trans (lp.append rp)
     · intro k

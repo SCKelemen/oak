@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 )
@@ -245,12 +247,37 @@ func (c *console) execute(input string) (exit bool) {
 			c.failWith(err)
 			return false
 		}
+		// The statements are not written over a file the session read
+		// (internal/outpath; docs/spec/115-tooling.md section 1b): a
+		// source of a package it imports, a manifest above it.
+		refuses := func(written outpath.Output) bool {
+			read := &outpath.Inputs{}
+			if inputs, err := session.compilation(session.Source()).BuildInputs(); err == nil {
+				for _, file := range inputs.Files {
+					kind := outpath.Source
+					if filepath.Base(file) == modules.ManifestFile {
+						kind = outpath.Manifest
+					}
+					read.Add(kind, file)
+				}
+			}
+			if err := read.Check(written); err != nil {
+				c.fail(err.Error())
+				return true
+			}
+			return false
+		}
 		// :lean check [file] elaborates the statements with the
 		// repository's Lean toolchain and reports each theorem's verdict.
 		if file, isCheck := strings.CutPrefix(target, "check"); isCheck && (file == "" || strings.HasPrefix(file, " ")) {
 			file = strings.TrimSpace(file)
+			written := outpath.Flag(":lean check", file)
 			if file == "" {
 				file = "oak_session_obligations.lean"
+				written = outpath.Default(file)
+			}
+			if refuses(written) {
+				return false
 			}
 			report, err := session.LeanCheck(text, file)
 			if err != nil {
@@ -262,6 +289,9 @@ func (c *console) execute(input string) (exit bool) {
 		}
 		if target == "-" {
 			fmt.Fprint(out, text)
+			return false
+		}
+		if refuses(outpath.Flag(":lean", target)) {
 			return false
 		}
 		if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
@@ -372,7 +402,7 @@ func (c *console) directive(directive *ast.REPLCommand, input string) (exit bool
 			return false
 		}
 		for _, d := range open {
-			fmt.Fprintf(out, "%s\n", modules.DemangleText(d.PlainText()))
+			fmt.Fprintf(out, "%s\n", d.Rendered(modules.DemangleText))
 		}
 		fmt.Fprintf(out, "%d recorded assumption(s); :strict rejects them, Lean (spec/lean) is where they are proved\n", len(open))
 	case "lean":

@@ -301,7 +301,11 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 	}
 
 	var comp compiler.Compilation
-	if model.Tree.Modules != nil && model.Tree.Source.Path != "" {
+	if info := model.Tree.Modules; info != nil && info.RootFile != "" {
+		// The root package of one file given alone: the file again, and
+		// not the directory that holds it.
+		comp = compiler.New().WithFile(info.RootFile, model.Tree.Source.Text)
+	} else if model.Tree.Modules != nil && model.Tree.Source.Path != "" {
 		comp = compiler.New().WithPackageDir(model.Tree.Source.Path)
 		for _, sd := range model.Tree.Modules.SourceDirs {
 			if sd.Path == model.Tree.Source.Path && sd.IncludeTests {

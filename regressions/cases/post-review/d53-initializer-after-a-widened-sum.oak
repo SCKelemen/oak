@@ -1,0 +1,25 @@
+// A constant initializer may read a constant binding declared before it,
+// and reads the value the binding holds
+// (docs/spec/60-effects-allocation.md section 10a): `x` is 44
+// (docs/spec/20-types.md section 11.1), `y` is 45 and `z` is 44. Found
+// after the review: the C backend wrote the initializer of `x` as a C
+// constant expression, which is 300, and evaluated `y` and `z` with the
+// interpreter's value of `x`, which is 44. One binding had two values in
+// one program: `y == x + u128(1)` was false in the built program, and
+// `oak prove` decided it.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f2-later-initializer-reads-the-folded-value.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided later
+x: u128 = u128(u8(200) + u8(100))
+y: u128 = x + u128(1)
+z: u64 = u64_trunc_u128(x)
+
+later: theorem () { y == x + u128(1) }
+
+main: (): i32 {
+  (x == u128(44) ? i32(30) | i32(0)) + (y == x + u128(1) ? i32(10) | i32(0)) + (z == u64(44) ? i32(2) | i32(0))
+}

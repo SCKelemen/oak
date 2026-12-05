@@ -59,6 +59,37 @@ func (rb *returnBindings) declare(scope *returnScope, id *ast.Identifier) *retur
 	return b
 }
 
+// local declares a name that may not repeat one in scope: a local, and a
+// parameter or the receiver of a function declared in the body. Oak has no
+// shadowing (docs/spec/83-modules.md section 3.4), so such a declaration
+// under a name that a scope around it binds is refused by the checker
+// (OAK-T1003).
+//
+// The lowering gives fresh spellings to the bindings of a name that has
+// more than one, so that the text it threads into an arm keeps what its
+// names mean (docs/spec/10-syntax.md section 2e). That is for bindings
+// whose scopes are apart in the source. A declaration that repeats a name
+// in scope was taken for one more of them and spelled apart from the
+// binding it repeats, so the checker never met the two under one name: in
+// a function that holds an early return a local could repeat a binder of
+// the arm it stands in, a local of a block around it, or a parameter of a
+// function declared there, and every lane built the program. Such a
+// declaration is no binding of its own here. It keeps the spelling of the
+// binding it repeats, whatever that becomes, and the checker refuses it
+// where the program wrote it, as it does without the return.
+func (rb *returnBindings) local(scope *returnScope, id *ast.Identifier) *returnBinding {
+	if id == nil || id.Value == "_" {
+		return nil
+	}
+	for s := scope; s != nil; s = s.parent {
+		if b := s.names[id.Value]; b != nil {
+			rb.note(b, id)
+			return b
+		}
+	}
+	return rb.declare(scope, id)
+}
+
 func (rb *returnBindings) read(scope *returnScope, id *ast.Identifier, guard bool) {
 	if id == nil || id.Value == "_" {
 		return
@@ -101,7 +132,7 @@ func (lr *returnLowering) protectReturnBindings(body *ast.BlockStatement) {
 			continue
 		}
 		lr.nextValue++
-		name := lr.p.freshReturnName(fmt.Sprintf("return__binding_%d", lr.nextValue))
+		name := lr.p.freshReturnName(fmt.Sprintf("%s%d", ast.ReturnBindingPrefix, lr.nextValue))
 		lr.dynamicNames[name] = true
 		for _, id := range b.uses {
 			if id.Origin == ast.OriginalIdentifier {
@@ -137,7 +168,7 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 	case *ast.VariableDeclaration:
 		rb.expression(s, x.Type)
 		rb.expression(s, x.Value)
-		rb.declare(s, x.Name)
+		rb.local(s, x.Name)
 	case *ast.AssignmentStatement:
 		rb.read(s, x.Name, false)
 		rb.expression(s, x.Value)
@@ -177,12 +208,12 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 		}
 		inner := newReturnScope(s)
 		if x.Receiver != nil {
-			rb.declare(inner, x.Receiver.Name)
+			rb.local(inner, x.Receiver.Name)
 		}
 		for _, param := range x.Parameters {
 			if param != nil {
 				rb.expression(s, param.Type)
-				rb.declare(inner, param.Name)
+				rb.local(inner, param.Name)
 			}
 		}
 		rb.expression(inner, x.Body)

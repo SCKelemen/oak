@@ -36,6 +36,9 @@ type twin struct {
 	// Second is the text of a second file, for a twin that is two files
 	// of one package.
 	Second string
+	// Directory says that the twin is built as the directory that holds
+	// its one file, and not as the file.
+	Directory bool
 }
 
 // twinRewrites are the rewrites of the transformations, by name. Each
@@ -88,11 +91,18 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 			text, note, why = twinCompose(transformation.Name, source, steps, seed, path.Sum64())
 		case transformation.Name == TwinSplit:
 			text, second, note, why = s.split()
+		case transformation.Name == TwinDirectory:
+			// A file given alone is the root package of one file
+			// (docs/spec/83-modules.md section 2): the twin is the file
+			// as it is, given as the package it is.
+			text, note = source, "the file as it is, alone in a directory, and the directory is what is built"
 		default:
 			text, note, why = twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
 		}
 		switch {
 		case why != "":
+		case transformation.Name == TwinDirectory:
+			// The same text, and another thing given to the command.
 		case text == source:
 			why = "the rewrite is the program as it stands"
 		case twinSameTree[transformation.Name] > 1 && !twinDrawn(seed, path.Sum64(), transformation.Name):
@@ -105,7 +115,7 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 			continue
 		}
 		made[text+"\x00"+second] = transformation.Name
-		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second})
+		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second, Directory: transformation.Name == TwinDirectory})
 	}
 	return twins, none
 }
@@ -254,6 +264,9 @@ type twinFunction struct {
 	// signature is the declaration up to its body, as it is written, and
 	// other a body of the result's type that is not the function's own.
 	signature, other string
+	// scalar is the name of the result's type where other is a constant
+	// the suite writes by that name (twinScalars), and empty otherwise.
+	scalar string
 	// typeNames are the names its signature gives types by, apart from its
 	// own type parameters.
 	typeNames []string
@@ -817,6 +830,9 @@ func (s *twinSource) function(n *ast.FunctionStatement, walk twinWalk) {
 		if function.other == own && scalar.Value == "Bool" {
 			function.other = "true"
 		}
+		if function.other != "" {
+			function.scalar = scalar.Value
+		}
 	}
 	typeParameters := map[string]bool{}
 	for _, parameter := range n.TypeParams {
@@ -1185,6 +1201,32 @@ func (s *twinSource) reorder(draw *rand.Rand) (text, note, none string) {
 	return twin.String(), "in the order: " + strings.Join(labels, ", "), ""
 }
 
+// declares reports a spelling that the program gives a declaration of its
+// own in the package: a type, a function or a binding. A program may
+// declare a refinement under the name of a builtin type (`u32: type = u64
+// where value < 4`). Where a type is written the spelling is then still
+// the builtin's, and a call of it is the construction of the program's
+// type (docs/spec/90-backend.md section 16a; whether a declaration may
+// take such a name is not settled). A function the suite adds is written
+// with the name of a builtin type twice, as its result and as the
+// constructor of its value, and the constant it writes for a copied
+// function's body is a constructor too: in such a program that text is a
+// function whose value is not of its result's type, which the checker
+// refuses, so the twin would not mean what the program means. The suite
+// writes neither: it takes another builtin type for the function it adds,
+// and does not copy a function whose constant it would write by a name the
+// program declares.
+func (s *twinSource) declares(spelling string) bool {
+	if spelling == "" {
+		return false
+	}
+	if s.types[spelling] {
+		return true
+	}
+	name, known := s.names[spelling]
+	return known && name != nil && name.inPackage > 0
+}
+
 // unusedInBody adds, for each function of the package that is generic (or,
 // with generic false, that is not), a function that nothing calls and
 // whose body declares a function under that name: the signature of the
@@ -1204,16 +1246,28 @@ func (s *twinSource) unusedInBody(generic bool) (text, note, none string) {
 	if none != "" {
 		return "", "", none
 	}
+	// The function added is written with a builtin type the program does
+	// not declare a name of (twinSource.declares).
+	result := ""
+	for _, scalar := range []string{"u32", "u16", "u8", "u64", "i32", "i16", "i8", "i64"} {
+		if !s.declares(scalar) {
+			result = scalar
+			break
+		}
+	}
+	if result == "" {
+		return "", "", "the program declares a name for every type the added function could be written with"
+	}
 	taken := s.taken()
 	added := map[int][]string{}
 	var names, notes []string
 	for _, function := range s.functions {
 		if function.inBody || function.generic != generic || function.other == "" || slices.Contains(names, function.name) ||
-			twinReserved(function.name) != "" || s.names[function.name].inPackage != 1 {
+			twinReserved(function.name) != "" || s.names[function.name].inPackage != 1 || s.declares(function.scalar) {
 			continue
 		}
 		names = append(names, function.name)
-		copied := fmt.Sprintf("%s: (): u32 {\n  %s = %s\n  u32(0)\n}\n", twinUnused(taken), function.signature, function.other)
+		copied := fmt.Sprintf("%s: (): %s {\n  %s = %s\n  %s(0)\n}\n", twinUnused(taken), result, function.signature, function.other, result)
 		added[function.statement] = append(added[function.statement], copied)
 		notes = append(notes, "added after "+function.name+":\n"+copied)
 	}
@@ -1268,7 +1322,7 @@ next:
 	for _, function := range s.functions {
 		name := s.names[function.name]
 		if !function.inBody || function.enclosed || function.other == "" || slices.Contains(names, function.name) ||
-			name.aside != "" || name.outside || name.inPackage != 0 || name.inBodies != name.bodyFunctions {
+			name.aside != "" || name.outside || name.inPackage != 0 || name.inBodies != name.bodyFunctions || s.declares(function.scalar) {
 			continue
 		}
 		for _, typeName := range function.typeNames {

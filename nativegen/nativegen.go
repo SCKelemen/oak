@@ -123,6 +123,13 @@ type span struct {
 	// constant guard — since the pair's base register carries a frame
 	// address the checker forgets at the first call, not a span fact.
 	array *arrayLocal
+	// overArray: a part of a view or span of an owned array that is not a
+	// fixed subrange of the frame (`subslice(view(&buf), s, n)` with a
+	// start or count that is no literal, or over an array addressed
+	// through a register). Its base is derived from the array's address,
+	// a region to the checker and not a span, so a vector access through
+	// it has no form the checker admits (vecOverArray).
+	overArray bool
 }
 
 // spanTypeOf reads a span or view type of scalar or record elements.
@@ -641,6 +648,16 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	if layout, done := g.layouts[name]; done {
 		return layout, nil
 	}
+	if typechecker.BuiltinTypeName(name) {
+		// Where a type is written a builtin's name is the builtin,
+		// whatever the program declares under it. The lane places the
+		// builtins it knows as scalars before it comes here; one it does
+		// not (int, uint, ptr, uptr, u128, string, ...) was read as the
+		// record or the sum type declared under its name, and a
+		// parameter `f: uint` was sixteen bytes in two registers where
+		// the C backend passes a uint.
+		return nil, unsupported("a value of the builtin type %s", name)
+	}
 	decl, isRecord := g.recordDecls[name]
 	if !isRecord {
 		if adt, isADT := g.taggedUnion(name); isADT {
@@ -782,6 +799,15 @@ func (f recordField) mentionsFloat() bool {
 // adtLayoutOf places a tagged union as a synthetic record: the u32 tag,
 // then every payload at the union's offset (semir.TaggedUnionLayout).
 func (g *generator) adtLayoutOf(name string, adt *ast.ADTType) (*recordLayout, error) {
+	if adt.Refinement != nil {
+		// A refinement is its base (docs/spec/20-types.md section 12): a
+		// scalar the C backend passes in one register. Its declaration
+		// has the shape of a sum type of one variant, and laid out as
+		// one it was a tag and a payload in two registers: a unit took
+		// its next parameter from the register after, where nothing was
+		// passed.
+		return nil, unsupported("a value of the refinement %s", name)
+	}
 	if len(adt.TypeParams) > 0 {
 		return nil, unsupported("the generic type %s", name)
 	}
@@ -2074,6 +2100,10 @@ func (gl GlobalArray) ElemSize() int64 {
 	return 1
 }
 
+// TableSymbol is the data symbol of the table declared under name
+// (asm.TableName is its inverse).
+func TableSymbol(name string) string { return "data_" + name }
+
 // TableShape reads a top-level declaration as a constant table without
 // building it: an owned array `[N]T` of fixed-width integers or floats,
 // with no initializer or with a literal one. The table has its symbol when
@@ -2107,7 +2137,7 @@ func TableShape(decl *ast.VariableDeclaration) (GlobalArray, bool) {
 	}
 	table := GlobalArray{Elem: elem.name, Length: length, Zero: !written}
 	if written || length <= MaxTableBytes/int64(elem.bits/8) {
-		table.Symbol = "data_" + decl.Name.Value
+		table.Symbol = TableSymbol(decl.Name.Value)
 	}
 	return table, true
 }
@@ -2458,6 +2488,9 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
+	if name := asm.NativePrimitiveRefinement(fn, functions, adts); name != "" {
+		return nil, unsupported("the refinement %s shadows a native primitive", name)
+	}
 	group := standaloneSiblingTargets(fn, functions)
 	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, "")
 	if err == nil {
@@ -2741,7 +2774,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	// pair is bound, and the checker's span facts flow in text order — a
 	// result placed in one arm would end the span before a later arm
 	// walks it.
-	g.hasCalls = !tailLeaf && mentionsCall(fn.Body)
+	g.hasCalls = !tailLeaf && mentionsCall(fn.Body, g.functions)
 	g.argHomes = map[string]int{}
 	g.homesUsed = map[int]bool{}
 	g.loopHomes = map[string]map[int]bool{}
@@ -2749,7 +2782,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		g.outgoing = g.outgoingArea(fn.Body)
 	}
 	if g.hasCalls {
-		g.lv = analyzeLiveness(fn)
+		g.lv = analyzeLiveness(fn, g.functions)
 	}
 	// A leaf returning in v0 keeps its integer span registers intact on
 	// every return path. Integer and composite results can occupy x0/x1.
@@ -3239,8 +3272,14 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		}
 	}
 	if g.hasCalls {
+		// x0 is the result's register where the result is an integer; a
+		// function with a float or a vector result returns in v0, and a
+		// call in it writes x0 as an argument like any other: left out
+		// of the clobbers, `movz w0, #16` before `bl` was a write to an
+		// undeclared register and the lane's own check refused the body.
+		integerResult := g.result != nil && !g.result.isFloat && !g.result.isVec
 		for r := regIndex; r <= 7; r++ {
-			if !(g.result != nil && r == 0) {
+			if !(integerResult && r == 0) {
 				out.Clobbers = append(out.Clobbers, xr(r))
 			}
 		}
@@ -5009,6 +5048,12 @@ func (g *generator) popScope() {
 		if top[name].sp != nil {
 			delete(g.spans, name)
 		}
+		if top[name].sa != nil {
+			// An array lowered as its elements goes with its scope, as
+			// its elements do: a later local of the name, in a sibling
+			// block, is not read as this one's elements.
+			delete(g.scalarArrays, name)
+		}
 		// A shadowed outer binding comes back into view.
 		for i := len(g.scopes) - 1; i >= 0; i-- {
 			if b, ok := g.scopes[i][name]; ok {
@@ -5018,6 +5063,8 @@ func (g *generator) popScope() {
 					g.records[name] = b.rec
 				} else if b.sp != nil {
 					g.spans[name] = *b.sp
+				} else if b.sa != nil {
+					g.scalarArrays[name] = b.sa
 				} else {
 					g.slots[name], g.types[name], g.regs[name] = b.offset, b.typ, b.reg
 				}
@@ -5415,7 +5462,7 @@ func (g *generator) lowerSpanDeclaration(s *ast.VariableDeclaration, target span
 		g.emit("mov", xr(baseReg), xr(value.baseReg))
 		g.emit("mov", wr(lenReg), wr(value.lenReg))
 	}
-	local := span{elem: target.elem, elemLayout: target.elemLayout, writable: target.writable, baseReg: baseReg, lenReg: lenReg, argBase: -1, argLen: -1, array: value.array, frameLen: value.frameLen}
+	local := span{elem: target.elem, elemLayout: target.elemLayout, writable: target.writable, baseReg: baseReg, lenReg: lenReg, argBase: -1, argLen: -1, array: value.array, frameLen: value.frameLen, overArray: value.overArray}
 	delete(g.slots, s.Name.Value)
 	delete(g.types, s.Name.Value)
 	delete(g.regs, s.Name.Value)
@@ -5550,6 +5597,7 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 			out.array, out.frameLen = part, part.length
 			return out, false, nil
 		}
+		out.overArray = src.array != nil || src.overArray
 		start, err := g.expr(call.Arguments[1], &u32)
 		if err != nil {
 			return span{}, false, err
@@ -6326,7 +6374,16 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 			}
 			return scalar{}, unsupported("arithmetic on %s", name)
 		}
-		// A literal-only expression carries no record: the context types it.
+		// A literal-only expression carries no record: the context types
+		// it, as it types a literal. Beside a typed operand a literal-only
+		// one takes that operand's type (typechecker.checkInfixExpression):
+		// `7 | x` over a u64 `x` is a u64, where the left operand's own
+		// reading made it an i32.
+		if literalOnly(e.Left) && !literalOnly(e.Right) {
+			if right, err := g.typeOf(e.Right, hint); err == nil {
+				return right, nil
+			}
+		}
 		left, err := g.typeOf(e.Left, hint)
 		if err == nil {
 			return left, nil
@@ -6375,7 +6432,7 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return sp.elem, nil
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			return g.simdResultType(member, e.Arguments)
 		}
 		if member, isLibrary := libraryMember(e); isLibrary {
@@ -6441,14 +6498,18 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return scalar{}, unsupported("a call to %s", ident.Value)
 	case *ast.MatchExpression:
-		whenTrue, _, ok := boolConditional(e)
-		if !ok {
-			if len(e.Arms) == 0 {
-				return scalar{}, unsupported("a match without arms")
-			}
-			return g.typeOf(e.Arms[0].Body, hint)
+		if len(e.Arms) == 0 {
+			return scalar{}, unsupported("a match without arms")
 		}
-		return g.typeOf(whenTrue, hint)
+		first := e.Arms[0].Body
+		if whenTrue, _, ok := boolConditional(e); ok {
+			first = whenTrue
+		}
+		typ, err := g.typeOf(first, hint)
+		if err != nil {
+			return scalar{}, err
+		}
+		return g.joinArmTypes(e, first, typ, hint)
 	case *ast.BlockExpression:
 		if r := e.Result(); r != nil {
 			return g.typeOf(r, hint)
@@ -6456,6 +6517,45 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		return scalar{}, unsupported("a block without a result")
 	}
 	return scalar{}, unsupported("%T", expr)
+}
+
+// joinArmTypes is the type of a conditional whose first arm has the type
+// typ: the type every arm widens into (docs/spec/20-types.md section
+// 11.1). The arms of `c ? n | x` with an i32 `n` and an i64 `x` are an
+// i64: read at the first arm's type the conditional cut `x` to 32 bits
+// and extended what was left. A literal takes the type of the arms beside
+// it, and an arm with no type of its own (one that leaves the function)
+// has no say. Arms neither of which widens into the other are outside the
+// subset.
+func (g *generator) joinArmTypes(match *ast.MatchExpression, first ast.Expression, typ scalar, hint *scalar) (scalar, error) {
+	literal := func(arm ast.Expression) bool {
+		if prefix, isPrefix := arm.(*ast.PrefixExpression); isPrefix {
+			arm = prefix.Right
+		}
+		_, isLiteral := arm.(*ast.IntegerLiteral)
+		return isLiteral
+	}
+	settled := !literal(first)
+	for _, arm := range match.Arms {
+		if arm == nil || arm.Body == nil || arm.Body == first || literal(arm.Body) {
+			continue
+		}
+		other, err := g.typeOf(arm.Body, hint)
+		if err != nil {
+			continue
+		}
+		switch {
+		case other == typ, other.bits == typ.bits && other.signed == typ.signed && other.isBool == typ.isBool &&
+			other.isFloat == typ.isFloat && other.isVec == typ.isVec && other.lanes == typ.lanes && other.laneFloat == typ.laneFloat:
+		case !settled, implicitlyWidens(typ, other), floatWidens(typ, other):
+			typ = other
+		case implicitlyWidens(other, typ), floatWidens(other, typ):
+		default:
+			return scalar{}, unsupported("a conditional whose arms are %s and %s", typ.name, other.name)
+		}
+		settled = true
+	}
+	return typ, nil
 }
 
 // ---- the body -------------------------------------------------------------
@@ -6827,7 +6927,7 @@ func (g *generator) effect(expr ast.Expression) error {
 	if !isCall {
 		return unsupported("an expression statement that is not a call")
 	}
-	if member, isSimd := simdCallee(call.Function); isSimd {
+	if member, isSimd := simdCallee(call); isSimd {
 		r, err := g.simdOp(member, call.Arguments)
 		if err != nil {
 			return err
@@ -7144,7 +7244,7 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 				if leftOK && !rightOK {
 					// A named constant, or a folded conversion: the compare
 					// immediate, as a literal's.
-					if c, isConst := g.constantOperand(infix.Right, operand); isConst {
+					if c, isConst := g.constantOperand(infix.Right, operand); isConst && !narrowNegative(c, operand) {
 						if immediate, encodable := g.addSubImmediate(c); encodable {
 							right, rightOK = immediate, true
 						}
@@ -7398,7 +7498,7 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 	case *ast.IndexExpression:
 		return g.element(e)
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			r, err := g.simdOp(member, e.Arguments)
 			if err != nil {
 				return 0, err
@@ -7432,11 +7532,11 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 			return r, nil
 		}
 		if target, isConv := scalars[ident.Value]; isConv && len(e.Arguments) == 1 && ident.Value != "byte" {
-			return g.convert(e.Arguments[0], target, "")
+			return g.convert(e.Arguments[0], target, "", nil)
 		}
-		if targetName, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
+		if targetName, op, sourceName, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
 			// The {target}_{op}_{source} family typeOf admitted.
-			return g.convert(e.Arguments[0], scalars[targetName], op)
+			return g.convert(e.Arguments[0], scalars[targetName], op, namedSource(sourceName))
 		}
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			if _, shadowed := g.functions[ident.Value]; !shadowed {
@@ -8228,6 +8328,9 @@ func (g *generator) sourceOperand(expr ast.Expression, typ scalar, mnemonic stri
 	if v, isConst := g.constantOperand(expr, typ); isConst {
 		switch mnemonic {
 		case "add", "sub", "cmp":
+			if mnemonic == "cmp" && narrowNegative(v, typ) {
+				break // compared as the register holds it: see narrowNegative
+			}
 			if immediate, encodable := g.addSubImmediate(v); encodable {
 				return immediate, -1, false, nil
 			}
@@ -8317,6 +8420,17 @@ func (g *generator) addSubImmediate(value uint64) (asm.Immediate, bool) {
 	return asm.Immediate{}, false
 }
 
+// narrowNegative reports a constant of a signed type narrower than its
+// register that is negative: constantOperand gives its bits at the
+// type's width, 252 for an i8 -4, and the register holds the value
+// extended by its sign (constant, normalize), 0xfffffffc. A sum or a
+// difference is normalized after it, so the bits serve as its immediate;
+// a comparison reads the register as it is, and against the bits as an
+// immediate `-4 == -4` was false.
+func narrowNegative(v uint64, typ scalar) bool {
+	return typ.signed && typ.bits < 32 && typ.bits > 0 && v>>uint(typ.bits-1)&1 == 1
+}
+
 // constantOperand reads a constant expression's value at a type: a
 // literal, a widening constructor over one, a constant global, or an
 // expression over those — `page_size - u64(1)`, `^(page_size - u64(1))`,
@@ -8345,8 +8459,19 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 			return c.Value & mask64(scalars[c.Type].bits), true
 		}
 	case *ast.InfixExpression:
-		l, lok := g.constantOperand(e.Left, typ)
-		r, rok := g.constantOperand(e.Right, typ)
+		// The operator folds at its own type, which a caller reading the
+		// right side of a wider operator does not pass (constantSide).
+		if own, known := g.constantOperatorType(e, typ); !known || own.isBool {
+			return 0, false
+		} else if own.bits != typ.bits || own.signed != typ.signed {
+			if own.signed {
+				return 0, false
+			}
+			v, ok := g.constantOperand(e, own)
+			return v & mask64(own.bits), ok
+		}
+		l, lok := g.constantSide(e.Left, typ)
+		r, rok := g.constantSide(e.Right, typ)
 		if !lok || !rok {
 			return 0, false
 		}
@@ -8399,6 +8524,31 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 	return 0, false
 }
 
+// constantSide reads one side of a constant operator at the side's own
+// type. A side narrower than the operator, `u8(255) + u8(1)` under a u16
+// sum (an inlined `a + (b + c)` with literal arguments), wraps at its own
+// width before it widens (docs/spec/20-types.md §11.1): it is 0, and
+// folding it at the operator's width would invent 256. A bare literal
+// takes the operator's type. A signed side of another type is not folded:
+// its widening extends the sign, which this fold does not model.
+func (g *generator) constantSide(expr ast.Expression, typ scalar) (uint64, bool) {
+	if _, bare := expr.(*ast.IntegerLiteral); bare {
+		return g.constantOperand(expr, typ)
+	}
+	own, known := g.constantOperatorType(expr, typ)
+	if !known || own.isBool {
+		return 0, false
+	}
+	if own.bits == typ.bits && own.signed == typ.signed {
+		return g.constantOperand(expr, typ)
+	}
+	if own.signed {
+		return 0, false
+	}
+	v, ok := g.constantOperand(expr, own)
+	return v & mask64(own.bits), ok
+}
+
 // constantOperandSourceType is the source width at an explicit scalar
 // conversion. The checked compiler supplies typeOf's recorded arithmetic
 // widths. A direct CompileFor caller may omit the checker; in that mode
@@ -8424,6 +8574,39 @@ func (g *generator) constantOperandSourceType(expr ast.Expression, hint scalar) 
 		}
 	}
 	return scalar{}, false
+}
+
+// constantOperatorType is the type a constant operator folds at: the one
+// the checker recorded. Without a checker (a direct CompileFor) it is
+// read from the structure: an operator over two sides of one type has
+// that type, a shift has its left side's, a complement its operand's, and
+// sides of two types refuse. An explicit conversion asks
+// constantOperandSourceType instead, which refuses every compound operand
+// without a checker.
+func (g *generator) constantOperatorType(expr ast.Expression, hint scalar) (scalar, bool) {
+	if g.tc != nil {
+		return g.constantOperandSourceType(expr, hint)
+	}
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		if e.Operator == "^" {
+			return g.constantOperatorType(e.Right, hint)
+		}
+		return scalar{}, false
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "<<", ">>":
+			return g.constantOperatorType(e.Left, hint)
+		case "+", "-", "*", "&", "|", "^":
+			left, leftKnown := g.constantOperatorType(e.Left, hint)
+			right, rightKnown := g.constantOperatorType(e.Right, hint)
+			if leftKnown && rightKnown && left.bits == right.bits && left.signed == right.signed {
+				return left, true
+			}
+		}
+		return scalar{}, false
+	}
+	return g.constantOperandSourceType(expr, hint)
 }
 
 func mask64(bits int) uint64 {
@@ -8540,8 +8723,8 @@ func isArrangement(vec string) bool {
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 	left, errL := g.typeOf(e.Left, nil)
 	right, errR := g.typeOf(e.Right, nil)
-	leftTyped := errL == nil && !isLiteral(e.Left)
-	rightTyped := errR == nil && !isLiteral(e.Right)
+	leftTyped := errL == nil && !isLiteral(e.Left) && !literalOnly(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right) && !literalOnly(e.Right)
 	switch {
 	case leftTyped && rightTyped && (implicitlyWidens(left, right) || floatWidens(left, right)):
 		return right, nil
@@ -8551,6 +8734,24 @@ func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
+}
+
+// literalOnly reports an integer expression built from literals alone, as
+// the checker reads one (typechecker.literalOnlyWalk): it has no type of
+// its own and takes its context's.
+func literalOnly(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "+") && literalOnly(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			return literalOnly(e.Left) && literalOnly(e.Right)
+		}
+	}
+	return false
 }
 
 func isLiteral(expr ast.Expression) bool {
@@ -8680,7 +8881,7 @@ func mentionsFloat(fn *ast.FunctionStatement) bool {
 				found = true
 			}
 		case *ast.InvocationExpression:
-			if _, isSimd := simdCallee(e.Function); isSimd {
+			if _, isSimd := simdCallee(e); isSimd {
 				found = true
 			}
 			if ident, ok := e.Function.(*ast.Identifier); ok && (strings.Contains(ident.Value, "f32") || strings.Contains(ident.Value, "f64") || typechecker.FloatIntrinsicName(ident.Value)) {
@@ -8725,12 +8926,31 @@ func (g *generator) prefix(e *ast.PrefixExpression, typ scalar) (int, error) {
 	return 0, unsupported("prefix operator %s", e.Operator)
 }
 
+// namedSource is the type a named conversion states for its operand, nil
+// where the lane does not place it.
+func namedSource(name string) *scalar {
+	if s, placed := scalars[name]; placed {
+		return &s
+	}
+	return nil
+}
+
 // convert lowers `T(x)`: the operand's bits at the new width — a widening
 // of a signed operand sign-extends, everything else truncates or zero-fills.
-func (g *generator) convert(operand ast.Expression, target scalar, op string) (int, error) {
+//
+// A named conversion `{T}_{row}_{S}` states its operand's type, and the
+// checker types the operand by it (docs/spec/20-types.md §11.3.4): named
+// is S, and the operand is lowered at it. Read by the target instead, an
+// integer literal under a float target had no integer type to take and
+// was an i32: `f32_round_u64(18446744073709551614)` converted the low 32
+// bits as signed, -2.0.
+func (g *generator) convert(operand ast.Expression, target scalar, op string, named *scalar) (int, error) {
 	source, err := g.typeOf(operand, &target)
 	if err != nil {
 		return 0, err
+	}
+	if named != nil && !source.isVec && !named.isVec && source.isFloat == named.isFloat {
+		source = *named
 	}
 	if op == "" && !source.isFloat && !target.isFloat && !source.isVec && !target.isVec && !target.signed {
 		// A plain constructor over a constant is the constant at the
@@ -9643,19 +9863,24 @@ func (g *generator) calleeName(ident *ast.Identifier) string {
 }
 
 // mentionsCall reports a body with a call to a program function or assert
-// (a conversion `u32(x)` is not a call).
-func mentionsCall(body ast.Node) bool {
+// (a conversion `u32(x)` is not a call). functions are the program's: a
+// float intrinsic's name is an instruction only where no function of the
+// program is declared under it, as the lowering reads it (g.intrinsic).
+func mentionsCall(body ast.Node, functions map[string]*ast.FunctionStatement) bool {
 	found := false
 	walk(body, func(n ast.Node) {
 		if call, ok := n.(*ast.InvocationExpression); ok {
 			if _, isLibrary := libraryMember(call); isLibrary {
 				return // an instruction function is an instruction, not a call
 			}
-			if _, isSimd := simdCallee(call.Function); isSimd {
+			if _, isSimd := simdCallee(call); isSimd {
 				return // a vector operation is an instruction too
 			}
 			if ident, ok := call.Function.(*ast.Identifier); ok {
-				if isConversion(ident.Value) || ident.Value == "assert" || ident.Value == "len" || ident.Value == "view" || ident.Value == "span" || ident.Value == "subslice" || typechecker.FloatIntrinsicName(ident.Value) {
+				if isConversion(ident.Value) || ident.Value == "assert" || ident.Value == "len" || ident.Value == "view" || ident.Value == "span" || ident.Value == "subslice" {
+					return
+				}
+				if _, declared := functions[ident.Value]; !declared && typechecker.FloatIntrinsicName(ident.Value) {
 					return
 				}
 			}
@@ -10490,7 +10715,7 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		g.killLoopFacts(hidden)
 		return nil
 	}
-	if !mentionsCall(s.Value) {
+	if !mentionsCall(s.Value, g.functions) {
 		target, err := g.placeOf(s.Target)
 		if err != nil {
 			return err
@@ -11158,20 +11383,11 @@ func Describe(fn *asm.Function) string {
 // names, through the assembler's own parser, so the spelling the checker
 // and encoder see is the units' — and the seam checker's system capability
 // judges every register access as it judges a unit's.
+//
+// The call is one the checker marked as the library's (ast.CallLibrary): a
+// method or a function called through a binding spelled `arm64` is not.
 func libraryMember(call *ast.InvocationExpression) (string, bool) {
-	access, isAccess := call.Function.(*ast.IndexExpression)
-	if !isAccess || !access.Dot {
-		return "", false
-	}
-	base, isIdent := access.Left.(*ast.Identifier)
-	if !isIdent || base.Value != "arm64" {
-		return "", false
-	}
-	member, isIdent := access.Index.(*ast.Identifier)
-	if !isIdent {
-		return "", false
-	}
-	return member.Value, true
+	return call.LibraryMember("arm64")
 }
 
 // scalarInstructions are the one-instruction integer functions of the

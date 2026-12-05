@@ -1,0 +1,5 @@
+# What the specification says about the lines of ledger.tsv
+# (regressions/catalog/README.md, "The ledger"). A block is a finding: its
+# name, the programs and the lane its lines are about, the lane whose
+# outcome is the right one, the section that says so, who the finding goes
+# to, and the account of it. By hand.

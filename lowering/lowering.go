@@ -159,6 +159,14 @@ func lowerFunctionStatement(fn *ast.FunctionStatement, tc *typechecker.TypeCheck
 	if fn.ExternSymbol != "" {
 		return fn
 	}
+	// A template is lowered as its instances: the checker has replaced
+	// every template of the package by them, and left one declared inside
+	// a body in the body beside them, typed by nothing
+	// (typechecker.DeclaresTemplate, docs/spec/20-types.md section 11.2).
+	// No lane emits the declaration, so it stays as it is written.
+	if typechecker.DeclaresTemplate(fn) {
+		return fn
+	}
 	// A kernel with lanes, threadgroup memory, or barriers runs on the host
 	// in its host form (docs/spec/56-kernels.md section 2a): the body
 	// once per lane per position, phase by phase. The kernel analysis has
@@ -723,14 +731,58 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 			return e
 		}
 		return lowerFunctionBodyBlock(e, tc)
+	case *ast.FunctionLiteral:
+		return lowerFunctionLiteral(e, tc)
 	default:
 		// Other expressions don't need lowering
 		return expr
 	}
 }
 
+// lowerFunctionLiteral lowers the body of a function literal as the body
+// of a function is lowered: its statements one by one, and its last
+// statement as the value it is (lowerFunctionBodyBlock).
+//
+// The literal used to pass through as it was written, so nothing the
+// lowering does for a body was done for a literal's, and the backend,
+// which lifts the literal to a function of the program, was handed
+// statements no other body holds. An inferred local had no annotation
+// (typechecker.LoweredDeclarationAnnotation), and a backend declares a
+// local without one at its default: `r := q` over an `i64` was an `i32`,
+// cut in every build, where the interpreter and both decision procedures
+// of `oak prove` keep the value; over a sum type it stopped the C
+// compiler. A bare list literal had no shape
+// (typechecker.LoweredListLiteralShape). An index, a slice bound and the
+// index of a store wider than 64 bits were not saturated
+// (lowerSequenceBound), the backend cut them to 64 bits before the bounds
+// check, and an index of 2^64 + 1 read or wrote element 1 where the same
+// body in a function traps (docs/spec/90-backend.md section 6a).
+//
+// The copy is the lowering's: the checked tree keeps the literal as it was
+// written, as it keeps every statement the lowering copies.
+func lowerFunctionLiteral(literal *ast.FunctionLiteral, tc *typechecker.TypeChecker) ast.Expression {
+	if literal.Body == nil || len(literal.Body.Statements) == 0 {
+		return literal
+	}
+	lowered := *literal
+	lowered.Body = lowerFunctionBodyBlock(&ast.BlockExpression{
+		BaseNode: literal.Body.BaseNode,
+		Token:    literal.Body.Token,
+		Block:    literal.Body,
+	}, tc).Block
+	return &lowered
+}
+
 // lowerIndexExpression lowers arr[i] to core_index(arr, i)
 func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker) ast.Expression {
+	return lowerIndex(expr, tc, false)
+}
+
+// lowerIndex lowers arr[i] to core_index(arr, i). libraryForm says the
+// expression is the callee of a call that is a form of a compiler-known
+// library, or may be one (libraryCallee): such a callee is written with
+// brackets and is no index.
+func lowerIndex(expr *ast.IndexExpression, tc *typechecker.TypeChecker, libraryForm bool) ast.Expression {
 	// Member access spelled with '.' (record fields, library members, ADT
 	// constructors) is not element indexing: only bracket indexing lowers
 	// to bounds-checked core_index. The receiver still lowers.
@@ -743,25 +795,33 @@ func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker
 			Dot:      true,
 		}
 	}
-	// Library member access (c.Int, arm64.clz64, simd.load_u8x16, ...) is
-	// not element indexing: preserve the shape for the backend
-	// (docs/spec/92-ffi.md, docs/spec/93-simd.md). (Defense in depth for
-	// accesses constructed without the Dot mark.)
-	if base, ok := expr.Left.(*ast.Identifier); ok && typechecker.CompilerKnownLibrary(base.Value) {
-		if member, ok := expr.Index.(*ast.Identifier); ok && typechecker.KnownLibraryMember(base.Value, member.Value) {
+	// The three forms below are forms of a compiler-known library, and
+	// are read as such only where the call they are the callee of is the
+	// library's (libraryCallee): an array named `arm64` indexed by a
+	// binding named `rev32`, and an element of a field named `borrow` of
+	// a binding named `c`, are indexed like any other.
+	if libraryForm {
+		// Library member access (c.Int, arm64.clz64, simd.load_u8x16,
+		// ...) is not element indexing: preserve the shape for the
+		// backend (docs/spec/92-ffi.md, docs/spec/93-simd.md). (Defense
+		// in depth for accesses constructed without the Dot mark.)
+		if base, ok := expr.Left.(*ast.Identifier); ok && typechecker.CompilerKnownLibrary(base.Value) {
+			if member, ok := expr.Index.(*ast.Identifier); ok && typechecker.KnownLibraryMember(base.Value, member.Value) {
+				return expr
+			}
+		}
+		// The callee of an inbound buffer borrow, c.borrow[T]
+		// (docs/spec/92-ffi.md section 2.7), names an element type, not
+		// an element.
+		if typechecker.ForeignBorrowCallee(expr) {
 			return expr
 		}
-	}
-	// The callee of an inbound buffer borrow, c.borrow[T] (docs/spec/92-ffi.md
-	// section 2.7), names an element type, not an element.
-	if typechecker.ForeignBorrowCallee(expr) {
-		return expr
-	}
-	// The callee of a message send, c.msg_send[(params) -> ret]
-	// (docs/spec/92-ffi.md section 2.12), carries a signature, not an
-	// element index.
-	if _, isSend := typechecker.MessageSendCallee(expr); isSend {
-		return expr
+		// The callee of a message send, c.msg_send[(params) -> ret]
+		// (docs/spec/92-ffi.md section 2.12), carries a signature, not
+		// an element index.
+		if _, isSend := typechecker.MessageSendCallee(expr); isSend {
+			return expr
+		}
 	}
 	// Create a call to core_index intrinsic
 	coreIndex := &ast.Identifier{
@@ -845,9 +905,30 @@ func lowerInvocationExpression(expr *ast.InvocationExpression, tc *typechecker.T
 		}
 	}
 	lowered := *expr
-	lowered.Function = lowerExpression(expr.Function, tc)
+	if access, bracketed := expr.Function.(*ast.IndexExpression); bracketed {
+		lowered.Function = lowerIndex(access, tc, libraryCallee(expr))
+	} else {
+		lowered.Function = lowerExpression(expr.Function, tc)
+	}
 	lowered.Arguments = loweredArgs
 	return &lowered
+}
+
+// libraryCallee reports whether the callee of a call may be a form of a
+// compiler-known library, `arm64.rev32`, `c.borrow[T]`, `c.msg_send[(c.Int)
+// -> c.Ptr]`: the type checker marked the call as the library's
+// (ast.CallLibrary; docs/spec/92-ffi.md section 2). A call that carries
+// nothing of the checker's is read by its spelling, as every such callee
+// was: one of a tree no checker typed, and one in the arm of a match that
+// an instance of a generic function excludes, which no checker types
+// (docs/spec/35-pattern-analysis.md section 7.1). A call the checker bound
+// to something of the program's is no form of a library, whatever its
+// callee is spelled like.
+//
+// This and the test of `subslice` above are the places the lowering reads
+// the callee of a call; callee_sites_test.go holds its source to that.
+func libraryCallee(call *ast.InvocationExpression) bool {
+	return call.CheckedBinding == ast.CallLibrary || call.CheckedBinding == ast.CallUnresolved && call.ResolvedMethod == ""
 }
 
 // NormalizeSliceBounds normalizes slice bounds for negative indices

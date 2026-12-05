@@ -196,8 +196,8 @@ func (cg *CodeGenerator) checkedResultName(target string) string {
 // emitArithmeticCall routes an arithmetic-function invocation to its
 // helper. Reports whether handled.
 func (cg *CodeGenerator) emitArithmeticCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || len(call.Arguments) != 2 {
+	ident, isBuiltin := builtinCallee(call)
+	if !isBuiltin || len(call.Arguments) != 2 {
 		return false
 	}
 	prim, op, _, ok := typechecker.ArithmeticParts(ident.Value)
@@ -215,8 +215,12 @@ func (cg *CodeGenerator) emitArithmeticCall(call *ast.InvocationExpression, tc *
 	cg.output.WriteString(", ")
 	cg.emitExpressionFragment(call.Arguments[1], tc)
 	if op == "trapping" {
-		// Like assert: the trap names the Oak call site.
-		cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.sourceFile), ident.Token.Line))
+		// Like assert: the trap names the Oak call site, in the file the
+		// call was written in. It named the compilation's source, which
+		// for a package is its directory: the built program of a directory
+		// said `arithmetic overflow at <the directory>:3`, and that of an
+		// imported package's call named the root.
+		cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 	}
 	cg.output.WriteString(" )")
 	return true

@@ -26,7 +26,11 @@ func functionValueUses(program *ast.Program) map[string]bool {
 				used[node.Value] = true
 				return
 			case *ast.FunctionStatement:
-				walk(reflect.ValueOf(node.Body))
+				// A template declared in a body names no function as a
+				// value: its instances do (templateOfBody).
+				if !templateOfBody(node) {
+					walk(reflect.ValueOf(node.Body))
+				}
 				return
 			case *ast.FunctionLiteral:
 				walk(reflect.ValueOf(node.Body))
@@ -37,7 +41,7 @@ func functionValueUses(program *ast.Program) map[string]bool {
 			case *ast.ADTType:
 				return // type fields do not evaluate function addresses
 			case *ast.InvocationExpression:
-				if _, direct := node.Function.(*ast.Identifier); !direct {
+				if !namedCallee(node) {
 					walk(reflect.ValueOf(node.Function))
 				}
 				for _, arg := range node.Arguments {

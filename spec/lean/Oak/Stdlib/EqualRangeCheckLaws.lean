@@ -24,7 +24,7 @@ private theorem firstMismatch_le_size (xs : Array Ordering) (b : SortRange) :
   unfold firstMismatch
   exact Nat.le_trans List.findIdx_le_length (Nat.le_of_eq List.length_range)
 
-local notation "scan" => oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1
+local notation "scan" => oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1
 
 private theorem beq_correct (x y : Ordering) : (x == y) = decide (x = y) := by
   cases x <;> cases y <;> rfl
@@ -34,7 +34,7 @@ private theorem scan_step (xs : Array Ordering) (b : SortRange) (i : UInt32) (f 
     scan xs 0 b i (f+1) =
       if decide (i.toNat < xs.size ∧ xs.getD i.toNat default = expected b i.toNat)
       then scan xs 0 b (i+1) f else some i := by
-  rw [oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1]
+  rw [oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1]
   by_cases h : i.toNat < xs.size
   · have inView := UInt32.lt_iff_toNat_lt.mpr (show i.toNat < xs.size.toUInt32.toNat by omega)
     simp only [inView, h, true_and, decide_true, ↓reduceIte, observed_order, range_order,
@@ -51,7 +51,7 @@ theorem check_orders_spec (xs : Array Ordering) (b : SortRange) (fuel : Nat)
       if firstMismatch xs b = xs.size then .Valid else .Mismatch (firstMismatch xs b).toUInt32
       else .InvalidBounds) := by
   have size := Bytes.toUInt32_toNat_of_lt _ fits
-  unfold check_orders oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder
+  unfold check_orders oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder
   by_cases wf : wellFormed b xs.size
   · have ordered := wf.1
     have inside := wf.2

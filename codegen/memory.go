@@ -145,7 +145,7 @@ func programUsesAtomics(program *ast.Program) bool {
 	exprUses = func(expr ast.Expression) bool {
 		switch e := expr.(type) {
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
+			if id, ok := builtinCallee(e); ok {
 				if _, atomic := semir.LookupAtomicBuiltin(id.Value); atomic {
 					return true
 				}
@@ -218,7 +218,7 @@ func programUsesAtomics(program *ast.Program) bool {
 		case *ast.IndexAssignmentStatement:
 			return exprUses(s.Target) || exprUses(s.Value)
 		case *ast.FunctionStatement:
-			return exprUses(s.Body)
+			return !templateOfBody(s) && exprUses(s.Body)
 		case *ast.WhileStatement:
 			if exprUses(s.Condition) {
 				return true
@@ -298,7 +298,7 @@ func (cg *CodeGenerator) emitAtomicGlobals(program *ast.Program) {
 // C11 _Generic-selected static inline helper so it can return the observed
 // value without a mutable Oak out-parameter or runtime order dispatch.
 func (cg *CodeGenerator) emitAtomicInvocation(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	ident, ok := call.Function.(*ast.Identifier)
+	ident, ok := builtinCallee(call)
 	if !ok {
 		return false
 	}

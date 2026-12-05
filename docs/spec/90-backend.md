@@ -721,7 +721,16 @@ refuses these values, while it checks types and before any backend runs:
 | An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
 | A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
-| A binding of type `()`, or of an array of it, local or global, written or inferred: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Storage for the name: unit has one value and no bytes, and C has no object of type `void`. A unit result needs none, and `()` stays a value type. |
+| A value of type `()`, or of an array of it, where it would be stored: a binding, local or global, written or inferred (`x := log(n)`, `x: () = log(n)`); a parameter, of a function, a method, a function literal, a kernel or a theorem, and in a function type (`keep: (done: (), k: u32)`); the value a match inspects (`log(n) ? _ => k`); an argument that only statements can make, a conditional of blocks or a match on a sum type (`.Done(way ? .Hi => log(1) \| .Lo => log(2))`) | `OAK-C0302` | Storage: unit has one value and no bytes, and C has no object of type `void`, no parameter of it, and no temporary for a value that statements make. A unit result needs none, a payload of it is a member that is not there and its argument is evaluated where it stands, and `()` stays a value type. A parameter that is a view of it is a pointer and a length. |
+
+The last row was a binding alone until 2026-12-05 (requests note, D78):
+a parameter of type `()`, a match over a value of it and an argument made
+by a conditional of blocks or by a match were accepted by `oak vet`, and
+every build stopped in the C compiler, or in the code generator with no
+code. They are the same lack and the same code, each refused at the place
+the program writes it; whether `()` should instead have a placement of
+no bytes, so that a name can hold it, is not decided (road map, question
+79).
 
 Each diagnostic names what every lane runs instead: the constraint form
 `sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the
@@ -741,7 +750,7 @@ x } )`, and a program `oak vet` had accepted stopped in the C compiler. A
 field of such a literal that is read (`{ a: 1 }.a`) is still the second
 kind of the row above.
 
-Three more restrictions are held in the same way. They are about the
+Four more restrictions are held in the same way. They are about the
 arguments of a generic declaration, of which the C backend emits each
 instantiation (§4, §5) and never the template:
 
@@ -750,6 +759,7 @@ instantiation (§4, §5) and never the template:
 | A value of a generic sum type that no position gives its arguments: an inferred binding, local or global (`x := Option.None`, `a := [Option.None, Option.None]`), the value a match inspects (`Option.None ? ...`), an expression evaluated for nothing | `OAK-T1005` | An instantiation to emit. The binding reached the C compiler as `oak_Option`. What the language says of the value is undecided (`30-adts-patterns.md` §2). |
 | A sum type declared with a const parameter, `Slot[N: u32]: type = \| Full: [N]u8 \| Empty` | `OAK-T1006` | An instance of it. None is specified (`20-types.md` §11.0), so the application `Slot[8]` is refused for every command and the declaration for these lanes. |
 | The instance of a generic sum type, record or function that applies `View` or `Span` to its own parameter: `Msg[u8]` for `Msg[R]: type = \| Data: View[u8, R] \| End` | `OAK-T1004` | A type for `View[u8, u8]`: a view takes a region (`20-types.md` §11.0a), and the payload reached the C compiler as `oak_View_u8_u8`. The interpreter never builds it and evaluates `m: Msg[u8] = .End`. Written directly, `View[u8, u8]` is an error for every command. |
+| An instance of an indexed sum type with a variant whose payload names a parameter the variant's result does not bind: `Rel[i64, i64]` for `Rel[A, B]: type = \| Both: B => Rel[A, B] \| Twice: B => Rel[A, A]`, where the equations of the result of `Twice` bind `A` and give its payload `B` no type | `OAK-T0304` | A type to lay the payload out with: an instance is emitted with each payload under the arguments as the variant's result names the parameters (§5c), and this result names none for `B`. No construction of the variant is typed, so the interpreter runs the program without one. Whether such a declaration is an error is not settled (`30-adts-patterns.md` §9.4). The diagnostic is where the program first writes the instance, and names the parameter. Until an instance was laid out by its results, the code also refused every instance with a variant whose result names a parameter at another place than its own, `Rel[u8, i64]` for `Swap: A => Rel[B, A]`; those are built. |
 
 The first diagnostic is at the binding, names the parameter and gives the
 annotation that determines it, `x: Option[u8] = .None`. A value is
@@ -758,7 +768,7 @@ copied or matched. Every position that has a type of its own is unaffected:
 an annotated binding, a parameter, a result, a field, an element and an
 assignment hand that type to the constructor.
 
-Four forms are held in the same way. A command that generates no code
+Nine forms are held in the same way. A command that generates no code
 runs each, as it did, and what the language says of each is not settled:
 
 | What is written | Code | What the compiled lanes lack |
@@ -767,6 +777,116 @@ runs each, as it did, and what the language says of each is not settled:
 | A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
 | A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
 | A store into a value that has no name: the root of the store's place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span. `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v` | `OAK-T1106` | A binding for the store to reach: the value is held in a temporary, so the store would be made in a copy (§8). A session and `oak prove` store into the array a conditional selects, and into a copy of what a call returns. Whether the store is an error, a store into a copy, or a store into the place an arm names is not settled. |
+| The name of a type where a value is evaluated or assigned: `P` on a line of its own, `x := P`, `take(P)`, `P == P`, `P = v`, for a declared record, a composition, a refinement, an interface, the alias `byte` and a type parameter. And a field of a record literal whose value is the spelling of a primitive type that no binding has, `{ q: u32 }` on a line of its own, which the checker reads as the type | `OAK-T1001` | A value: the checker keeps one environment for the names of a program, where a declaration of one of these types binds its name, and the interpreter evaluates the name to nothing. The name reached the C compiler as an identifier the program's C does not declare. The name of a sum type, of a generic type or of a primitive type where a value stands names nothing for every command (`OAK-T1001`). Whether the name of a type is an error there for every command, as those are, is not settled. |
+| The name of a value where a type is written: of a local, a parameter, a binding of the package or a function. `y: x = 1` with `x: u32`, `use: (v: G): u32` with a binding `G`, an element `[2]x`, a type argument `Box[x]`, a payload, a result | `OAK-T1002` | A type: the checker reads the type of the value, through the same environment, and the backend spelled the annotation as the program wrote it, `oak_x y`, a type the program's C does not declare. A layout query is not refused: `size_of[x]()` asks the checker and every lane writes its answer. Whether the name of a value means its type where a type is written is not settled. |
+| A type declared inside a body that the program names: by an identifier of its spelling anywhere but at the declaration, or, for a sum type, by a variant the checker typed as it | `OAK-C0303` | A place for the declaration: the C backend emits the types of a package ahead of its functions (§6c). A use reached the C compiler as an undeclared `oak_P`, and for a sum type ended the code generator in a panic. A type of a body that nothing names is not emitted, and its program builds. Whether a body may declare a type, where one is in scope, and whether it may share a name with a type of the package or of another body are not settled; the checker ends a record with its block and keeps a sum type for every body it checks afterwards. |
+| A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
+| A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
+
+Two calls are held in the same way, where the checker types them. Each
+is a call the checker gives the meaning of a builtin and no compiled lane
+lowers (`typechecker.BuiltinWithoutLowering`); a command that generates no
+code evaluates the first, as it did:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A call the checker types as the constructor of `int`, `uint`, `ptr` or `uptr`: `y := uint(n)`, `x + uint(5)`. With no declaration of the name, and under a local, a parameter or the binder of an arm of that name, which leaves the call the type's for the checker (`83-modules.md` §3.4) | `OAK-T1105` | A conversion to the type. A binding of one of the four is declared at the target's width (§6a), and what the names lower to is not settled (road map decision Q4), so the C backend has no cast of their name. It wrote the call as a call of the name, for the C compiler to look up. With no declaration, and under a binding that holds a scalar, the C compiler stopped on a program `oak vet` had accepted. Under a binding that holds a function the built program called the function, where the checker, the interpreter and both decision procedures of `oak prove` read the conversion: `oak prove` decided a theorem that the built program contradicts. `x + uint(0)` built, because a rewrite removed the call before a backend read it (§16); it is refused with the others. A constructor of a stated width is a cast and is not refused: `u32(n)`, `byte(n)`, `rune(n)`. |
+| `string(s)`, the constructor the checker types for an argument that is a string already | `OAK-T1105` | The identity. No lane lowers it, and the interpreter has no builtin of the name either: a theorem that reaches the call stays open, as it did. |
+
+The diagnostic is at the callee and names it: the call is the builtin
+constructor here, and the compiled lanes have no lowering for it. Its help
+gives the two forms every lane builds: a literal under an annotation of
+the type, `n: uint = 5`, and the constructor of the type of a stated width
+that the target gives the name, `u32(...)` for `uint`. A value of a stated
+width does not flow into a binding of the machine-sized type, so the
+compiled lanes convert no `u32` that is no literal to a `uint`, as
+before, when such a call stopped in the C compiler; road map decision Q4
+says what the names lower to. Of the programs that built, the refusal
+takes the identity, `x + uint(0)`. A call that has an error of its own is
+told that and not this as well. Which of the two readings `uint(5)` has under a
+binding of the name that holds a function is not settled (`83-modules.md`
+§3.4): the compiled lanes run neither, and the lanes that generate no code
+run the checker's.
+
+Behind the refusal the C backend still fails closed: a call the checker
+bound to a builtin that the emitter has no case for is written as a name
+no generated C declares, `OAK_UNSUPPORTED_BUILTIN_CALL`, and never as the
+callee was spelled. The emitter reads what a call is a call of from the
+checker's binding, in one place (`codegen/callee.go`), where it used to
+compare the callee's spelling with the builtins' names at each place that
+needed to know; `codegen/callee_sites_test.go` holds its sources to that,
+and `compiler/callee_binding_test.go` holds every name the checker gives a
+meaning without a declaration, under every kind of declaration that can
+take the name, to one reading by the checker, the interpreter and the
+emitted C.
+
+One call has no binding for the emitter to read: a call the checker did
+not type. The checker checks the body of every arm of a match but one,
+the arms it reports as never taken among them (`OAK-T0203`, `OAK-T0202`;
+`35-pattern-analysis.md` §7.1), so a call in an arm that a match rules
+out is bound like any other and is written as what it was bound to. The
+one arm left is the arm of another instance: in an instance of a generic
+function, the arm for a variant that the instance's indices exclude is
+checked in the instance that has the variant, and in the instance that
+excludes it nothing in it has a type or a binding. That arm is part of
+the function a build is handed, and the C backend writes it, as code
+that never runs:
+
+```oak
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+eval[T]: (e: Expr[T]): u32 = e ? .Int(k) => k + 2 | .Flag(b) => u32(7) | .Id(x) => 9
+```
+
+In `eval[u32]` the call `u32(7)` has no binding. A call in such an arm
+is read by its spelling, which is all there is of the call, and is
+written as it was before the backend read bindings. It is the builtin's
+where the name is one the checker gives a meaning without a declaration
+and a case of the backend takes the call: `u32(7)` or `len(v)` there
+builds, and read by the binding alone it was a call of the name, on
+which the C compiler stopped (`call to undeclared function
+'oak_id_u32'`). It is a call of the name where no case takes it, and C
+looks the name up: the name of a primitive type the lanes have no
+lowering for, the name of a storage format, a float intrinsic, whose
+operand has no recorded type there, and a builtin's name with other
+arguments than the builtin takes. Beside a parameter of that name that
+holds a function the program builds, as it did, and `uint(5)` there is
+the parameter's call, where the same call in an arm the checker reads is
+refused (`OAK-T1105`); without one the build stops in the C compiler.
+Nothing else in that arm is checked either. What a lane writes for the
+arm of an excluded variant in the instance that excludes it is **not
+settled** (`35-pattern-analysis.md` §7.1), and the reading by spelling
+goes when no lane is handed the arm, or when it is checked. One more
+call carries no binding and is no such call: the rewrite of an operator
+that the program binds to a function writes a call of that function
+(`10-syntax.md` §14), which is read as the call of a declaration that it
+is. `compiler/callee_binding_test.go` holds every call a build hands the
+backend to these two: a call without a binding is the rewrite of an
+operator's, or stands in an instance of a generic function.
+
+Three more are held in the same way, at the last gate of a compilation
+held to the code generator: at the binding, in the `values` phase, once
+its other gates have passed (`compiler/static_initializers.go`). The code
+generator refused each when it came to the declaration, after `oak vet`
+had accepted the program. The first is a rule of the specification and no
+gap of a backend, and so is the third where an operation traps:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A top-level binding whose initializer is no compile-time constant (`60-effects-allocation.md` §10a): a read of a binding declared later, a call, an operator the program binds to a function (`c: Vec = p + q` with `operator(+) add`), an intrinsic, a variant of a sum type | `OAK-T0501` | An initializer to run: they run none before `main`. A command that generates no code runs the initializer when it loads the program, and reports the binding as a recorded assumption, a warning. The refusal is made with the checker's judgment, which is the code generator's, and which reads an operator the program binds as the call it is. `oak vet` accepted the program, with the warning, or with none for the operator. |
+| A top-level binding without a written type whose checked type has no spelling for the lowering: `k := 42`, an `int` | `OAK-T0501` | A width for `int`, the type of an integer literal that no context gives one (§6a). A local of that type takes the backend's default; static storage is declared with a written type. A command that generates no code runs the program and reports nothing, as it did. Which type `int` lowers to is not settled. |
+| A top-level binding whose constant initializer has no value (`60-effects-allocation.md` §10a). An operation that traps for its operands: `q: u32 = u32(7) / zero` with `zero: u32 = 0`, a remainder by a constant zero, a shift by a constant count of the width, a float truncated outside its target. A read of an earlier constant that is a string, a record, an array, a view of a list or a function: `second: string = first`. A value of `uint`, `uptr` or `ptr` read from an earlier binding, alone or under `&`, `\|` or `^`: `second: uint = first` | `OAK-T0501` | A value to write: static storage holds the value of its initializer, which the code generator evaluates (§8a). The first has none in the language. For the second, the lanes write a string, an aggregate and a function where the literal stands, and have no copy of an earlier one. For the third, a constant of the type: a binding of one of the three names is declared at the target's width, and an operator over it is recorded at that width, so those build; a value read from a binding keeps the type's own name, which the generated C does not declare, and the build stopped in the C compiler. A command that generates no code evaluates the initializer when it loads the program: it stops at one that traps and runs with the others. Whether the second should build is not settled, and the third goes with what the names lower to. |
+
+The third is no second judgment beside the code generator's. The checker
+judges the form of an initializer and evaluates none; the code generator
+evaluates every initializer to write its value (§8a), and the gate asks
+that evaluation (`codegen.FoldGlobals`) of the top-level bindings as the
+generator is handed them, lowered. What it has no value for is refused in
+the generator's words, one diagnostic for a binding, and what it has a
+value for is what the emitter writes.
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -790,7 +910,8 @@ out; held to the restriction, it refuses that program with the other
 compiled lanes.
 
 The rejection names its phase. A program whose only errors are these fails
-the `values` phase. A program the language refuses fails `typecheck` for
+the `values` phase; a type that a body declares is refused with the types
+a compiled lane cannot lay out, in the `layout` phase (§6b). A program the language refuses fails `typecheck` for
 every command, and for a compilation held to the code generator the list
 carries these as well, in the order the checker found them. `oak vet`,
 `oak build`, its `--emit-c` and `--native` forms and `oak run` print the
@@ -812,6 +933,219 @@ does.
 A restriction goes when the lanes represent the value, or when the language
 decides against it: `20-types.md` §5.1 holds the open decision for the
 first two rows.
+
+## 5c. Instances of indexed sum types
+
+An instance of an indexed sum type (`30-adts-patterns.md` §9) excludes the
+variants whose results do not unify with it: no value of `Expr[i64]` is a
+`Flag` when `Flag` is declared to produce `Expr[Bool]`. The checker
+decides which (`30-adts-patterns.md` §9.1), and a stage behind the checker
+does not decide it again: it is handed the answer on the declaration of
+the instance.
+
+**What a stage is handed.** The declaration of an instance, under the
+instance's symbol (`Expr_i64`), is the template's with its parameters
+gone:
+
+- every variant of the template, in the template's order, so a variant's
+  tag is its tag in the template and in every other instance;
+- each payload under the instance's arguments (§5), in the order the
+  variant's result names the parameters ("The payload of a variant"
+  below);
+- no result: an instance has no parameters for a result to name;
+- on each variant, `Excluded` (`ast.ADTVariant.Excluded`): true where no
+  value of the instance is that variant.
+
+`typechecker.VariantExcluded(symbol, variant)` is where the mark comes
+from, and it is the judgment that refuses the construction (`OAK-T0302`)
+and decides which arms a match needs, so the mark cannot say another
+thing than the checker did. The three places that build an instance's
+declaration set it: `specializedInstantiationDeclarations`
+(`compiler/optimize.go`), which is what the native lowering and its
+validator, the theorem decider (`ProofSpecializations`), the layout model
+and the checker that validates a rewritten program are handed; the C
+backend's own specialization (`codegen/mono.go`); and the Lean
+extraction's (`codegen/lean/adt.go`). `compiler/indexed_instances_test.go`
+holds the first, for every instance of the regression corpus and of the
+generated programs (`internal/indexedsums`), to what the checker answers
+when the program constructs the variant and when it matches it; the
+other two have a test beside them.
+
+**What the mark means.** A stage that considers the values of a type, a
+prover that quantifies over a parameter or a validator that checks a
+lowered body on every input, may leave the excluded variants out: a
+match that omits their arms is exhaustive, and no program makes such a
+value. Two things make that true and are part of the contract. Storage
+declared without a value is refused where its zero value would be an
+excluded variant (`OAK-T0303`, `30-adts-patterns.md` §9.2). And a value
+that comes from outside Oak is trusted to be a value of its type. An
+instance of a generic sum type is no boundary type: the checker refuses
+it as the result of an extern function, in a span or a record an extern
+writes, as borrowed or owned foreign memory and as an out-parameter
+(`OAK-F0101`, `OAK-F0104`, `OAK-F0112`). The way left is the parameter of
+an exported function, whose C caller is trusted with the variant as it is
+with the tag of any sum type (`92-ffi.md` §2.3).
+
+**What the mark does not claim.** It is false wherever the checker has
+not decided that the variant is excluded: on a declaration the program
+wrote, on an instance of a sum type that is not indexed, and for a symbol
+the checker did not record. A domain that lacks a tag the type has is how
+a false proof is made, so "not known" reads as "can be that variant", and
+a reader that does not know the mark sees what it saw.
+
+**The payload of a variant.** A variant's payload is a type expression
+over the declaration's parameters, and which argument of the instance a
+parameter stands for is the variant's own matter
+(`30-adts-patterns.md` §9.4): the argument at the first place where the
+variant's result names the parameter, and the argument at the
+parameter's own place where the result does not name it. With
+`Swap: A => Rel[B, A]`, `Rel_u8_i64` states an `i64` for `Swap`. That is
+the type the checker gives a construction and an arm, so a backend lays
+out what the program stores, and a decider quantifies over the values
+the type has. `typechecker.ResultArgumentPlaces` is the rule, a function
+of the declaration alone, and every place that writes a payload down
+for an instance asks it: the three that build the declaration
+(`typechecker.MovedPayloadArguments`), the checker when it records the
+instances a payload names (`30-adts-patterns.md` §1a), when it looks
+into the zero value of storage declared without one and when it looks
+for a resource in a payload, the interpreter when it builds that zero
+value, the API layouts, and `derive`.
+`typechecker/payload_arguments_test.go` holds the rule to the checker's
+equations for every variant of the instances it names, and
+`compiler/indexed_instances_test.go` holds the declaration every stage
+is handed to the type of a construction. The declaration stated each
+payload under the arguments in the declaration's order: `Rel_u8_i64`
+held a `u8` for `Swap`, a compiled lane stored 300 in it as 44 and read
+past a payload shorter than the checker had typed it, and a decider
+tried the `u8`s for a payload that is an `i64`.
+
+**The layout of what compiled does not change.** A variant the instance
+excludes keeps the payload the declaration's order gives it: no value
+has it, and the union keeps its size. An excluded variant also keeps its
+tag, its member of the payload union and its constructor in the emitted
+C. So an instance that a compiled lane accepted is as large as before,
+and `size_of`, the layout assertions and a C mirror of the union are
+unaffected; the instances whose layout is another now are those the
+compiled lanes were refused (`OAK-T0304`). `Expr[Bool]` therefore still holds
+room for the `i64` of an `Int` it never is. Whether an instance may be
+laid out without the payloads of the variants it excludes is not decided:
+it would change the size and the alignment of such instances and what a
+C header says of them.
+
+**The checker reads the mark too.** The checker that validates a program
+the canonical rewrite changed (§16) is handed the declarations of the
+instances beside the templates. It takes a variant marked there as one
+the type lacks, so a match the first check accepted without the arm is
+accepted again. Before the mark the declaration carried the template's
+results as they were written, `Flag: Bool => Expr[Bool]` inside
+`Expr_i64`, and that checker refused it (`OAK-T0301`): a program with an
+instance of an indexed sum type and one identity the rewrite removes
+passed `oak vet` and did not build.
+
+**A constructor names its instance.** The checker records, for every
+constructor, the instance it was checked against, and a backend calls
+that instance's constructor (§5). The record was written only where the
+position expected an instance. A constructor that states its instance by
+its own result, where no position types it (`30-adts-patterns.md` §9.3),
+had none: the C backend wrote the constructor of the declaration, which
+it never emits, and for the shorthand found an instance by the variant's
+name among the declarations it had emitted, which is one instance only
+while the program names no other. The record is written wherever the
+checker gives a constructor an instance's type. Behind it the C backend
+fails closed by name for either spelling: a constructor of a generic sum
+type without a recorded instance is written as `OAK_UNRESOLVED_VARIANT`,
+which the generated C never declares and the record of the emitter's
+refusals counts. The qualified spelling wrote the constructor of the
+declaration there, which stops the C compiler as well, under a name that
+record did not know.
+
+## 5d. A value of type `never`
+
+`never` has no values, and `never <= T` flows in every expected position
+"because no runtime value is produced" (`20-types.md` §2 and §3): a call
+of a function that does not return is an argument, a field, an element, a
+payload, a result, an arm, the value of a binding. A lane that writes the
+program writes something where the value would stand, and what that is
+depends on what the position expects, which the expression does not say.
+
+**What the checker hands a lane.** Where the checker checks an expression
+of type `never` against an expected type that is another, it records
+that type with the expression (`typechecker/never_flow.go`,
+`NeverFlow`): by the node, and by its position where a pass after the
+check has made the node again. It does so in the one place every
+expression is checked, so the record is there for an arm, an argument, a
+field, an element, a payload, a result and an initializer alike, in an
+instance of a generic function (whose positions are its own), in the
+body of a function literal and of a function declared in a body, in an
+arm that the match rules out (`35-pattern-analysis.md` §7.1) and in the
+program that the inliner has expanded, which is the one that is checked.
+Three positions hold a value and give the expression no expected type,
+or not the one the position has in the end, and each records the flow
+where its own check ends: the arm of a match that no position types
+(`x := c ? stop() | p`), with the type the other arms give the match;
+the argument of a method; and the argument of a generic function, with
+its parameter's type under what the whole call binds.
+The passes that run after the check keep each node's position: the
+removal of an identity leaves the operand it keeps as it was, the
+rewrite of a bound operator keeps its operands, and the lowering makes
+each node again under its token.
+
+**What the C backend writes.** An expression of type `never` that stands
+where a value of type `T` is expected is
+
+```c
+( (void)( e ), __builtin_trap(), (T){0} )
+```
+
+the expression, for what it does before it fails to return; the trap of
+a failed runtime check, the one that stands after an exhaustive match
+(§15a), which ends the program with SIGTRAP on arm64 (exit status 133)
+and SIGILL on x86-64 (132, `115-tooling.md`); and the zero of `T`, which
+gives the C expression the type its position needs. No safe program
+reaches the trap: a function whose result is `never` has a body of type
+`never`, which is a call of such a function, a transfer of control, or a
+match none of whose arms can be taken. The zero is never read. `T` is
+spelled as the annotation of an inferred local of that type is (§6a): a
+scalar, a float, `u128`, `Bool`, a refinement at its carrier, a record,
+a sum type or an instance of one, an owned array, a view, a span, a
+string, and a function value as the pointer type it is. A position that
+expects `()` holds no value (§5b), and the expression stands there as it
+is written. A type the backend has no spelling for is refused at the
+expression, which the message quotes.
+
+A member of an expression that has no C expression of its own, a match
+on a sum type among them (§15), is held in a temporary before its
+statement. One of type `never` is declared with the type its position
+expects, and its arms are assigned as the arms of any match are. A
+binding whose own type is `never` (`x := stop()`, or a binding of a match
+whose arms are all ruled out and that no position types, `20-types.md`
+§3.2) is declared as the carrier `oak_never`, an unsigned byte that is
+never read as a value: nothing is stored in it but a value of type
+`never`, and what an arm that the match rules out would give it is
+evaluated and dropped. The carrier's typedef is written with the scalars
+when a function of the package is declared to return `never` or the
+emitted C names the carrier, so a program that names `never` nowhere and
+holds such a binding is C.
+
+**The other lanes.** The interpreter evaluates the expression and has no
+value to place, so `oak prove` in both modes and the REPL need no record
+and decide a theorem over a function that holds such a value as before.
+The native lanes lower a call of a function declared to return `never`
+by its declaration, without this record, and leave a body they do not
+lower to the C backend, which writes it as above.
+
+Found after the review (requests note, D69). The C backend wrote the
+expression where the value would stand, as a value of the carrier, which
+C converts to a scalar and to nothing else. `f: (k: u32): Pair = k > 100
+? stop() | Pair { a: k, b: 0 }` was `( k > 100 ) ? oak_stop() :
+((oak_Pair){ ... })`, and every build of a program `oak vet` accepts
+stopped in the C compiler, for a record, a sum type, an array, a view or
+a function value at an argument, an element, a payload, a result, an
+arm, an assignment and a store. A match on a sum type whose value is
+`never` had no type for its temporary, and the build stopped on "no
+statement position". The typedef of the carrier was written by the
+spelling of the package's functions alone, so a binding of type `never`
+in a program without one stopped the C compiler on `oak_never`.
 
 ## 6. Records and structs
 
@@ -869,6 +1203,31 @@ MMIO register handle has no type syntax (`arm64.` names instruction
 functions only); its binding is declared with its representation, the
 `u64` address.
 
+**Refinements.** A value of a refinement is declared by the refinement's
+name, `s := Slot(n)` as `Slot`, which a backend finds among the types of
+the program and stores as the base (`20-types.md` §12). One refinement is
+not spelled by its name: one the program declares under the name of a
+builtin type, `uint: type = u64 where value > 5`. A call of the name
+constructs the refinement, and where a type is written the name is the
+builtin's, for the checker and for every stage that reads a type. So the
+type of such a value is not its spelling, and it is declared with its
+base: `y := uint(x)` as `u64`, the elements of `a := [uint(x), uint(x)]`
+as `u64`, and so every type a backend spells from the checker's record of
+an expression, a temporary of §15 among them. The lowering wrote the
+refinement's name and the backend read the builtin: an inferred local of
+the refinement above was declared `u32`, the elements of a list of
+`u8: type = u16 where value > 5` were stored as bytes, every build cut the
+value, and `oak prove` decided the theorem that says it is kept.
+
+Which name spells a checked type is said in one place
+(`typechecker.PrimitiveType.StorageSpelling`). The checker asks it where it
+writes an annotation for the lowering, and the C backend where it spells a
+type the checker recorded (`codegen.checkedTypeExpression`).
+`compiler/type_spelling_sites_test.go` records every function of the
+checker, the lowering, the compiler and the emitters that returns type
+syntax for a checked type, with what it asks. Whether a type may take the
+name of a builtin type at all is not settled (`20-types.md` §12).
+
 **List literals.** A bare list literal reaches a backend as a typed one,
 by the same rule: the lowering writes the shape of its checked type onto
 every literal the checker left without one. The checker stamps the shape a
@@ -899,12 +1258,53 @@ with the first element. The C compiler refuses that for most elements and
 takes a constant zero for a null pointer: `a := [u8(0), u8(7)]` built, and
 `a` was an empty view.
 
+**Every body.** The lowering writes these for every body of the program,
+and the body of a function literal is one. A backend lifts a literal to a
+function of the program (§9), and that function's body is the literal's
+as the lowering left it: its locals annotated, its list literals shaped,
+and an index, a slice bound and the index of a store that is wider than
+64 bits saturated before the sequence helper takes it (§8), as in the
+body of a function. The annotation and the shape are written by the one
+rule above in either: a local of a literal's body that holds a refinement
+declared under the name of a builtin type is declared by the
+refinement's base, and so are the elements of a list of them.
+
+The lowering used to pass a literal through as it was written, so nothing
+it does for a body was done for a literal's. A local whose type is
+inferred there had no annotation and was declared `i32`, a backend's
+default for a binding without one. With
+`g := fn(q: i64): i64 { r := q; r + 1 }` the C was `i32 r = q;`:
+`g(4294967337)` was 42 in every build, where `oak prove` in both modes
+decides that it is 4294967338. An unsigned value at or above 2^31 was
+compared as a negative one, a float lost its fraction, a 128-bit value
+its high bits, and a local of a sum type, an array or a string stopped the
+C compiler. A bare list literal was written as a brace initializer, and a
+slice as a comment, which stopped it too. An index of 2^64 + 1 read
+element 1, and a store through it wrote element 1, where the same body in
+a function traps.
+
+A literal that captures a local did not show any of this: the compiler
+makes a function of such a literal before the lowering runs
+(`60-effects-allocation.md` §11). By the time the lowering runs every
+other construct that holds a body is a function of the program or a
+statement the lowering has a case for: a method, a function of a module,
+an instance of a generic function, a kernel in its host form
+(`56-kernels.md` §2a), the setup, the threads and the check of a
+concurrent test (`110-testing.md`), the functions a protocol is projected
+into (`112-protocols.md`), and the statements a `defer`, an early `return`
+and a `try` are rewritten into, in a function and in a literal alike. One
+body stays as it is written: a generic function declared in a body, which
+is lowered as its instances and which no lane emits (`20-types.md`
+§11.2).
+
 Two bindings carry no annotation into a backend:
 
 - A binding of type `int`, the type of an integer literal with no context
   (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
   it at top level (`OAK-T0501`): which C type `int` lowers to is road map
-  decision Q4.
+  decision Q4. A compilation held to the code generator refuses the
+  top-level binding before a backend runs (§5b), so `oak vet` says what a
+  build says; it accepted `k := 42`, with no warning.
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 
@@ -1145,6 +1545,31 @@ C undefined/implementation-defined behavior must not leak into safe Oak semantic
 
 The formal specification of overflow/division/shifts/conversions must precede relying on them for verification.
 
+**An operator over literals.** An operator whose operands are literals alone has the type its context gives the literals (`25-type-inference.md` §3a) and the value the operator has at that type (`20-types.md` §11.1): it wraps there, and a division or a remainder by zero traps where it is evaluated, since the checker accepts a literal zero divisor. Nothing of it is left for the C compiler to compute where C's result is another, or none. In a function the C backend writes:
+
+- an arithmetic operator (`+ - * / %`), and a minus over more than one literal, as the constant the interpreter gives it at the checker's type: `255 + 1` beside a `u8` is `((u8)(0))`, `-(3 - 2)` beside a `u8` is `((u8)(255))`, `-(-127 - 1)` beside an `i8` is `((i8)(-128))`;
+- where it has no such constant, the total helper of the operator at that type, as for typed operands: an operation that traps (`7 / 0` is `oak_div_u32( 7, 0 )`, so the program stops in Oak's trap), one over an operand that traps, and one at `u128`, whose constants the fold does not spell;
+- a shift as its checked helper, as for typed operands;
+- a complement as C's `~` over the literal converted to its type, with the result narrowed back to that type, `((u32)~((u32)( 4294967295 )))`, because C complements an `int` or a `long` to a negative number; a complement is written so over every operand (below);
+- one literal under a minus as C's own minus, whose result is the value the checker held to the range of the literal's type.
+
+What stays C's own operator between literals is a comparison and a bitwise `&`, `|` or `^`, whose operands are then values of C types that hold them and are not negative, and float arithmetic (§7a). A top-level initializer is evaluated whole (§8a).
+
+Until 2026-12-03 the second and the fourth were C's own operators and a minus over literals was C's minus over the folded operand (`docs/notes/library-language-requests-2026-11.md`, D53). `7 / 0` in a function was `( 7 / 0 )`, undefined behavior in the emitted C: the built program gave one value at `--opt 0` and another, or none, at the default level, where the native lane trapped and the provers said the body traps. `-(3 - 2) > u8(0)` and `-(-127 - 1) < i8(0)` were false in the built program and true natively, with both theorems decided, and the negation of the least `i32` or `i64` overflowed in C. `u32(0) == ^4294967295` was false. Of 721 generated bodies of operators over literals, 206 were undefined behavior in the emitted C (two optimization levels that differ, or a report of the sanitizer), 35 gave another value than the language's on the C lane at every level, and for 59 a prover decided a theorem that a built program contradicted; with operands that are constants of the package or locals every one was right, since those went through the helpers. Built as above, the 698 of them that the checker accepts have the language's value or trap on every lane, at every optimization level and under the sanitizers, and the C compiler prints nothing for them; the other 23 are refused by the checker, six of them as literals past `int` that no context types (`25-type-inference.md` §3a).
+
+**An operator is applied at the type the checker recorded for it.** The checker records, for each operator over machine integers, the type it is applied at, and every lane computes the operator there. That type is not always the type C gives the operand as the backend writes it. A conditional that stands where a type is expected has each arm checked against that type (`20-types.md` §3.1), and the checker passes the type a position expects of a prefix, an arithmetic or a bitwise operator down to the operator's operands; a conditional of expression arms is written as C's `?:`, which C types as its arms. So `^(c ? n | m)` with `n, m: u32`, where a `u64` is expected, is the complement of a `u64` to the checker, and its operand is a `u32` to C. The C backend writes:
+
+- `+ - * / %`, the shifts and the minus as calls of the total helper of the recorded type (`oak_add_u64`, `oak_shl_u64`, `oak_neg_i32`). C converts each argument to the helper's parameter type, and that conversion is the language's widening: zeros above an unsigned value, the sign above a signed one (`20-types.md` §11.1).
+- The complement, which has no helper, as `((T)~((T)( x )))`, `T` the recorded type: the operand is converted to it first, and the result is narrowed to it, since C promotes a `u8` or a `u16` to `int` and reads a literal as an `int` or a `long`. The checker records a type for every complement it accepts; without one the backend does not take the operand's, and writes `OAK_UNSUPPORTED_COMPLEMENT`, which the generated C never declares and the record of the emitter's refusals counts, as it writes `OAK_UNSUPPORTED_SHIFT` for a shift without a recorded width.
+- `&`, `|` and `^` between two operands as C's own operators, at the types C gives the operands. The operands are unsigned and of one checked type (`10-syntax.md` §3b), so no bit above the narrower C type is set in either, and the operator sets none: its value at C's type is its value at the recorded type. Whatever reads that value at a width converts it first: a helper's parameter, a declarator, a return, the complement.
+- The comparisons as C's own operators. An operand narrower than the type the comparison is recorded at is converted to it where the conversion keeps every value, and the value of a comparison does not depend on a width that holds both operands.
+
+`codegen/operator_width_test.go` finds every prefix and infix operator the parser reads and requires each in a table that says which of these it is; an operator added to the language without an entry fails it, and for the first two kinds it reads the C of the operator over a conditional of narrower arms at every pair of types.
+
+Until 2026-12-04 the complement was C's `~` over its operand as C types it, narrowed back at `u8` and `u16` and over literals alone (`docs/notes/library-language-requests-2026-11.md`, D62). `plain: (c: Bool, n: u32, m: u32): u64 = ^(c ? n | m)` gave 5 for `plain(true, 4294967290, 3)` from `oak build` at every level, under the sanitizers and from `oak run`, and 18446744069414584325 natively and in a session, with the theorem that it is the second decided by both provers. Of 8,084 generated rows (every operator that has a width, over a conditional, a pattern match, a generic call, a literal, a field, an element, a local and a name, at every pair of a narrower and a wider type, in every position that expects a type, in a constant initializer and over the payload a `try` binds), the checker accepts 5,947 and `oak vet` 5,937. On the C lanes 48 of them were not at the type the checker records, every one a complement over a conditional of expression arms, alone or under a bitwise operator: 23 recorded at `u64` over `u32` arms and 25 at `u128` over `u32` or `u64` arms, on which the native build was wrong with them, since it leaves `u128` to the C it links. At the narrower records the old form was right: C complemented an `int`, and the result was narrowed or was extended by its sign to the bits the wider type has. The minus, the arithmetic operators, the shifts, the bitwise operators and the comparisons were at the record on every row, and so were the rows over statement arms and pattern matches, which the backend holds in a temporary of the checker's type. Written as above, every row is at the record on the C lane at three optimization levels, under the sanitizers and from `oak run`, and natively on all but 13 that the native lane refuses.
+
+What the checker is to record is not said here. That the type a position expects of an operator's value is expected of the operator's operands is the checker's rule today and no chapter's: under a `u64`, `^(c ? n | m)` is the complement of 64 bits and `^n` of 32, since a name has its own type, and `(c ? n | m) + m` is a `u64` sum where `m + (c ? n | m)` is a `u32` sum, since the left operand types the right (`docs/notes/library-language-requests-2026-11.md`, D62).
+
 ### 7a. Floating-point semantics
 
 The same rule governs floating point (`20-types.md` §11.3): the backend realizes IEEE 754 round-to-nearest-even with subnormals, never reassociates, distributes, or contracts, and never enables a fast-math mode. The C backend emits `#pragma STDC FP_CONTRACT OFF` at the top of every translation unit that uses floating point (under clang, which honors the standard pragma; gcc does not implement it and never contracts in strict ISO mode, which every driver selects with `-std=c99`, §2b), spells `f32`/`f64` as `float`/`double`, emits literals as exact hexadecimal floating constants of the checked width so the C compiler performs no decimal conversion of its own, keeps `+ - * /` and comparisons as the plain C operators with every operation parenthesized so C's grouping is Oak's parse tree (`20-types.md` §11.3.3), requires `FLT_EVAL_METHOD == 0` of the target (the emitted unit fails to compile on a target that evaluates in excess precision, such as x87, rather than silently changing results), and lowers intrinsics to the correctly rounded C99 `<math.h>` functions (with its own helpers for the IEEE 754-2019 `min`/`max` and `totalOrder`). Every driver passes `-ffp-contract=off` (§2b) and links `-lm`; `-ffast-math`, `-Ofast`, `-ffinite-math-only`, and `-fno-signed-zeros` are never passed. Out-of-range float-to-integer conversions lower to range-checked helpers that trap, saturate, or report, never to C's undefined cast. The "no hidden runtime" rule of §3 extends to numeric semantics: the written expression is the executed expression.
@@ -1166,6 +1591,15 @@ element in place (`a.v[ oak_lv_idx(i, N) ]`). Scalar elements use
 the private `oak_0index` macro, which checks the index once. Its
 digit-prefixed suffix keeps the C name `oak_index` available to an Oak
 function named `index`.
+
+The helpers take an index and a bound as 64-bit numbers. An index, a slice
+bound, a bound of `subslice` and the index of a store whose type is wider
+than 64 bits is saturated to the largest 64-bit number before a helper
+takes it (`u64_saturating_u128`), by the lowering, so it is out of bounds
+wherever its value is: no sequence is that long. Cut to its low 64 bits
+instead, an index of 2^64 + 1 is 1 and passes the check. The lowering
+writes the saturation in every body, a function literal's among them
+(§6a).
 
 The thing indexed, sliced, measured or stored through need not be a name.
 Where the emitter cannot read the container off the way the expression is
@@ -1217,10 +1651,47 @@ mutable `static`, as does a global placed in a section
 (`65-machine-memory.md`) and a measured constant (`60-effects-allocation.md`
 §10b), which the load-time initializer `oak_measured_init` writes once
 from the weak hook `oak_measured_value` after checking the declared
-range; owned arrays and records keep their storage. Shifts in a
-global initializer are the plain operator at the checked width, so
-`(u32(0xFFFF) << 16) | u32(0xFFFF)` is a C integer constant expression
-(R5); the checker has already bounded the shift count.
+range; owned arrays and records keep their storage.
+
+**The initializer of a global is evaluated by the compiler, and never by
+the C compiler** (`60-effects-allocation.md` §10a). A scalar the program
+wrote as one literal, or as a literal under one minus sign, is emitted as
+that literal: `200`, `-( 128 )`, `((f32)0x1.8p+00f)`. A constructor of a
+fixed-width integer type over such an integer literal is emitted as the
+conversion it is, which is exact: `u32(2048)` is `((u32)( 2048 ))`. It is
+that conversion where the checker resolved the call to the builtin, and not
+by its spelling: the construction of a refinement that is named like a
+builtin type is evaluated, so that its predicate is asked, and written at
+its base (with `u8: type = u16 where value < 300`, `u8(257)` is
+`((u16)(257))` and `u8(300)` is refused, `60-effects-allocation.md` §10a).
+Every other scalar, in a binding of a scalar, in a field of a record or in
+an element of an array or of a view of a list, is evaluated by the
+interpreter at the types the checker recorded, and emitted as the literal
+of its value: `(u32(0xFFFF) << 16) | u32(0xFFFF)` is `((u32)(4294967295))`
+(R5), `u128(u8(200) + u8(100))` is the two words of 44, `((((u128)0ULL) <<
+64) | 44ULL)`, a float is its hexadecimal literal and a `Bool` is
+`oak_Bool_True` or `oak_Bool_False`. A folded integer is written with the
+fixed-width type the checker gives the scalar (`int` with C's own, which
+has its width on every target), and the C compiler converts it to the
+binding's as the language does. A `&`, `|` or `^` of literals, for which
+the checker records no type, is written as the plain literal of its value.
+
+One evaluation (`codegen.FoldGlobals`, `codegen/global_folds.go`) reads
+the bindings in the order of the file and binds each that an initializer
+reads for the initializers after it; a binding whose every scalar is
+written as the program wrote it, and that no initializer reads, a table,
+is not evaluated at all. The last gate of the compilation asks it, and refuses a binding
+it has no value for (§5b); the emitter asks it again and writes what it
+recorded. Before this an initializer was evaluated only when it held a
+conversion or a read of a constant, or an operator of one of eight integer
+types or `Bool`, and everything else was a C constant expression: an
+operator or a constructor of a `u128` binding, a comparison at `u128`, a
+float operation, a constructor over a constructor. C promotes a narrow operand
+to `int`, so a narrower operation under a `u128` constructor had C's value
+and not the language's (`20-types.md` §11.1): `u128(u8(200) + u8(100))`
+was 300 in every built program, 44 for the initializers after it, which
+read the interpreter's value, 44 for the native lane, which reads a
+constant through the interpreter, and 44 for `oak prove`.
 
 ## 8b. String literals
 
@@ -1343,7 +1814,19 @@ symbol.
 An instance of a generic function that reads the body it is declared in
 is a function declared inside that body (`20-types.md` §11.2): the checker
 places it after its template, and the emitter makes a function of the
-unit of it like any other. The template itself emits nothing.
+unit of it like any other. The template itself emits nothing, and no pass
+of the emitter reads it: the types its signature and its body write are
+no types of the program, a function or a type it declares is declared by
+no lane, a binding of the package it assigns is a constant where nothing
+else assigns it (§8a), and the helpers and headers it would need are
+written for its instances. The passes used to read the declaration. The
+one that collects the types the program writes took `[2]T` in the
+signature of a generic function of a body for an array type and defined
+it over `oak_T`, which nothing declares, and the one that finds the
+functions declared in bodies entered the template and made a function of
+the unit of a function declared there: `oak vet` accepted both programs
+and the C compiler stopped on `unknown type name 'oak_T'`, the first
+with instances as without.
 
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
@@ -1378,7 +1861,11 @@ compilation option) also by a C `#line N "file"` directive naming its Oak
 source line, so C compiler diagnostics and debuggers attribute generated
 code to the Oak line that produced it. Spliced standard-library syntax is
 not from that file and receives no directive; a generic specialization's
-lines are its template's. Directives are off by default so the generated
+lines are its template's, and the lines of a helper's copy in its caller
+(§12) are the helper's, in the helper's file. In a file given alone the
+copy used to name its expansion where a file's name stands, `#line 2
+"inline:check:2"`, and an assertion that failed in it stopped the program
+with `assertion failed at inline:check:2:2`. Directives are off by default so the generated
 C stands on its own lines for backend inspection, and the golden corpus is
 recorded without them.
 
@@ -1489,10 +1976,12 @@ string literal (the name of a source file, the name the test host records
 for a kernel and its arguments, the name a measured constant is asked for
 by) and every diagnostic carry a name as the program wrote it.
 
-The other lanes that write a name into text: the Metal lane spells a
-kernel, its parameters, its locals and the fields of a record the same way
-(`56-kernels.md` §5), because the Metal compiler refuses the characters a
-C compiler does; the Lean extraction has an escape of its own
+The other lanes that write a name into text: the Metal lane writes every
+name of a kernel under a prefix of its own, a parameter, a local and a
+field with this spelling after it, and the name a host asks for a kernel
+by is this spelling of the kernel's (`56-kernels.md` §5), because the
+Metal compiler refuses the characters a C compiler does; the Lean
+extraction has an escape of its own
 (`95-extraction.md` §4a); the Wasm lane exports a function under its Oak
 name, which a Wasm name, a string of UTF-8, holds as it is.
 
@@ -1538,6 +2027,48 @@ them, the C scope of such a variable hides the global exactly where its
 Oak scope does, which is how every other name is resolved. In a unit
 without such a binding a variable named `time` is ordinary C and keeps its
 name, and a field keeps its name in every unit.
+
+**A call through a value.** A local, a parameter and the binder of a match
+arm may hold a function, and a call through one names the value:
+`step(x)`. The C preprocessor takes a name for a function-like macro
+wherever a parenthesis follows it, and which names the headers of a unit
+define that way is not the emitter's to list. Every target's headers
+define their own (the `<stdio.h>` of macOS has `putchar_unlocked(x)` and
+`getchar_unlocked()`, its `<stdlib.h>` brings `htonl(x)`, `<arm_neon.h>`
+has more than a thousand), and a target constant (`92-ffi.md` §2.11)
+includes any header the program names. So the callee of a call through a
+value is written in parentheses, `(step)( x )`, which is the form C
+itself gives for calling a function and not a macro of its name (C99
+7.1.4): no parenthesis follows the name, and no macro of any header takes
+the call. A direct call needs none, since it names a function's symbol,
+which stands under `oak_`. Without the parentheses a program whose
+function-typed local was named `putchar_unlocked` built, wrote a byte to
+standard output and never called the function the local held, and so did
+a function that declares `effects { }` or forbids `Host.Write`: the
+effect discipline (`60-effects-allocation.md` §2) reads the Oak program,
+where the call is a call of the value.
+
+**The headers come first.** Every header of a unit is first included
+before the first line that comes from the program: its types, its
+bindings and its functions. A section the emitter writes among them asks
+for its headers at the top of the unit (the hook of the measured
+constants, `60-effects-allocation.md` §10b, is written with the globals,
+after the types). A declaration and its uses are then read under one set
+of macros. Where a header defines one name as another (`#define
+sv_onstack sv_flags` in the `<stdlib.h>` of macOS), a record with a field
+of each name that was declared before the header and read after it was
+declared with two fields and read as if it had one: the built program
+read the wrong field. With the header first the C compiler sees one
+member twice and stops, which is the first case of the list at the end of
+this section.
+
+`TestACallThroughAValueIsNotAMacroOfAHeader` and
+`TestEveryHeaderOfAUnitComesBeforeTheProgram`
+(`codegen/header_names_e2e_test.go`) hold the two rules without a list of
+names: the first asks the host's preprocessor for the function-like
+macros of an emitted unit and calls a value of each name in every
+position that can hold a function, the second reads where the units of
+the feature programs include their headers.
 
 **Symbol names** are functions, types, and the specializations of both. A
 symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
@@ -1733,12 +2264,26 @@ emitter joins the test by being emitted.
 Not covered, because the user's names and the C library's still share one
 translation unit:
 
-- a value spelled like a macro, or a top-level binding spelled like a
-  declaration, that a C library adds to those headers beyond ISO C, or that
-  comes from a header outside that list: glibc's `major` and `minor`, a
-  global `close` in a program whose host shims include `<unistd.h>`, a
-  global named like an intrinsic of `<arm_neon.h>`. Which programs these
-  are depends on the target's libc;
+- a value spelled like an object-like macro, or a top-level binding
+  spelled like a declaration, that a C library adds to those headers
+  beyond ISO C, or that comes from a header outside that list: a local
+  `P_tmpdir` beside the `<stdio.h>` of macOS, a global `close` in a
+  program whose host shims include `<unistd.h>`, a global named like an
+  intrinsic of `<arm_neon.h>`. The C compiler stops at these. Where the
+  macro is another plain identifier, two names of the program are one C
+  identifier: two fields are one member twice, which stops the C compiler
+  too, and a variable hides the other where their scopes nest, so the
+  built program reads the wrong one (a local `sv_onstack` in a block of a
+  function whose local is `sv_flags`). Which programs these are depends
+  on the target's headers, and the emitter's lists hold the names of ISO
+  C only (library request D73 has the counts for each target). A
+  function-like macro no longer takes a call ("A call through a value"
+  above), and is no other danger to a value: without a parenthesis after
+  it the preprocessor leaves the name alone;
+- the symbol of an `export` marker, which is written as an identifier
+  where its wrapper is declared and defined, so a macro of a header
+  reaches it: `export("sv_onstack")` beside that `<stdlib.h>` defines
+  `sv_flags`;
 - names the emitter composes from two declarations (a layout assertion
   `oak_layout_off_<T>_<field>`, the constructor of a variant `tag_V`
   beside the tag of a variant `V`): the compositions are not injective,
@@ -1770,7 +2315,16 @@ or aggregate member) is not forced inline: an indirect call need not have a
 compile-time-known target. Direct source inlining and ordinary C optimization
 remain available. The shape judgment is the
 discipline analyzer's call-graph and loop walk (`InlineHelperShape`), so the
-backend and the recursion policy share one authority.
+backend and the recursion policy share one authority. A generic function
+that the helper's body declares is no part of the helper for the mark: the
+judgment is of the checked program, where no stage reads the declaration
+(`20-types.md` §11.2), and a loop in a generic function that nothing
+instantiates used to keep the function around it from the mark. The source
+transformation below is of the program before it is specialized and copies
+the declaration with the body, so it judges the helper by all of its body
+(`DeclaredHelperShape`): a helper that declares a generic function with a
+loop, a local of its type parameter or a pattern in it is not spliced,
+where the same helper without the declaration is.
 
 **Inlining as a source transformation.** The code-emitting stages
 (`EmitC`, `EmitNative`, `EmitExecutable`, `EmitNativeObject`) splice
@@ -1781,11 +2335,16 @@ package binding. Every argument is subject to the original call's loan
 rules, including an argument the helper never reads. The compiler checks
 the expanded program independently, allowing caller extent facts to prove
 the helper's element accesses (`50-borrowing.md`, "Proof through a
-helper"). The transformation is
+helper"). The program as written was accepted before the first call was
+expanded, by the same checkers, so an error that only the expanded
+program has is the compiler's and not the program's: it is an internal
+error of the inlining phase (`15-diagnostics.md` §13.1), where it used to
+be printed as a type error of the program, at a line of a helper that is
+right. The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
-locals, `__inl<N>_a<i>` for copied arguments, `__inl<N>_r` for the result,
+locals, `__inl<N>_arg<i>` for copied arguments, `__inl<N>_r` for the result,
 three spellings that cannot meet (a local named `a1` or `r` once collided
 with the temporaries) — a plain
 identifier argument can substitute for a parameter the helper never
@@ -1826,6 +2385,18 @@ a helper that writes through a span parameter
 is inlined only where nothing else in the statement is evaluated; a helper
 whose locals or copied arguments are not scalars, or whose tail holds a
 block, stays a call where the C form would need a block in an expression.
+A name the helper's body reads where no declaration of the body binds it
+is none of the helper's locals, whatever it is spelled like: a body may
+call the intrinsic `min` and declare a local `min` below the call, or in
+a function it declares further down (`10-syntax.md` §3). The renaming
+reads the scopes of the body and leaves such a use its spelling, and the
+name is one the helper reads from outside, so a caller that declares it
+keeps the call (§17). Renamed by its spelling, the use became a name
+nothing declares, and a build refused a program `oak vet` had accepted.
+The tokens of the copy keep the place the helper was written at: a
+diagnostic about the copy, the file and line an assertion in it reports
+when it fails, and its `#line` directives name the helper's line in the
+helper's file (§10).
 A direct call the pass leaves is still eligible for a forced-inline helper
 when the C-side conditions above hold; address-taken functions retain an
 ordinary callable definition. The semantic model, the language server, the Lean emitters, and
@@ -1903,12 +2474,18 @@ boundaries, so the expanded program computes what the calls computed.
     any depth, since each arm of a conditional is checked against what the
     conditional is checked against (`20-types.md` §3.1);
   - a statement whose value nothing reads, and the body of a unit
-    function.
+    function, where the tail has its type by itself (§16a): a name, a
+    call, an operator over one. Nothing types what nothing reads, so a
+    tail that takes its type from `R` would stand there without it: the
+    literal of `one: (): u64 = 4294967295` in `_ = one()` is an `int`
+    that `int` does not hold.
 
   In every other place the tail first initializes a typed result
   temporary `__inl<N>_r: R`, and the temporary takes the call's place: an
   operand, a declaration or an assigned name of another type, the result
-  of a function of another type, a name whose declaration states no type.
+  of a function of another type, a name whose declaration states no type,
+  and a statement whose value nothing reads where the tail takes its type
+  from `R`.
   A temporary holds a builtin scalar or a refinement of one. A result of
   another type (a record, a sum, an array, a view) stays a call where the
   place does not hold it to `R`, as an aggregate argument does; so does a
@@ -1969,8 +2546,8 @@ The first source and native rules are:
 | Transform | Admission | Validation | Observable effect |
 | --- | --- | --- | --- |
 | `source.inline.leaf.v1` | the private-leaf, effect, evaluation-order, and borrow-shape decision above | the executable-oriented program passes ordinary checking | the call is beta-reduced; caller extent facts can remove checks in the helper body |
-| `source.canonical.bool.v1` | a built-in Bool identity after type checking and monomorphization; every non-literal operand remains exactly once, and no literal token is mutated | a fresh checker accepts the changed monomorphic program; the original specializing checker retains fact authority | double negation, `&&`/`\|\|` identities, and identity Bool comparisons are absent for every backend; literal negation waits for typed OptIR |
-| `source.canonical.integer.v1` | a zero/one identity whose checked result and retained operand have the same exact fixed-width integer type; floats, widening expressions, and user-defined operators are excluded, and the non-literal operand remains exactly once | the same cloned post-specialization recheck | redundant `+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, and shifts by zero are absent for every backend |
+| `source.canonical.bool.v1` | a built-in Bool identity after type checking and monomorphization whose retained operand has the operator's type by itself (§16a); every non-literal operand remains exactly once, and no literal token is mutated | a fresh checker accepts the changed monomorphic program and gives every scalar expression of a rewritten declaration the type it had (§16a); the original specializing checker retains fact authority | double negation, `&&`/`\|\|` identities, and identity Bool comparisons are absent for every backend; literal negation waits for typed OptIR |
+| `source.canonical.integer.v1` | a zero/one identity at a machine integer type whose retained operand has the operator's type by itself (§16a): the checker gave the two one type, which is its identity of types and no width (an `int` beside `i32(0)` and a refined operand, which an operator reads at its base, have another), and the operand has it whatever stands around it: a name, a call, an element or a field, and what is built from those. Floats, widening expressions, and user-defined operators are excluded, and so is an identity whose retained operand takes its type from the operand that would be removed or from the operator's position (a literal, an operator between literals, a complement of one, a conditional of integers: `25-type-inference.md` §3a, `20-types.md` §3.1); the non-literal operand remains exactly once | the same cloned post-specialization recheck | redundant `+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, and shifts by zero are absent for every backend |
 | `elide-guards` | the exact accesses carry checked extent facts | the guardless assembly passes the lane seam checker and the selected body passes the native validation policy | per-access bounds guards are absent only where independently admitted |
 | `optir-emit` | a verified post-GVN/DCE/LICM CFG changed at least one operation and lies in the selector's closed vocabulary | target-neutral strict coloring or an independently verified and materialized spill plan succeeds; the selected assembly passes the seam checker and receives a proven or witnessed semantic-verifier verdict, never a trusted one | generic SSA cleanup and invariant motion affect shipping AArch64 and RV64 code |
 | `share-record-bases` | a scheduled acyclic AArch64 body repeats the same two- or three-instruction record-span element-base materialization and provides a dead declared scratch | the rewritten body passes the seam checker and receives a non-trusted whole-body verdict | later stride materializations and multiplies disappear while memory operations remain fixed |
@@ -2142,6 +2719,17 @@ resolution on the call (`InvocationExpression.ResolvedMethod`, the
 receiver never becomes an argument and explicit argument indices never
 shift (`50-borrowing.md` §9, receiver authority). Methods are forward
 declared with the functions, so definition order is free.
+
+The backend has a function for a method that a package declares, without
+a type parameter, for a receiver type written as one name. Every other
+declaration with a receiver is refused where code is generated
+(`OAK-C0304`, §5b): a receiver type that is not a name, which no call can
+name; a method with a type parameter, of which no instance is made; and a
+method declared inside a body that a call names. The last was lowered as a
+call of the method the package declares under that name, where the
+interpreter calls the body's, and it is refused at the body's declaration
+so that no build calls another method than the one a session and `oak
+prove` call.
 
 **Mangling.** The C name of `Type::method` is
 `oak_<len(Type)><Type>_<method>` (with the package prefix every function
@@ -2344,6 +2932,116 @@ shape of argument, a call, a conditional, a match, a block and a field of
 a call's result among them, and requires each program to build and to
 agree with the same program with its operands bound to locals first.
 
+## 15a. The depth of the emitted C
+
+A C compiler reads its input by recursion, as the parser of Oak does, and
+has limits of its own. clang refuses a file whose brackets (parentheses,
+subscripts and braces) nest deeper than 2,048, and its stack ends before
+that for some forms. The limits of Oak's parser (`10-syntax.md` §15) do
+not keep a program under them: they allow 1,024 levels of nesting, and a
+row of 100,000 operators or of 32,768 early returns, which is flat as it
+is written and a tree as deep as it is long. Emitted the way the tree
+nests, 3,000 guard clauses were 3,000 nested blocks, and a sum of 2,000
+terms a call inside a call 2,000 deep: `oak vet` accepted both and the C
+compiler stopped, at its bracket limit for the first and on a signal for
+the second. The backend therefore emits flat what the source wrote flat,
+and bounds the depth of what it emits (`codegen/codegen.go`,
+`codegen/sequence.go`):
+
+- **Early returns.** A conditional in return position is an `if` whose one
+  branch stands inside its braces and whose other stands after it, at the
+  depth of the `if`: `if ( c ) { return e; }` and then the rest. The
+  branch inside never runs into the one after: in a function that returns
+  a value it ends in a return, the continue of a tail call or a trap on
+  every path, and in a function that returns nothing it ends in `return;`.
+  The branch after the `if` is the second, or the first when it is the
+  first that goes on and the second that only leaves (`ok ? { } | { return
+  e }`), and the `if` then tests `!( c )`. A run of guard clauses
+  (`10-syntax.md` §2e) is in this way a run of `if` statements, however
+  the lowering nested it. Where a branch of a function that returns a
+  value is not known to leave, the conditional keeps its `else`.
+- **Arms of a sum type.** A match on a sum type in return position puts
+  each arm in a block under its guard, where its binding is declared. The
+  statements after `o ? .None => { return e } | .Some(v) => { }` and after
+  `x := try f()` (`10-syntax.md` §2d) are in the arm that went on, so a
+  run of them is an arm in an arm. Past 64 arms inside one another
+  (`maxArmNesting`) the last arm of a match stands after the guards: `if
+  ( !( o.tag == Some ) ) { __builtin_trap(); }`, then the binding and the
+  arm, at the depth of the guards. An arm whose binding repeats a name in
+  scope keeps its block, as does one that is not the last.
+- **Arms of one match.** The arms of a match in statement position are an
+  `if` and an `else if` for each arm after it, and those of a match over
+  literals that is an operand are a conditional operator for each. A C
+  compiler reads either chain by recursion, one level for each link. A
+  match of more than 256 arms (`maxChainedArms`) is not chained: each
+  guarded arm is an `if` of its own that ends in `goto oak__join_N;`, the
+  label stands after the last arm, and as an operand the match takes its
+  statement form. A later guard is evaluated only when no arm before it
+  matched, as in the chain. In return position each arm leaves and the
+  arms were side by side already.
+- **Operands.** One C expression nests at most 128 levels
+  (`maxOperandDepth`), counted as the parentheses, argument lists,
+  subscripts, casts and conditional operators that the emitted forms put
+  around their operands. An operand that deep is evaluated into a
+  temporary `T oak__seq_N = operand;` before the statement, by the pass
+  and with the types of §15, and the statement reads the temporary: a
+  long sum is a run of temporaries, each the sum so far. The order of
+  §15 is kept. When the members of a group that could observe an order
+  have their temporaries, at most one member still has an effect or can
+  trap, and C evaluates it before the operator that reads it; every other
+  member is pure, so the moment it is evaluated cannot be told. A checked
+  operation that traps therefore traps at the same term. An arm of a
+  conditional and the right operand of `&&` or `||` are not hoisted out
+  of for depth, as they are not for order: one that is too deep makes the
+  construct take its statement form, where each arm is a statement
+  position of its own. An operator over integer literals is emitted as
+  the constant it folds to and has no depth. What stands under `&` is
+  storage and is not held by value.
+
+The scope table of the emitter follows the same shape: a branch that
+stands after its `if` declares its names in the table of the block the
+`if` stands in, and no table is copied for it.
+
+**The limits these stay under.** Measured on darwin/arm64 with the forms
+the backend emits, each alone in a function. Apple clang 21.0 and LLVM
+clang 23.1 read 1,100 nested parentheses and end on a signal at 1,200;
+they read 350 nested casts `((u32)( x ))` and at 400 report `stack nearly
+exhausted` and end the same way, and they read 150 nested checked indexes
+of an owned array and not 200 (the index helper is a macro that puts five
+levels around its operand). A complement `((u8)~((u8)( x )))` is a cast
+inside a cast (§7) and counts as two: they read 190 of them nested and not
+200.
+Both refuse brackets nested deeper than 2,048; the clang of zig 0.16 reads
+every form up to that limit. A chain of `else if` ends Apple clang between
+3,000 and 5,000 links. Under blocks nested as deep as the bracket limit
+allows, the two clangs read 128 nested casts and not 200. So a level
+counts for what it costs the compiler that reads the least (a parenthesis
+as one, a cast or a unary operator as more, a checked index as eight), and
+128 levels are an eighth of what that compiler reads in a function that
+nests nothing and a quarter of what it reads under the deepest blocks.
+GNU gcc 16.2 has no limit on brackets and reads 20,000 of each nested
+form (10,000 casts) before it ends on a signal. The deepest expression of
+the prover's solver (`prove/solver`), 24 conditionals each in the second
+branch of the one before, measures 96 levels, and no function of it nests
+64 arms or matches 256, so the C emitted for the solver holds no such
+temporary, no arm after its guards and no arm set apart: it differs from
+what it was by the conditionals in return position alone.
+
+**None of this is a rule of the language.** The values, the traps and the
+order of evaluation are those of §15 and of `10-syntax.md` §3d, whatever
+the depth; the constants are this backend's, chosen under what the C
+compilers measured take.
+
+**Not bounded here.** A program whose own nesting is at the parser's limit
+is emitted as deep as it is written, a block for each nested block, loop,
+conditional and arm, which is within what the C compilers measured read.
+What the C compiler makes of a function that is flat and very long is the
+C compiler's: Apple clang 21.0 ends on a signal in its optimizer (the pass
+`IPSCCP`, at the end of its stack), at `--opt 1` and above, when a call
+passes a constant to a function of about 16,000 guard clauses, of a match
+of 20,000 arms or of a chain of 20,000 floating-point terms. `--opt 0`
+builds each, and LLVM clang 23.1 builds the guard clauses.
+
 ## 16. The optimization system
 
 The rules a backend optimization obeys, restating `05-ergonomics-and-cost.md`
@@ -2354,7 +3052,8 @@ Executable-oriented compilation has an explicit specialization boundary.
 The leaf inliner validates original calls and transforms the source before
 specialization. Transforms that need concrete types and values run after the
 specializing checker has produced the monomorphic program. A changed
-post-specialization program is checked again before any backend consumes it.
+post-specialization program is checked again before any backend consumes it,
+and held to the types the first check gave it (§16a).
 The specializing checker remains the authority for template ownership,
 resource, extent, and per-expression facts: a post-specialization rewrite may
 reuse those checked nodes and facts, but a fresh check cannot manufacture their
@@ -2836,6 +3535,125 @@ lowered with a proven verdict, every layer-A rewrite applied decided or
 law-backed — the layer applies nothing else, and reports the sites it
 left as written — nothing left to C.
 
+## 16a. What a rewrite of the checked program leaves
+
+Every source rewrite of a build puts a part of an expression in the place
+of the whole: the tail of a helper where its call stood, an operand where
+its operator stood. An expression has its type from the position it stands
+in as well as from what it is. A literal takes the type its position
+expects (`25-type-inference.md` §3a). A conditional or a match is checked
+arm by arm against the type its position expects and is a value of that
+type, and only without a position a value of the type its arms share
+(`20-types.md` §3.1). An operator reads a refined operand at its base
+(`20-types.md` §12) and has the type of its wider operand, and the checker
+gives an operator between an `int` and an `i32` the type `i32`. So the
+part had its type inside the whole, and the whole stood in another
+position.
+
+**The rule.** A rewrite keeps the checked type of what it leaves: the part
+that stands where the whole stood has the type the checker gave the whole,
+and it has that type, and each of its parts its own, whatever stands
+around it. And what a rewrite removes does nothing: it is a constant by
+what the checker resolved it to, and not by how it is spelled. `oak vet`
+runs no rewrite. A rewrite that does not hold the rule makes a build read
+another program than the one `oak vet` accepted.
+
+The rewrites, with what each removes and what gave a type to what it
+keeps:
+
+| Rewrite | It matches | It leaves | What typed the part | How the rule is held |
+| --- | --- | --- | --- | --- |
+| `source.inline.leaf.v1`, an argument (`compiler/inline.go`, `expand`) | `h(a)`, a call of a private leaf helper `h: (p: P): R` | `a`, where the body reads `p` | the declared type `P` of the parameter | `a` initializes a temporary declared `P`; or it is a name the caller declares `P`; or it is an integer literal and `P` a fixed-width integer, and it is written `P(a)` |
+| `source.inline.leaf.v1`, the value (`rewriteSlot`, `hoister.walkCall`) | the same call | the tail expression of `h` | the declared result `R` | the tail stands only where the place is declared `R` (a declaration annotated `R`, or given that annotation; a name declared `R` that is assigned to; the result of a function that returns `R`; a temporary declared `R`), or where nothing reads it and it has its type by itself; elsewhere the call stays |
+| `source.canonical.bool.v1` (`compiler/canonical.go`, `booleanIdentity`) | `!!x`; `x && true`, `true && x`; `x \|\| false`, `false \|\| x`; `x == true`, `true == x`; `x != false`, `false != x` | `x` | nothing: the operands of these operators are read without a position | `keepsItsType` |
+| `source.canonical.integer.v1` (`compiler/canonical_integer.go`, `integerIdentity`) | `x + 0`, `0 + x`; `x - 0`; `x * 1`, `1 * x`; `x / 1`; `x \| 0`, `0 \| x`; `x ^ 0`, `0 ^ x`; `x << 0`, `x >> 0`; the zero or the one a literal, or the constructor of a machine integer type over it | `x` | the zero or the one, where it is read first; the position of the operator, where `x` is | `keepsItsType` |
+
+The inliner runs before the check of the program the backends read, so
+what it writes is checked; it holds the rule by where it puts a tail and
+an argument, and its seams hold it to that (§9). The two passes of
+identities run after that check. They ask one question, in one place
+(`keepsItsType`, `compiler/rewritten_types.go`), before they replace an
+operator by its operand:
+
+1. The checker gave the operator and the operand one type. One type is
+   the checker's identity of types and not a width: an `int` beside
+   `i32(0)` is an operand of an `i32` sum, and a refined operand beside a
+   zero is an operand of a sum at its base.
+2. The operand has that type whatever stands around it. A name, a call
+   (a constructor and a conversion are calls), an element and a field
+   have; so have a comparison and a Boolean operator, whose operands no
+   position types; so has an arithmetic or bitwise operator whose
+   operand the checker reads first has, since that operand types the
+   other; and so has a conditional of Bools whose arms have, since a
+   Bool flows to no other type and a position that accepts one expects
+   a Bool or nothing. A literal, a sign or a complement over one, an
+   operator between literals and a conditional of integers have not: a
+   position that accepts an integer may expect any wider one of its
+   signedness.
+
+What an identity removes is a literal `true`, `false`, zero or one, or
+the builtin conversion of a zero or a one: a call the checker resolved to
+the conversion (`ast.CallIntrinsic`). A callee that is only spelled like
+a machine integer type is none. A program may name a refinement like a
+builtin type (`u8: type = u16 where value > 5`), and `u8(0)` is then the
+checked construction of the refinement, which traps outside its predicate
+(`20-types.md` §12): `x + u8(0)` stops the program on every lane, and
+until 2026-12-04 a build removed the operand and its trap. A type
+parameter may be spelled like a builtin type as well
+(`same[u8]: (x: u8): u16 = x + u8(0)`), and inside the function the name
+is the parameter (`20-types.md` §11.0b): the passes read each specialized copy, in which the
+checker resolved the call to the conversion or the construction of what
+instantiates it, so the identity is removed at `u16` and stays, and
+traps, at a refinement whose predicate excludes zero. The other operand
+is kept once, whatever it does: a division that traps, a construction
+that traps, a call that writes.
+
+The inliner knows one conversion by its spelling: it writes an integer
+literal that stands for a parameter of a fixed-width type `P` as `P(a)`.
+Where the program names a refinement `P` it does not, and the literal
+initializes a temporary declared `P`: the checker reads the name as the
+builtin type where a type is written and `P(a)` as the construction of the
+refinement, so the conversion it would write is none. It writes nothing
+inside a generic function: it expands a call that the check of the
+unchanged program resolved to a function of the package, and a call in a
+generic function is resolved in its instances.
+
+An identity that does not pass is left as the program wrote it. Nothing
+is written in its place: a conversion around the operand (`u64(5)` for
+the 5 of `u64(0) + 5`) would be a node the first checker never read, and
+that checker stays the authority for what a backend reads by position
+(§16). What the rule gives up is an identity whose operand its position
+would have taken as it is: one over a conditional of integers,
+`(c ? a | b) + 0`, where the position of the sum expects the type of `a`
+and `b` or expects nothing, and one over a refined or a machine-sized
+operand where the position is declared with the operator's type
+(`r: u16 = s + 0`). No program of the tree has either: the C emitted for
+the tree is the same, byte for byte, as it was before the rule.
+
+**The check.** The check a build makes of the rewritten program
+(§16) holds the rule from outside. It asks two things: that the checker
+accepts the rewritten program, and that every expression of a
+declaration a rewrite changed, whose type is an integer, a float or a
+Bool, has in that check the type the first check gave it. The second is
+what an acceptance alone does not show: `q := u32(0) + (c ? a | b)`
+over two `u8` names, rewritten to `q := c ? a | b`, is accepted, with
+`q` a `u8` and the `q + 200` below it a `u8` sum. A failure of either is
+the compiler's own, an internal error of the optimization phase
+(`15-diagnostics.md` §13.2), and no backend runs.
+
+The table of these rewrites is `internal/keptoperands`: for each
+identity and each way the inliner binds a parameter or seats a tail, an
+operator over an operand that its position types, that has a type of its
+own, or that has a type of its own which is not the operator's, at every
+integer type, at Bool and at the floats, in every position an operator
+stands in; an operand that stops the program or writes, which an
+identity keeps once; and a removed operand that is spelled like a
+conversion and is the construction of a refinement, or the conversion
+to a type parameter of that name. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
+that the check a build makes accepts every row `oak vet` accepts, and
+`TestWhatIsTypedAloneKeepsItsTypeInEveryPosition` holds the second
+condition to the checker by experiment.
+
 ## 17. Names a rewrite moves
 
 An identifier carries no resolution. The checker, the interpreter and each
@@ -2864,7 +3682,7 @@ does not have.
 
 | Rewrite | What it writes or moves | How the names keep their meaning |
 | --- | --- | --- |
-| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. |
+| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings, with the names of the copy that mean them by scope: one of that spelling that no declaration of the body binds where it stands, above the local or outside the function that has it for a parameter, keeps its spelling. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
 | The capturing-literal pass, a bound literal (`60-effects-allocation.md` §11) | The literal, from the local it is bound to, to its one use. | Every name the literal reads from the body must find at the use what it found at the binding. A binder in the way takes `__clos<n>_<name>`; a local in the way leaves the literal where it is. The one mention must be of that local, by scope. |
 | The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
 | The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |

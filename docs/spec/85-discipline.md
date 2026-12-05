@@ -45,7 +45,7 @@ rejects exactly when the profile is strict. Concretely:
 
 | Owner of the warning | Effective profile |
 | --- | --- |
-| the root package, a package of the root module, or any package outside every module (a single-source build, a REPL session without `oak.mod`) | `--profile` when given, else the root manifest's `profile`, else `default` |
+| the root package (a directory, or a file given alone, which is the root package of one file and a package of the module its directory stands in, `115-tooling.md` §1), a package of the root module, or any package outside every module (a file or a directory that no `oak.mod` stands above, a REPL session without one) | `--profile` when given, else the root manifest's `profile`, else `default` |
 | a package of a dependency module | that module's `profile`, else `default` |
 | the spliced bootstrap library (`import(std)`, `import(testing)`) or a standard library package | `default` — the standard library has no manifest and is judged by its own tests |
 | a monomorphized clone of a generic function (stamped with its instantiation, not a package) | the root profile, so a strict root never loses a warning to a missing stamp |
@@ -86,6 +86,37 @@ the body that stands before the function, and else the package's
 in each of them: `use` declared above the body's `pick` was read as
 calling it, where every lane calls the package's `pick`, and a recursion
 through the package's function was accepted.
+
+A generic function is a template and no function of the program: its
+instances are (`20-types.md` §11.2). The analysis is of the checked
+program, where a template of the package is gone and one declared inside
+a body stays in the body beside its instances. It reads the instances as
+the functions they are, a function of the program for an instance that
+reads nothing of the body and a function declared in the body for one
+that does, and it reads nothing of the declaration: a call in it is no
+call, a function it names as a value is named by no lane, a loop in it is
+no loop (§3), and a binding of the package it assigns is assigned by an
+instance or by nothing. The declaration used to be a function of its
+body for the analysis. A recursion in a generic function that nothing
+instantiates was refused (`OAK-D0101`); one whose own call is a tail call
+was refused in every state, since a function declared in a body is not
+lowered to a loop, where its instance is a function of the program and
+is; and a call of the function around it, in a declaration that nothing
+instantiates, was counted among that function's calls of itself, so a
+function whose only self call is a tail call was recorded (`OAK-D0102`)
+and left as calls, and a deep recursion ended a build at `--opt 0` on a
+signal where the same generic function at package level gives its value.
+
+Which call is the function's own, and which a call of a member of its
+cycle, is the checker's record of the call (`83-modules.md` §3.4), and
+the record of a call of an instance is the instance's. The checker
+recorded the call of an instance of a constrained function declared in a
+body as a call through a value, the instance's call of itself among them.
+Such a function whose own call is a tail call was recorded (`OAK-D0102`)
+and left as calls, and so was a tail cycle of equal signatures through
+it, where the same function without the constraint, or at the package,
+is a loop: at `--opt 0` and natively a deep recursion ended the program
+on a signal.
 
 Current enforcement:
 
@@ -203,7 +234,10 @@ Every loop must have a statically evident bound (Power of Ten rule 2).
 Enforced: the canonical bounded counter shape is recognized as carrying its
 own bound (`Oak.BoundedLoop` proves such a loop runs at most `bound - i`
 iterations). Every other `while` records the obligation `OAK-D0103`
-(warning), which the strict profile rejects. The shape is all of:
+(warning), which the strict profile rejects. A loop is one of a function
+the program has: a loop in a generic function is recorded for each
+instance and never for the declaration, in a body as at package level
+(§2, `20-types.md` §11.2). The shape is all of:
 
 - **The condition** is `i < bound` or `i <= bound`, with the counter `i` a
   variable on the left.
@@ -246,7 +280,16 @@ integer-type constructor applied to one integer literal: `k = k + 1` and
 `while k < u32(10)` the same bound, exactly as `25-type-inference.md` §3a
 makes them the same expression. The discipline analysis runs before
 literal typing would fold the constructor, so it recognizes the constructor
-itself; a constructor over anything but a literal is not a constant.
+itself; a constructor over anything but a literal is not a constant. The
+constructor is the builtin's where the type checker bound the call to it
+(`83-modules.md` §3.4): the construction of a refinement declared under
+the name of an integer type, `u32: type = u16 where value > 5`, is a
+checked construction and no constant here, as it is none under a name of
+its own (`20-types.md` §12). The analysis read the callee's spelling
+there, as it did for the builtins that run no code of the program and for
+the members of a compiler-known library; it asks the binding
+(`discipline/callee.go`), and the spelling only for a tree no checker has
+typed.
 
 The `OAK-D0103` record names the enclosing function in its title, points its
 primary label at the `while` statement, and says which part of the canonical
@@ -332,7 +375,15 @@ trap. The operands must share one of those types: `OAK-T0605` rejects a
 width or integer/float mismatch (there is no implicit promotion) and any
 operand the message could not print (records, views, strings — assert on a
 field or element, or use `assert` with a `Bool`). The interpreter evaluates
-both forms with the same message; the Lean extraction models them as the
+both forms with the same message: it names an operand as the type the
+checker recorded for the call reads it, so a `u64` of 2^63 or more is the
+unsigned number in a session as in the built program (until 2026-12-04 the
+interpreter named the 64 bits it holds, signed: `got -6` for
+18446744073709551610), and a `u128` is in decimal in the built program as
+in a session (until the same day a hosted build printed its two halves in
+hexadecimal, `got 0x0000000000000000fffffffffffffffa`;
+`docs/notes/library-language-requests-2026-11.md`, D64). The Lean
+extraction models them as the
 trap alone (`none` when the comparison fails), not the printed values. The
 `testing` prelude's `test_check_eq_*`/`test_check_ne_*` are the counterpart
 for property tests (`110-testing.md`): the failure keeps its invariant id as

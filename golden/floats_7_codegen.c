@@ -451,7 +451,16 @@ static inline void oak_assert_ne_f64(f64 got, f64 want, const char *file, u32 li
 static inline void oak_assert_eq_u128(u128 got, u128 want, const char *file, u32 line) {
   if (!(got == want)) {
 #if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)
-    fprintf(stderr, "oak: assertion failed at %s:%u: got 0x%016llx%016llx, want 0x%016llx%016llx\n", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);
+    u128 values[2] = { got, want };
+    char text[2][40];
+    const char *shown[2];
+    for (int side = 0; side < 2; side++) {
+      char *digit = text[side] + 39;
+      *digit = 0;
+      do { *--digit = (char)('0' + (int)(values[side] % 10)); values[side] /= 10; } while (values[side] != 0);
+      shown[side] = digit;
+    }
+    fprintf(stderr, "oak: assertion failed at %s:%u: got %s, want %s\n", file, (unsigned)line, shown[0], shown[1]);
 #else
     oak_report("assertion failed (assert_eq; values need a hosted build)", file, line);
 #endif
@@ -461,7 +470,16 @@ static inline void oak_assert_eq_u128(u128 got, u128 want, const char *file, u32
 static inline void oak_assert_ne_u128(u128 got, u128 want, const char *file, u32 line) {
   if (got == want) {
 #if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)
-    fprintf(stderr, "oak: assertion failed at %s:%u: got 0x%016llx%016llx, want anything but 0x%016llx%016llx\n", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);
+    u128 values[2] = { got, want };
+    char text[2][40];
+    const char *shown[2];
+    for (int side = 0; side < 2; side++) {
+      char *digit = text[side] + 39;
+      *digit = 0;
+      do { *--digit = (char)('0' + (int)(values[side] % 10)); values[side] /= 10; } while (values[side] != 0);
+      shown[side] = digit;
+    }
+    fprintf(stderr, "oak: assertion failed at %s:%u: got %s, want anything but %s\n", file, (unsigned)line, shown[0], shown[1]);
 #else
     oak_report("assertion failed (assert_ne; values need a hosted build)", file, line);
 #endif
@@ -668,9 +686,8 @@ i32 oak_main(  ) {
     f64 half   = ( ((f64)( n )) * ((f64)0x1p-01) )  ;
     if ( ( bits == ((u32)( 1084227584 )) ) && ( half == ((f64)0x1.4p+01) ) ) {
       return 0    ;
-    } else {
-      return 1    ;
     }
+    return 1  ;
 }
 
 int main(void) {

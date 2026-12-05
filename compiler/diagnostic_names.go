@@ -95,7 +95,28 @@ func (n *diagnosticNames) finish(diagnostics []*diagnostic.Diagnostic) {
 		if !names.empty() && d.Source != "asm" && d.Source != "native" {
 			d.MapText(names.spell)
 		}
+		// A copy of a helper in its caller holds names of the expansion's
+		// (compiler/inline.go).
+		if strings.Contains(d.Title, inlinePrefix) || holdsInlinedName(d) {
+			d.MapText(spellInlinedNames)
+		}
 	}
+}
+
+// holdsInlinedName reports whether a label or a line of advice of d holds a
+// name an expansion made.
+func holdsInlinedName(d *diagnostic.Diagnostic) bool {
+	for _, label := range d.Labels {
+		if strings.Contains(label.Message, inlinePrefix) {
+			return true
+		}
+	}
+	for _, advice := range d.Advice {
+		if strings.Contains(advice.Message, inlinePrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // place moves a diagnostic whose cause is in the spliced library from its
@@ -179,6 +200,17 @@ func (n *diagnosticNames) instanceNames() instanceNames {
 				continue
 			}
 			names.symbols[symbol] = application
+			// A diagnostic is built with the compiler's prefixes of a name
+			// taken away (diagnostic.newDiagnostic, ast.SourceSpelling),
+			// and the symbol of an instance of a generic function declared
+			// in a body is made of one: `0in1_pick_u32` stands in a text
+			// as `pick_u32`, which is the instance `pick[u32]` there too.
+			if spelled := ast.SourceSpelling(symbol); spelled != symbol && !n.written[spelled] {
+				written := ast.SourceSpelling(application)
+				if _, known := names.symbols[spelled]; !known && spelled != written {
+					names.symbols[spelled] = written
+				}
+			}
 			// The symbol of an instance of another package's declaration
 			// is the declaration's internal name and the argument, and may
 			// read as an internal name itself: `sort__sort_uspan_u64` is

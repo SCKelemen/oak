@@ -166,10 +166,50 @@ hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
 ```
 
 Which pair of variants is meant is read from the function's declared
-return type, `Result[…]` or `Option[…]` — the same fact that makes the
-re-raise well typed: an `Option` operand in a `Result` function is a type
-error at the generated arm, and so is an operand whose error type differs
-from the function's. The form is legal only where the block's value is
+return type, `Result[…]` or `Option[…]`, as it is spelled. What the name
+spelled there is, and what the operand is, the type checker decides, where
+it resolves both and before it reads the arms of the match
+(`typechecker/propagation.go`), by asking what the arms need:
+
+- the function's result is a sum type with the variant the `try` leaves
+  the function with, carrying a payload for `Err` and none for `None`
+  (and, for `try e` as a block's value, the variant `Ok` or `Some` with a
+  payload);
+- the operand is a sum type with the two variants of the pair and no
+  third that a value of its type can be, `Ok` or `Some` carrying a
+  payload and the other carrying one or none as the pair has it;
+- what the operand's `Err` carries flows to what the `Err` of the
+  function's result carries (and the payloads of `Ok` or `Some` likewise,
+  for `try e` as a block's value).
+
+A `try` that does not meet this is refused once, at the `try`, with
+`OAK-M0402`, in terms of the program's types: an `Option` operand in a
+`Result` function is `try: the operand's type Option[u32] has no variant
+Ok and no variant Err: its variants are Some and None`, and an operand
+whose error type differs from the function's is `try: the operand's Err
+carries Fault, and the Err of the function's result Result[u32, Other]
+carries Other`. The arms of the match are the lowering's and not the
+program's, so the warnings for an arm that is ruled out (`OAK-T0202`,
+`OAK-T0203`, `35-pattern-analysis.md` §10) are not issued for them: a
+`try` whose operand cannot be the `Err` where it stands has no arm that
+the program could remove.
+
+A name that no declaration of a type has is no type, and nothing is
+judged of it. It is reported where it is written (`unknown type
+Option`), and the `try` says of it what every other use of the name
+says, `ADT type Option not found` (`OAK-T1002`): a file of a package
+that is checked without the file that declares its `Result` is told of
+the name, and not that a type which is not there "is not a sum type".
+
+Found after the review (requests note, D69). The arms were read as the
+program's own, and each of these was refused in words about a match the
+program does not hold: `variant None not found in ADT Option` for a
+program's `Option` with the variants `Present` and `Absent`, `match is
+not exhaustive` for a `Result` with a third variant, `variant pattern
+used on non-ADT type` for a record under the name, `variant Err payload:
+expected u8, got u32` for the two error types.
+
+The form is legal only where the block's value is
 the function's result: the body, and a block that is the tail expression
 of such a block (the arms of a tail `?`; a bare nested `{ … }` is a
 statement whose value is `()`, not a tail expression). Anywhere else the re-raise would
@@ -185,13 +225,32 @@ written, `T` must be the payload's type: the synthesized binding carries
 it, and the checker reports `try binds a: u64, but the payload is u32` at
 the name. A function literal with a declared `Result` or `Option` return
 type is a function of its own: a `try` in its body propagates from the
-literal (`compiler/e2e_feature_pass_test.go`). The return type is read as
+literal (`compiler/e2e_feature_pass_test.go`). So is a function declared
+inside a body, generic or not (§3): a `try` in the tail block of its body
+propagates from it. The lowering used to visit the functions of the
+package and the literals, and a `try` in a function declared in a body
+was refused as one that does not return from the function (`OAK-M0401`),
+where the same function at package level builds. The return type is read as
 spelled — `Result[…]` or `Option[…]` — not through a nominal alias. The
 generated binders are `oak_try_err_N` and `oak_try_ok_N`, numbered per
 declaration; a program that spells the same name is not captured, since
 the arm reads only the binder it declares. There is no `try` for a function
 returning anything else, and no non-local exit: the constitution's rule
-that a result is the only way out stands (`85-discipline.md` §3a).
+that a result is the only way out stands (`85-discipline.md` §3a). A `try`
+in a function whose result is written otherwise is `OAK-M0401`, and the
+diagnostic says what the result is written as (`the function's result is
+written Maybe`), or that the function declares none.
+
+**Not settled** (road map, question 65): whether a program may declare a
+type named `Result` or `Option` of its own. The implementation accepts
+the declaration in a program that does not import the library's, and a
+`try` in a function whose result is spelled with the name is judged as
+above, by what the type is: a program's `Result[A, E]: type = | Ok: A |
+Err: E` propagates, whatever the order of its variants and the order or
+the number of its parameters, and so does an operand of another sum type
+that has the two variants. One with other variants, a third variant, an
+`Err` that carries nothing, a record or an alias under the name is
+`OAK-M0402`.
 
 **Lean** (`Oak.Propagation`): the lowered match is bind on `Except` and
 on `Option` (`tryResult_eq_bind`, `tryOption_eq_bind`); the re-raise
@@ -312,6 +371,24 @@ find: (v: [*]u32, want: u32): u32 {
   other statement, its own name, its parameters and the names its body
   reads (`90-backend.md` §17). After `o ? .None => { return 0 } | .Some(k)
   => { }`, a declared `use: (): u32 = k` reads the package's `k`.
+- The rest of the block goes to the arms that go on, whichever they are:
+  `c ? { } | { return e }; rest` is `c ? { rest } | { e }`. An arm every
+  path of which returns takes nothing. Where more than one arm goes on,
+  as in `c ? { g ? { return e } }; rest`, each needs the rest: the last
+  takes the statements and every other one a copy, still without a flag.
+  A copy holds the conditionals after it, which copy in turn, so the
+  copies of one body are held to the size of the body (§15). Past that, a
+  conditional of a function without a value, or of one whose declared
+  result is a scalar (an integer or a float type, or `Bool`), is joined:
+  a return in it sets the flag and the cell as a return in an unsafe block
+  does, nothing is put into its arms, and after it the lowering places
+  `return__done ? { return return__value }`, which takes the rest once.
+  A function with any other result has its copies as before, without a
+  bound. Joined, it would need the cell, and its result may have no zero
+  value to declare the cell with (§2), or may be a view or a span, which
+  is not assigned to a binding that exists (`OAK-B0101`,
+  `50-borrowing.md` §4): whether such a function is to be joined, and
+  refused where the cell cannot stand, is not settled.
 - Expression operands evaluate in source order. If an operand returns, the
   function exits with its value. Earlier operand effects are visible and
   later operands are skipped. This applies to calls, aggregate elements and
@@ -368,6 +445,18 @@ through the ordinary checker on the lowered form.
 The lowering chooses fresh names for its temporaries. They contain `__`,
 which no source may write, in a file given alone or in a package
 (`83-modules.md` §7, `OAK-M0108`), so no binding of the program meets one.
+
+The spellings the lowering gives are for bindings whose scopes are apart
+in the source, and they change no rule. A local, and a parameter of a
+function declared in the body, may not repeat a name in scope
+(`OAK-T1003`, `83-modules.md` §3.4), in a function that holds a `return`
+as in one that holds none: a local under the name of the binder of the arm
+it stands in, of a local of a block around it, of a parameter or of a
+declaration of the package is refused where it is declared, and the
+diagnostic names it as the program wrote it. The lowering took such a
+declaration for one more binding of the name and spelled it apart from
+the one it repeats, so that with an early return anywhere above it every
+command accepted it, and every lane built the program.
 
 ## 3. Functions
 
@@ -454,6 +543,14 @@ binding declared inside a body is the foreign function for the rest of its
 block (`92-ffi.md` §2.3). A generic function does not hold a declaration
 yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
 beside a function literal bound to a local, is not settled.
+
+This section is about functions. The parser reads a declaration of a type
+and of a method wherever it reads a statement, and whether a body may
+hold either is **not settled**: the checker takes them, a session and
+`oak prove` run them, and the compiled lanes refuse a type of a body that
+the program names (`OAK-C0303`) and a method of a body that a call names
+(`OAK-C0304`), since the C backend has no place for either
+(`90-backend.md` §5b).
 
 A name in the body of a function declared inside a body means what it
 meant where the function is declared: a declaration of the body that
@@ -938,6 +1035,16 @@ names no type, and its value, an anonymous record, is one the compiled
 lanes do not lay out (`90-backend.md` §5b); a value that is dropped needs
 no layout, so they evaluate the fields and lay nothing out.
 
+**Not settled:** braces that hold one declaration without a value,
+`{ q: u32 }`. By the rule above they are record syntax, a name and a colon
+and then the closing brace before any `=`, and the field's value is the
+name of a type. The checker reads such a field as the type, which is how a
+session shows a shape, and no compiled lane has a value for it, so a
+compilation that generates code refuses the field (`OAK-T1001`,
+`90-backend.md` §5b). As a block the braces would declare `q`. Which of
+the two the form is, and what the name of a type means where a value
+stands, is not decided.
+
 ## 5. Separators
 
 Commas delimit elements inside data/parameter/type argument lists:
@@ -1128,7 +1235,9 @@ Oak admits the left-associative pipeline operator `|>`. `value |> f` is equivale
 
 A leading-dot lowercase identifier is a structurally polymorphic field accessor: `.name(record)` is equivalent to `record.name`, and `record |> .name` selects `record.name`. Leading-dot uppercase identifiers remain inferred ADT constructors (`.Ok`, `.Some(value)`). The accessor requires exactly one argument and works for every record or struct whose type guarantees that field; it captures no environment and causes no record boxing.
 
-An accessor is also a first-class function when a concrete unary function type supplies its layout: `getter: (Person) -> string = .name` and `map(.name, people)` specialize `.name` to the selected struct at that use site. Generic-call inference first learns the record type from the other arguments, then learns the accessor result from that record's field. A bare inferred binding such as `getter := .name` is rejected because it supplies no concrete layout. Native lowering uses a typed static field-projection function and an ordinary function pointer; it introduces no closure environment, dispatch table, allocation, or boxing.
+An accessor is also a first-class function when a concrete unary function type supplies its layout: `getter: (Person) -> string = .name` and `map(.name, people)` specialize `.name` to the selected struct at that use site. Generic-call inference first learns the record type from the other arguments, then learns the accessor result from that record's field. A bare inferred binding such as `getter := .name` is rejected because it supplies no concrete layout (`OAK-T1005`). Native lowering uses a typed static field-projection function and an ordinary function pointer; it introduces no closure environment, dispatch table, allocation, or boxing.
+
+**Not settled:** an accessor that no position types and that is no such binding: one evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), one a match inspects, and a binding inferred from an array of accessors. The interpreter has a value for the accessor, so a session and `oak prove` run these. The compiled lanes have no function to lower it to and refuse it (`OAK-T1005`, `90-backend.md` §5b). Whether the rule of the binding holds for them on every command is not decided.
 
 ## 13. Uniform call syntax
 
@@ -1163,7 +1272,13 @@ Resolution of `recv.f(args)`, in order:
    type (`Box[u8]`, `Maybe[u8]`) is declared by the package that declares
    the generic type, and `f` may be a generic function
    (`get[T]: (b: Box[T]): T`).
-4. Nothing found is an error naming `f` and the receiver's type.
+4. Nothing found is an error naming `f` and the receiver's type
+   (`OAK-T1001`): the label names the function the call is a call of, and
+   the plain call `f(recv, args...)` the form stands for is refused for a
+   name with no binding. Where the receiver is written as the name of a
+   compiler-known library that a declaration of the program has taken
+   (`arm64.rev32(x)` under a record type `arm64`), the diagnostic says so
+   (`92-ffi.md` §2).
 
 The rewritten call is then checked exactly as `f(recv, args...)`: arity,
 argument types, generic inference, borrow and effect rules, and the
@@ -1195,6 +1310,18 @@ in the C compiler; they refuse the shape as the index it is written as
 (`OAK-T1104`, `90-backend.md` §5b). A name in brackets that is no method
 of the type is an index for every command, and is refused where the value
 cannot be indexed.
+
+Three declarations with a receiver are **not settled** either. This
+section resolves a method call for a value of a declared sum type, and
+says nothing of a method declared for another type, `fn (v: []u8)
+total()`, which no call can name; of a method that declares a type
+parameter; or of a method declared inside a body, which the checker binds
+in the body's scope, where it hides the method the package declares for
+the receiver as a function declared in a body hides a function (§3). The
+checker takes all three, and a session and `oak prove` call the body's
+method. The compiled lanes have no function for them and refuse them
+where they are declared (`OAK-C0304`, `90-backend.md` §5b and §13): the
+first and the second always, the third when a call names it.
 ## 14. Operator definitions
 
 An `operator(SYM)` marker before a function declaration binds the symbol
@@ -1216,6 +1343,17 @@ spelled-out call, whose diagnostics name `add`. Nothing is dispatched and
 nothing is hidden: every `+` on a `Vec` names one function a reader can
 find in the package that declares `Vec` (`00-constitution.md`, no hidden
 work).
+
+The function may be named like a compiler builtin, where a declaration
+of the package may take such a name (`83-modules.md` §3.4): `operator(+)
+fma: (a: Vec, b: Vec): Vec`. `a + b` is then the call of that function
+and never of the builtin, in every lane, as `fma(a, b)` written there by
+the program is. The call the elaboration writes carries what the checker
+resolved the operator to, a function of the package or the function's
+own call, like a call the checker typed (`90-backend.md` §5b), so no
+stage behind the checker reads it by its spelling. The name of a
+primitive type is not such a name: a function `u32` is refused
+(`OAK-T1003`), bound to an operator or not.
 
 Rules:
 
@@ -1428,6 +1566,25 @@ tree, in nodes:
   allows the statements at its end. A file in which a line of operators
   stands over such a function is measured as a whole and held to the same
   depth.
+- A conditional that holds a return and has more than one arm that goes
+  on has the statements after it in each of those arms, a copy in every
+  one but the last (§2e), and a copy holds the conditionals after it,
+  which copy in turn. What the conditionals of one body copy is held to
+  the size of the body: all the copies together may hold as many nodes
+  as the body does when the first of them is asked for, so a lowered body
+  is at most twice what was written. The conditional whose copies would
+  pass that is joined through the function's flag and cell instead, and
+  so is every such conditional the lowering reaches after it in the body.
+  The test of the flag that follows a joined conditional takes what
+  follows as a guard clause does, five nodes down, and is held to the
+  limit above with the guard clauses of its function. This bounds a
+  function without a value and one whose declared result is a scalar.
+  **For a function with any other result nothing bounds the
+  copies**: n conditionals of two such arms, one after another, are 2^n
+  copies of the end of the body, and eighteen of them take `oak vet` a
+  minute and 5.7 GB. Bounding them means joining them, which refuses a
+  function whose result has no zero value or borrows; that is not
+  settled (§2e).
 
 **What the passes behind the parser may rely on.** The tree of a file is at
 most 4096 nodes deep where nothing stands in a long row, four for each

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/modules"
 )
@@ -176,15 +175,16 @@ func relativeOrAbs(dir string) string {
 }
 
 // Compilation builds a Compilation for a package directory or a single
-// source file. A file whose only imports are the bootstrap modules
-// (import(std), import(testing)) compiles alone. A file that imports a
-// package by path, such as import("host"), compiles as a one-file root
-// package: its imports resolve through the module enclosing its directory
-// and the standard library, as a package directory's would, and sibling
-// files are not part of it. Either way the file is under the import rules
-// of a file (docs/spec/83-modules.md section 3, compiler/import_rules.go):
-// the in-memory route is the REPL's too, and a file asks for neither of
-// the things a session asks of it.
+// source file. A file given alone is the root package of one file
+// (docs/spec/83-modules.md section 2), and it is loaded as its directory
+// is loaded, with that one file for its sources
+// (compiler.Compilation.WithFile): one loader holds a file and a directory
+// to the same rules, so the two have one answer. Sibling files are not
+// part of it.
+//
+// This is the one place a command turns a file it was given into a
+// compilation. A file used to take one of two ways from here, chosen by
+// what it imports, and neither was the directory's: see WithFile.
 func Compilation(target string) (compiler.Compilation, error) {
 	info, err := os.Stat(target)
 	if err != nil {
@@ -197,35 +197,26 @@ func Compilation(target string) (compiler.Compilation, error) {
 	if err != nil {
 		return compiler.Compilation{}, err
 	}
-	single := compiler.New().WithSource(target, string(source))
-	if !importsPackages(single) {
-		return single, nil
-	}
-	// The one file of the package is named as the command was given it,
-	// the name the single-source path gives it too, so that a diagnostic
-	// spells a single file one way whichever path compiles it
+	// The one file of the package is named as the command was given it, so
+	// that a diagnostic spells a single file one way
 	// (docs/spec/15-diagnostics.md section 2).
-	return compiler.New().WithSessionSources(filepath.Dir(target), map[string]string{
-		target: string(source),
-	}), nil
+	return compiler.New().WithFile(target, string(source)), nil
 }
 
-// importsPackages reports whether a single-file compilation imports
-// anything beyond the bootstrap modules. A file that does not parse reports
-// false, so the error comes from the ordinary single-file path.
-func importsPackages(single compiler.Compilation) bool {
-	tree, err := single.Parse().Get()
+// GeneratedFile builds a Compilation for a file oak itself wrote and builds
+// with `oak build --generated`, such as the witness driver of the prover's
+// shell (compiler.Compilation.WithGeneratedSource). Such a file is no
+// package of a program: it is one text, compiled as a bare source, which
+// loads no package. Its identifiers may contain the reserved sequence that
+// joins a package to a member in the names the compiler makes
+// (docs/spec/83-modules.md section 7), and beside a loaded package one of
+// them could be the name of that package's member: under the loader the
+// witness driver's `utf8__valid` was the standard library's `utf8.valid`,
+// declared twice.
+func GeneratedFile(target string) (compiler.Compilation, error) {
+	source, err := os.ReadFile(target)
 	if err != nil {
-		return false
+		return compiler.Compilation{}, err
 	}
-	for _, stmt := range tree.Root.Statements {
-		imp, ok := stmt.(*ast.ImportStatement)
-		if !ok {
-			continue
-		}
-		if imp.Alias != nil || imp.Path == nil || (imp.Path.Value != "std" && imp.Path.Value != "testing") {
-			return true
-		}
-	}
-	return false
+	return compiler.New().WithSource(target, string(source)).WithGeneratedSource(), nil
 }

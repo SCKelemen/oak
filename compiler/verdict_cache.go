@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/buildcache"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -65,7 +66,106 @@ const (
 	// trap walk outside loops is charged (asm.spanReadWorkLimit,
 	// asm.trapWorkLimit). A verdict stored before may be a proof the
 	// allowances now leave undecided; none is read.
-	verdictCacheNamespace     = "verdict-cache-25-one-text"
+	//
+	// 26: the verifier reads a call as a library's only by the checker's
+	// record (ast.CallLibrary). A verdict stored before may be a proof of
+	// a method called through a binding read as the library's instruction;
+	// none is read. (24 is taken by a branch that has not landed.)
+	//
+	// 27: the Oak side reads a vector load through a derived span at the
+	// root span's elements, start + i (asm vectorLoad). A verdict stored
+	// before read the derived span's own name at i, behind the root's
+	// writes at the unshifted index; none is read.
+	//
+	// 28: the Oak side writes a vector store through a derived span to the
+	// root span at start + i (asm simdStore). A verdict stored before
+	// logged the write at i; none is read.
+	//
+	// 29: the Oak side lowers a float converted to an 8- or 16-bit
+	// integer (asm floatConversionTrapping). A verdict stored before is
+	// the trusted one for every such body; none is read.
+	//
+	// 30: the payloads of a union's variants at one place of a span's
+	// element have one memory, named for the first (asm leafMemory). A
+	// verdict stored before names a memory for each; none is read.
+	//
+	// 31: a variant an instance of an indexed sum type excludes is outside
+	// the tag domain of a parameter (asm recordTagDomains). The mark is a
+	// function of the key, and a verdict stored before judged the unit at
+	// the excluded tag too; none is read.
+	//
+	// 32: a conditional inside the first arm of another with the same
+	// second arm is built as one conditional (asm iteTerm), and a trap
+	// path is read whole before it is split. No verdict of the library
+	// moved, but a verdict's text names the forms the terms took; none
+	// stored before is read.
+	//
+	// 33: a record handed on to a callee holds, where the payloads of a
+	// union's variants share an offset, the leaf the tag selects (asm
+	// leafBytes), and a range inside a leaf is read (asm recordBytes). A
+	// verdict stored before is the trusted one for such a body; none is
+	// read.
+	//
+	// 34: a conditional in value position has the type every arm widens
+	// into (nativegen joinArmTypes), where it had its first arm's. The
+	// lane's code for such a body changed and a verdict stored before is
+	// of the code that cut the wider arm; none is read.
+	//
+	// 35: a construction of a refinement is read by the checker's mark
+	// or its guard and never by its spelling (asm refinementCall), and a
+	// refinement under any name the lane reads as a builtin leaves the
+	// unit to its Oak body (asm NativePrimitiveRefinement). A verdict
+	// stored before may be of a unit proven against a body read by the
+	// spelling; none is read.
+	//
+	// 36: a value of a refinement is not laid out as a sum type of one
+	// variant (nativegen adtLayoutOf, asm namedType): a function that
+	// takes, holds, or returns one is left to the C backend. A verdict
+	// stored before may be of a unit proven against that layout; none is
+	// read.
+	//
+	// 37: an operator the checker left no record for has its typed
+	// operand's type where the other operand is built from literals
+	// alone (nativegen literalOnly), where it had its left operand's.
+	// The lane's code for such a body changed; none stored before is
+	// read.
+	//
+	// 38: a helper whose result is a builtin the lane does not place, or
+	// one the checker types by its context, is not expanded in its
+	// caller (nativegen aggregateHelper). The lane's code for such a
+	// caller changed; none stored before is read.
+	//
+	// 39: a constant that is negative at a signed type narrower than its
+	// register is not a comparison's immediate (nativegen
+	// narrowNegative): it is compared extended, as the register holds a
+	// value of the type. The lane's code for such a comparison changed;
+	// none stored before is read.
+	//
+	// 40: a loop's witness runs, after the grid, the edges of each
+	// integer parameter's type and the constants of the body (asm
+	// loopWitnessEdgeInputs). A witnessed verdict stored before says
+	// agreement on the grid alone; none is read.
+	//
+	// 41: the operand of a named conversion is lowered at the type the
+	// name states (nativegen convert), where it was typed by the target.
+	// The lane's code for an integer literal under a float target
+	// changed; none stored before is read.
+	//
+	// 42: a function with a float or a vector result declares its first
+	// integer register clobbered where a call writes it (nativegen).
+	// Bodies the lane's check refused are units now; none stored before
+	// is read.
+	//
+	// 43: a unit the verifier declines because it could not type its own
+	// body is left to the C backend (asm UntypedBody). A trusted verdict
+	// stored before for such a unit is of a body the lane no longer
+	// keeps; none is read.
+	//
+	// 44: a builtin type's name is not read through a guard or a
+	// declaration where a type is written (asm oakTypeOf, namedType;
+	// nativegen layoutOf). A verdict stored before may be of a unit
+	// proven against the declaration's layout; none is read.
+	verdictCacheNamespace     = "verdict-cache-44-builtin-type-name"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
@@ -769,10 +869,15 @@ func storeVerdict(dir, key string, verdict asm.Verdict) {
 	if err := os.MkdirAll(dir, 0o700); err != nil || !trustedVerdictDir(dir) {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, key+".*.tmp")
+	// The temporary file is scratch, recorded where it is made: a signal
+	// or a limit that ends the command before the rename removes it
+	// (internal/childproc). Once renamed the name is gone, and the
+	// deferred removal finds nothing.
+	tmp, remove, err := childproc.CreateScratch(dir, key+".*.tmp")
 	if err != nil {
 		return
 	}
+	defer remove()
 	_, writeErr := tmp.Write(data)
 	closeErr := tmp.Close()
 	if writeErr != nil || closeErr != nil {

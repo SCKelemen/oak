@@ -105,12 +105,12 @@ func newEditCommand() *clix.Command {
 	var dir string
 	var edits []edit
 	for _, f := range []struct{ name, usage string }{
-		{"require", "add the requirement path@version, or set the version of an unpinned one"},
-		{"droprequire", "drop the require (and replace) of a path"},
-		{"replace", "set a replace path=>dir"},
-		{"dropreplace", "drop the replace of a path"},
-		{"module-version", "set the module's version directive"},
-		{"profile", "set the discipline profile directive"},
+		{"require", "<path@version> add the requirement path@version, or set the version of an unpinned one"},
+		{"droprequire", "<path> drop the require (and replace) of a path"},
+		{"replace", "<path=>dir> set a replace path=>dir"},
+		{"dropreplace", "<path> drop the replace of a path"},
+		{"module-version", "<version> set the module's version directive"},
+		{"profile", "<name> set the discipline profile directive"},
 	} {
 		cmd.Flags.Var(clix.VarOptions{
 			FlagOptions: clix.FlagOptions{Name: f.name, Usage: f.usage},
@@ -179,11 +179,11 @@ func newAPICommand() *clix.Command {
 	cmd.Usage = "oak mod api [dir] | oak mod api --package P [--package-version V] <dir|file.oak>"
 	var dir, packageName, packageVersion string
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "package", Usage: "snapshot one package under this import path"},
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "<path> snapshot one package under this import path"},
 		Value:       &packageName,
 	})
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "package-version", Usage: "version to record in a single-package snapshot (default 0.0.0)"},
+		FlagOptions: clix.FlagOptions{Name: "package-version", Usage: "<version> version to record in a single-package snapshot (default 0.0.0)"},
 		Value:       &packageVersion,
 	})
 	dirArgument(cmd, &dir, "module directory, or with --package a package directory or source file")
@@ -232,15 +232,15 @@ func newPackCommand() *clix.Command {
 	cmd.Usage = "oak mod pack [-o out.tar.gz] [--previous prev.json] [--url location] [dir]"
 	var dir, output, previous, location string
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "output", Short: "o", Usage: "archive to write (default <name>-<version>.tar.gz)"},
+		FlagOptions: clix.FlagOptions{Name: "output", Short: "o", Usage: "<file> archive to write (default <name>-<version>.tar.gz)"},
 		Value:       &output,
 	})
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "previous", Usage: "previous snapshot; the exact bump is enforced before packing"},
+		FlagOptions: clix.FlagOptions{Name: "previous", Usage: "<file> previous snapshot; the exact bump is enforced before packing"},
 		Value:       &previous,
 	})
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "url", Usage: "HTTPS location to print in the require line (default <url>, a placeholder)"},
+		FlagOptions: clix.FlagOptions{Name: "url", Usage: "<url> HTTPS location to print in the require line (default <url>, a placeholder)"},
 		Default:     "<url>",
 		Value:       &location,
 	})
@@ -258,7 +258,7 @@ func newUpgradeCommand() *clix.Command {
 	var dir string
 	var snapshots []string
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "dir", Usage: "module directory (default .)"},
+		FlagOptions: clix.FlagOptions{Name: "dir", Usage: "<dir> module directory (default .)"},
 		Default:     ".",
 		Value:       &dir,
 	})
@@ -278,7 +278,7 @@ func newTryCommand() *clix.Command {
 	cmd.Usage = "oak mod try [--dir dir] path candidate-dir"
 	var dir, path, candidate string
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "dir", Usage: "module directory (default .)"},
+		FlagOptions: clix.FlagOptions{Name: "dir", Usage: "<dir> module directory (default .)"},
 		Default:     ".",
 		Value:       &dir,
 	})

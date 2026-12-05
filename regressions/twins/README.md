@@ -100,7 +100,7 @@ in the list.
 | `inline-local` | The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read. | `docs/spec/10-syntax.md` section 3d |
 | `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
 | `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree, and few programs have one: each is built. | `docs/spec/10-syntax.md` section 3a |
-| `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`. | `docs/spec/10-syntax.md` section 4c |
+| `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer` and the last `try`. | `docs/spec/10-syntax.md` section 4c |
 | `while-by-indentation` | Every `while` body in braces is written by indentation. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `while-in-braces` | The other way: every `while` body written by indentation is put in braces. One tree, and few programs have one: each is built. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
@@ -108,6 +108,7 @@ in the list.
 | `rename-then-reorder` | Two together, for one program in four drawn from the seed: the names of the package and of the bodies are spelled another way, and then the declarations stand in the reverse order. | The sections of `rename-package`, `rename-locals` and `reverse-declarations` |
 | `split-file` | The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. Both begin with the package clause. | `docs/spec/83-modules.md` section 2 |
 | `add-then-reorder` | Two together, for one program in four drawn from the seed: the unused functions of `unused-local-function` and `unused-local-generic` are added, and then the declarations stand in the reverse order. | The sections of `unused-local-function`, `unused-local-generic` and `reverse-declarations` |
+| `directory-of-one` | Nothing is rewritten. The file stands alone in a directory, under its own name, and the directory is built where the file was. | `docs/spec/83-modules.md` section 2; `docs/spec/115-tooling.md` section 1 |
 
 What the sections say:
 
@@ -138,8 +139,9 @@ What the sections say:
   `60-effects-allocation.md` section 10a makes the one exception the suite
   knows: the initializer of a top-level binding may read a constant global
   declared **earlier** in the file, and a read of a later one is not
-  constant (`OAK-T0501`, a warning of `oak vet` and an error where C is
-  emitted). So the order of the bindings is part of what a program says,
+  constant (`OAK-T0501`, an error of `oak vet` and of a build, and a
+  warning of a check that generates no code). So the order of the bindings
+  is part of what a program says,
   and a twin keeps it. It also keeps, among themselves, the declarations
   that are neither functions nor types nor interfaces (a tag schema, a
   protocol, a `static_assert`, a nested module): section 2 puts them in the
@@ -150,6 +152,15 @@ What the sections say:
   a program is the same program as two files in a directory. The second
   file holds functions, types and interfaces only: what section 10a says
   of a binding's order it says of one file.
+- **A file given alone is the root package of one file.** `83-modules.md`
+  section 2 once more, and `115-tooling.md` section 1: a single file
+  stands for a package where a command takes one, and it is loaded as the
+  directory that holds it is. So a program is the same program as the
+  directory that holds only its file, and the twin is the file itself,
+  given as that directory. Until 2026-12-03 a file took a way of its own
+  to the compiler, which had no package loader on it when the file
+  imported no package by path: a nested module was refused in the file
+  and built in the directory.
 - **Evaluation is left to right, and an operand is evaluated completely
   before the operand to its right begins.** `10-syntax.md` section 3d,
   which calls it "a rule about observable behavior": the effects that
@@ -281,6 +292,22 @@ view, and no parameter has that type), whose signature stands on more than
 one line, or that has an effect clause, is not copied. A program whose
 functions are all so has no such twin.
 
+A program may declare a name of its own under the spelling of a builtin
+type: a refinement (`u32: type = u64 where value < 4`), a function, a
+binding. Where a type is written the spelling is then still the builtin's,
+and a call of it is the program's declaration: the construction of the
+refinement, the call of the function (`docs/spec/90-backend.md` section
+16a; whether a declaration may take such a name is not settled). The
+function the suite adds names a builtin type twice, as its result and as
+the constructor of its value, and the constant it writes for a copied body
+is a constructor as well. In such a program that text is a function whose
+value is not of its result's type, and the checker refuses it
+(`OAK-T1101`), so the twin would not mean what the program means. The
+suite therefore writes the added function with the first of `u32`, `u16`,
+`u8`, `u64`, `i32`, `i16`, `i8`, `i64` that the program declares no name
+for, and does not copy a function whose constant it would write by a name
+the program declares. Twelve of the suite's programs declare such a name.
+
 `unused-package-function` goes the other way: for a name under which only
 bodies declare functions, a function of the package with the first one's
 signature and another body. It is made for a program that imports nothing,
@@ -322,12 +349,17 @@ read once, as the first thing the next statement evaluates.
 ### The block that is added
 
 `block-around-tail` puts the statements after the first of a brace block
-in a block of their own. Three things keep statements out of it:
+in a block of their own. Four things keep statements out of it:
 
 - the block's last expression, which may be its value;
 - what that expression reads: the new block begins after the last
   statement that declares a name spelled outside it, and after the last
   `defer`;
+- a propagation. `x: T = try e` is legal only where the block's value is
+  the function's result, and "a bare nested `{ … }` is a statement whose
+  value is `()`, not a tail expression" (section 2d): in a block of its own
+  the `try` is refused (`OAK-M0401`). The new block begins after the last
+  statement that holds one;
 - how a brace is read. A brace on the line after a name is read with the
   name, as the record literal of a type, so the new block begins after a
   statement that ends in something else. And braces whose content begins
@@ -348,7 +380,7 @@ dependency replaces another, is not copied, and its programs have no twin.
 
 A twin is written to a directory of its own and built there: a file by
 itself, as `oak build` builds a single file, or the directory of a twin of
-two files. What was built runs in an empty directory beside it, with
+two files and of the twin that is its file's directory. What was built runs in an empty directory beside it, with
 nothing on its standard input. The commands, the time limits and the
 reading of how each ended are the result differential's
 (`../differential/README.md`, "How a result is observed"). One thing is
@@ -386,7 +418,8 @@ that.
   twins of both are put to the build alone.
 - The session reads its input in order, so a twin whose declarations stand
   in another order, or in two files, is not put to it; nor is a program in
-  a module.
+  a module, nor the twin that is a directory, whose text is the
+  original's.
 
 The lane is asked for because of what it costs. In a pass of 2026-12-01
 it compared 1,762 twins in 5 minutes 49 seconds of processor time, where

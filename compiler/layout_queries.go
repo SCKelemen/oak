@@ -26,10 +26,12 @@ package compiler
 // answer.
 
 import (
+	"errors"
 	"fmt"
 	"math/bits"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -49,8 +51,12 @@ type layoutModel struct {
 	records     map[string]*ast.RecordLiteral
 	unions      map[string]*ast.ADTType
 	refinements map[string]ast.Expression
-	placed      map[string]layoutPlacement
-	placing     map[string]bool
+	// declared is the name of every type the program declares, by its
+	// spelling, for the note of a name that is also a builtin type's
+	// (unplacedBuiltinError).
+	declared map[string]*ast.Identifier
+	placed   map[string]layoutPlacement
+	placing  map[string]bool
 	// recordOrder lists the records in the order the model read them: the
 	// declared ones in source order, then the instantiations as the checker
 	// recorded them (compiler/record_layouts.go reports in this order).
@@ -76,6 +82,7 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 		records:     map[string]*ast.RecordLiteral{},
 		unions:      map[string]*ast.ADTType{},
 		refinements: map[string]ast.Expression{},
+		declared:    map[string]*ast.Identifier{},
 		placed:      map[string]layoutPlacement{},
 		placing:     map[string]bool{},
 		extents:     map[string]typeExtent{},
@@ -107,6 +114,9 @@ func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel
 		declaration, isADT := statement.(*ast.ADTType)
 		if !isADT || declaration.Name == nil {
 			continue
+		}
+		if _, known := model.declared[declaration.Name.Value]; !known {
+			model.declared[declaration.Name.Value] = declaration.Name
 		}
 		if len(declaration.TypeParams) > 0 {
 			templates[declaration.Name.Value] = declaration
@@ -424,6 +434,22 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 	if !isName {
 		return unplaced()
 	}
+	// A name the checker reads as a builtin type is placed as that type,
+	// whatever the program declares under it (docs/spec/20-types.md
+	// section 11.0c): `int: type = i64` beside a field `held: int` leaves
+	// the field the builtin's, for the checker and for the member the C
+	// backend emits. Placed as the declaration, the record had the size of
+	// one program and the members of another, and the C compiler stopped
+	// on the layout agreement of a program `oak vet` accepts.
+	if typechecker.BuiltinType(name.Value) {
+		if rep, ok := semir.FieldRepresentations[name.Value]; ok {
+			return rep, nil
+		}
+		if declared := m.declared[name.Value]; declared != nil {
+			return semir.RecordFieldRepresentation{}, &unplacedBuiltinError{spelled: m.typeSpelling(typeExpr), declared: declared}
+		}
+		return unplaced()
+	}
 	if base, isRefinement := m.refinements[name.Value]; isRefinement {
 		if m.placing[name.Value] {
 			return semir.RecordFieldRepresentation{}, fmt.Errorf("the refinement %s is its own base", m.spelling(name.Value))
@@ -443,6 +469,41 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 		return of(m.named(name.Value))
 	}
 	return unplaced()
+}
+
+// unplacedBuiltinError is the placement error of a name that is a builtin
+// type without an established placement, written in a program that
+// declares a type under the name. The name is the builtin either way
+// (docs/spec/20-types.md section 11.0c), so the reason reads as it does
+// without the declaration; the error carries the declaration, and the
+// diagnostic says which of the two types of that spelling the position
+// names (builtinTypeNote).
+type unplacedBuiltinError struct {
+	spelled  string
+	declared *ast.Identifier
+}
+
+func (e *unplacedBuiltinError) Error() string {
+	return fmt.Sprintf("the type %s has no established placement", e.spelled)
+}
+
+// builtinTypeNote is the note for a reason that is such a name, and ""
+// for any other reason. It says what the checker does today, and settles
+// nothing of whether a declaration may take the name.
+func builtinTypeNote(reason error) string {
+	var under *unplacedBuiltinError
+	if !errors.As(reason, &under) || under.declared == nil {
+		return ""
+	}
+	where := ""
+	if at := under.declared.Token; at.Line > 0 {
+		where = fmt.Sprintf(" at %d:%d", at.Line, at.Column)
+		if _, file := diagnostic.TokenOrigin(&at); file != "" {
+			where = fmt.Sprintf(" at %s:%d:%d", file, at.Line, at.Column)
+		}
+	}
+	return fmt.Sprintf("two types are spelled %s in this program: the builtin type, and the type declared%s. Where a type is written the name is the builtin type (type 1 of the 2 spelled this way), whatever the program declares under it; the declared type is what its own constructors make (docs/spec/20-types.md section 11.0c)",
+		under.spelled, where)
 }
 
 // atomicCarrierOf reads the carrier of an `Atomic[T]` cell type.

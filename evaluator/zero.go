@@ -171,11 +171,7 @@ func zeroLeaves(typeExpr ast.Expression, env *object.Environment) (uint64, bool)
 					if payloadType == nil {
 						return 1, true
 					}
-					bindings := make(map[string]ast.Expression, len(adt.TypeParams))
-					for i, param := range adt.TypeParams {
-						bindings[param] = args[i]
-					}
-					substituted, ok := typechecker.SubstituteTypeAST(payloadType, bindings)
+					substituted, ok := typechecker.SubstituteTypeAST(payloadType, firstVariantBindings(adt, first, args))
 					if !ok {
 						return 0, false
 					}
@@ -347,11 +343,7 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 						// parameters: Wrap: Box[T] at T := u8 has the zero
 						// of Box[u8], at any depth (the substitution the
 						// checker and the backends instantiate with).
-						bindings := make(map[string]ast.Expression, len(adt.TypeParams))
-						for i, param := range adt.TypeParams {
-							bindings[param] = args[i]
-						}
-						substituted, ok := typechecker.SubstituteTypeAST(payloadType, bindings)
+						substituted, ok := typechecker.SubstituteTypeAST(payloadType, firstVariantBindings(adt, first, args))
 						if !ok {
 							return nil, false
 						}
@@ -383,6 +375,29 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment) (object.Object,
 		return &object.Array{Elements: elements}, true
 	}
 	return nil, false
+}
+
+// firstVariantBindings binds the parameters of a generic sum for the
+// payload of its first variant in the instance at args: each parameter to
+// the argument at the place where the variant's result names it
+// (typechecker.ResultArgumentPlaces), which is its own place for a
+// variant without a result. The zero value of `r: Rel[u32, P]`, where the
+// first variant is `Swap: A => Rel[B, A]`, holds the zero of a P: the
+// type the checker gives the binder of an arm
+// (docs/spec/30-adts-patterns.md section 9). Bound in the declaration's
+// order it held the zero of a u32, a value that is not of the payload's
+// type, and a theorem about it was decided of that value.
+func firstVariantBindings(adt *object.ADTType, first *object.ADTVariantDef, args []ast.Expression) map[string]ast.Expression {
+	bindings := make(map[string]ast.Expression, len(adt.TypeParams))
+	places := typechecker.ResultArgumentPlaces(adt.TypeParams, first.ResultIndices)
+	for i, param := range adt.TypeParams {
+		place := i
+		if places != nil {
+			place = places[i]
+		}
+		bindings[param] = args[place]
+	}
+	return bindings
 }
 
 // variantPayloadType is the type expression of a variant's payload: the

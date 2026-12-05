@@ -1041,13 +1041,13 @@ main: (): i32 = 0
 		}
 	})
 
-	// Sweep EVERY false case in the 356-case false-theorem battery through EmitWordNFCertificate.
+	// Sweep EVERY false case of the false-theorem battery that has a model through EmitWordNFCertificate.
 	t.Run("false_theorem_battery_wordnf_zero_accepts", func(t *testing.T) {
 		cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		falseChecked := 0
+		falseChecked, withoutModel := 0, 0
 		for _, tc := range cases {
 			if tc.True {
 				continue
@@ -1062,6 +1062,17 @@ main: (): i32 = 0
 					t.Fatalf("check %s: %v, want a diagnostic of the front end that contains %q", tc.Name, err, tc.Detail)
 				}
 				comp = comp.WithGeneratedSource()
+				// A case is rejected for something other than a reserved name where its header names
+				// another code than compiler.CodeReservedIdentifier: a type declared twice, a value of
+				// another type in a field. Such a case is rejected as a file oak wrote as well, with
+				// the diagnostic its header names. It has no model either way, so there is no
+				// theorem to certify, and the sweep counts it apart. A case whose header names the
+				// reserved identifier's code is never counted apart: generated source lifts that
+				// refusal, so the case has a model there, and the sweep fails below if it has none.
+				if _, err := comp.Check().Get(); tc.Detail != "" && tc.Detail != compiler.CodeReservedIdentifier && errors.As(err, &diagnostics) && strings.Contains(err.Error(), tc.Detail) {
+					withoutModel++
+					continue
+				}
 			}
 			model, err := comp.Check().Get()
 			if err != nil {
@@ -1075,6 +1086,7 @@ main: (): i32 = 0
 		if falseChecked < 150 {
 			t.Fatalf("expected >=150 false battery cases checked, got %d", falseChecked)
 		}
+		t.Logf("%d false cases swept; %d more are rejected for something other than a reserved name, as generated source too, and have no model", falseChecked, withoutModel)
 	})
 
 	// Positive verification: true ring, polynomial, bitwise, widening, and helper laws across u32/u64/u128/i32/i64.

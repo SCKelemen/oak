@@ -1,0 +1,90 @@
+// A call in a kernel is a call of what the checker bound it to
+// (docs/spec/56-kernels.md section 2). The float intrinsics are no
+// reserved words: each steps aside for a binding of the program under its
+// name (docs/spec/20-types.md section 11.3.5). Here `min` and `sqrt` are
+// functions of the program, `max` is a function parameter of a helper,
+// bound to `plus` where the helper is called, `fma` is the function an
+// operator is bound to, and `floor` is a kernel that another kernel
+// fuses; `abs` is declared by nothing and is the intrinsic. The program
+// answers 42 where each kernel stores what the function it calls
+// computes. Found after the review: the Metal emitter read the callee's
+// spelling. On the device `min(x[gid], 3.0)` was the intrinsic, 2.25 for
+// an element of 2.25, where the host, which calls the function, has
+// 105.25; so for a function under the name of each float intrinsic and
+// for a helper's function parameter. An operator bound to a function
+// under such a name was text the device rejects, and a kernel under such
+// a name could not be fused. The corpus has no lane on the device: this
+// case holds the host's values, and compiler/kernel_callee_test.go holds
+// the device's.
+// finding: library-language-requests-2026-11 D68
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/kernel-launch-and-names/findings/n3-a-function-under-a-float-intrinsics-name-is-the-intrinsic-on-the-device/kernels.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+min: (a: f32, b: f32): f32 = a + b + 100.0
+
+sqrt: (a: f32): f32 = a + 100.0
+
+plus: (a: f32, b: f32): f32 = a + b + 100.0
+
+apply: (v: f32, max: (f32, f32) -> f32 effects { }): f32 = max(v, 3.0)
+
+Vec: type = struct {
+  x: f32
+  y: f32
+}
+
+operator(+) fma: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x + 100.0, y: a.y + b.y }
+
+both: (p: f32, q: f32): f32 = {
+  a: Vec = Vec { x: p, y: q }
+  b: Vec = Vec { x: q, y: p }
+  c: Vec = a + b
+  c.x
+}
+
+least: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = min(x[gid], 3.0) }
+}
+
+root: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = sqrt(x[gid]) }
+}
+
+bound: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = apply(x[gid], plus) }
+}
+
+added: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = both(x[gid], 3.0) }
+}
+
+floor: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] + 100.0 }
+}
+
+fused: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  floor(gid, x, y)
+}
+
+distance: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = abs(-x[gid]) }
+}
+
+main: (): i32 {
+  x: [1]f32 = [2.25]
+  a: [1]f32 = [0.0]
+  b: [1]f32 = [0.0]
+  c: [1]f32 = [0.0]
+  d: [1]f32 = [0.0]
+  e: [1]f32 = [0.0]
+  f: [1]f32 = [0.0]
+  least(0, view(&x), span(&a))
+  root(0, view(&x), span(&b))
+  bound(0, view(&x), span(&c))
+  added(0, view(&x), span(&d))
+  fused(0, view(&x), span(&e))
+  distance(0, view(&x), span(&f))
+  a[0] == 105.25 && b[0] == 102.25 && c[0] == 105.25 && d[0] == 105.25 && e[0] == 102.25 && f[0] == 2.25 ? 42 | 1
+}

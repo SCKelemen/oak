@@ -64,8 +64,9 @@ type CodeGenerator struct {
 	// a plain operator rather than a helper call.
 	constantContext bool
 	// literalOnly answers which operands are built from literals alone,
-	// for the operators the generator folds or leaves plain
-	// (typechecker.LiteralOnly). The generator copies an operator it
+	// for the operators the generator folds, and writes as a total helper
+	// where they do not fold (typechecker.LiteralOnly; emitInfixExpression,
+	// emitMinusOverLiterals). The generator copies an operator it
 	// re-sequences and never rewrites one in place.
 	literalOnly typechecker.LiteralOnly
 	// inlineHelpers names the functions emitted as forced-inline helpers
@@ -77,6 +78,7 @@ type CodeGenerator struct {
 	packageName     string
 	sourceFile      string // Source file path for source location comments
 	sourceText      string // Full source text for UTF-8 to UTF-16 conversion
+	packageDir      string // The directory of the one file that sourceFile names (SetPackageDir)
 	abstractAliases map[string]string
 	sourceIndex     *lsp.PositionIndex
 	output          strings.Builder
@@ -137,14 +139,15 @@ type CodeGenerator struct {
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
 	globalErrors []error
-	// foldEnv holds the values of the constant globals emitted so far, so a
-	// later constant initializer may read them (codegen/globals.go).
+	// folds is the evaluation of the unit's constant initializers
+	// (codegen/global_folds.go), and foldEnv its environment, which holds
+	// the values of the constant globals: an operator over literals in a
+	// body is folded in it (foldLiteralOnly).
+	folds   *GlobalFolds
 	foldEnv *object.Environment
 	// constantGlobals names the globals emitted so far with constant
-	// initializers; foldTypeHint is the annotated type of the global whose
-	// initializer is being emitted.
+	// initializers.
 	constantGlobals map[string]bool
-	foldTypeHint    string
 	// recordLayouts holds the resolved natural layout of each emitted
 	// record type (semir.NaturalRecordLayout, the Oak.RecordLayoutRefinement
 	// transliteration), for nested-record placement and layout assertions.
@@ -160,6 +163,9 @@ type CodeGenerator struct {
 	// nothing: a guarded match arm there ends in `return;`, since its body
 	// returns no value to stop at (emitMatchReturn).
 	returnsVoid bool
+	// armsOpen counts the arms of matches on sum types, in return position,
+	// that are open around what is being emitted (emitMatchReturn).
+	armsOpen int
 	// bitsGatesEmitted records that the `bits` realization gates
 	// (codegen/bits_realization.go) precede the functions that test them.
 	bitsGatesEmitted bool
@@ -223,6 +229,17 @@ type CodeGenerator struct {
 	liftedLiterals strings.Builder
 	liftedCount    int
 	liftedOffset   int
+	// neverCarrierNamed says that the emitted C names the carrier of a
+	// value of type never, neverCarrierWritten that its typedef stands
+	// with the scalars, and neverCarrierOffset is where the typedef is
+	// spliced when a body named the carrier and the scalars were written
+	// without it (codegen/never.go).
+	neverCarrierNamed   bool
+	neverCarrierWritten bool
+	neverCarrierOffset  int
+	// neverAsWritten is the expression of type never that emitNeverFlow
+	// is writing inside its form, as it is written (codegen/never.go).
+	neverAsWritten ast.Expression
 	// local is what the emitter keeps about the functions declared inside
 	// bodies (codegen/local_functions.go).
 	local localFunctionState
@@ -286,6 +303,9 @@ type localContainer struct {
 	// and span, so an element that is itself a container (a row of a
 	// [N][M]T grid) classifies through the same path.
 	elementType ast.Expression
+	// never says that the local's own type is never: it is declared as
+	// the carrier, and nothing is stored in it (codegen/never.go).
+	never bool
 }
 
 type containerKind int
@@ -324,6 +344,15 @@ func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
 	cg.sourceFile = file
+}
+
+// SetPackageDir says that the source file is the one file of a root
+// package given alone, and names the directory that holds it
+// (compiler.Compilation.WithFile). A token of that file names it as
+// SetSourceFile did, and a token of any other file of the program is
+// spelled relative to the directory, as in a build of the directory.
+func (cg *CodeGenerator) SetPackageDir(dir string) {
+	cg.packageDir = dir
 }
 
 // SetSourceText sets the full source text for UTF-8 to UTF-16 conversion
@@ -562,6 +591,10 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 			helpers.WriteString(cg.sliceHelpers[name])
 		}
 		output = output[:sliceHelperOffset] + helpers.String() + output[sliceHelperOffset:]
+	}
+	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+		// Before both splices above, so that neither moves it.
+		output = output[:cg.neverCarrierOffset] + neverCarrierTypedef + output[cg.neverCarrierOffset:]
 	}
 	if len(cg.globalErrors) > 0 {
 		// A refusal names a function as the program does
@@ -868,6 +901,17 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.emitForeignHeaders()
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
+	if !cg.headerItems && cg.typeChecker != nil && len(cg.typeChecker.MeasuredConstants()) > 0 {
+		// The headers of the measured constants' hook (emitMeasuredInit),
+		// which is written with the globals, after the program's types.
+		// Every header of a unit is included before the first line that
+		// comes from the program, so that a declaration and its uses are
+		// read under one set of macros: a record declared before
+		// <stdlib.h> and read after it had two of its fields written as
+		// one where the header defines one name as the other
+		// (docs/spec/90-backend.md, "C identifier mangling").
+		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n#endif\n")
+	}
 	if !cg.headerItems && !cg.assemblyLinked {
 		// The storage class of a function nothing outside the unit names
 		// (linkage). A macro, so one flag gives every function back its
@@ -937,7 +981,14 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	if programReturnsNever(program) && !cg.headerItems {
 		// The uninhabited bottom carrier, emitted once and only when some
 		// function (Oak-bodied or asm-backed) is declared never to return.
-		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n")
+		cg.write(neverCarrierTypedef)
+		cg.neverCarrierWritten = true
+	} else if !cg.headerItems {
+		// A program whose functions all return can still hold a value of
+		// type never: a binding of a match whose arms are all ruled out,
+		// a function declared in a body. The carrier is written here when
+		// a body names it (codegen/never.go).
+		cg.neverCarrierOffset = cg.output.Len()
 	}
 	cg.write("typedef uint16_t u16;\n")
 	cg.write("typedef uint32_t u32;\n")
@@ -968,7 +1019,8 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 		// An item of its own in a header: the scalars above are then one
 		// text in every header, whatever the program declares.
 		endNever := cg.headerItem()
-		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n\n")
+		cg.write(neverCarrierTypedef + "\n")
+		cg.neverCarrierWritten = true
 		endNever()
 	}
 	if usesFloats {
@@ -1266,6 +1318,11 @@ func (cg *CodeGenerator) equalityHelper(expr *ast.InfixExpression, tc *typecheck
 // typeExpressionOf spells a checked scalar type as the AST the C type
 // mapping reads; the equality functions need it for array elements only.
 func typeExpressionOf(typ typechecker.Type) ast.Expression {
+	if primitive, isPrimitive := typ.(*typechecker.PrimitiveType); isPrimitive {
+		if spelled, ok := checkedTypeExpression(primitive); ok {
+			return spelled
+		}
+	}
 	return &ast.Identifier{Value: typ.String()}
 }
 
@@ -1623,10 +1680,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	}
 
 	// Emit function body (can be expression or block)
-	savedVoid := cg.returnsVoid
-	cg.returnsVoid = returnType == "void"
+	savedVoid, savedArms := cg.returnsVoid, cg.armsOpen
+	cg.returnsVoid, cg.armsOpen = returnType == "void", 0
 	cg.emitFunctionBody(fn.Body, tc)
-	cg.returnsVoid = savedVoid
+	cg.returnsVoid, cg.armsOpen = savedVoid, savedArms
 
 	if lowered {
 		if returnType == "void" {
@@ -1646,28 +1703,234 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	cg.write("\n")
 }
 
-// emitBoolMatchReturn emits a Bool condition match in return position as C
-// if/else with both branches in return position.
-func (cg *CodeGenerator) emitBoolMatchReturn(condition, trueBody, falseBody ast.Expression, tc *typechecker.TypeChecker) {
+// emitBoolMatchReturn emits a Bool condition match in return position as a
+// C `if` with both branches in return position.
+//
+// One branch is not nested: it stands after the `if`, at the depth of the
+// `if`. The branch inside the braces never runs into it: in a function that
+// returns a value it ends in a return, a tail continue or a trap on every
+// path (leaves), and in a function that returns nothing it is given a
+// `return;`, which is what running off the end of a branch in return
+// position does there.
+//
+// That is what an early return is (docs/spec/10-syntax.md section 2e): the
+// parser puts the statements after `c ? { return e }` into the branch that
+// did not return, so a run of guard clauses, flat as it is written, reaches
+// the emitter as a conditional in the second branch of a conditional, as
+// deep as the run is long. Written with an `else` for each, 3,000 of them
+// were 3,000 nested braces, and the C compiler stopped at its limit on
+// those (docs/spec/90-backend.md section 15a) for a program `oak vet` had
+// accepted.
+//
+// The branch that stands after the `if` is the second, unless it is the
+// first that goes on (continues) and the second that only leaves: the
+// statements after `ok ? { } | { return e }` are in the first branch, and
+// the `if` then tests the condition's negation.
+//
+// The statements of the branch that is not nested are declared in the
+// block the `if` stands in. No name of theirs is declared there already: a
+// branch is a scope inside that block, and a binding never repeats a name
+// that is in scope (OAK-T1003; docs/spec/15-diagnostics.md section 2).
+//
+// scoped says the conditional is the last statement of the block being
+// emitted (emitStatement). The scope table then belongs to that block,
+// which puts it back when it ends, and nothing reads it between this
+// conditional and that end: the branch that is not nested declares its
+// names in it, as its C declarations stand in that block. A table copied
+// for each of them was a copy of every name in scope for every guard
+// clause, the square of a function's length in memory.
+func (cg *CodeGenerator) emitBoolMatchReturn(condition, trueBody, falseBody ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
+	inside, after, negated := cg.tailBranches(trueBody, falseBody)
+	leaves := cg.leaves(inside)
 	cg.write("  if ( ")
-	cg.emitCondition(condition, tc)
+	if negated {
+		cg.output.WriteString("!( ")
+		cg.emitCondition(condition, tc)
+		cg.output.WriteString(" )")
+	} else {
+		cg.emitCondition(condition, tc)
+	}
 	cg.output.WriteString(" ) {\n")
 	cg.indentLevel++
-	cg.emitFunctionBody(trueBody, tc)
+	cg.emitFunctionBody(inside, tc)
+	if !leaves && cg.returnsVoid {
+		cg.write("  return;\n")
+		leaves = true
+	}
 	cg.indentLevel--
+	if leaves {
+		cg.write("  }\n")
+		cg.emitTail(after, tc, scoped)
+		return
+	}
+	// A branch of a function that returns a value whose last statement
+	// yields none: the checker accepts it only where control does not come
+	// back, and the emitter does not rely on that.
 	cg.write("  } else {\n")
 	cg.indentLevel++
-	cg.emitFunctionBody(falseBody, tc)
+	cg.emitFunctionBody(after, tc)
 	cg.indentLevel--
 	cg.write("  }\n")
+}
+
+// emitTail emits a body in return position where nothing follows it in
+// the block being emitted: the branch of a conditional that stands after
+// the `if`, the arm of a match that stands after its guards. It is
+// emitFunctionBody, except that the statements of a block are emitted in
+// the scope table of the block around them when that table is theirs to
+// use (scoped; emitBoolMatchReturn).
+func (cg *CodeGenerator) emitTail(body ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
+	if !scoped {
+		cg.emitFunctionBody(body, tc)
+		return
+	}
+	if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
+		cg.emitBlockStatements(block.Block, tc, true)
+		return
+	}
+	cg.emitLineDirective(lineToken(body))
+	cg.emitTailExpression(body, tc, true)
+}
+
+// tailBranches decides which branch of a conditional in return position
+// stands inside the braces of the `if` and which after it, and whether the
+// `if` tests the negation (emitBoolMatchReturn).
+func (cg *CodeGenerator) tailBranches(trueBody, falseBody ast.Expression) (inside, after ast.Expression, negated bool) {
+	if cg.continues(trueBody) && !cg.continues(falseBody) && (cg.returnsVoid || cg.leaves(falseBody)) {
+		return falseBody, trueBody, true
+	}
+	return trueBody, falseBody, false
+}
+
+// continues reports a body in return position that ends in another
+// conditional or match: what the lowering of an early return, or of `try`,
+// makes of the statements that follow one.
+func (cg *CodeGenerator) continues(body ast.Expression) bool {
+	for {
+		switch e := body.(type) {
+		case *ast.MatchExpression:
+			return true
+		case *ast.BlockExpression:
+			if e.Block == nil || len(e.Block.Statements) == 0 {
+				return false
+			}
+			last := e.Block.Statements[len(e.Block.Statements)-1]
+			for {
+				nested, isBlock := last.(*ast.BlockStatement)
+				if !isBlock || len(nested.Statements) == 0 {
+					break
+				}
+				last = nested.Statements[len(nested.Statements)-1]
+			}
+			statement, isExpression := last.(*ast.ExpressionStatement)
+			if !isExpression || statement.Discard {
+				return false
+			}
+			body = statement.Expression
+		default:
+			return false
+		}
+	}
+}
+
+// leaves reports whether the C emitted for a body in return position
+// (emitFunctionBody) never runs into the statement after it: every path
+// through it ends in a `return`, in the `continue` of a tail call, or in a
+// trap. It follows the emitter's own cases and answers false where it does
+// not know.
+func (cg *CodeGenerator) leaves(body ast.Expression) bool {
+	if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
+		return cg.blockLeaves(block.Block)
+	}
+	return cg.expressionLeaves(body)
+}
+
+// blockLeaves is leaves for a block whose last statement is in return
+// position (emitBlockStatement, emitStatement).
+func (cg *CodeGenerator) blockLeaves(block *ast.BlockStatement) bool {
+	if len(block.Statements) == 0 {
+		return false
+	}
+	switch last := block.Statements[len(block.Statements)-1].(type) {
+	case *ast.ExpressionStatement:
+		if last.Discard {
+			return false
+		}
+		if call, isCall := last.Expression.(*ast.InvocationExpression); isCall {
+			if builtinCall(call, "test_launch") {
+				return false
+			}
+		}
+		return cg.expressionLeaves(last.Expression)
+	case *ast.BlockStatement:
+		return cg.blockLeaves(last)
+	}
+	return false
+}
+
+// expressionLeaves is leaves for an expression in return position
+// (emitExpression).
+func (cg *CodeGenerator) expressionLeaves(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e.Block != nil {
+			return cg.blockLeaves(e.Block)
+		}
+	case *ast.MatchExpression:
+		if trueBody, falseBody, isBool := e.BoolBranches(); isBool {
+			// emitBoolMatchReturn: in a function that returns nothing the
+			// branch inside the braces is given its return.
+			inside, after, _ := cg.tailBranches(trueBody, falseBody)
+			return (cg.returnsVoid || cg.leaves(inside)) && cg.leaves(after)
+		}
+		if cg.returnsVoid {
+			return false
+		}
+		// emitMatchReturn, or the match as the value of a return: each arm
+		// is in return position, and after the guards stands a trap.
+		for _, arm := range e.Arms {
+			if arm == nil || !cg.leaves(arm.Body) {
+				return false
+			}
+		}
+		return true
+	}
+	if !cg.returnsVoid {
+		// `return e;`, or the continue of a tail call.
+		return true
+	}
+	// In a function that returns nothing the expression is a statement,
+	// unless it is a tail call the function was lowered to continue with.
+	call, isCall := expr.(*ast.InvocationExpression)
+	if !isCall {
+		return false
+	}
+	if cg.tailLoopFunction != nil && discipline.SelfCall(cg.tailLoopFunction, call) {
+		return true
+	}
+	if cg.tailGroup != nil {
+		_, isMember := cg.tailGroup[discipline.Callee(call)]
+		return isMember
+	}
+	return false
 }
 
 // emitMatchReturn emits a lowerable-shape match (identifier scrutinee,
 // literal/wildcard patterns) in return position as guarded statements. Arm
 // bodies are emitted in return position themselves, so nested matches,
 // returns, and loop/trampoline tail continues all compose.
-func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typechecker.TypeChecker) {
-	for _, arm := range match.Arms {
+//
+// Each arm of a sum type is a block under its guard, which is where its
+// binding is declared. The statements after `o ? .None => { return e } |
+// .Some(v) => { }`, and after `x := try f()`, are in the arm that went on
+// (docs/spec/10-syntax.md sections 2d and 2e), so a run of them is an arm
+// in an arm, as deep as the run is long. Past maxArmNesting arms inside one
+// another the last arm of a match stands after the guards, at their depth
+// (armStandsAfter): the guards before it leave, so what reaches it is its
+// own tag, and any other is the trap the match ends in. scoped is
+// emitBoolMatchReturn's.
+func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typechecker.TypeChecker, scoped bool) {
+	for i, arm := range match.Arms {
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			cg.write("  if ( ")
@@ -1695,11 +1958,26 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			adt := cg.adtTypes[info.adtName]
 			cName := cg.cTypeName(info.adtName)
 			variantName := pattern.Variant.Value
-			cg.write("  if ( ")
+			after := cg.armStandsAfter(match, i)
+			declare := "    "
+			if after {
+				// Not this arm's tag: no arm matched, which exhaustiveness
+				// rules out, and the fail-stop is the one below the guards.
+				declare = "  "
+				cg.write("  if ( !( ")
+			} else {
+				cg.write("  if ( ")
+			}
 			cg.emitExpressionFragment(match.Scrutinee, tc)
 			cg.output.WriteString(".tag == " + variantTag(cName, variantName))
 			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
-			cg.output.WriteString(" ) {\n")
+			if after {
+				cg.output.WriteString(" ) ) {\n")
+				cg.write("    __builtin_trap(); /* unreachable: exhaustive match */\n")
+				cg.write("  }\n")
+			} else {
+				cg.output.WriteString(" ) {\n")
+			}
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				binder := "OAK_UNKNOWN_PAYLOAD " + cg.cVariable(binding.Name.Value)
@@ -1711,14 +1989,21 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 					}
 				}
 				if unit {
-					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
+					cg.write(fmt.Sprintf("%su8 %s = 0;\n", declare, cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s = ", binder))
+					cg.write(fmt.Sprintf("%s%s = ", declare, binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
 					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
+			if after {
+				cg.emitTail(arm.Body, tc, scoped)
+				restorePayload()
+				return
+			}
+			cg.armsOpen++
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.armsOpen--
 			cg.endVoidArm()
 			restorePayload()
 			cg.write("  }\n")
@@ -1740,6 +2025,42 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 	// Exhaustiveness is checked upstream; if control ever falls through the
 	// guards, that impossibility is a fail-stop, never undefined behavior.
 	cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+}
+
+// maxArmNesting is the number of arms of matches on sum types, in return
+// position, that the emitted C nests inside one another before the last arm
+// of a match stands after its guards (emitMatchReturn). Each is one block
+// of C, and a C compiler has a limit on those (docs/spec/90-backend.md
+// section 15a): the constant is far under it, and far over what a function
+// nests by hand, so the C of such a function is what it was.
+const maxArmNesting = 64
+
+// armStandsAfter reports whether arm i of a match in return position is
+// emitted after the guards and not under one of its own: it is the last
+// arm, maxArmNesting arms are open around it, every arm before it leaves
+// (so nothing runs into it), and its binding repeats no name in scope,
+// since it is declared in the block the guards stand in.
+func (cg *CodeGenerator) armStandsAfter(match *ast.MatchExpression, i int) bool {
+	if cg.armsOpen < maxArmNesting || i != len(match.Arms)-1 {
+		return false
+	}
+	pattern, isVariant := match.Arms[i].Pattern.(*ast.VariantPattern)
+	if !isVariant {
+		return false
+	}
+	if binding, binds := pattern.Payload.(*ast.BindingPattern); binds && binding.Name != nil && cg.isLocalName(binding.Name.Value) {
+		return false
+	}
+	if cg.returnsVoid {
+		// Each guarded arm ends in a return (endVoidArm).
+		return true
+	}
+	for _, arm := range match.Arms[:i] {
+		if arm == nil || !cg.leaves(arm.Body) {
+			return false
+		}
+	}
+	return true
 }
 
 // endVoidArm ends a guarded arm of a match in return position inside a
@@ -2011,7 +2332,21 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 	})
 }
 
+// maxChainedArms is the number of arms of one match that the emitted C
+// chains: an `else if` for each in a statement, a conditional operator for
+// each in an expression. A C compiler reads either chain by recursion, one
+// level for each link (docs/spec/90-backend.md section 15a), so a match
+// with more arms is emitted as statements that stand side by side
+// (emitMatchBranches), and is never one C expression (sequencer.sequence).
+const maxChainedArms = 256
+
 // emitMatchBranches selects one arm and supplies its lexical payload bindings.
+//
+// The arms are an `if` and an `else if` for each arm after it. A match of
+// more than maxChainedArms arms is not chained: each guarded arm is an `if`
+// of its own that ends in a jump past the last arm, so the arms stand side
+// by side however many there are, and a later guard is still evaluated only
+// when no arm before it matched.
 func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression)) {
 	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
 		sequenced := *match
@@ -2041,13 +2376,27 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	}
 	match = cg.prepareADTMatch(match, tc)
 	guarded := false
+	// join is the label after the last arm of a match whose arms are not
+	// chained.
+	join := ""
+	if len(match.Arms) > maxChainedArms {
+		join = fmt.Sprintf("oak__join_%d", cg.seqCounter)
+		cg.seqCounter++
+		defer func() { cg.write(fmt.Sprintf("%s: ;\n", join)) }()
+	}
 	emitGuard := func() {
-		if guarded {
+		if guarded && join == "" {
 			cg.write("  else if ( ")
 		} else {
 			cg.write("  if ( ")
 		}
 		guarded = true
+	}
+	endArm := func() {
+		if join != "" {
+			cg.write(fmt.Sprintf("    goto %s;\n", join))
+		}
+		cg.write("  }\n")
 	}
 	for _, arm := range match.Arms {
 		switch pattern := arm.Pattern.(type) {
@@ -2058,7 +2407,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			cg.indentLevel++
 			emitBody(arm.Body)
 			cg.indentLevel--
-			cg.write("  }\n")
+			endArm()
 			continue
 		case *ast.VariantPattern:
 			info := cg.localContainerOf(match.Scrutinee)
@@ -2100,13 +2449,13 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			emitBody(arm.Body)
 			cg.indentLevel--
 			restorePayload()
-			cg.write("  }\n")
+			endArm()
 			continue
 		}
 		// A fallback executes only when no preceding arm matched. A
 		// catch-all that names the scrutinee declares it in its own block.
 		block := guarded || catchAllName(arm.Pattern) != ""
-		if guarded {
+		if guarded && join == "" {
 			cg.write("  else {\n")
 		} else if block {
 			cg.write("  {\n")
@@ -2128,7 +2477,9 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	// makes the C data flow total (a binding assigned in every arm is
 	// assigned on every path the C compiler can see, so -Wall stays clean)
 	// and turns the impossible fallthrough into a fail-stop, never UB.
-	if guarded {
+	if guarded && join != "" {
+		cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+	} else if guarded {
 		cg.write("  else { __builtin_trap(); /* unreachable: exhaustive match */ }\n")
 	}
 }
@@ -2223,7 +2574,7 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 			return
 		}
-		id, ok := call.Function.(*ast.Identifier)
+		id, ok := builtinCallee(call)
 		if !ok || id.Value != "view_as" && id.Value != "span_as" {
 			return
 		}
@@ -2258,6 +2609,18 @@ func (cg *CodeGenerator) classifyContainer(typeExpr ast.Expression) localContain
 	case *ast.Identifier:
 		if t.Value == "string" {
 			return localContainer{kind: containerString}
+		}
+		// A name the checker reads as a builtin type is that type where a
+		// type is written, whatever the program declares under it
+		// (docs/spec/20-types.md section 11.0c), and a builtin scalar is
+		// no container. Asked for a declaration of the name first, a
+		// local annotated `u64` beside `u64: type = u8 where value > 5`
+		// was classed as the refinement, and the name a match bound to it
+		// was declared with the refinement's C type: a byte for a value
+		// of 64 bits, on every lane, where both provers decide the value
+		// (requests note, D70).
+		if typechecker.BuiltinType(t.Value) {
+			return localContainer{kind: containerUnknown}
 		}
 		if _, isADT := cg.adtTypes[t.Value]; isADT {
 			return localContainer{kind: containerADT, adtName: t.Value}
@@ -2396,14 +2759,14 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		return cg.classifyContainer(literal.Type)
 	}
 	if call, ok := expr.(*ast.InvocationExpression); ok {
-		if id, ok := call.Function.(*ast.Identifier); ok {
+		if id, ok := builtinCallee(call); ok {
 			switch id.Value {
 			case "str_from_utf8":
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
 			case "subslice":
-				if call.CheckedBinding == ast.CallIntrinsic && len(call.Arguments) == 3 {
+				if len(call.Arguments) == 3 {
 					// subslice returns its receiver's view or span type, including
 					// when the descriptor flows directly to len or another access.
 					info := cg.localContainerOf(call.Arguments[0])
@@ -2428,7 +2791,7 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		// the view or span of x's element type, so slicing or measuring it in
 		// expression position lowers through the same checked helpers a named
 		// view uses.
-		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
+		if id, ok := builtinCallee(call); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
 			if source := ast.ViewedSpan(call); source != nil {
 				inner := cg.localContainerOf(source)
 				if inner.kind == containerSpan {
@@ -2462,7 +2825,7 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		// A call to a program function classifies by its declared return
 		// type: a region-indexed function returning a view
 		// (docs/spec/50-borrowing.md section 8c) is indexed like the view.
-		if id, ok := call.Function.(*ast.Identifier); ok && cg.programFunctions != nil {
+		if id, ok := declaredCallee(call); ok && cg.programFunctions != nil {
 			if fn, declared := cg.programFunctions[id.Value]; declared && fn.ReturnType != nil {
 				if info := cg.classifyContainer(fn.ReturnType); info.kind != containerUnknown {
 					return info
@@ -2795,6 +3158,20 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 			typeName = cg.parseTypeExpression(query.Type)
 		case query.Record:
 			typeName = cg.cTypeName(query.TypeName)
+		default:
+			// A name of the target's width (int, uint, ptr, uptr) is no
+			// type of C. The query is written through the fixed-width
+			// name the checker reads it as, which is how the layout model
+			// answers it (compiler/layout_queries.go, primitive) and how
+			// this backend writes the type wherever a declaration names
+			// it, so the built program returns what a static_assert
+			// decides. A name the table of field representations holds is
+			// a typedef of the support code and is written as it is.
+			if _, placed := semir.FieldRepresentations[query.TypeName]; !placed {
+				if fixed := tc.FixedWidthName(query.TypeName); fixed != "" {
+					typeName = fixed
+				}
+			}
 		}
 		switch query.Kind {
 		case "size_of":
@@ -2833,7 +3210,7 @@ func (cg *CodeGenerator) emitStaticAsserts(program *ast.Program, tc *typechecker
 		if !ok || len(call.Arguments) != 1 {
 			continue
 		}
-		if ident, isIdent := call.Function.(*ast.Identifier); !isIdent || ident.Value != "static_assert" {
+		if !builtinCall(call, "static_assert") {
 			continue
 		}
 		if count == 0 {
@@ -3884,19 +4261,33 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 		cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 		cg.write("    __builtin_trap();\n  }\n}\n")
 	}
-	// u128 has no printf conversion: the message spells both values as
-	// two 64-bit hexadecimal halves.
+	// u128 has no printf conversion, so the helper writes the digits of
+	// both values itself: in decimal, as every integer is named
+	// (docs/spec/85-discipline.md section 5). 39 digits hold 2^128 - 1.
+	// Until 2026-12-04 it printed the two halves in hexadecimal, where the
+	// interpreter names the decimal value.
+	const u128Digits = "    u128 values[2] = { got, want };\n" +
+		"    char text[2][40];\n" +
+		"    const char *shown[2];\n" +
+		"    for (int side = 0; side < 2; side++) {\n" +
+		"      char *digit = text[side] + 39;\n" +
+		"      *digit = 0;\n" +
+		"      do { *--digit = (char)('0' + (int)(values[side] % 10)); values[side] /= 10; } while (values[side] != 0);\n" +
+		"      shown[side] = digit;\n" +
+		"    }\n"
 	cg.write("#if defined(__SIZEOF_INT128__)\n")
 	cg.write("static inline void oak_assert_eq_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (!(got == want)) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_eq; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("static inline void oak_assert_ne_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (got == want) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want anything but 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want anything but %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("#endif\n")
@@ -4371,6 +4762,12 @@ func lineToken(expr ast.Expression) token.Token {
 
 // emitExpression emits C code for an expression (as a return statement)
 func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.TypeChecker) {
+	cg.emitTailExpression(expr, tc, false)
+}
+
+// emitTailExpression is emitExpression for an expression that may be the
+// last statement of the block being emitted (scoped; emitBoolMatchReturn).
+func (cg *CodeGenerator) emitTailExpression(expr ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
 	// A block expression in return position stays in return position: each
 	// statement runs in its own lexical scope and the trailing expression
 	// returns or continues a tail loop directly instead of hoisting into a
@@ -4426,7 +4823,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// lowering is what a C author would write (docs/spec/10-syntax.md §3a).
 	if match, ok := expr.(*ast.MatchExpression); ok {
 		if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
-			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc)
+			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc, scoped)
 			return
 		}
 	}
@@ -4436,12 +4833,12 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// discipline.LowerableMatchShape — the same procedure the analyzer uses.
 	if match, ok := expr.(*ast.MatchExpression); ok {
 		if discipline.LowerableMatchShape(match) {
-			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc)
+			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc, scoped)
 			return
 		}
 		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
 			if prepared := cg.prepareADTMatch(match, tc); prepared != match {
-				cg.emitMatchReturn(prepared, tc)
+				cg.emitMatchReturn(prepared, tc, scoped)
 				return
 			}
 		}
@@ -4472,7 +4869,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 				Arms:      match.Arms,
 			}
 			if discipline.LowerableMatchShape(hoisted) {
-				cg.emitMatchReturn(hoisted, tc)
+				cg.emitMatchReturn(hoisted, tc, scoped)
 				return
 			}
 			expr = hoisted
@@ -4627,16 +5024,19 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 	// overflow for `2147483647 + 1`), so it is folded here, as the
 	// interpreter evaluates it, to a constant of the recorded type, which
 	// stays a C constant expression.
-	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+	if folded, ok := cg.foldLiteralOnly(expr, expr.Token, tc); ok {
 		cg.output.WriteString(folded)
 		return
 	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
-	// and friends): the checker recorded the result width. Constant contexts
-	// and literal-only operands keep the plain operator so C integer constant
-	// expressions stay constant; an unrecorded expression also stays plain.
-	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext &&
-		!(cg.literalOnly.Is(expr.Left) && cg.literalOnly.Is(expr.Right)) {
+	// and friends): the checker recorded the result width. That includes an
+	// operator over literal-only operands that did not fold above: one whose
+	// evaluation traps (`7 / 0` and `7 % (2 - 2)` are accepted by the
+	// checker), where C's own operator has no defined behavior and the
+	// helper traps as the language says, and one at u128. A constant
+	// context keeps the plain operator, and so does an expression the
+	// checker recorded no width for.
+	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext {
 		// Floats keep the plain C operator: their rounding is fixed by the
 		// FP_CONTRACT pragma and the absence of fast-math, not by a helper.
 		if width, known := tc.ArithmeticType(expr.Token); known && !typechecker.IsFloatName(width) {
@@ -4869,6 +5269,12 @@ func (cg *CodeGenerator) emitCondition(expr ast.Expression, tc *typechecker.Type
 
 // emitExpressionFragment emits a fragment of an expression (no return statement)
 func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typechecker.TypeChecker) {
+	// An expression that does not return, where a value is expected, is
+	// written with the trap and the value its position needs
+	// (codegen/never.go).
+	if cg.emitNeverFlow(expr, tc) {
+		return
+	}
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
 		if e.CheckedU128 {
@@ -4935,32 +5341,29 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		operator := e.Operator
 		// Unary minus on a machine integer is total in its width: route
 		// through oak_neg_<type> (the checker recorded the width) except in
-		// constant contexts and on literal-only operands.
-		if operator == "-" && !cg.constantContext && !cg.literalOnly.Is(e.Right) {
-			if width, known := tc.ArithmeticType(e.Token); known {
-				cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" )")
+		// constant contexts. A minus over literal-only operands has the
+		// value the language gives it too (emitMinusOverLiterals).
+		if operator == "-" && !cg.constantContext {
+			if cg.emitMinusOverLiterals(e, tc) {
 				return
+			}
+			if !cg.literalOnly.Is(e.Right) {
+				if width, known := tc.ArithmeticType(e.Token); known {
+					cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
+					cg.emitExpressionFragment(e.Right, tc)
+					cg.output.WriteString(" )")
+					return
+				}
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist. C promotes a u8 or u16 operand to int
-		// before complementing, so `~x` is negative and widens to
-		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it).
+		// unary ^ does not exist. It is applied at the type the checker
+		// recorded for it, whatever type C gives its operand, and without
+		// a record the emission fails closed, as a shift's does
+		// (emitComplement).
 		if operator == "^" {
-			width, known := "", false
-			if tc != nil {
-				width, known = tc.ArithmeticType(e.Token)
-			}
-			if known && (width == "u8" || width == "u16") {
-				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" ))")
-				return
-			}
-			operator = "~"
+			cg.emitComplement(e, tc)
+			return
 		}
 		cg.output.WriteString(operator)
 		cg.output.WriteString("( ")
@@ -5020,6 +5423,17 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			typeName := cg.cTypeName(e.TypeName.Value)
 			if mangled, resolved := tc.VariantResolution(e); resolved && mangled != "" {
 				typeName = cg.cTypeName(mangled)
+			} else if template := cg.adtTypes[e.TypeName.Value]; template != nil && len(template.TypeParams) > 0 {
+				// A template has no representation of its own and so no
+				// constructor (emitADTType): the spelled name would call
+				// a function the generated C never declares. Without a
+				// recorded instance the construction fails closed by
+				// name, as the shorthand does below. The checker records
+				// the instance of every constructor it gives an
+				// instance's type (docs/spec/30-adts-patterns.md section
+				// 9.3) and refuses one that nothing determines.
+				cg.output.WriteString("OAK_UNRESOLVED_VARIANT")
+				return
 			}
 			cg.output.WriteString(variantConstructor(typeName, e.Variant.Value) + "(")
 			if e.Payload != nil {
@@ -5098,7 +5512,8 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.emitExpressionFragment(e, tc)
 			cg.inCustodyWrap = false
 			cg.output.WriteString(", (")
-			cg.output.WriteString(cg.parseTypeExpression(cg.programFunctions[e.Function.(*ast.Identifier).Value].ReturnType))
+			transition, _ := declaredCallee(e)
+			cg.output.WriteString(cg.parseTypeExpression(cg.programFunctions[transition.Value].ReturnType))
 			cg.output.WriteString("){ ( ")
 			cg.emitExpressionFragment(operand, tc)
 			cg.output.WriteString(" ).base, ( ")
@@ -5108,8 +5523,11 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		}
 		// An inbound buffer borrow (docs/spec/92-ffi.md section 2.7) is
 		// spelled as an index over a library member, so it comes before the
-		// generic index-call paths.
-		if member, element, isForeign := typechecker.ForeignBorrowCall(e); isForeign && (len(e.Arguments) == 2 || (member == "borrow_string" && len(e.Arguments) == 1)) {
+		// generic index-call paths. A call through an element of a field
+		// named `borrow`, under a binding named `c`, is spelled the same
+		// way: the form is the one the type checker marked as the library's
+		// (ast.CallLibrary).
+		if member, element, isForeign := typechecker.ForeignBorrowCall(e); isForeign && e.CheckedBinding == ast.CallLibrary && (len(e.Arguments) == 2 || (member == "borrow_string" && len(e.Arguments) == 1)) {
 			cg.emitForeignBorrow(member, element, e, tc)
 			return
 		}
@@ -5137,8 +5555,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		// Sealed-boundary coercions are identities: the fresh abstract type is
 		// a typedef alias of its underlying type (docs/spec/83-modules.md
 		// section 6.3).
-		if callee, ok := e.Function.(*ast.Identifier); ok && len(e.Arguments) == 1 &&
-			(strings.HasPrefix(callee.Value, "__abstract_") || strings.HasPrefix(callee.Value, "__concrete_")) {
+		if coercion, builtin := builtinCallee(e); builtin && len(e.Arguments) == 1 && coercionBuiltin(coercion.Value) {
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			return
 		}
@@ -5175,7 +5592,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if cg.emitFloatIntrinsicCall(e, tc) {
 			return
 		}
-		if ident, ok := e.Function.(*ast.Identifier); ok && !cg.isLocalName(ident.Value) {
+		if ident, ok := declaredCallee(e); ok && !cg.isLocalName(ident.Value) {
 			if fn, isVariadicCallee := cg.variadicCallee(ident.Value); isVariadicCallee {
 				cg.emitVariadicCall(fn, e, tc)
 				return
@@ -5184,7 +5601,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if cg.emitIndirectVariadicCall(e, tc) {
 			return
 		}
-		if ident, ok := e.Function.(*ast.Identifier); ok {
+		if ident, isBuiltin := builtinCallee(e); isBuiltin {
 			// assert_eq / assert_ne name both values on failure; the checker
 			// recorded the operand type by position, which selects the
 			// printing helper (docs/spec/85-discipline.md section 5).
@@ -5298,14 +5715,32 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			// the bracketed signature, spelled from the extern prototype
 			// table exactly as a c.Fn call is.
 			cg.emitMessageSendCallee(signature)
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.foreignFnLocals[ident.Value] != nil {
+		} else if ident, ok := builtinCallee(e); ok && !untypedCall(e) {
+			// A builtin that none of the cases above took is one of the
+			// two that are a call of a runtime helper, or one the backend
+			// has no C for. Its name is the builtin's and is never looked
+			// up in a scope: written as it stood, `uint( 5 )` was a call of
+			// whatever the C scope held under `uint`, a local that holds a
+			// function among them, and stopped the C compiler without one.
+			// The checker refuses such a call for the compiled lanes where
+			// it types it (typechecker.BuiltinWithoutLowering), so no
+			// program `oak vet` accepts reaches the name written here.
+			helper := runtimeBuiltins[ident.Value]
+			if helper == "" {
+				cg.output.WriteString("OAK_UNSUPPORTED_BUILTIN_CALL")
+				return
+			}
+			cg.output.WriteString(helper)
+		} else if ident, ok := declaredCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
 			// A call through a foreign function pointer (docs/spec/92-ffi.md
 			// section 2.10): the opaque pointer cast to the annotated
 			// signature, spelled from the extern prototype table.
 			cg.emitForeignFunctionCallee(cg.foreignFnLocals[ident.Value], e.Function, tc)
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && runtimeBuiltins[ident.Value] != "" {
+		} else if ident, ok := builtinCallee(e); ok && runtimeBuiltins[ident.Value] != "" {
+			// The same two in the arm the checker does not check, where the
+			// call has no binding and is read by its spelling.
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
+		} else if ident, ok := declaredCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
 			// extern bindings use Oak's declaration of the validated
 			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a
@@ -5321,11 +5756,24 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				cg.output.WriteString(cg.functionSymbol(ident.Value))
 			}
 		} else {
+			// A call through a value: a local, a parameter or a binder that
+			// holds a function, or any other expression that gives one. The
+			// value is written as the program named it, and a header of the
+			// unit may define that name as a function-like macro, which the
+			// C preprocessor invokes wherever a parenthesis follows the name:
+			// `putchar_unlocked( 5 )` wrote a byte to standard output and
+			// never called the function the local held. A parenthesis around
+			// the callee is the form C itself gives for this (C99 7.1.4
+			// paragraph 1): no parenthesis follows the name, so no macro of
+			// any header takes the call
+			// (docs/spec/90-backend.md, "C identifier mangling").
+			cg.output.WriteString("(")
 			cg.emitExpressionFragment(e.Function, tc)
+			cg.output.WriteString(")")
 		}
 		cg.output.WriteString("( ")
 		for i, arg := range e.Arguments {
-			if cg.localContainerOf(arg).kind == containerBuffer && cg.isExternCallee(e.Function) {
+			if cg.localContainerOf(arg).kind == containerBuffer && cg.isExternCallee(e) {
 				// A Buffer parameter of an extern binding is the pointer and
 				// the element count (section 2.8.5).
 				cg.output.WriteString("( ")
@@ -5356,7 +5804,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			}
 		}
 		// assert carries its source position so a trap can be attributed.
-		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
+		if ident, ok := builtinCallee(e); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
 			cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 		}
 		cg.output.WriteString(" )")
@@ -5743,7 +6191,7 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		case "()":
 			return "void"
 		case "never":
-			return "oak_never"
+			return cg.neverCarrier()
 		default:
 			// c-library boundary types carry their C spellings
 			// (docs/spec/92-ffi.md section 2.1).
@@ -6167,18 +6615,35 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 // (docs/spec/83-modules.md section 7), so a multi-package program names the
 // assertion's own file rather than the root package's directory (F21); the
 // file is spelled relative to the compiled package directory when it lies
-// inside it. A token without a stamp (a single-source compilation) keeps
-// the compilation's source name. The tokens of a specialization carry the
-// instance after the file (`package#file|instance`), which token.Origin
-// leaves out: an assertion in a generic function names its file, not
+// inside it. A token without a stamp (a bare source) keeps the
+// compilation's source name, and so does a token of a helper the compiler
+// generates for a declaration of a bare source, a derived function or a
+// reader of a codec: its context names the helper and no package,
+// `#__derive_equal_Point` (compiler/derive.go, helperContext), and what
+// stands after the `#` is no file. The comment above such a helper named
+// it where a file stands, `// @source: __derive_equal_Point:-1:22`. The
+// tokens of a specialization carry the instance after the file
+// (`package#file|instance`), which token.Origin leaves out, and so do
+// those of a helper's copy in its caller (compiler/inline.go,
+// inlineContext): an assertion in a generic function names its file, not
 // `rings.oak|rings__mpsc_upublish_u32`.
 func (cg *CodeGenerator) tokenSourceFile(tok token.Token) string {
-	_, file := tok.Origin()
-	if file == "" {
+	pkg, file := tok.Origin()
+	if file == "" || pkg == "" {
 		return cg.sourceFile
 	}
-	if filepath.IsAbs(file) && cg.sourceFile != "" {
-		if rel, err := filepath.Rel(cg.sourceFile, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	dir := cg.sourceFile
+	if cg.packageDir != "" {
+		// The root package is one file given alone, and sourceFile names
+		// it as the command did: so does a token of it, a nested module's
+		// among them, as when the file compiled as a bare source.
+		if file == cg.sourceFile {
+			return file
+		}
+		dir = cg.packageDir
+	}
+	if filepath.IsAbs(file) && dir != "" {
+		if rel, err := filepath.Rel(dir, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return rel
 		}
 	}
@@ -6251,6 +6716,13 @@ func (cg *CodeGenerator) emitBlockStatement(block *ast.BlockStatement, tc *typec
 		cg.localTypes[name] = info
 	}
 	defer func() { cg.localTypes = outer }()
+	cg.emitBlockStatements(block, tc, isFunctionBody)
+}
+
+// emitBlockStatements emits the statements of a block in the scope table
+// that is current: the block's own (emitBlockStatement), or that of the
+// block around it for a branch that is not nested (emitTail).
+func (cg *CodeGenerator) emitBlockStatements(block *ast.BlockStatement, tc *typechecker.TypeChecker, isFunctionBody bool) {
 	defer cg.localFunctionScope()()
 	for i, stmt := range block.Statements {
 		cg.emitStatement(stmt, tc, isFunctionBody && i == len(block.Statements)-1)
@@ -6305,7 +6777,7 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 		}
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
-			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
+			if builtinCall(call, "test_launch") {
 				// A recorded kernel launch (docs/spec/110-testing.md,
 				// "Launch targets"): never a result, always a statement.
 				cg.emitTestLaunch(call, tc)
@@ -6314,8 +6786,10 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 		}
 		if isLastInFunction && !s.Discard {
 			// Last statement in function - emit as return. A trailing
-			// discard (`_ = expr`) is a statement, never the result.
-			cg.emitExpression(s.Expression, tc)
+			// discard (`_ = expr`) is a statement, never the result. It is
+			// the last statement of the block being emitted, whose scope
+			// table a branch that is not nested may use.
+			cg.emitTailExpression(s.Expression, tc, true)
 		} else if match, isMatch := s.Expression.(*ast.MatchExpression); isMatch {
 			// Statement-position match with side-effecting arms
 			// (docs/spec/30-adts): tag-guarded statement blocks.
@@ -6550,7 +7024,13 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		cg.localTypes = make(map[string]localContainer)
 	}
 	if stmt.Type != nil {
-		cg.localTypes[varName] = cg.classifyContainer(stmt.Type)
+		info := cg.classifyContainer(stmt.Type)
+		if name, isName := stmt.Type.(*ast.Identifier); isName && name.Value == "never" {
+			// The binding of a value that is never made
+			// (codegen/never.go).
+			info.never = true
+		}
+		cg.localTypes[varName] = info
 	} else if _, known := cg.localTypes[varName]; !known {
 		// An inferred binding is a local too: the sequencing pass
 		// (codegen/sequence.go) tells locals from globals by this table.
@@ -6698,6 +7178,17 @@ func (cg *CodeGenerator) borrowedLiteralDeclaration(stmt *ast.VariableDeclaratio
 // `oak prove` and the REPL check. It refuses the binding by name instead
 // of declaring a `void`, or an `i32`, that the C compiler then refuses.
 func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclaration) bool {
+	reason := bindingWithoutStorage(stmt)
+	if reason == "" {
+		return false
+	}
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
+	return true
+}
+
+// bindingWithoutStorage is the reason a binding has nothing to declare, or
+// "" for one that has storage (refuseBindingWithoutStorage).
+func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 	element := stmt.Type
 	for {
 		array, isIndex := element.(*ast.IndexExpression)
@@ -6725,11 +7216,7 @@ func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclarati
 	if literal, isLiteral := stmt.Value.(*ast.RecordLiteral); stmt.Type == nil && isLiteral && literal.TypeName == nil && literal.CheckedTypeName == "" {
 		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
 	}
-	if reason == "" {
-		return false
-	}
-	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
-	return true
+	return reason
 }
 
 // zeroInitializerFor is the C zero of a local by its C type: `= 0` for the
@@ -6747,6 +7234,10 @@ func zeroInitializerFor(cType string) string {
 
 // emitAssignmentStatement emits an assignment statement
 func (cg *CodeGenerator) emitAssignmentStatement(stmt *ast.AssignmentStatement, tc *typechecker.TypeChecker) {
+	if stmt.Name != nil && cg.storesNothing(stmt.Name.Value, stmt.Value, tc) {
+		cg.emitStatementExpression(stmt.Value, tc)
+		return
+	}
 	value := cg.sequence(stmt.Value, tc)
 	cg.write("  ")
 	cg.emitExpressionFragment(stmt.Name, tc)
@@ -7147,7 +7638,7 @@ func (cg *CodeGenerator) emitRecordType(typeName string, recordLit *ast.RecordLi
 func (cg *CodeGenerator) inferLocalType(value ast.Expression) (string, bool) {
 	switch v := value.(type) {
 	case *ast.InvocationExpression:
-		callee, ok := v.Function.(*ast.Identifier)
+		callee, ok := declaredCallee(v)
 		if !ok {
 			return "", false
 		}

@@ -1,0 +1,38 @@
+// A value of an indexed sum type at an index that excludes the first variant,
+// matched without the arm of the variant the instance excludes: no Expr[Bool]
+// is a Int, the match is exhaustive, and every lane gives each variant the
+// instance has its arm. Found after the review: the native lane refused the
+// match, "the machine traps where Oak yields a value" at the excluded tag,
+// because nothing behind the checker knew which variants the instance has.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/first-variant-excluded.omit.oak
+// frontend: accept
+// build: exit 42
+// native: exit 42
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+value: (e: Expr[Bool]): i32 = e ?
+  | .Flag(p1) => 2
+  | .Id(p2) => 3
+
+run: (): i32 {
+  c0: Expr[Bool] = .Flag(true)
+  c1: Expr[Bool] = .Id(true)
+  value(c0) + value(c1) * 16
+}
+
+holds: theorem (e: Expr[Bool]) { value(e) == 2 || value(e) == 3 }
+fails: theorem (e: Expr[Bool]) { value(e) != 2 }
+fails_other: theorem (e: Expr[Bool]) { value(e) == 2 }
+closed: theorem () { run() == 50 }
+
+main: (): i32 = run() == 50 ? 42 | 1

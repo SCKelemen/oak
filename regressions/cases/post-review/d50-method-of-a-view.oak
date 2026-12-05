@@ -1,0 +1,19 @@
+// A method declared for a view. A method call is resolved for a value of a
+// declared sum type (docs/spec/10-syntax.md section 13), so no call can
+// name this method, and the C backend has no function for it
+// (docs/spec/90-backend.md section 13). The checker takes the declaration
+// and `oak prove` decides the theorem; a compilation that generates code
+// refuses the method (OAK-C0304). Found after the review: the program
+// passed `oak vet` and stopped in the C compiler on
+// OAK_UNSUPPORTED_RECEIVER_TYPE.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-C0304
+// prove: decided gives
+fn (bytes: []u8) total() -> u32 = len(bytes)
+
+probe: (): u32 = u32(42)
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

@@ -562,16 +562,13 @@ func TestStaticAssertRefusesUntypedArithmeticWithTwoValues(t *testing.T) {
 		return New().WithSource("untyped.oak", "static_assert("+claim+")\nmain: (): i32 = 0\n").WithTarget(target.Host())
 	}
 	for claim, want := range map[string]string{
-		// A negation past the range of its type: of `int` where nothing
-		// gives the literal another, of the type beside it otherwise.
-		"-4294967295 < 0":           "-4294967295 negates untyped literals past the range of i32 and has two values: 1 at i32, -4294967295 exactly",
-		"-5000000000 == -705032704": "-5000000000 negates untyped literals past the range of i32 and has two values: -705032704 at i32, -5000000000 exactly",
-		"i8(5) > -(-128)":           "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
-		"i8(-(-128)) == i8(-128)":   "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
-		"i8(1) > -(127 + 1)":        "-(127 + 1) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
-		"u8(1) > -(1 - 127)":        "-(1 - 127) negates untyped literals past the range of u8 and has two values: 126 at u8, -130 exactly",
-		"u64(1) > -(1 - 3)":         "-(1 - 3) negates untyped literals past the range of u64 and has two values: 2 at u64, -18446744073709551614 exactly",
-		"u8(7) == 7 | -(1 - 2)":     "-(1 - 2) negates untyped literals past the range of u8 and has two values: 1 at u8, -255 exactly",
+		// A negation past the range of the type beside it.
+		"i8(5) > -(-128)":         "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"i8(-(-128)) == i8(-128)": "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"i8(1) > -(127 + 1)":      "-(127 + 1) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"u8(1) > -(1 - 127)":      "-(1 - 127) negates untyped literals past the range of u8 and has two values: 126 at u8, -130 exactly",
+		"u64(1) > -(1 - 3)":       "-(1 - 3) negates untyped literals past the range of u64 and has two values: 2 at u64, -18446744073709551614 exactly",
+		"u8(7) == 7 | -(1 - 2)":   "-(1 - 2) negates untyped literals past the range of u8 and has two values: 1 at u8, -255 exactly",
 		// A complement at u32, where a literal past C's int makes the
 		// emitted arithmetic a long: in the same expression or beside it.
 		"u32(0) == ^4294967295":       "^4294967295 complements untyped literals at u32, and the literal 4294967295 makes the emitted C compute in a long",
@@ -585,6 +582,22 @@ func TestStaticAssertRefusesUntypedArithmeticWithTwoValues(t *testing.T) {
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "static_assert cannot be decided at compile time: "+want) ||
 			!strings.Contains(diagnostics[0].Title, "give a literal its type (docs/spec/25-type-inference.md section 3a)") {
 			t.Errorf("%s: want the refusal %q, got %v", claim, want, err)
+		}
+	}
+	// A negated literal that nothing gives a type is an int, and one past
+	// the range of int is the checker's to refuse, as a literal a context
+	// types is (typechecker/int_default.go). It was this stage's, as a
+	// negation with two values, while the checker held a literal without
+	// context to no range.
+	for claim, want := range map[string]string{
+		"-4294967295 < 0":           "literal -4294967295 does not fit in type int",
+		"-5000000000 == -705032704": "literal -5000000000 does not fit in type int",
+		"4294967295 > 0":            "literal 4294967295 does not fit in type int",
+	} {
+		_, err := build(claim).EmitC().Get()
+		var rejected *DiagnosticError
+		if !errors.As(err, &rejected) || rejected.Phase != "typecheck" || !strings.Contains(err.Error(), "OAK-T1501") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want the checker's refusal %q, got %v", claim, want, err)
 		}
 	}
 	// Everything else on untyped literals has one value, the one at its
@@ -831,15 +844,23 @@ func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 			t.Errorf("%s: not decided (refused: %v)", expr, refused[expr])
 		}
 	}
-	// What must be refused, since the emitted C computes another value: a
-	// negation that does not fit its type, a complement at u32 beside a
-	// literal past C's int, and literals alone at u128.
+	// What must be refused, since the emitted C computed another value
+	// when the stage was written: a negation that does not fit its type, a
+	// complement at u32 beside a literal past C's int, and literals alone
+	// at u128.
 	for _, expr := range []string{
-		"-4294967296 < 0", "-9223372036854775807 < 0", "i8(-(-128))", "i32(-(-2147483648))", "i8(1) > -(127 + 1)", "u8(1) > -(1 - 127)", "u8(7) == 7 | -(1 - 2)",
+		"i8(-(-128))", "i32(-(-2147483648))", "i8(1) > -(127 + 1)", "u8(1) > -(1 - 127)", "u8(7) == 7 | -(1 - 2)",
 		"u32(0) == ^4294967295", "(u32(5) | 4294967295) == ^0", "u128(2147483648) == 2147483647 + 1", "u128(18446744073709551365) == ^250",
 	} {
 		if !refused[expr] {
 			t.Errorf("%s: the stage decides it, but it has two values", expr)
+		}
+	}
+	// A negated literal past the range of int that nothing gives a type
+	// is no program: the checker refuses it (typechecker/int_default.go).
+	for _, expr := range []string{"-4294967296 < 0", "-9223372036854775807 < 0"} {
+		if !notPrograms[expr] {
+			t.Errorf("%s: the checker admits a literal past int that no context types (refused by the stage: %v)", expr, refused[expr])
 		}
 	}
 	// And what is no program at all: a shift of untyped literals in a

@@ -93,7 +93,7 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			}
 		}
 	case *ast.InvocationExpression:
-		if member, isSimd := simdMember(e.Function); isSimd {
+		if member, isSimd := simdMember(e); isSimd {
 			// extract/reduce_add over a float vector yield its lane type.
 			return simdFloatScalarWidth(member)
 		}
@@ -115,6 +115,10 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 					return 64, true
 				}
 			}
+			return 0, false
+		}
+		if lo.refinementCall(e) {
+			// A refinement's base is an integer, whatever it is called.
 			return 0, false
 		}
 		switch ident.Value {
@@ -506,12 +510,6 @@ func (lo *oakLowering) floatConversionTrapping(target, source string, operand as
 		}
 		converted = floatTerm(op, targetBits, value)
 	case srcFloat:
-		if targetBits < 32 && lo.nans == nil {
-			// The asm verifier's machine side does not model the narrow
-			// saturation (docs/spec/94-assembler.md); the theorem decider
-			// takes it (floatToInteger).
-			return nil, fmt.Sprintf("conversion of a float to %s (the narrow saturation is not modeled)", target), false
-		}
 		value, reason, ok := lo.lower(operand, srcFloatWidth)
 		if !ok {
 			return nil, reason, false

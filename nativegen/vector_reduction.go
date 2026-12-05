@@ -152,7 +152,7 @@ func vectorizedReduction(red reductionLoop, suffix string, lanes int64) []ast.St
 	}
 	simd := func(member string, args ...ast.Expression) ast.Expression {
 		callee := &ast.IndexExpression{Token: tok, Left: ident("simd"), Index: ident(member + "_" + suffix), Dot: true}
-		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args}
+		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args, CheckedBinding: ast.CallLibrary}
 	}
 	// A dotted type is one identifier, as the parser spells it (parser.go,
 	// qualified library types): `simd.U64x2`.

@@ -551,7 +551,7 @@ func vectorizedMap(m mapLoop, unroll bool) []ast.Statement {
 	}
 	simd := func(member string, args ...ast.Expression) ast.Expression {
 		callee := &ast.IndexExpression{Token: tok, Left: ident("simd"), Index: ident(member + "_" + m.suffix), Dot: true}
-		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args}
+		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args, CheckedBinding: ast.CallLibrary}
 	}
 	vecType := func() ast.Expression { return ident(m.vecType) }
 	length := func() ast.Expression {
@@ -601,7 +601,7 @@ func (m mapLoop) vectorExprAt(e ast.Expression, tok token.Token, index ast.Expre
 	ident := func(name string) *ast.Identifier { return &ast.Identifier{Token: tok, Value: name} }
 	simd := func(member string, args ...ast.Expression) ast.Expression {
 		callee := &ast.IndexExpression{Token: tok, Left: ident("simd"), Index: ident(member + "_" + m.suffix), Dot: true}
-		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args}
+		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args, CheckedBinding: ast.CallLibrary}
 	}
 	switch x := e.(type) {
 	case *ast.IndexExpression:

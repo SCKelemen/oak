@@ -46,6 +46,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/SCKelemen/oak/ast"
@@ -97,6 +98,11 @@ type inlineCandidate struct {
 	names     *bodyNames
 	recorded  int
 	functions int
+	// unbound are the names the body declares and also reads where its
+	// declaration of them is not in scope: above the declaration, or
+	// outside the block or the function that holds it. Such a use is not
+	// the helper's local (resolve).
+	unbound map[string]bool
 	// valued: the body ends in an expression, which takes a call's place.
 	// A body that ends in a statement (an assignment, a declaration, an
 	// element write, a nested block, a discard) is a unit helper's in a
@@ -203,7 +209,16 @@ const (
 func (in *inliner) seat(cand *inlineCandidate, use slotUse) seatKind {
 	result := cand.fn.ReturnType
 	switch {
-	case use.unread:
+	case use.unread && cand.tailTypedAlone():
+		// Nothing reads the value, and no place types it: the tail stands
+		// as it is where it has its type by itself. A tail that takes its
+		// type from the declared result does not. The literal of
+		// `one: (): u64 = 4294967295` standing alone in `_ = one()` is an
+		// int that int does not hold, and `^3` there is the complement of
+		// an int: the check of the expanded program refused both, and
+		// every build of a program `oak vet` accepts ended on an internal
+		// error. Such a tail initializes a typed result temporary, like
+		// one in operand position, or the call stays.
 		return seatDirect
 	case result == nil:
 		// A helper that declares no result yields the unit value, which
@@ -220,6 +235,80 @@ func (in *inliner) seat(cand *inlineCandidate, use slotUse) seatKind {
 		return seatTemporary
 	}
 	return seatNone
+}
+
+// tailTypedAlone reports whether the helper's tail has its type whatever
+// stands around it, read from its syntax: the body is not checked where
+// it is spliced until the whole expansion is. It is the question the
+// rewrites after the check ask of the checker's records (typedAlone,
+// compiler/rewritten_types.go). A helper that yields no value has
+// nothing a place could type, and a tail of Bools has no other type to
+// take.
+func (cand *inlineCandidate) tailTypedAlone() bool {
+	if unitTypeSyntax(cand.fn.ReturnType) {
+		return true
+	}
+	result, named := cand.fn.ReturnType.(*ast.Identifier)
+	_, alone := syntaxTypedAlone(cand.body.Result(), named && result.Value == "Bool")
+	return alone
+}
+
+// syntaxTypedAlone answers, of an expression no checker has typed yet,
+// whether it is built from literals alone and whether it has a type of
+// its own: a name, a call, an element or a field, a comparison or a
+// Boolean operator, a record written with its type's name, and an
+// arithmetic or bitwise operator whose operand the checker reads first
+// has one. A literal has none, nor has a conditional, except one of
+// Bools (boolean).
+func syntaxTypedAlone(expression ast.Expression, boolean bool) (literalOnly, alone bool) {
+	switch e := expression.(type) {
+	case *ast.IntegerLiteral, *ast.FloatLiteral:
+		return true, false
+	case *ast.Identifier, *ast.InvocationExpression, *ast.IndexExpression, *ast.Boolean, *ast.StringLiteral, *ast.QuantifierExpression:
+		return false, true
+	case *ast.RecordLiteral:
+		return false, e.TypeName != nil
+	case *ast.PrefixExpression:
+		switch e.Operator {
+		case "!":
+			return false, true
+		case "-", "+", "^":
+			literalOnly, alone = syntaxTypedAlone(e.Right, boolean)
+			return literalOnly && e.Operator != "^", alone
+		}
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "==", "!=", "<", ">", "<=", ">=", "&&", "||":
+			return false, true
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			leftLiteral, leftAlone := syntaxTypedAlone(e.Left, boolean)
+			rightLiteral, rightAlone := syntaxTypedAlone(e.Right, boolean)
+			if leftLiteral && rightLiteral {
+				return true, false
+			}
+			if leftLiteral && !rightLiteral {
+				return false, rightAlone
+			}
+			return false, leftAlone
+		}
+	case *ast.MatchExpression:
+		if !boolean || len(e.Arms) == 0 {
+			return false, false
+		}
+		for _, arm := range e.Arms {
+			if arm == nil || arm.Body == nil {
+				return false, false
+			}
+			if _, armAlone := syntaxTypedAlone(arm.Body, boolean); !armAlone {
+				return false, false
+			}
+		}
+		return false, true
+	case *ast.BlockExpression:
+		_, alone = syntaxTypedAlone(e.Result(), boolean)
+		return false, alone
+	}
+	return false, false
 }
 
 // resultTemporary reports a declared result a typed temporary can hold: a
@@ -702,7 +791,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if body == nil || body.Block == nil || len(body.Block.Statements) == 0 || body.Block.DeferredFrom > 0 {
 		return nil
 	}
-	if !discipline.InlineHelperShape(fn, in.functions) {
+	if !discipline.DeclaredHelperShape(fn, in.functions) {
 		return nil
 	}
 	for _, p := range fn.Parameters {
@@ -785,14 +874,25 @@ func spanOrViewSyntax(expr ast.Expression) bool {
 // inlinableBodyWithScalarLocals rejects bodies whose statements cannot be
 // spliced into a caller: deferred statements, breaks (no loop to leave),
 // function literals (their captures would need renaming), nested deferred
-// blocks, pattern bindings, or locals of non-scalar type.
+// blocks, pattern bindings, or locals of non-scalar type. A body that
+// declares a type or a method is not spliced either: the declaration
+// would stand in the caller's block, where a method is found by its
+// receiver's type and a type by its name, and neither is a spelling the
+// splice renames. A call in the caller that follows the splice would mean
+// the helper's method, where the source means the package's
+// (docs/spec/90-backend.md section 17).
 func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 	ok := true
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
-		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern:
+		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern, *ast.ADTType:
 			ok = false
 			return false
+		case *ast.FunctionStatement:
+			if n.Receiver != nil {
+				ok = false
+				return false
+			}
 		case *ast.BlockStatement:
 			if n.DeferredFrom > 0 {
 				ok = false
@@ -1097,7 +1197,7 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			if x.tail == nil {
 				return hoisted, true
 			}
-			if !use.unread {
+			if !use.unread || kind == seatTemporary {
 				in.holdResult(e, cand, x.tail)
 			}
 			switch kind {
@@ -1300,6 +1400,75 @@ func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
 	return false
 }
 
+// resolve reads what each name of the helper's body means, once, where
+// the helper is first proposed for a call.
+//
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). So a body may
+// read a name and declare it further down: `a: f64 = min(4.5, 2.0)` above
+// `min: f64 = 5.0` calls the intrinsic, `use: (a: f64, b: f64): f64 =
+// min(a, b)` above it calls the intrinsic whenever it runs, and a
+// parameter `min` of a function declared in the body binds nothing
+// outside that function. The expansion renames the helper's declared
+// names by their spelling, and took such a use with them: the expanded
+// program read `__inl1_l_min(4.5, 2.0)`, a name nothing declares, and a
+// build refused a program `oak vet` had accepted. A use the body does not
+// bind is none of its locals, whatever it is spelled like. It keeps its
+// spelling (unboundUses), and it is a free name of the body: a caller that
+// declares the name cannot host the copy.
+func (cand *inlineCandidate) resolve() {
+	if cand.names != nil {
+		return
+	}
+	var scope *nameScope
+	for _, param := range cand.fn.Parameters {
+		scope = scope.bind(param.Name, param, false)
+	}
+	cand.names = namesOf(cand.body, scope)
+	for i, found := range cand.names.found {
+		if found != nil {
+			continue
+		}
+		use := cand.names.uses[i]
+		if !(cand.names.callee[i] && spelledLikeBuiltin(use.Value)) {
+			cand.recorded++
+		}
+		if cand.declared[use.Value] {
+			if cand.unbound == nil {
+				cand.unbound = map[string]bool{}
+			}
+			cand.unbound[use.Value] = true
+			cand.free[use.Value] = true
+		}
+	}
+}
+
+// unboundUses returns the identifiers of a copy of the helper's body that
+// are spelled like a name the body declares and that the body does not
+// bind (resolve): the renaming of the helper's locals leaves them as they
+// are. The copy is read in the order the body was, before anything in it
+// is respelled.
+func (cand *inlineCandidate) unboundUses(body *ast.BlockExpression) map[*ast.Identifier]bool {
+	if len(cand.unbound) == 0 {
+		return nil
+	}
+	var scope *nameScope
+	for _, param := range cand.fn.Parameters {
+		scope = scope.bind(param.Name, param, false)
+	}
+	copied := namesOf(body, scope)
+	if len(copied.uses) != len(cand.names.uses) {
+		panic("the source inliner: a copy of " + cand.fn.Name.Value + " does not have the names of its body")
+	}
+	kept := map[*ast.Identifier]bool{}
+	for i, found := range cand.names.found {
+		if found == nil && cand.unbound[cand.names.uses[i].Value] {
+			kept[copied.uses[i]] = true
+		}
+	}
+	return kept
+}
+
 func (in *inliner) candidateOf(call *ast.InvocationExpression) *inlineCandidate {
 	ident, ok := call.Function.(*ast.Identifier)
 	if !ok || call.ResolvedMethod != "" {
@@ -1314,7 +1483,97 @@ func (in *inliner) candidateOf(call *ast.InvocationExpression) *inlineCandidate 
 
 func (in *inliner) resultName() string {
 	in.counter++
-	return "__inl" + strconv.Itoa(in.counter) + "_r"
+	return inlinePrefix + strconv.Itoa(in.counter) + "_r"
+}
+
+// inlinePrefix begins every name an expansion makes: `__inl`, the number
+// of the expansion and `_`, then `l_` and the helper's name for one of its
+// locals, `q_` and the name for a binder of a quantifier, `arg` and an
+// index for the temporary of an argument, `r` for the temporary of a
+// result. It holds the reserved sequence, so no program writes one
+// (docs/spec/83-modules.md section 7). A message spells them back
+// (spellInlinedNames).
+const inlinePrefix = "__inl"
+
+// spellInlinedNames writes each name an expansion made, where it stands in
+// text as a whole name, the way the program wrote what it stands for
+// (docs/spec/15-diagnostics.md section 4): a local of the helper and the
+// binder of a quantifier by the helper's own name for it, and the two
+// temporaries, which the program did not name, by what they hold.
+func spellInlinedNames(text string) string {
+	if !strings.Contains(text, inlinePrefix) {
+		return text
+	}
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if !nameByte(text[i]) {
+			out.WriteByte(text[i])
+			i++
+			continue
+		}
+		end := i
+		for end < len(text) && nameByte(text[end]) {
+			end++
+		}
+		out.WriteString(inlinedName(text[i:end]))
+		i = end
+	}
+	return out.String()
+}
+
+// inlinedName is what a name of an expansion stands for, and any other
+// word as it is.
+func inlinedName(word string) string {
+	rest, made := strings.CutPrefix(word, inlinePrefix)
+	if !made {
+		return word
+	}
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 || digits >= len(rest) || rest[digits] != '_' {
+		return word
+	}
+	rest = rest[digits+1:]
+	if rest == "r" {
+		return "the value of an inlined call"
+	}
+	if index, isArgument := strings.CutPrefix(rest, "arg"); isArgument && index != "" && strings.Trim(index, "0123456789") == "" {
+		position, _ := strconv.Atoi(index)
+		return "argument " + strconv.Itoa(position+1) + " of an inlined call"
+	}
+	if name, isLocal := strings.CutPrefix(rest, "l_"); isLocal && name != "" {
+		return name
+	}
+	// The binder of a quantifier, `__inl1_q_x`, and of one inside it.
+	bound := false
+	for strings.HasPrefix(rest, "q_") {
+		rest, bound = rest[len("q_"):], true
+	}
+	if bound && rest != "" {
+		return rest
+	}
+	return word
+}
+
+// inlineContext is the context of the tokens of one expansion: the place
+// the helper's own tokens name, and after it the expansion, so that the
+// checker's records by position stay apart for each copy.
+//
+// The place is the helper's because the copy is the helper's text: a
+// diagnostic about it, the file of an assertion that fails in it and its
+// line in the debug information are where the program wrote the helper
+// (token.Token.Origin reads what stands before the `|`). In a bare source
+// a token names no file (a file given alone was one until it was loaded as
+// its directory is, Compilation.WithFile), and the expansion used to stand
+// where a file's name stands (`#inline:check:2`): a diagnostic about a
+// copy was at `inline:check:2:3:12`, a built program stopped with
+// `assertion failed at inline:check:2:2`, and `--lines` wrote `#line 2
+// "inline:check:2"` (docs/spec/15-diagnostics.md section 10,
+// docs/spec/90-backend.md section 10).
+func inlineContext(owner, expansion string) string {
+	return owner + "|" + expansion
 }
 
 // expansion is what expand makes of one call.
@@ -1358,6 +1617,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	if cand.writesThroughParam && !whole {
 		return expansion{}, false
 	}
+	cand.resolve()
 	for name := range cand.free {
 		if scope.declared[name] || scope.functions[name] {
 			return expansion{}, false
@@ -1377,8 +1637,8 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		}
 	}
 	in.counter++
-	prefix := "__inl" + strconv.Itoa(in.counter) + "_"
-	context := helperContext(cand.fn.Name.Token.SemanticContext, fmt.Sprintf("inline:%s:%d", cand.fn.Name.Value, in.counter))
+	prefix := inlinePrefix + strconv.Itoa(in.counter) + "_"
+	context := inlineContext(cand.fn.Name.Token.SemanticContext, fmt.Sprintf("inline:%s:%d", cand.fn.Name.Value, in.counter))
 	rename := map[string]string{}
 	substitute := map[string]ast.Expression{}
 	// byName and byLiteral are the parameters a name or a literal stands
@@ -1395,7 +1655,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			byName[p.Name.Value] = i
 			continue
 		}
-		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] {
+		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] && !in.refinedParameter(p.Type) {
 			// A literal argument to a parameter the callee never assigns
 			// substitutes directly, as an identifier does: the merged body
 			// then reads `v[u32(0) + u32(3)]` under `len(v) >= u32(0) + u32(8)`,
@@ -1403,6 +1663,14 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			// would leave `len(v) >= t + 8`, which proves nothing about
 			// `v[t + 3]` since the sum may have wrapped). The literal is
 			// cloned at every use after the renaming below.
+			//
+			// Not where the program names a refinement like the
+			// parameter's type: `u8(3)` is then the construction of the
+			// refinement and no conversion to the parameter's `u8`, so
+			// the literal is copied into a typed temporary like any other
+			// argument. The expansion wrote the construction, and the
+			// check of its boundaries stopped every build of a program
+			// `oak vet` accepts.
 			temp := prefix + "arg" + strconv.Itoa(i)
 			rename[p.Name.Value] = temp
 			substitute[temp] = literal
@@ -1427,9 +1695,10 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		}
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
+	kept := cand.unboundUses(body)
 	x.names, x.declared = in.splicedNames(cand, body, prefix, scope)
 	stampSemanticContext(reflect.ValueOf(body), context)
-	renameBindings(reflect.ValueOf(body), rename, prefix, func(use *ast.Identifier, from, to string) {
+	renameBindings(reflect.ValueOf(body), rename, prefix, kept, func(use *ast.Identifier, from, to string) {
 		// Every use of a parameter a name stands for is a use of that
 		// name. A binder of a quantifier that shares the parameter's
 		// spelling is renamed apart and is not one.
@@ -1493,14 +1762,7 @@ func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression
 	for _, param := range cand.fn.Parameters {
 		scope = scope.bind(param.Name, param, false)
 	}
-	if cand.names == nil {
-		cand.names = namesOf(cand.body, scope)
-		for i, found := range cand.names.found {
-			if found == nil && !(cand.names.callee[i] && spelledLikeBuiltin(cand.names.uses[i].Value)) {
-				cand.recorded++
-			}
-		}
-	}
+	cand.resolve()
 	if cand.recorded == 0 && cand.functions < 0 {
 		return nil, nil
 	}
@@ -2023,10 +2285,12 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression, placed
 
 // renameBindings applies rename to every identifier occurrence that names a
 // binding: member labels, variant names, field accessors, and the type
-// annotations of declarations are left alone. renamed, when not nil, is
-// told each identifier it renames, with the name it had and the one it
-// takes.
-func renameBindings(v reflect.Value, rename map[string]string, prefix string, renamed func(use *ast.Identifier, from, to string)) {
+// annotations of declarations are left alone. kept are the identifiers
+// that are spelled like a renamed name and name no binding of the body
+// (inlineCandidate.unboundUses): they keep their spelling. renamed, when
+// not nil, is told each identifier it renames, with the name it had and
+// the one it takes.
+func renameBindings(v reflect.Value, rename map[string]string, prefix string, kept map[*ast.Identifier]bool, renamed func(use *ast.Identifier, from, to string)) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
@@ -2043,10 +2307,10 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 				inner[from] = to
 				binder.Name.Value, binder.Name.Token.Literal = to, to
 			}
-			renameBindings(reflect.ValueOf(n.Body), inner, nested, renamed)
+			renameBindings(reflect.ValueOf(n.Body), inner, nested, kept, renamed)
 			return false
 		case *ast.Identifier:
-			if to, ok := rename[n.Value]; ok {
+			if to, ok := rename[n.Value]; ok && !kept[n] {
 				if renamed != nil {
 					renamed(n, n.Value, to)
 				}
@@ -2055,14 +2319,14 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 			}
 		case *ast.IndexExpression:
 			if n.Dot {
-				renameBindings(reflect.ValueOf(n.Left), rename, prefix, renamed)
+				renameBindings(reflect.ValueOf(n.Left), rename, prefix, kept, renamed)
 				return false
 			}
 		case *ast.FieldAccessorExpression:
 			return false
 		case *ast.VariantPattern:
 			if n.Payload != nil {
-				renameBindings(reflect.ValueOf(n.Payload), rename, prefix, renamed)
+				renameBindings(reflect.ValueOf(n.Payload), rename, prefix, kept, renamed)
 			}
 			return false
 		case *ast.VariableDeclaration:
@@ -2072,7 +2336,7 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 					n.Name.Token.Literal = to
 				}
 			}
-			renameBindings(reflect.ValueOf(n.Value), rename, prefix, renamed)
+			renameBindings(reflect.ValueOf(n.Value), rename, prefix, kept, renamed)
 			return false
 		case *ast.BindingPattern:
 			if n.Name != nil {

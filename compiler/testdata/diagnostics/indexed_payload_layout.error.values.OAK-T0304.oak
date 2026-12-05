@@ -1,0 +1,10 @@
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Twice: B => Rel[A, A]
+tag: (r: Rel[i64, i64]): i32 = r ?
+  | .Both(b) => 1
+  | .Twice(t) => 2
+main: (): i32 = {
+  r: Rel[i64, i64] = .Both(7)
+  tag(r) == 1 ? 0 | 1
+}

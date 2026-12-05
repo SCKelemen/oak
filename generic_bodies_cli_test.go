@@ -89,8 +89,8 @@ main: (): i32 = i32_bits_u32(addx[u8](u8(2), u32(20)) + addx[u16](u16(2), u32(18
 	} {
 		t.Run(strings.Join(command[:len(command)-1], " "), func(t *testing.T) {
 			status, log := oak(t, command...)
-			if status == 0 || strings.Count(log, "error[") != 1 || !strings.Contains(log, want) {
-				t.Fatalf("exit %d, want a failure with exactly the diagnostic %q:\n%s", status, want, log)
+			if status == 0 || strings.Count(log, "error[") != 1 || !strings.Contains(log, placed(want, file)) {
+				t.Fatalf("exit %d, want a failure with exactly the diagnostic %q:\n%s", status, placed(want, file), log)
 			}
 			for _, raw := range []string{"mangleable", "codegen:", "C compilation", "Built "} {
 				if strings.Contains(log, raw) {

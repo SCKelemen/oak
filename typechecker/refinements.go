@@ -76,7 +76,7 @@ func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 		tc.refinements = map[string]*refinementInfo{}
 	}
 	tc.refinements[stmt.Name.Value] = &refinementInfo{base: &PrimitiveType{Name: base.Name}, predicate: stmt.Refinement}
-	tc.env.SetType(stmt.Name.Value, &PrimitiveType{Name: base.Name, Refinement: stmt.Name.Value})
+	tc.env.SetTypeName(stmt.Name.Value, &PrimitiveType{Name: base.Name, Refinement: stmt.Name.Value})
 }
 
 // refusesRefinementName reports a function declared inside a body under
@@ -533,12 +533,22 @@ func (tc *TypeChecker) zeroOutsideRefinement(typ Type) *refinedZero {
 			// violates, the finite state zeroContainsCallable walks: a
 			// payload mentions its parameters by name, and a recursive
 			// application (F[F[T]]) revisits F in a state already open.
+			// The payload of the first variant takes the arguments in
+			// the order its result names the parameters
+			// (payload_arguments.go): in First[u32, Pos], with
+			// `Swap: A => First[B, A]` first, the zero payload is a Pos.
+			first := def.Variants[0]
+			places := ResultArgumentPlaces(def.TypeParams, first.ResultIndices)
 			next := make(map[string]*refinedZero, len(def.TypeParams))
 			key := name + ":"
 			for i, parameter := range def.TypeParams {
 				var found *refinedZero
-				if i < len(args) {
-					found = visit(args[i], "", bindings)
+				place := i
+				if places != nil {
+					place = places[i]
+				}
+				if place < len(args) {
+					found = visit(args[place], "", bindings)
 				}
 				next[parameter] = found
 				if found != nil {
@@ -557,7 +567,6 @@ func (tc *TypeChecker) zeroOutsideRefinement(typ Type) *refinedZero {
 			defer func() { context = previous }()
 			// Zero-initialized storage holds tag zero, the first variant,
 			// with a zero payload; no other payload is constructed.
-			first := def.Variants[0]
 			return visit(tc.instantiatedVariantPayload(name, first, nil), path+"::"+first.Name, next)
 		}
 		return nil

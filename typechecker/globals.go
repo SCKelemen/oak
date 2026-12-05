@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -151,10 +153,249 @@ func (tc *TypeChecker) checkGlobalInitializer(decl *ast.VariableDeclaration) {
 	// A warning: script-style programs may still interpret top-level
 	// runtime initializers, the strict profile rejects them, and the C
 	// backend fails closed on them (never a hidden global constructor).
+	// The compiled lanes run no initializer before `main`, so for a
+	// compilation that lowers for the code generator the binding is a
+	// refusal, which the compilation asks for once every other gate has
+	// passed (NonConstantInitializers): the reason is read here, where the
+	// judgment is made, while the checker still knows which bindings are
+	// declared further down.
+	name := ""
+	if decl.Name != nil {
+		name = decl.Name.Value
+	}
+	tc.recordNonConstantInitializer(decl, tc.notConstantBecause(decl.Value, name))
+}
+
+// recordNonConstantInitializer records a top-level binding whose
+// initializer is no compile-time constant: the warning every check
+// reports, and the refusal a compilation held to the code generator asks
+// for (NonConstantInitializers), with the part of the initializer that is
+// no constant.
+func (tc *TypeChecker) recordNonConstantInitializer(decl *ast.VariableDeclaration, because string) {
+	tc.nonConstantInitializers = append(tc.nonConstantInitializers, nonConstantInitializer{declaration: decl, because: because})
 	d := tc.addTypeWarning(decl, CodeGlobalInitializerNotConstant,
 		"global initializer is not a compile-time constant")
 	d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts of constants, and record/array literals of constants are admitted; the C backend rejects anything else")
 	d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+}
+
+// checkCheckedInitializer finishes the constant rule for one top-level
+// declaration once the declaration itself is checked. The judgment before
+// the check reads the initializer's syntax (isConstantExpression), which
+// is what the code generator reads too, in the tree it is handed. Two
+// things that tree shows and the syntax of the checked one does not:
+//
+//   - An operator the program binds to a function is a call of that
+//     function (docs/spec/10-syntax.md section 14), and the rewrite that
+//     follows the check writes the call. `c: Vec = p + q` with
+//     `operator(+) add` reads as arithmetic over constants and is
+//     `add(p, q)`, which runs when the program does: `oak vet` accepted
+//     the binding, with no warning, and every build refused it
+//     (OAK-T0501). The checker knows which infix expressions it bound once
+//     it has checked the declaration, so the binding is taken out of the
+//     constants here, before the declarations after it are judged, and
+//     recorded like any other initializer that is no constant.
+//   - A binding without a written type is declared by the lowering with
+//     the annotation that spells its checked type
+//     (LoweredDeclarationAnnotation), and a type without a spelling leaves
+//     it with none: `k := 42` is an `int`, the type of an integer literal
+//     that no context gives a width (docs/spec/25-type-inference.md
+//     section 3a), and the C backend, which has no width for it, refuses a
+//     global without a type (docs/spec/90-backend.md section 6a). The
+//     checked type is read when the refusals are asked for
+//     (StaticBindingsWithoutAType), as the lowering reads it.
+func (tc *TypeChecker) checkCheckedInitializer(decl *ast.VariableDeclaration) {
+	if decl == nil || decl.Name == nil || decl.Value == nil || !tc.constantGlobals[decl.Name.Value] {
+		return
+	}
+	if symbol, callee, bound := tc.boundOperatorIn(decl.Value); bound {
+		delete(tc.constantGlobals, decl.Name.Value)
+		tc.recordNonConstantInitializer(decl, fmt.Sprintf("the initializer applies %s, which the program binds to the function %s, and a call runs when the program does (docs/spec/10-syntax.md section 14)", symbol, callee))
+		return
+	}
+	if decl.Type == nil {
+		tc.untypedStaticBindings = append(tc.untypedStaticBindings, decl)
+	}
+}
+
+// boundOperatorIn returns the first operator of a constant initializer
+// that the checker bound to a function of the program, with the function,
+// in the order the judgment of a constant reads the initializer.
+func (tc *TypeChecker) boundOperatorIn(expr ast.Expression) (symbol, callee string, bound bool) {
+	first := func(parts ...ast.Expression) (string, string, bool) {
+		for _, part := range parts {
+			if symbol, callee, bound := tc.boundOperatorIn(part); bound {
+				return symbol, callee, true
+			}
+		}
+		return "", "", false
+	}
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		return tc.boundOperatorIn(e.Right)
+	case *ast.InfixExpression:
+		if callee, isBound := tc.OperatorCallee(e.Token); isBound {
+			return e.Operator, callee, true
+		}
+		return first(e.Left, e.Right)
+	case *ast.InvocationExpression:
+		return first(e.Arguments...)
+	case *ast.RecordLiteral:
+		for _, field := range e.FieldOrder {
+			if symbol, callee, bound := tc.boundOperatorIn(field.Value); bound {
+				return symbol, callee, true
+			}
+		}
+	case *ast.ArrayLiteral:
+		return first(e.Elements...)
+	}
+	return "", "", false
+}
+
+// StaticBindingsWithoutAType returns the refusal of each top-level binding
+// that has a constant initializer and no type a compiled lane can declare
+// its storage with, for a compilation held to what the code generator
+// lowers (docs/spec/90-backend.md sections 5b and 6a). The judgment is the
+// lowering's (LoweredDeclarationAnnotation): a binding it leaves without
+// an annotation is one the C backend refuses, as it did after `oak vet`
+// had accepted the program. A check that generates no code does not ask,
+// and a session and `oak prove` run the program as they did.
+func (tc *TypeChecker) StaticBindingsWithoutAType() []*diagnostic.Diagnostic {
+	var refusals []*diagnostic.Diagnostic
+	for _, decl := range tc.untypedStaticBindings {
+		if decl.Type != nil || tc.LoweredDeclarationAnnotation(decl) != nil {
+			continue
+		}
+		d := diagnostic.NewDiagnosticFromNodeWithCode(decl, "typechecker", CodeGlobalInitializerNotConstant,
+			fmt.Sprintf("global %s needs a type annotation for static storage", decl.Name.Value))
+		if checked, isPrimitive := tc.env.CheckedDeclarationType(decl).(*PrimitiveType); isPrimitive && checked.Name == "int" {
+			d.AddNote(fmt.Sprintf("the type of %s is int, the type of an integer literal that no context gives a width, and the compiled lanes have no width for it (docs/spec/90-backend.md section 6a); a command that generates no code runs the program with it", decl.Name.Value))
+		} else {
+			d.AddNote(fmt.Sprintf("the type %s is inferred to have has no spelling a declaration is lowered with (docs/spec/90-backend.md section 6a); a command that generates no code runs the program with it", decl.Name.Value))
+		}
+		d.AddHelp(fmt.Sprintf("write the type on the binding: `%s: i32 = ...` (i32 stands for the type you mean)", decl.Name.Value))
+		refusals = append(refusals, d)
+	}
+	return refusals
+}
+
+// sumBindingGivenInAFunction ends the reason of a variant that
+// initializes a top-level binding. A binding whose type has no zero value
+// is not told it (NonConstantInitializers).
+const sumBindingGivenInAFunction = ": a binding of a sum type is given its value in a function"
+
+// nonConstantInitializer is a top-level binding whose initializer is no
+// compile-time constant, with the part of the initializer that is none.
+type nonConstantInitializer struct {
+	declaration *ast.VariableDeclaration
+	because     string
+}
+
+// NonConstantInitializers returns the refusal of each top-level binding
+// whose initializer is no compile-time constant, for a compilation held to
+// what the code generator lowers (docs/spec/60-effects-allocation.md
+// section 10a, docs/spec/90-backend.md section 5b).
+//
+// The compiled lanes run no initializer before `main`: the code generator
+// has nothing to emit for such a binding, and refused it when it came to
+// the declaration, after `oak vet` had accepted the program with the
+// warning. Each refusal is one diagnostic at the binding, in the file
+// that declares it, which names the binding and says which part of the
+// initializer is no constant. A check that generates no code does not ask:
+// the binding is the recorded assumption the warning states, and a session
+// and `oak prove` run the initializer when they load the program.
+func (tc *TypeChecker) NonConstantInitializers() []*diagnostic.Diagnostic {
+	var refusals []*diagnostic.Diagnostic
+	for _, initializer := range tc.nonConstantInitializers {
+		decl := initializer.declaration
+		name := ""
+		if decl.Name != nil {
+			name = decl.Name.Value
+		}
+		d := diagnostic.NewDiagnosticFromNodeWithCode(decl, "typechecker", CodeGlobalInitializerNotConstant,
+			fmt.Sprintf("global %s has an initializer that is not a compile-time constant", name))
+		// A binding whose type has no zero value is not given its value
+		// in a function either: without its initializer it is refused
+		// (OAK-T0303). It is told what is left to write, and not sent
+		// there (adviseStaticInstance).
+		because := initializer.because
+		withoutZero := tc.staticInstanceWithoutZero(decl)
+		if withoutZero != nil {
+			because = strings.TrimSuffix(because, sumBindingGivenInAFunction)
+		}
+		if because != "" {
+			d.AddNote(because)
+		}
+		d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts and conversions of constants, a read of a constant binding declared earlier, and record/array literals of these are admitted. The compiled lanes run no initializer at load; a command that generates no code runs this one when it loads the program (docs/spec/60-effects-allocation.md section 10a)")
+		if withoutZero != nil {
+			tc.adviseStaticInstance(d, decl, withoutZero)
+		} else {
+			d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+		}
+		refusals = append(refusals, d)
+	}
+	return refusals
+}
+
+// notConstantBecause says which part of a top-level initializer keeps it
+// from being a compile-time constant, in the order the judgment reads it
+// (isConstantExpression), or "" where it has no words for the part. The
+// three parts a program most often meets have a reason that is not the
+// form's: a binding that is declared further down, which every other use
+// may read (docs/spec/83-modules.md section 2), a measured constant, and a
+// variant of a sum type, which reads like a literal.
+func (tc *TypeChecker) notConstantBecause(expr ast.Expression, binding string) string {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		switch {
+		case tc.constantGlobals[e.Value]:
+			return ""
+		case e.Value == binding:
+			return fmt.Sprintf("the initializer reads %s, the binding it initializes", e.Value)
+		case tc.predeclaredGlobals[e.Value]:
+			return fmt.Sprintf("the initializer reads %s, which is declared after it: a constant initializer reads the constant bindings declared before it, in the order of the file", e.Value)
+		case tc.IsMeasured(e.Value):
+			return fmt.Sprintf("the initializer reads the measured constant %s, whose value is the load's and not a constant (docs/spec/60-effects-allocation.md section 10b)", e.Value)
+		}
+		return fmt.Sprintf("the initializer reads %s, which is not a constant binding declared before it", e.Value)
+	case *ast.PrefixExpression:
+		return tc.notConstantBecause(e.Right, binding)
+	case *ast.InfixExpression:
+		if why := tc.notConstantBecause(e.Left, binding); why != "" || !tc.IsConstantInitializer(e.Left) {
+			return why
+		}
+		return tc.notConstantBecause(e.Right, binding)
+	case *ast.InvocationExpression:
+		callee, named := e.Function.(*ast.Identifier)
+		if !named {
+			return "the initializer makes a call, which runs when the program does"
+		}
+		if len(e.Arguments) == 1 {
+			switch callee.Value {
+			case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
+				return tc.notConstantBecause(e.Arguments[0], binding)
+			}
+			if IsFoldedConversion(e) {
+				return tc.notConstantBecause(e.Arguments[0], binding)
+			}
+		}
+		return fmt.Sprintf("the initializer calls %s, and a call runs when the program does", callee.Value)
+	case *ast.RecordLiteral:
+		for _, field := range e.FieldOrder {
+			if !tc.IsConstantInitializer(field.Value) {
+				return tc.notConstantBecause(field.Value, binding)
+			}
+		}
+	case *ast.ArrayLiteral:
+		for _, element := range e.Elements {
+			if !tc.IsConstantInitializer(element) {
+				return tc.notConstantBecause(element, binding)
+			}
+		}
+	case *ast.VariantExpression:
+		return "the initializer is a variant of a sum type, which is not one of the constant forms" + sumBindingGivenInAFunction
+	}
+	return ""
 }
 
 // mutatedGlobalBindings names every root a statement assigns, index-assigns,
@@ -261,11 +502,12 @@ func (tc *TypeChecker) recordExtentIntegerGlobal(decl *ast.VariableDeclaration) 
 	tc.extentIntegerGlobals[decl.Name.Value] = value
 }
 
-// IsConstantInitializer is the shared constant-initializer judgment —
-// exactly the forms the backend emits as C constant expressions at file
-// scope or folds; the backend consults the same function it warns with (one
-// authority). A read of an earlier constant global is constant too, and is
-// folded with it.
+// IsConstantInitializer is the shared constant-initializer judgment:
+// exactly the forms the backend writes into static storage, a literal as
+// the program wrote it and everything else as the value the backend's
+// evaluation gives it (codegen/global_folds.go); the backend consults the
+// same function it warns with (one authority). A read of an earlier
+// constant global is constant too, and is folded with it.
 func (tc *TypeChecker) IsConstantInitializer(expr ast.Expression) bool {
 	return IsConstantInitializerIn(expr, tc.constantGlobals)
 }
@@ -289,8 +531,8 @@ func (tc *TypeChecker) IsConstantPredicate(expr ast.Expression) bool {
 }
 
 // isConstantExpression is the shared constant-initializer judgment: exactly
-// the forms the backend emits as C constant expressions at file scope or
-// folds.
+// the forms the backend writes into static storage as a literal or as the
+// value it evaluates them to.
 func isConstantExpression(expr ast.Expression, constants map[string]bool, parameter string) bool {
 	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants, parameter) }
 	switch e := expr.(type) {
@@ -303,9 +545,9 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 	case *ast.InfixExpression:
 		return isConstantExpression(e.Left) && isConstantExpression(e.Right)
 	case *ast.InvocationExpression:
-		// Primitive casts of constants are C cast expressions; the named
-		// conversions and the float constructors over constants are folded
-		// by the backend (IsFoldedConversion); every other call is runtime.
+		// Primitive casts of constants, the named conversions and the
+		// float constructors over constants (IsFoldedConversion) are
+		// evaluated by the backend; every other call is runtime.
 		ident, isIdent := e.Function.(*ast.Identifier)
 		if !isIdent || len(e.Arguments) != 1 {
 			return false
@@ -336,12 +578,15 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 	return false
 }
 
-// IsFoldedConversion reports whether a call is a conversion the backend
-// folds when it appears in a constant initializer: a `{target}_{op}_{source}`
-// row other than `checked` (whose result is an ADT value), or the `f32(x)`
-// and `f64(x)` constructors (docs/spec/20-types.md section 11.3.4). The fold
-// evaluates the call with the interpreter, the first witness of every
-// conversion's bit-exact semantics, and emits the resulting literal.
+// IsFoldedConversion reports whether a call is a conversion that may stand
+// in a constant initializer: a `{target}_{op}_{source}` row other than
+// `checked` (whose result is an ADT value), or the `f32(x)` and `f64(x)`
+// constructors (docs/spec/20-types.md section 11.3.4). The backend
+// evaluates every scalar of a constant initializer with the interpreter,
+// the first witness of every conversion's bit-exact semantics, and emits
+// the resulting literal; one the program wrote as a literal, or as a
+// constructor of a fixed-width integer type over a literal, is written as
+// it stands (codegen/global_folds.go).
 func IsFoldedConversion(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent || len(call.Arguments) != 1 {
@@ -401,30 +646,6 @@ func (tc *TypeChecker) FoldedConstantType(expr ast.Expression) (string, bool) {
 		return tc.FoldedConstantType(e.Right)
 	}
 	return "", false
-}
-
-// ContainsFoldedConversion reports whether a constant initializer needs the
-// backend's fold: some conversion, float constructor, or read of an earlier
-// constant global sits inside it.
-func ContainsFoldedConversion(expr ast.Expression) bool {
-	switch e := expr.(type) {
-	case *ast.Identifier:
-		return true
-	case *ast.PrefixExpression:
-		return ContainsFoldedConversion(e.Right)
-	case *ast.InfixExpression:
-		return ContainsFoldedConversion(e.Left) || ContainsFoldedConversion(e.Right)
-	case *ast.InvocationExpression:
-		if e.CheckedBinding == ast.CallRefinement || IsFoldedConversion(e) {
-			return true
-		}
-		for _, arg := range e.Arguments {
-			if ContainsFoldedConversion(arg) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ForeignBorrowCallee reports whether an expression is the callee of an

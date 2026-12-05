@@ -372,7 +372,7 @@ func (tc *TypeChecker) parameterTypeAt(written ast.Expression, paramSet map[stri
 				determined = false
 				return
 			}
-			env.SetType(t.Value, bound)
+			env.SetTypeName(t.Value, bound)
 		case *ast.FunctionTypeExpression:
 			for _, parameter := range t.Parameters {
 				read(parameter)
@@ -1023,7 +1023,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		// The function was checked in a scope of its own and is one of
 		// the program: its signature is the package's to hold.
 		if scheme, checked := scope.store[mangled]; checked && scheme != nil {
-			tc.globalEnv.store[mangled] = scheme
+			tc.globalEnv.Set(mangled, scheme)
 		}
 	}
 	tc.instantiationDepth--
@@ -2410,4 +2410,18 @@ func (tc *TypeChecker) specializeConstrainedCall(expr *ast.InvocationExpression,
 		return
 	}
 	expr.Function = &ast.Identifier{Token: template.Name.Token, Value: mangled}
+	// The call is a call of the instance from here on, and its record is
+	// the instance's (docs/spec/83-modules.md section 3.4). The call of an
+	// unconstrained function is rewritten first and typed again under the
+	// instance's name (invokeInstantiated), which makes the record. This
+	// one was typed under the name the program wrote, since its contract
+	// is checked there, and kept that name's record: for a function
+	// declared inside a body a value in scope, where the instance of a
+	// template that reads nothing of the body is a function of the
+	// program and its call of itself the function's own. The tail
+	// lowering, the borrow checker's region contract and the effect
+	// analysis read the record.
+	expr.CheckedBinding = ast.CallValue
+	instance, _ := tc.env.Get(mangled)
+	tc.recordDeclaredCallee(expr, instance, false)
 }

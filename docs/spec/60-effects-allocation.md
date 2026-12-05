@@ -54,6 +54,23 @@ Rules, checked after specialization over the concrete call graph
   type checking. Callback arguments to methods obey the same row checks as
   arguments to free functions. Each specialization inherits the generic
   declaration’s `effects` and `forbids` clauses.
+- A template performs nothing. A generic function, and a function with an
+  extensible-record parameter (`40-records.md` §15), is never checked or
+  emitted as it is declared (`20-types.md` §11.2): what its declaration
+  calls is performed by a specialization, where one is made, and by
+  nothing where none is. A template of the package is gone from the
+  checked program. One declared inside a body stays there beside its
+  specializations, and the analysis does not read it: a specialization
+  that reads nothing of the body is a function of the program and a node
+  of the call graph, and one that reads the body is a function declared in
+  the body, read with it as any such function is. The declaration was read
+  with the body around it, by the spelling of what it calls, so a barrier
+  in a generic function that nothing instantiates made `effects { }` on
+  the function around it fail (`OAK-E0107`) for an effect no lane
+  performs. A function value in the declaration enters no position
+  either: the row checks of §2a are of its specializations, and a value
+  bound in a template that nothing instantiates was held to the row of its
+  binding (`OAK-E0105`).
 - A call of an operation of the language that the semantic IR gives an
   effect performs the class of that effect: a machine member of `arm64`
   (`arm64.mmio_write_rw_u64`, `arm64.write_hcr_el2`, `arm64.isb`) and an
@@ -127,7 +144,20 @@ analysis:
   package-level binding is a binding like a local one: its initializer, a
   record literal in it, and an assignment to it are checked. The callback
   argument is that of a function or method called by name, or of a function
-  literal called where it is written.
+  literal called where it is written. Called by name means bound to the
+  function by the type checker (`83-modules.md` §3.4): the binder of an
+  arm may carry the name of a function of the package, and a call through
+  the binder enters no parameter of that function. The check read the
+  callee's spelling, and held the argument of such a call to the row of
+  the package function's parameter, an `OAK-E0105` for a call that runs
+  another function. A builtin's call is read the same way: beside a value
+  that is named like a primitive type and holds a function, `u8(n)` is
+  the conversion, and was charged as a call through the value, whose
+  effects nothing knows (`OAK-E0103`).
+  The call of an instance of a generic function is a call of that
+  function by name: the checker records it as the instance's
+  (`83-modules.md` §3.4), with a contract or without one, in a body or
+  at the package.
   The value's reachable effects — declared clauses, the operations it
   calls (§2), rows of the values it calls, transitively through its callees
   after specialization — must all lie in the row, and must be known: a
@@ -493,30 +523,127 @@ when the type admits it). Function-containing storage requires an explicit
 initializer; a zero or null code pointer is not a function value
 (`20-types.md`, `OAK-T0801`). The constant initializers include:
 
-- literals, arithmetic over literals, and primitive casts of constants,
-  which the C backend emits as C constant expressions;
+- literals, arithmetic over constants, and primitive constructors of
+  constants (`u64(x)`);
 - the named conversions of `20-types.md` §11.1 and §11.3.4 other than
   `checked`, and the float constructors `f32(x)`/`f64(x)`, applied to
   constants — a rounded threshold `HALF: f16 = f16_round_f32(0.5)`, a
   quantization table `[4]bf16{ bf16_round_f32(1.0), ... }`, a reinterpreted
-  bit pattern — which the backend **folds**: the initializer is evaluated
-  by the interpreter, the first witness of every conversion's bit-exact
-  semantics, and emitted as the literal of the initializer's type (hex
-  float, storage bits, or integer). The differential tests hold the
-  interpreter to the C helpers, so the folded constant is the value the
-  program would compute at run time;
-- a read of a constant global declared **earlier** in the file, folded
-  with it (`CELLS: u32 = ROWS * COLS`);
+  bit pattern;
+- a read of a constant global declared **earlier** in the file
+  (`CELLS: u32 = ROWS * COLS`);
 - record and array literals of the above.
 
+**The binding holds the value the language gives its initializer.** A
+scalar the program wrote as one literal, or as a constructor of a
+fixed-width integer type over one literal (`u8(200)`, `i64(-5)`, the form a
+table's elements are written in), is written into the generated C as the
+program wrote it: the checker holds the literal to the range of the type,
+and the conversion is exact. That constructor is the builtin conversion as
+the checker resolved the call, never a call that is only spelled like one:
+a refinement may be named like a builtin type (`u8: type = u16 where value
+< 300`), and its construction is evaluated, which asks its predicate. Every
+other scalar, an operator, any other constructor, a conversion, a read of
+an earlier constant, in a binding of a scalar, in a field of a record or in
+an element of an array, is **evaluated by the compiler**: by the
+interpreter, the first witness of every operator's and every conversion's
+bit-exact semantics, at the types the checker recorded, and emitted as the
+literal of its value (hex float, storage bits, or integer; `90-backend.md`
+§8a). The differential tests hold the interpreter to the C helpers, so the
+constant is the value the same expression has in a function. No operation
+of an initializer is left for the C compiler to evaluate, since C's
+arithmetic is not the language's: an operator wraps in the width of its own
+operands (`20-types.md` §11.1), and C promotes a narrow operand to `int`
+first. The backend evaluated an initializer only when it held a conversion
+or a read of a constant, or an operator of one of eight integer types or
+`Bool`, and wrote the rest as C constant expressions, an operator or a
+constructor of a `u128` binding among them: `x: u128 = u128(u8(200) +
+u8(100))` was 300 in every built program, where the sum is 44, which is
+what the initializers after `x`, the native lane and `oak prove` read.
+
+An operator the program binds to a function is a call of the function
+(`10-syntax.md` §14) and no arithmetic over constants: `c: Vec = p + q`
+with `operator(+) add` is not constant, and `c` is none for the
+initializers after it. The judgment reads the initializer as it is
+written, where the operator stands between two constants, and took it for
+arithmetic: `oak vet` accepted the binding with no warning, and every
+build refused it.
+
 Anything else — a call to an ordinary function, a read of a later or
-non-constant global, an intrinsic — is not constant. `OAK-T0501` warns at check time (script
-programs may still interpret such a binding, initializing it at load), the
-strict profile rejects it, and **C emission fails with `OAK-T0501` as an
-error** naming the global and its position. The generated C never runs a
-hidden global constructor, and the failure is Oak's diagnostic, never the
-C compiler's (ml finding F19). Runtime initialization is written at the top
-of `main`.
+non-constant global, an intrinsic, a variant of a sum type — is not
+constant, and is `OAK-T0501`, which is one of two things by what reads the
+program:
+
+- **For the compiled lanes it is an error**, at the binding, in the file
+  that declares it, naming the binding as the program wrote it and saying
+  which part of the initializer is no constant (`a` reads `b`, which is
+  declared after it). The compiled lanes run no initializer before `main`:
+  the generated C never runs a hidden global constructor. The refusal is
+  made with the checker's judgment, by every compilation held to what the
+  code generator lowers (`90-backend.md` §5b), so `oak vet`, `oak build`,
+  its `--emit-c` and `--native` forms and `oak run` print the same lines,
+  in the `values` phase. It is the last thing such a compilation asks,
+  as it was the last thing a build said: a program with a type error, a
+  borrow error or a failed effect clause is told that first. It was a
+  warning of the checker and an error of C emission: `oak vet` accepted,
+  with a warning, a program that every build refused.
+- **For a check that generates no code it is a warning**, a recorded
+  assumption: a session and `oak prove` interpret such a binding,
+  initializing it when they load the program, and the strict profile
+  rejects it. They load the bindings in the order of the file, so an
+  initializer that reads a later binding is not one they can run either:
+  the load stops there, and what such a program is to them is not settled.
+
+**A constant initializer may have no value**, and the compiled lanes then
+refuse its binding (`OAK-T0501`), at the binding, in the words of the
+evaluation:
+
+- An operation that traps where a program evaluates it: a division or a
+  remainder by a constant zero (`20-types.md` §11.1), a shift by a
+  constant count of the operand's width or more (`10-syntax.md` §3b; a
+  count the program writes as a literal is the checker's `OAK-T1503`),
+  a float outside the range of the integer type it is truncated to, or a
+  NaN (`20-types.md` §11.3.4), and the checked construction of a
+  refinement whose predicate the value fails (`20-types.md` §12). `zero:
+  u32 = 0`, `q: u32 = u32(7) / zero` says `global initializer (u32(7) /
+  zero) does not fold: division by zero`; with `u8: type = u16 where value
+  < 300`, `stored := u8(300)` says `global initializer u8(300) does not
+  fold: assertion failed`.
+- A read of an earlier constant whose value is no scalar: a string, a
+  record, an array, a view of a list or a function (`second: string =
+  first`, `folds to STRING, which static storage cannot hold`). The
+  compiled lanes write such a value where its literal stands, and have no
+  copy of an earlier one. Whether such a read should build is not
+  settled.
+- A value of `uint`, `uptr` or `ptr` that is read from an earlier binding,
+  alone or under `&`, `|` or `^` (`second: uint = first`). The compiled
+  lanes have no constant of those types (`90-backend.md` §5b), and the
+  build stopped in the C compiler. It is refused until what the names
+  lower to is settled.
+
+The refusal is made by the code generator's own evaluation, which every
+compilation held to what the code generator lowers asks at its last gate
+(`90-backend.md` §5b), so `oak vet`, `oak build`, its `--emit-c` and
+`--native` forms and `oak run` print the same lines: one for each binding,
+and none for a binding that only reads a refused one. It was the code
+generator's alone, made when it came to the declaration, after `oak vet`
+had accepted the program. The failure is Oak's diagnostic, never the C
+compiler's (ml finding F19). A check that generates no code does not ask.
+A session and `oak prove` evaluate an initializer when they load the
+program: the load stops at one that traps, and a binding whose value is no
+scalar, or is read from a `uint`, is a binding like any other to them, so
+`oak prove` decides theorems about a program no lane builds. What such a
+program is to them is not settled. Runtime initialization is written at
+the top of `main`.
+
+Whether a variant whose payload is a constant should be a constant
+initializer, as a record literal of constants is, is not settled; the C
+backend has a designated initializer for one, and no lane emits it. Until
+it is, a top-level binding whose type has no zero value, an instance of an
+indexed sum type that excludes its first variant (`OAK-T0303`,
+`30-adts-patterns.md` §9.2), has no declaration the compiled lanes accept.
+Its `OAK-T0501` says so, and what is left to write, in place of the advice
+to initialize it at the top of `main`.
 
 ### 10b. Measured constants
 

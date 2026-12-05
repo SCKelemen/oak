@@ -467,7 +467,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		finishLines()
 		lineOf, since = item.name, len(diagnostics)
 		if item.jobIndex < 0 {
-			line := diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason))
+			line := leftToC(item.name, item.fallbackReason)
 			if item.unselected {
 				nameBesideSpelling(line, item.name)
 			}
@@ -495,7 +495,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		if job.err != nil {
 			if _, outside := job.err.(nativegen.Unsupported); outside {
-				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%v)", fn.Name.Value, job.err)))
+				diagnostics = append(diagnostics, leftToC(fn.Name.Value, job.err.Error()))
 				result.Fallbacks[fn.Name.Value] = job.err.Error()
 				continue
 			}
@@ -513,6 +513,15 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			for _, finding := range job.validation.Findings {
 				diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: the checker refuses the lowering of %s: %s", fn.Name.Value, finding)))
 			}
+			continue
+		}
+		// A unit the verifier declined because it could not type the body
+		// is left to the C backend: the lane lowered it at types nothing
+		// checked (asm.UntypedBody).
+		if reason, untyped := asm.UntypedBody(job.proof); untyped {
+			because := "the verifier does not type its body: " + reason
+			diagnostics = append(diagnostics, leftToC(fn.Name.Value, because))
+			result.Fallbacks[fn.Name.Value] = because
 			continue
 		}
 		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
@@ -595,7 +604,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			demoted := false
 			for _, callee := range nativegen.VectorCallees(fn, functions) {
 				if target := functions[callee]; target != nil && !target.NativeBacked {
-					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (it passes vectors to %s, which the C backend realizes)", fn.Name.Value, callee)))
+					diagnostics = append(diagnostics, leftToC(fn.Name.Value, fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)))
 					tellUnitApart(diagnostics[len(diagnostics)-1:], fn.Name.Value, printed)
 					result.Fallbacks[fn.Name.Value] = fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)
 					delete(result.Verdicts, fn.Name.Value)
@@ -904,6 +913,12 @@ func nativeTableShapes(root *ast.Program) (map[string]nativegen.GlobalArray, []*
 	tables := map[string]nativegen.GlobalArray{}
 	var declarations []*ast.VariableDeclaration
 	zeros := int64(0) // the bytes of the zero tables laid out so far
+	// The names of the program's functions: a table's data symbol is
+	// `data_<name>`, and a function may be spelled that way.
+	functions := map[string]bool{}
+	for _, name := range functionsOf(root) {
+		functions[name] = true
+	}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
 		if !isDecl || decl.Name == nil || decl.Section != "" || mutated[decl.Name.Value] {
@@ -911,6 +926,15 @@ func nativeTableShapes(root *ast.Program) (map[string]nativegen.GlobalArray, []*
 		}
 		shape, isTable := nativegen.TableShape(decl)
 		if !isTable {
+			continue
+		}
+		if functions[nativegen.TableSymbol(decl.Name.Value)] {
+			// The table `t` beside a function `data_t`: one symbol for
+			// two objects, which a unit, the checker and the object
+			// cannot tell apart. The array is no table of the lane, and
+			// a body that names it is the C backend's, as for any global
+			// the lane does not hold (docs/spec/94-assembler.md §9,
+			// "A table named as a function is").
 			continue
 		}
 		if shape.Zero && shape.LaidOut() {
@@ -943,6 +967,26 @@ func zeroTablePastBound(root *ast.Program, decl *ast.VariableDeclaration) (reaso
 		return "", false
 	}
 	return fmt.Sprintf("%s bytes of zeros that nothing writes, and the native lane lays out at most %d bytes of zero tables (docs/spec/94-assembler.md §9)", shape.Bytes(), nativegen.MaxTableBytes), true
+}
+
+// tableNamedAsFunction says of a top-level declaration that it is a table
+// the native lane does not lay out because a function of the program is
+// spelled as the table's data symbol (nativeTableShapes;
+// docs/spec/94-assembler.md §9, "Names the lane reads twice").
+func tableNamedAsFunction(root *ast.Program, decl *ast.VariableDeclaration) (reason string, clash bool) {
+	if root == nil || decl == nil || decl.Name == nil || decl.Section != "" {
+		return "", false
+	}
+	if _, isTable := nativegen.TableShape(decl); !isTable {
+		return "", false
+	}
+	symbol := nativegen.TableSymbol(decl.Name.Value)
+	for _, name := range functionsOf(root) {
+		if name == symbol {
+			return fmt.Sprintf("a table whose data symbol %s is the name of a function of the program (docs/spec/94-assembler.md §9)", symbol), true
+		}
+	}
+	return "", false
 }
 
 // mutatedTables names every top-level identifier some statement may write:
@@ -1500,4 +1544,11 @@ func nativeUnitName(name string) string {
 		return local
 	}
 	return module + "__" + local
+}
+
+// leftToC is the line of a function the native backend leaves to the C
+// backend, with the reason: one construction for every such reason, so
+// the lines read alike and the lane's log has one place that writes them.
+func leftToC(name, reason string) *diagnostic.Diagnostic {
+	return diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", name, reason))
 }

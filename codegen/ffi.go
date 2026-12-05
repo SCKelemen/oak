@@ -30,8 +30,16 @@ func cQualifiedTypeSpelling(name string) (string, bool) {
 
 // libraryCallTarget destructures `library.member` invocation callees for
 // the compiler-known libraries.
+//
+// Whether the name before the dot is a library's is not read off its
+// spelling: a library's name steps aside for a binding of the program
+// (docs/spec/92-ffi.md section 2), so `arm64.rev32(x)` may be a method of a
+// local `arm64`, and the emitter has no scope to tell. The type checker
+// had one, and marked the call it typed as the library's
+// (ast.CallLibrary). A call without the mark is none, and is emitted as
+// the method call or the call through a value that it is.
 func libraryCallTarget(call *ast.InvocationExpression) (library, member string, ok bool) {
-	if call.ResolvedMethod != "" {
+	if call.CheckedBinding != ast.CallLibrary {
 		return "", "", false
 	}
 	access, isAccess := call.Function.(*ast.IndexExpression)
@@ -49,15 +57,21 @@ func libraryCallTarget(call *ast.InvocationExpression) (library, member string, 
 	return base.Value, memberIdent.Value, true
 }
 
-// libraryFormCallee recognizes a callee that is a member of a
+// libraryFormCall recognizes a call whose callee is a member of a
 // compiler-known library with a bracketed argument: `c.own[T]`,
 // `c.borrow[T]`, `c.borrow_mut[T]` (docs/spec/92-ffi.md sections 2.7 and
 // 2.8) and `c.msg_send[(params) -> ret]` (section 2.12). The bracket holds
 // a type, never a value, and the whole callee is the name of a form the
 // emitter lowers at the call: it is recognized by its shape, not by a list
-// of members, so a member that gains a bracket is one too.
-func libraryFormCallee(fn ast.Expression) bool {
-	index, isIndex := fn.(*ast.IndexExpression)
+// of members, so a member that gains a bracket is one too. The shape is
+// that of an element of a field as well, `c.own[i](x)` under a local `c`,
+// so the call is one the type checker marked as the library's
+// (ast.CallLibrary), like a call without a bracket (libraryCallTarget).
+func libraryFormCall(call *ast.InvocationExpression) bool {
+	if call.CheckedBinding != ast.CallLibrary {
+		return false
+	}
+	index, isIndex := call.Function.(*ast.IndexExpression)
 	if !isIndex || index.Dot {
 		return false
 	}
@@ -438,11 +452,13 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 				// the callee carries a type in its bracket, so it is not a
 				// plain library access; visited under its member name.
 				visit("c", "msg_send")
-			} else if ident, isIdent := e.Function.(*ast.Identifier); isIdent {
-				// Plain callees are visited with an empty library, so
-				// helper collectors (conversions) can see them.
+			} else if ident, isBuiltin := builtinCallee(e); isBuiltin {
+				// A builtin's call is visited with an empty library, so
+				// helper collectors (conversions) can see it. A call of a
+				// declaration of the program asks for no helper, whatever
+				// it is spelled like.
 				visit("", ident.Value)
-			} else {
+			} else if !namedCallee(e) {
 				scanExpr(e.Function)
 			}
 			for _, arg := range e.Arguments {
@@ -527,7 +543,7 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 				scanStmt(inner)
 			}
 		case *ast.FunctionStatement:
-			if s.ExternSymbol == "" {
+			if s.ExternSymbol == "" && !templateOfBody(s) {
 				scanExpr(s.Body)
 			}
 		}
@@ -976,7 +992,7 @@ func bufferElementSyntax(typ ast.Expression) (ast.Expression, bool) {
 // custodyTransitionOperand returns the Buffer argument of a call to a
 // custody transition extern (docs/spec/92-ffi.md section 2.8.5), or nil.
 func (cg *CodeGenerator) custodyTransitionOperand(call *ast.InvocationExpression) ast.Expression {
-	ident, ok := call.Function.(*ast.Identifier)
+	ident, ok := declaredCallee(call)
 	if !ok {
 		return nil
 	}
@@ -998,8 +1014,8 @@ func (cg *CodeGenerator) custodyTransitionOperand(call *ast.InvocationExpression
 }
 
 // isExternCallee reports whether a call target names an extern binding.
-func (cg *CodeGenerator) isExternCallee(fn ast.Expression) bool {
-	ident, ok := fn.(*ast.Identifier)
+func (cg *CodeGenerator) isExternCallee(call *ast.InvocationExpression) bool {
+	ident, ok := declaredCallee(call)
 	if !ok {
 		return false
 	}

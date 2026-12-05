@@ -66,6 +66,12 @@ type valueTypeState struct {
 	// compiled lanes: the ones a check with the restrictions off does not
 	// make (CompiledLaneRefusal).
 	refusals map[*diagnostic.Diagnostic]bool
+	// ruledOut holds the calls of a builtin the compiled lanes have no
+	// lowering for that had an error of their own when they were typed,
+	// by where they stand: such a call is not refused for the lanes as
+	// well when the checker types it again
+	// (refuseBuiltinWithoutLowering).
+	ruledOut map[callPlace]bool
 	// reportedAtApplication counts the applications being instantiated
 	// whose argument was reported where the application is written
 	// (instantiateApplication).
@@ -83,12 +89,14 @@ type refusedRecordFlow struct {
 	value, target *RecordType
 }
 
-// CodeUnitBinding refuses a binding whose type is `()`, or an array of it,
-// for the compiled lanes (docs/spec/90-backend.md section 5b). Unit is a
-// value type: a function returns it, and the interpreter binds its one
-// value. No compiled lane declares storage for a binding of it, so the
-// binding is theirs to refuse, as a zero-sized record value is; it is not
-// OAK-T0901, because the type is not what is refused.
+// CodeUnitBinding refuses a value of type `()`, or an array of it, where a
+// compiled lane would need storage for it (docs/spec/90-backend.md section
+// 5b): a binding, a parameter, the value a match inspects, and an argument
+// made by a conditional of blocks or by a match. Unit is a value type: a
+// function returns it, and the interpreter holds its one value in each of
+// these places. No compiled lane declares storage for it, so the place is
+// theirs to refuse, as a zero-sized record value is; it is not OAK-T0901,
+// because the type is not what is refused.
 const CodeUnitBinding = "OAK-C0302"
 
 // SetCompiledLaneChecks sets whether the checker refuses what has a
@@ -460,6 +468,151 @@ func (tc *TypeChecker) refuseUnitBinding(stmt *ast.VariableDeclaration, typ Type
 	tc.diagnostics.AddDiagnostic(d)
 }
 
+// A value of type `()` in the three other places where a compiled lane
+// would need storage for it (library request D78).
+//
+// The restriction above was asked of a binding alone. A parameter of type
+// `()`, the value a match inspects, and an argument that only statements
+// can make were accepted by `oak vet`, and every build stopped in the C
+// compiler: `void u` in a parameter list, `void` as the element of an
+// array, a temporary declared with the type of an expression that has
+// none, a statement written where C wants an expression. They are the same
+// lack, storage for a value that has no bytes, and are refused with the
+// same code, each at the place the program writes it. The interpreter
+// holds the value in each, so `oak prove` and the session go on deciding
+// and answering these programs, as for every restriction of section 5b.
+// A result of type `()`, a payload of it and a call that makes it where a
+// statement stands need no storage, and are built as they were.
+
+// unitStored reports a type whose value a compiled lane has no storage
+// for when a name is bound to it: `()`, or a fixed array or a span of it.
+// A view of it is a pointer and a length, and the C backend declares it.
+func unitStored(typ Type) bool {
+	for {
+		array, isArray := typ.(*ArrayType)
+		if !isArray || array == nil || array.IsSlice {
+			break
+		}
+		typ = array.ElementType
+	}
+	_, unit := typ.(*UnitType)
+	return unit
+}
+
+// refuseUnitStorage reports one such place, once, while
+// CompiledLaneChecks is on.
+func (tc *TypeChecker) refuseUnitStorage(node ast.Node, title, help string) {
+	if !tc.CompiledLaneChecks() || node == nil {
+		return
+	}
+	d := diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", CodeUnitBinding, title+": unit has one value and no storage (docs/spec/90-backend.md section 5b)")
+	// A generic function is checked once for each instance, at the
+	// template's positions, and a signature is read before its body.
+	for _, earlier := range tc.Diagnostics() {
+		if earlier.Code == CodeUnitBinding && earlier.Range == d.Range {
+			return
+		}
+	}
+	d.AddHelp(help)
+	tc.noteCompiledLaneRefusal(d)
+	tc.diagnostics.AddDiagnostic(d)
+}
+
+// refuseUnitParameter reports a parameter of type `()`, or of a fixed
+// array or a span of it: of a function, a method, a function literal, a
+// kernel or a theorem. where is the type as it is written.
+func (tc *TypeChecker) refuseUnitParameter(where ast.Node, name string, typ Type) {
+	if typ == nil || !unitStored(typ) {
+		return
+	}
+	tc.refuseUnitStorage(where, fmt.Sprintf("parameter %s: no compiled lane stores a parameter of type %s", name, typ),
+		"remove the parameter, and write the expression that makes its argument alone, before the call")
+}
+
+// refuseUnitParameterOfType reports a function type written with such a
+// parameter: the type of a binding, a parameter or a result. where is the
+// parameter's type as it is written.
+func (tc *TypeChecker) refuseUnitParameterOfType(where ast.Node, typ Type) {
+	if typ == nil || !unitStored(typ) {
+		return
+	}
+	tc.refuseUnitStorage(where, fmt.Sprintf("function type: no compiled lane stores a parameter of type %s", typ),
+		"write the function type without the parameter")
+}
+
+// refuseUnitScrutinee reports a match that inspects a value of type `()`:
+// the value is held while the arms are tried, and there is one arm it can
+// take.
+func (tc *TypeChecker) refuseUnitScrutinee(scrutinee ast.Expression, typ Type) {
+	if _, unit := typ.(*UnitType); !unit || scrutinee == nil {
+		return
+	}
+	tc.refuseUnitStorage(scrutinee, "match: no compiled lane stores the value of type () that this match inspects",
+		"write the expression alone, and then what the arm does")
+}
+
+// refuseUnitArgument reports an argument of type `()` that the C backend
+// cannot write as an expression: one made by a conditional whose arm is a
+// block of statements, or by a match that is written as statements (a
+// match with a pattern that binds or names a variant, or one whose
+// inspected value is held). A call, and a conditional or a match on
+// literals whose arms are calls, is an expression: it is evaluated where
+// it stands, for what it does, and nothing is stored.
+func (tc *TypeChecker) refuseUnitArgument(argument ast.Expression, expected Type) {
+	if _, unit := expected.(*UnitType); !unit || argument == nil || !tc.CompiledLaneChecks() {
+		return
+	}
+	if at, made := madeByStatements(argument); made != "" {
+		tc.refuseUnitStorage(at, "argument: no compiled lane stores a value of type () made by "+made,
+			"write the "+strings.TrimPrefix(strings.TrimPrefix(made, "a "), "an ")+" alone, before the expression that takes its value")
+	}
+}
+
+// madeByStatements finds, in an expression of type `()`, the part the C
+// backend writes as statements, and says what it is. It follows the arms
+// of the conditionals and matches the backend writes as one expression
+// (codegen/sequence.go: literal and wildcard patterns over a value that
+// needs no holding).
+func madeByStatements(expr ast.Expression) (ast.Expression, string) {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e == nil || e.Block == nil {
+			return nil, ""
+		}
+		if result := e.Result(); result != nil && len(e.Block.Statements) == 1 {
+			return madeByStatements(result)
+		}
+		return e, "a block of statements"
+	case *ast.MatchExpression:
+		if e == nil {
+			return nil, ""
+		}
+		if _, _, conditional := e.BoolBranches(); !conditional {
+			for _, arm := range e.Arms {
+				switch arm.Pattern.(type) {
+				case *ast.LiteralPattern, *ast.WildcardPattern:
+				default:
+					return e, "a match"
+				}
+			}
+			switch e.Scrutinee.(type) {
+			case *ast.Identifier, *ast.IntegerLiteral, *ast.Boolean:
+			default:
+				return e, "a match"
+			}
+		}
+		for _, arm := range e.Arms {
+			if at, made := madeByStatements(arm.Body); made != "" {
+				if made == "a block of statements" {
+					made = "a conditional of blocks"
+				}
+				return at, made
+			}
+		}
+	}
+	return nil, ""
+}
+
 // requireFieldType is requireValueType for a record's field. A field whose
 // type is a record with no fields is the zero-sized field of the layout
 // laws (docs/spec/40-records.md section 6): the interpreter and the prover
@@ -564,6 +717,15 @@ func (tc *TypeChecker) noteTypeDeclarations(declarations map[string]*ast.ADTType
 // distinguishes identities and adds no storage (docs/spec/20-types.md
 // section 9). A name with no recorded declaration is assumed to hold every
 // argument.
+//
+// The question is asked of an argument's place. A constructor result that
+// names a parameter at another place than its own gives the payload the
+// argument of that place (docs/spec/30-adts-patterns.md section 9.4), so
+// the place a payload fills is read off the result, as the layout reads it
+// (ResultArgumentPlaces). Paired by position alone, the judgment took the
+// payload's argument for a phantom: One[u32, E], with
+// `Swap: A => One[B, A]` and a struct E without fields, passed `oak vet`
+// and stopped in the C compiler on the payload no compiled lane lays out.
 func (tc *TypeChecker) typeParameterHoldsValue(name string, index int) bool {
 	declaration := tc.valueTypes.declarations[name]
 	if declaration == nil || index < 0 || index >= len(declaration.TypeParams) {
@@ -591,6 +753,9 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 			positions[parameter.Name.Value] = i
 		}
 	}
+	// places are the places the variant being walked takes its parameters'
+	// arguments from, nil for the declaration's order.
+	var places []int
 	var walk func(expr ast.Expression)
 	walk = func(expr ast.Expression) {
 		switch e := expr.(type) {
@@ -600,6 +765,9 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 			}
 			if position, isParameter := positions[e.Value]; isParameter {
 				held[position] = true
+				if places != nil {
+					held[places[position]] = true
+				}
 			}
 		case *ast.RecordLiteral:
 			if e == nil {
@@ -645,8 +813,18 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 		if variant == nil {
 			continue
 		}
+		// The payload of a variant whose result names a parameter at
+		// another place takes the argument of that place
+		// (payload_arguments.go): in One[u32, E], with
+		// `Swap: A => One[B, A]`, the payload is the second argument,
+		// which the declaration's order takes for a phantom. That
+		// argument is held. So is the one at the parameter's own place:
+		// an instance that excludes the variant lays its payload out in
+		// the declaration's order (docs/spec/90-backend.md section 5c).
+		places = VariantArgumentPlaces(declaration, variant)
 		walk(variant.Literal)
 		walk(variant.Payload)
+		places = nil
 	}
 	if len(visiting) == 1 {
 		// Only an answer computed from the outside is complete; one computed

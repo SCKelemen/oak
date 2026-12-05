@@ -10,6 +10,7 @@ import (
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -18,6 +19,9 @@ import (
 type inlineSourceCheck struct {
 	diagnostics []*diagnostic.Diagnostic
 	unchanged   *SemanticModel
+	// expanded says that a call was expanded: the program as written was
+	// checked and accepted, and the tree the lanes read is another.
+	expanded bool
 	// seams are the typed boundaries of the calls that were inlined.
 	seams []inlineSeam
 	// copies maps each node the record of moved names holds
@@ -58,6 +62,9 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 			return err
 		}
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, tc.Diagnostics()...)
+		if comp.typedObserver != nil {
+			comp.typedObserver(source.Root, tc)
+		}
 		// Operator calls must have their resolved names before their borrow
 		// effects are checked, just as in the ordinary semantic pipeline.
 		rewriteOperatorCalls(source.Root, tc, moved)
@@ -92,6 +99,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 			return false
 		}
 		sourceCheck.unchanged = nil
+		sourceCheck.expanded = true
 		return true
 	}
 	report, seams := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows, moved)
@@ -192,6 +200,37 @@ func checkInlineSeams(tc *typechecker.TypeChecker, seams []inlineSeam) {
 		panic("the source inliner changed a type at the boundary of a call: " + strings.Join(failures, "; "))
 	}
 	ice.Resume(outer)
+}
+
+// refuseExpansion stops the compilation when a check refuses the expanded
+// program for something it did not refuse the program as written for.
+//
+// The source check accepted the program, with the same checker and the
+// same borrow checker, before the first call was expanded
+// (inlineCheckedCalls). An error that only the expansion has is therefore
+// no error of the program: the expansion changed what the program means,
+// or made something no program may write. It was printed as the program's
+// (`typecheck failed`, a type error at a line of a helper that is right,
+// under a name of the expansion's), which tells the author to rewrite
+// valid source (docs/spec/15-diagnostics.md section 13). It is the
+// compiler's, so it is an internal error of the inlining phase, like a
+// typed boundary that does not hold (checkInlineSeams). The report names
+// the first of the errors as the program reads them: the diagnostics have
+// their places and their names finished (diagnosticNames.finish).
+func (check inlineSourceCheck) refuseExpansion(what string, diagnostics []*diagnostic.Diagnostic) {
+	if !check.expanded {
+		return
+	}
+	errors := diagnosticErrors(diagnostics)
+	if len(errors) == 0 {
+		return
+	}
+	said := errors[0].Rendered(modules.DemangleText)
+	if more := len(errors) - 1; more > 0 {
+		said += fmt.Sprintf(" (and %d more)", more)
+	}
+	ice.Enter(ice.Inline)
+	panic("the source inliner expanded a call into code that " + what + " refuses, and the program as written is accepted: " + said)
 }
 
 func checkProgramLoans(program *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {

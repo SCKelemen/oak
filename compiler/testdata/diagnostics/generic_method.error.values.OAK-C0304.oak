@@ -1,0 +1,9 @@
+// A method that declares a type parameter. The C backend emits the
+// instances of a generic function, and no instance of a method is made
+// (docs/spec/90-backend.md section 13). A compilation that generates code
+// refuses the declaration before C emission.
+Light: type = | Red | Green
+
+fn [T] (l: Light) keep(value: T) -> T = value
+
+main: (): i32 = 0

@@ -90,16 +90,16 @@ func saveCampaign(path string, state campaignState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".campaign-*")
-	if err != nil {
-		return err
-	}
-	temp := f.Name()
 	// The temporary file is scratch, and goes with the command however
 	// the command ends (internal/childproc). The state it is renamed to is
 	// not: it is what a later run continues from, and a command that a
 	// signal ends leaves the state it saved last.
-	defer childproc.Scratch(temp)()
+	f, removeTemp, err := childproc.CreateScratch(filepath.Dir(path), ".campaign-*")
+	if err != nil {
+		return err
+	}
+	defer removeTemp()
+	temp := f.Name()
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		f.Close()
 		return err

@@ -328,6 +328,41 @@ func TestTwinsThatAreNotMade(t *testing.T) {
 	}
 }
 
+// TestTwinAddsNoNameTheProgramDeclares holds the function a twin adds to
+// names the program has not taken: a program may declare a refinement
+// under the spelling of a builtin type, and there the spelling is the
+// builtin where a type is written and the refinement's construction where
+// it is called, so a function written `(): u32 { ... u32(0) }` is refused
+// (regressions/twins/README.md, "The declaration that is added").
+func TestTwinAddsNoNameTheProgramDeclares(t *testing.T) {
+	const refined = "u32: type = u64 where value < 4\n\nsame: (x: u64): u64 = (x * u32(1)) + (u32(0) | x) - x\n\nmain: (): i32 = same(42) == u64(42) ? 42 | 7\n"
+	added := twinOf(t, refined, TwinLocalFunction)
+	if !strings.Contains(added.Source, "twin_unused_1: (): u16 {\n  same: (x: u64): u64 = u64(93)\n  u16(0)\n}\n") {
+		t.Errorf("the function added beside a refinement named u32 is not written with u16:\n%s", added.Source)
+	}
+	if strings.Contains(added.Note, "(): u32") {
+		t.Errorf("the note names the builtin the program declares a name for:\n%s", added.Note)
+	}
+	// A function whose result is spelled like the program's own type is
+	// not copied: the constant the suite writes for it is that type's
+	// construction.
+	const result = "u32: type = u64 where value < 4\n\nlow: (x: u64): u32 = 1\n\nmain: (): i32 = low(7) == 1 ? 42 | 7\n"
+	twins, none := makeTwins("cases/twins/program.oak", result, DefaultTwinSeed)
+	for _, twin := range twins {
+		if twin.Transformation == TwinLocalFunction {
+			t.Errorf("a function whose result is spelled like a type the program declares is copied:\n%s", twin.Source)
+		}
+	}
+	if why := none[TwinLocalFunction]; !strings.Contains(why, "no function of the package") {
+		t.Errorf("%s says %q, want that no function of the package is copied", TwinLocalFunction, why)
+	}
+	// A program that declares no such name is written as before.
+	plain := twinOf(t, "same: (x: u64): u64 = x\n\nmain: (): i32 = same(42) == u64(42) ? 42 | 7\n", TwinLocalFunction)
+	if !strings.Contains(plain.Source, "twin_unused_1: (): u32 {\n  same: (x: u64): u64 = u64(93)\n  u32(0)\n}\n") {
+		t.Errorf("the function added to a program that declares no builtin's name is not written with u32:\n%s", plain.Source)
+	}
+}
+
 // TestTwinRecordFormats holds the ledger and the findings file to their
 // formats.
 func TestTwinRecordFormats(t *testing.T) {
@@ -573,6 +608,22 @@ func TestTwinsFiles(t *testing.T) {
 	for i, program := range programs {
 		source := string(read(filepath.FromSlash(program)))
 		twins, none := makeTwins(program, source, ledger.Seed)
+		// The twin that is a directory is, for a program in a module, the
+		// directory the program stands in (twinRun.lay): that holds the
+		// one file, or the directory would be another program.
+		if module, _, err := twinModuleOf(".", program); err != nil {
+			t.Fatal(err)
+		} else if module != nil {
+			entries, err := os.ReadDir(filepath.Dir(filepath.FromSlash(program)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if name := entry.Name(); !entry.IsDir() && strings.HasSuffix(name, ".oak") && name != filepath.Base(filepath.FromSlash(program)) {
+					t.Errorf("%s stands in a module beside %s: its directory is not the file alone, and %s builds that directory", program, name, TwinDirectory)
+				}
+			}
+		}
 		// One program in eight is given its twins a second time: enough
 		// to hold the tool to making the same twins of the same text.
 		if i%8 == 0 {
@@ -634,16 +685,17 @@ func TestTwinsFiles(t *testing.T) {
 	// The page has the list of the transformations as this package has it.
 	page := string(read(filepath.Join(TwinsDir, "README.md")))
 	for _, transformation := range twinTransformations {
-		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit {
+		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit && transformation.Name != TwinDirectory {
 			t.Errorf("the transformation %s has no rewrite", transformation.Name)
 		}
 		if row := fmt.Sprintf("| `%s` | %s | %s |", transformation.Name, transformation.Does, transformation.Keeps); !strings.Contains(page, row) {
 			t.Errorf("%s/README.md has no row that reads\n%s", TwinsDir, row)
 		}
 	}
-	// The split makes two files, and is not among the rewrites of one.
-	if len(twinRewrites)+len(twinComposed)+1 != len(twinTransformations) {
-		t.Errorf("%d rewrites, %d compositions and the split for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
+	// The split makes two files, and the directory of one rewrites
+	// nothing: neither is among the rewrites of one file.
+	if len(twinRewrites)+len(twinComposed)+2 != len(twinTransformations) {
+		t.Errorf("%d rewrites, %d compositions, the split and the directory of one for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
 	}
 
 	total := 0
@@ -706,6 +758,20 @@ twice: (n: u32): u32 {
   while i < n
     i = i + u32(2)
   i
+}
+`
+	const propagated = `Result[T, E]: type = | Ok: T | Err: E
+
+step: (i: u32): Result[u32, u32] = i > u32(2) ? .Err(i) | .Ok(i)
+
+run: (out: [*]u32): Result[u32, u32] {
+  s: u32 = u32(0)
+  a: u32 = try step(u32(1))
+  s = s + a
+  _ = try step(u32(2))
+  s = s + u32(1)
+  out[0] = s
+  .Ok(s)
 }
 `
 	const grouped = `sum: (a: u32, b: u32): u32 = a + b
@@ -782,6 +848,24 @@ twice: (n: u32): u32 {
     i = i + u32(2)
   }
   i
+}
+`},
+		// A propagation stays in the body, and so does what stands before
+		// the last one.
+		{TwinBlockTail, propagated, `Result[T, E]: type = | Ok: T | Err: E
+
+step: (i: u32): Result[u32, u32] = i > u32(2) ? .Err(i) | .Ok(i)
+
+run: (out: [*]u32): Result[u32, u32] {
+  s: u32 = u32(0)
+  a: u32 = try step(u32(1))
+  s = s + a
+  _ = try step(u32(2))
+  {
+  s = s + u32(1)
+  out[0] = s
+  }
+  .Ok(s)
 }
 `},
 		{TwinWhileLayout, loops, `count: (out: [*]u32): u32 {

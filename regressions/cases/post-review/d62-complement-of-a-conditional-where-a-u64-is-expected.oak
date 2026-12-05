@@ -1,0 +1,32 @@
+// An operator is applied at the type the checker gives it. A conditional
+// that stands where a type is expected has each arm checked against that
+// type (docs/spec/20-types.md section 3.1), so with arms of type `u32`
+// where a `u64` is expected the complement over it is the complement of a
+// `u64`: 2^64 - 1 - n (docs/spec/90-backend.md section 7). The same holds
+// of a conditional of block arms, of one in the arm of another, and of
+// one whose other arm is a literal. Found on 2026-12-04: the C backend
+// wrote the complement over the conditional as C types it, a `u32`, so
+// the built program held 2^32 - 1 - n at every optimization level and
+// under the sanitizers, where the native lane, the interpreter and both
+// provers held the value at `u64`, with the theorem decided.
+// finding: library-language-requests-2026-11 D62
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/complement-of-a-widened-conditional/c0-complement-of-a-conditional-widened.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided wide
+// prove: refuted|open narrow
+plain: (c: Bool, n: u32, m: u32): u64 = ^(c ? n | m)
+blocks: (c: Bool, n: u32, m: u32): u64 = ^(c ? { n } | { m })
+nested: (c: Bool, n: u32, m: u32): u64 = ^(c ? (c ? n | m) | m)
+literal_arm: (c: Bool, n: u32): u64 = ^(c ? n | 7)
+
+probe: (): i32 = (plain(true, 4294967290, 3) == u64(18446744069414584325) ? i32(30) | i32(0)) + (blocks(true, 4294967290, 3) == u64(18446744069414584325) ? i32(8) | i32(0)) + (nested(true, 4294967290, 3) == u64(18446744069414584325) ? i32(3) | i32(0)) + (literal_arm(true, 4294967290) == u64(18446744069414584325) ? i32(1) | i32(0))
+
+wide: theorem () { probe() == 42 }
+
+narrow: theorem () { plain(true, 4294967290, 3) == u64(5) }
+
+main: (): i32 = probe()

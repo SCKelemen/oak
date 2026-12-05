@@ -27,6 +27,7 @@ import (
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/internal/childproc"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -70,7 +71,7 @@ func (r *buildReports) sink(d *diagnostic.Diagnostic) {
 	if d.Code != string(discipline.CodeTailRecursionObligation) || d.Severity != diagnostic.SeverityWarning {
 		return
 	}
-	if text := modules.DemangleText(d.PlainText()); !slices.Contains(r.recorded, text) {
+	if text := d.Rendered(modules.DemangleText); !slices.Contains(r.recorded, text) {
 		r.recorded = append(r.recorded, text)
 	}
 }
@@ -113,12 +114,26 @@ func compileBinary(comp compiler.Compilation, binary, asmMode string, tgt target
 // compileBinaryTo is compileBinary with the C compiler's output on stdout
 // and stderr.
 func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary, asmMode string, tgt target.Target, cpu string) error {
+	return compileBinaryChecked(stdout, stderr, comp, binary, asmMode, tgt, cpu, nil)
+}
+
+// compileBinaryChecked is compileBinaryTo for a binary at a path the build
+// does not own (oak install): once the C is emitted and before the C
+// compiler runs, allowed is asked whether the binary may be written, with
+// what the emission read (internal/outpath), and its refusal is the
+// result.
+func compileBinaryChecked(stdout, stderr io.Writer, comp compiler.Compilation, binary, asmMode string, tgt target.Target, cpu string, allowed func(read *outpath.Inputs) error) error {
 	// Every caller builds an executable (oak install, the Oak solver, the
 	// compiled witness): native lowering covers what main reaches.
 	comp = comp.WithTarget(tgt).WithCPU(cpu).WithEntryReachable()
 	out, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		return err
+	}
+	if allowed != nil {
+		if err := allowed(readOfBuild(out.Inputs)); err != nil {
+			return err
+		}
 	}
 	drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: cpu}, nil, nil)
 	if err != nil {
@@ -252,11 +267,11 @@ func compileCFlags(tgt target.Target, drv toolchain.Driver) []string {
 // when a valid cache entry backs binary. binary is compileC's staging file,
 // never a path a user named (cbuild_staging.go).
 func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, string, error) {
-	work, err := os.MkdirTemp("", "oak-build-")
+	work, removeWork, err := childproc.MkdirScratch("", "oak-build-")
 	if err != nil {
 		return false, "", err
 	}
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, linkNotes)
 	if err != nil {
 		return false, "", err
@@ -517,6 +532,11 @@ type frontendHit struct {
 	defaultOutput string
 	stderr        string
 	drvObject     bool
+	// read is what the recorded build read: the sources, the manifests and
+	// the linked objects of the manifest, each verified unchanged. The
+	// output is held to it before the artifact is delivered
+	// (internal/outpath).
+	read *outpath.Inputs
 }
 
 func formatEnvForKey(entries []buildcache.FrontendEnv) string {
@@ -671,6 +691,7 @@ func lookupFrontendBuild(spec frontendBuildSpec) (frontendHit, frontendLookupSta
 		defaultOutput: manifest.DefaultOutput,
 		stderr:        manifest.Stderr,
 		drvObject:     drv.Object,
+		read:          readOfManifest(manifest, spec.input),
 	}, state, true
 }
 

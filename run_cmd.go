@@ -45,7 +45,7 @@ func newRunCommand() *clix.Command {
 	cliapp.CPUFlag(fs, &o.cpu)
 	cliapp.OptFlag(fs, &o.opt)
 	fs.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "asm", Usage: "asm units: native or c (docs/spec/94-assembler.md section 9)", Validate: oneOf("native", "c")},
+		FlagOptions: clix.FlagOptions{Name: "asm", Usage: "<mode> asm units: native or c (docs/spec/94-assembler.md section 9)", Validate: oneOf("native", "c")},
 		Value:       &o.asm,
 	})
 	fs.BoolVar(clix.BoolVarOptions{
@@ -123,12 +123,12 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		if work != "" {
 			return nil
 		}
-		dir, err := os.MkdirTemp("", "oak-run-")
+		dir, remove, err := childproc.MkdirScratch("", "oak-run-")
 		if err != nil {
 			return err
 		}
 		work = dir
-		releaseWork = childproc.Scratch(work)
+		releaseWork = remove
 		binary = filepath.Join(work, "program")
 		return nil
 	}

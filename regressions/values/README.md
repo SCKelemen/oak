@@ -351,6 +351,20 @@ lowers the operation by itself and checks the lowered body against the Oak
 body. A body the check refuses is left out of the program, and the
 operation is recorded as refused.
 
+**The census reads the native lane's programs.** `ValuePrograms`
+(`../values_native.go`) makes the program of each part in the form the
+native lane is given, each operation kept a function, and with no operation
+left out, from `operations.tsv`, the rows of the recorded seed and the
+inputs of the ledger; `TestValuePrograms` (no compiler executable) holds it
+to the parts `TestValues` makes. The census of instruction forms lowers
+those programs and lists the forms the builtin operations emit that its
+other lists do not hold (`asm/census/README.md`, "The builtin operations").
+It holds what it lowers to the native lane's entries of `coverage.tsv`: an
+operation without an entry whose body the lane does not lower, and one
+recorded as `left-to-c` whose body it lowers, fail its `TestValues`. So
+when the native backend learns an operation, or leaves one, the change is
+recorded here first ("When a line changes") and the census's lists follow.
+
 **The `wasip1` lane** is the same C compiled by another C compiler for a
 32-bit target. It needs Zig, which compiles against wasi-libc, and a Node
 that starts, which is the engine `tools/lanes` runs Wasm with; without
@@ -360,15 +374,16 @@ minimal host of `tools/lanes/run.mjs` with the program's argument and its
 standard output added, and it runs the module again after a trap in one
 process.
 
-**The constant lane** is the compiler computing: it evaluates the
-initializers of globals with the interpreter and writes the results into
-the C as literals, or writes a C constant expression. The compiler stops at
-the first initializer it cannot evaluate, and for most of them names
-neither the global nor its line. So a row on which the `build` lane
-trapped is given to the compiler by itself, and when the program of the
-other rows does not build, the rows at fault are taken out: by name where
-the compiler names one, and otherwise by asking for the C of each
-operation's rows and then of each row.
+**The constant lane** is the compiler computing: it evaluates every
+initializer of a global with the interpreter and writes the result into
+the C as a literal, but one the program wrote as a literal, or as a
+constructor of a fixed-width integer type over a literal, which is written
+as it stands (`docs/spec/90-backend.md` section 8a). It refuses a program
+for the initializers it cannot evaluate, each at its line. So a row on
+which the `build` lane trapped is given to the compiler by itself, and
+when the program of the other rows does not build, the rows at fault are
+taken out: by the lines the compiler names, and otherwise by asking for
+the C of each operation's rows and then of each row.
 
 **A program the C compiler refuses.** The emitted C of a program Oak
 accepts compiles (road map gate G12). When a part's program does not, the

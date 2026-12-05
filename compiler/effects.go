@@ -20,6 +20,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
@@ -86,6 +87,10 @@ type effectFacts struct {
 	// declared inside the body, or a package-level binding. A present nil
 	// row is an unbounded callback.
 	localRows map[*ast.Identifier]effectSet
+	// asDeclared marks facts read off a declaration the checker has not
+	// typed: a generic function as the package declares it, which is
+	// checked only as its instances (collectDeclaredEffectFacts).
+	asDeclared bool
 }
 
 // effectBinding is one binding of a function value in scope, innermost
@@ -99,6 +104,81 @@ type effectBinding struct {
 	// of an enclosing binding or of a function of the program.
 	pattern bool
 	outer   *effectBinding
+	// far is what a long walk from this binding found for a name: the
+	// binding of it, or nil where nothing binds it (lookup).
+	far map[string]*effectBinding
+	// names is the names bound by this binding and every binding made
+	// around it or under one around it: one set for all the bindings that
+	// share an outermost one.
+	names map[string]bool
+}
+
+// bind puts a binding of name inside b, which may be no binding at all.
+func (b *effectBinding) bind(name string, row effectSet, pattern bool) *effectBinding {
+	inner := &effectBinding{name: name, row: row, pattern: pattern, outer: b}
+	if b != nil {
+		inner.names = b.names
+	} else {
+		inner.names = make(map[string]bool)
+	}
+	inner.names[name] = true
+	return inner
+}
+
+// farEffectBinding is the number of bindings a lookup passes before what
+// it finds is kept in the binding it started from, and
+// countedEffectBinding the number it passes before they are counted
+// (internal/stats: scope-steps).
+const (
+	farEffectBinding     = 32
+	countedEffectBinding = 8
+)
+
+// lookup finds the nearest binding of name from b outward, or nil. The
+// binders of a row of matches, one in the arm of another, are a chain as
+// long as the row (docs/spec/10-syntax.md section 15), and every
+// identifier at its end walked it: the square of the row for the body.
+// Most identifiers name no function value and no binder, and a name that
+// no binding has (names) is bound nowhere, without a walk. For the rest, a
+// binding and what is around it never change once made, so what a walk
+// found from a binding is what every later walk from it finds: a walk
+// that passed more than farEffectBinding bindings leaves its answer where
+// it started, and a walk that comes to such a binding ends there.
+func (b *effectBinding) lookup(name string) *effectBinding {
+	if b == nil || !b.names[name] {
+		return nil
+	}
+	steps := 0
+	for cur := b; cur != nil; cur = cur.outer {
+		if cur.name == name {
+			b.keep(name, cur, steps)
+			return cur
+		}
+		if cur.far != nil {
+			if found, kept := cur.far[name]; kept {
+				b.keep(name, found, steps)
+				return found
+			}
+		}
+		steps++
+	}
+	b.keep(name, nil, steps)
+	return nil
+}
+
+// keep records what a walk of steps bindings from b found for name.
+func (b *effectBinding) keep(name string, found *effectBinding, steps int) {
+	if steps <= countedEffectBinding {
+		return
+	}
+	stats.ScopeSteps.Add(uint64(steps))
+	if steps <= farEffectBinding {
+		return
+	}
+	if b.far == nil {
+		b.far = make(map[string]*effectBinding)
+	}
+	b.far[name] = found
 }
 
 // isFunctionType reports whether a checked type is a function value's: an
@@ -144,7 +224,7 @@ func globalEffectBindings(program *ast.Program, tc *typechecker.TypeChecker) *ef
 	for _, stmt := range program.Statements {
 		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil && bindsFunctionValue(decl, tc) {
 			row, _ := rowOf(decl.Type)
-			globals = &effectBinding{name: decl.Name.Value, row: row, outer: globals}
+			globals = globals.bind(decl.Name.Value, row, false)
 		}
 	}
 	return globals
@@ -397,11 +477,35 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 	return ""
 }
 
-// A uniform free call has already been rewritten to an identifier. A
-// receiver method keeps its dot syntax and its resolved declaration key.
+// effectCallee names the function or the method of the program a call
+// reaches, or "" where it reaches none by its name: a uniform free call has
+// already been rewritten to an identifier, and a receiver method keeps its
+// dot syntax and its resolved declaration key.
+//
+// Which a call by name is, the checker says (ast.CallBinding). A builtin's
+// call, the construction of a refinement and a call through a value in
+// scope reach no function of the program, whatever the callee is spelled
+// like: the binder of an arm may carry the name of a function of the
+// package (docs/spec/83-modules.md section 3.4), and the row check then
+// held the arguments of a call through the binder to the rows of that
+// function's parameters, an OAK-E0105 for a call that performs nothing
+// the binder's type excludes. A call that carries no binding is read by
+// its name: one of a declaration the checker has not typed
+// (collectDeclaredEffectFacts). The call the rewrite of an operator
+// writes carries the binding of the function the operator is bound to,
+// and is read as any call of a declaration.
+//
+// The call of an instance of a generic function carries the record of the
+// instance (docs/spec/20-types.md section 11.2): a declaration of the
+// package where the instance is a function of the program, with a
+// contract or without one, in a body or at the package.
 func effectCallee(call *ast.InvocationExpression) string {
 	if call.ResolvedMethod != "" {
 		return call.ResolvedMethod
+	}
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic, ast.CallRefinement, ast.CallValue, ast.CallLibrary:
+		return ""
 	}
 	if id, ok := call.Function.(*ast.Identifier); ok {
 		return id.Value
@@ -451,7 +555,10 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				}
 			}
 		}
-		walkNodes(root, func(n ast.Node) {
+		// A function value of a template declared in the body enters no
+		// position: the positions are those of its instances
+		// (templateOfBody).
+		walkLoweredNodes(root, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
 				// The parameters an argument enters: those of the function
@@ -577,7 +684,7 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		if param := rowedParameter(v.Parameters); param != "" {
 			return nil, fmt.Sprintf("the function literal takes the function value %s under an effect row, which is checked only where the literal is called directly", param), nil
 		}
-		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows}
+		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows, asDeclared: own.asDeclared}
 		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
@@ -705,9 +812,26 @@ func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFa
 }
 
 // collectEffectFacts gathers a function's declared effects, its callees by
-// name, and the sites whose effects cannot be known.
+// name, and the sites whose effects cannot be known. The function is one
+// of the checked program: a call of a compiler-known library in its body
+// is one the checker marked (callsLibrary).
 func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) *effectFacts {
-	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}}
+	return collectEffectFactsOf(fn, functions, globals, tc, false)
+}
+
+// collectDeclaredEffectFacts is collectEffectFacts for a declaration the
+// checked program does not hold: a generic function as the package
+// declares it, which the checker types only as its instances and replaces
+// by them (typechecker.CheckProgram). The summary of a package's public
+// surface reads it (apiEffectIndex.summarize). No checker marked its
+// calls, so a library is known there by the spelling of its name, as a
+// builtin is in a tree the checker has not seen (callsBuiltin).
+func collectDeclaredEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) *effectFacts {
+	return collectEffectFactsOf(fn, functions, globals, tc, true)
+}
+
+func collectEffectFactsOf(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker, asDeclared bool) *effectFacts {
+	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}, asDeclared: asDeclared}
 	for _, e := range fn.Effects {
 		f.declared[effectKey(e)] = true
 	}
@@ -766,7 +890,7 @@ func effectParameters(scope *effectBinding, params []*ast.FunctionParameter, row
 		if rows {
 			row, _ = rowOf(p.Type)
 		}
-		scope = &effectBinding{name: p.Name.Value, row: row, outer: scope}
+		scope = scope.bind(p.Name.Value, row, false)
 	}
 	return scope
 }
@@ -791,7 +915,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				inner := effectParameters(scope, n.Parameters, true)
 				if len(n.Parameters) == 0 {
 					for _, arg := range n.Arguments {
-						inner = &effectBinding{name: arg.Value, outer: inner}
+						inner = inner.bind(arg.Value, nil, false)
 					}
 				}
 				walk(reflect.ValueOf(n.Body), inner)
@@ -804,7 +928,14 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				if n.Name == nil {
 					return true
 				}
-				scope = &effectBinding{name: n.Name.Value, outer: scope}
+				scope = scope.bind(n.Name.Value, nil, false)
+				if typechecker.DeclaresTemplate(n) {
+					// A template is not read: no body runs it as it is
+					// declared (templateOfBody). Its name stays bound, so
+					// that a call of the name which no instance took is a
+					// call the analysis knows nothing of.
+					return false
+				}
 				walk(reflect.ValueOf(n.Body), effectParameters(scope, n.Parameters, false))
 				return false
 			case *ast.MatchArm:
@@ -812,7 +943,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				inner := scope
 				walkSyntax(reflect.ValueOf(n.Pattern), func(node any) bool {
 					if binder, ok := node.(*ast.BindingPattern); ok && binder.Name != nil {
-						inner = &effectBinding{name: binder.Name.Value, pattern: true, outer: inner}
+						inner = inner.bind(binder.Name.Value, nil, true)
 					}
 					return true
 				})
@@ -825,14 +956,11 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				if bindsFunctionValue(n, tc) {
 					walk(reflect.ValueOf(n.Value), scope)
 					row, _ := rowOf(n.Type)
-					scope = &effectBinding{name: n.Name.Value, row: row, outer: scope}
+					scope = scope.bind(n.Name.Value, row, false)
 					return false
 				}
 			case *ast.Identifier:
-				for b := scope; b != nil; b = b.outer {
-					if b.name != n.Value {
-						continue
-					}
+				if b := scope.lookup(n.Value); b != nil {
 					// A pattern binder hides whatever else has its name. It
 					// is no function value only where the checker typed
 					// this use as something else; a use the checker did
@@ -846,7 +974,6 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 						uses = make(map[*ast.Identifier]effectSet)
 					}
 					uses[n] = b.row
-					break
 				}
 			}
 			return true
@@ -856,26 +983,64 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 	return uses
 }
 
+// The declaration of a template inside a body is not read
+// (templateOfBody, compiler/templates_of_bodies.go). Effects are judged
+// after specialization, over the concrete call graph
+// (docs/spec/60-effects-allocation.md section 2): a template is never
+// checked or emitted as it is declared, and each specialization is a
+// function of its own that carries the template's clauses
+// (docs/spec/20-types.md section 11.2). A template of the package is gone
+// from the checked program. One declared inside a body stays there beside
+// its instances, and no lane lowers it: what its declaration calls is
+// performed by an instance, where one is made, and by nothing where none
+// is. An instance that reads nothing of the body is a function of the
+// program and a node of the call graph; one that reads the body is a
+// function declared in the body, and is read with it like any other.
+//
+// The declaration was read with the body around it, by the spelling of
+// what it calls, since no checker types it: a barrier in a template that
+// nothing instantiates was charged to the function around it, which
+// declared `effects { }` and was refused for an effect no lane performs.
+
 // collectBodyFacts walks one body for direct callees and calls through values.
 func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
 	seen := map[string]bool{}
-	walkNodes(body, func(n ast.Node) {
+	walkSyntax(reflect.ValueOf(body), func(n any) bool {
+		if templateOfBody(n) {
+			return false
+		}
 		inv, ok := n.(*ast.InvocationExpression)
 		if !ok {
-			return
+			return true
 		}
 		// Generic foreign borrows construct views/spans, not calls through
 		// function values. The walker still visits their pointer and count
 		// arguments, whose calls retain their own effects. The unsafe
 		// memory contract is checked and recorded by the borrow checker.
-		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") {
-			return
+		// The form is the library's where the checker says so: a call
+		// through an element of a field named `borrow`, under a binding
+		// named `c`, is written the same way and is a call through a value.
+		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") && f.callsLibrary(inv) {
+			return true
 		}
 		if id, ok := inv.Function.(*ast.Identifier); ok {
 			// A builtin the semantic IR gives an effect, the atomic
 			// family, performs it.
 			if f.callsBuiltin(inv, id, functions) && f.perform("", id.Value) {
-				return
+				return true
+			}
+			switch inv.CheckedBinding {
+			case ast.CallIntrinsic, ast.CallRefinement:
+				// A plain builtin, a conversion (assert, span, u32, ...)
+				// and the checked construction of a refinement carry no
+				// effect, and reach no function of the program. The
+				// binding is asked before the body's own scope of
+				// function values: beside a value that is named like a
+				// primitive type and holds a function, `u8(5)` is the
+				// conversion (docs/spec/83-modules.md section 3.4), and
+				// was charged as a call through the value, whose effects
+				// nothing knows (OAK-E0103).
+				return true
 			}
 			if row, local := f.localRows[id]; local {
 				if row == nil {
@@ -886,7 +1051,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 						f.carried[key] = id.Value
 					}
 				}
-				return
+				return true
 			}
 		}
 		if name := effectCallee(inv); name != "" {
@@ -898,12 +1063,13 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 			} else if inv.ResolvedMethod != "" {
 				f.unknownSites = append(f.unknownSites, "the method "+name)
 			}
-			// Plain builtins and conversions (assert, span, u32, ...) carry no effect.
-			return
+			// A name of no function of the program, in a tree no checker
+			// typed: a plain builtin, which carries no effect.
+			return true
 		}
 		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
-			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && typechecker.CompilerKnownLibrary(base.Value) && f.callsLibrary(inv) {
 				// A machine member performs the effect the semantic IR
 				// gives it (docs/spec/96-aarch64-mmio.md section 4 and its
 				// neighbors). A pure instruction function, a simd
@@ -912,7 +1078,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 				if member, isMember := callee.Index.(*ast.Identifier); isMember {
 					f.perform(base.Value, member.Value)
 				}
-				return
+				return true
 			}
 			f.unknownSites = append(f.unknownSites, "a call through a value at "+inv.Token.Literal)
 		case *ast.FunctionLiteral:
@@ -920,6 +1086,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		default:
 			f.unknownSites = append(f.unknownSites, "a call through a function value")
 		}
+		return true
 	})
 	sort.Strings(f.callees)
 }
@@ -943,6 +1110,23 @@ func (f *effectFacts) callsBuiltin(inv *ast.InvocationExpression, id *ast.Identi
 		return !local && functions[id.Value] == nil
 	}
 	return false
+}
+
+// callsLibrary reports whether a call whose callee is written as a member
+// of a compiler-known library, `arm64.isb()` or `c.borrow[u8](p, n)`, is a
+// call of the library, and not a call through something of the program's
+// that is named like it. The type checker asks the scope where the call
+// stands and records what it found (ast.CallLibrary; docs/spec/92-ffi.md
+// section 2), so the analysis does not ask the spelling again:
+// `arm64.wfi()` under a binding named `arm64` performs nothing of the
+// machine's, and `c.borrow[0](x)` under a binding named `c` is a call
+// through a value, whose effects are not known. Only a declaration the
+// checker has not typed is read by the name: a generic function of the
+// package, for the summary of its public surface
+// (collectDeclaredEffectFacts). A template declared in a body is not typed
+// either, and is not read at all (templateOfBody).
+func (f *effectFacts) callsLibrary(inv *ast.InvocationExpression) bool {
+	return inv.CheckedBinding == ast.CallLibrary || f.asDeclared && inv.ResolvedMethod == ""
 }
 
 // perform charges the function with the effect of one operation of the

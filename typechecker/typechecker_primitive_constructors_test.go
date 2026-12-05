@@ -194,6 +194,10 @@ func TestTypeChecker_CastableConstructor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
+			// The constructor of a string is typed by the language and
+			// has no lowering: the compiled lanes refuse it
+			// (BuiltinWithoutLowering), and this is the language's rule.
+			tc.SetCompiledLaneChecks(false)
 			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 

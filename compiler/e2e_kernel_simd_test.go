@@ -49,11 +49,11 @@ func TestE2EKernelSimdShuffle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"v = (v + simd_shuffle_xor(v, 4u));",
-		"v = (v + simd_shuffle_xor(v, 1u));",
-		"if (oak_lid == 0u) { out[gid] = v; }",
+		"$v = ($v + simd_shuffle_xor($v, 4u));",
+		"$v = ($v + simd_shuffle_xor($v, 1u));",
+		"if (oak_lid == 0u) { $out[$gid] = $v; }",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}

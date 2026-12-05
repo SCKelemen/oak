@@ -1,0 +1,21 @@
+// A base value becomes refined only through the checked construction
+// `Name(v)` (docs/spec/20-types.md section 12), which is a call of the
+// type's name wherever the type is in scope, so a function declared in a
+// body under a refinement's name could never be called: the declaration is
+// refused, and no solver reads the file. A checker that takes it reads
+// `Small(5)` as the construction, and `f()` is 5 on every lane, where the
+// function the body declares would give 105. This claims 5.
+// theorem: constructs
+// go: rejected
+// detail: OAK-T1003
+// unrewritten: same
+// probe: fixes/probes/batch8/instance-symbols/cells/refinement--a-function-declared-in-a-body-under-a-refinements-name.oak
+Small: type = u32 where value < 10
+
+f: (): u32 {
+  Small: (x: u32): u32 = x + u32(100)
+  s := Small(u32(5))
+  u32(s)
+}
+
+constructs: theorem () { f() == u32(5) }

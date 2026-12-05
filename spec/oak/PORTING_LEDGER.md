@@ -13,9 +13,9 @@ verified by `spec_porting_ledger_test.go`.
 | `spec/lean/Oak/ArmDecoder*/` (generated ARM decoder batches) | 442 | 4756 |
 | **Total `spec/lean/Oak/`** | **1227** | **16340** |
 | `spec/oak/stdlib_*/` (native stdlib law packages) | 14 | 295 |
-| `spec/oak/*.oak` (native core & language law suites) | 22 | 310 |
+| `spec/oak/*.oak` (native core & language law suites) | 22 | 315 |
 | `isa/arm64/*laws.oak` (native AArch64 ISA & N3 intrinsic laws) | 2 | 99 |
-| **Total native Oak suites** | **38** | **704** |
+| **Total native Oak suites** | **38** | **709** |
 
 ## 1. Standard Library Laws (`spec/lean/Oak/Stdlib/`)
 
@@ -48,7 +48,7 @@ verified by `spec_porting_ledger_test.go`.
 | --- | --- | --- | ---: | --- | --- |
 | Machine arithmetic & shifts | `ArithmeticRefinement.lean`, `CheckedArithmeticRefinement.lean`, `Shifts.lean`, `IntegerDivision.lean` | `spec/oak/arithmetic.oak`, `spec/oak/constants.oak` | 33 | partial | Wrapping/checked arithmetic, shift bounds, and constant folding decided natively. |
 | Floating-point semantics | `Floats.lean`, `FloatBits.lean`, `FloatBounds.lean`, `FloatOps.lean`, `FloatLoweringRefinement.lean` | `spec/oak/floats.oak` | 60 | partial | IEEE binary32/binary64 bit-level laws, NaN propagation, and total order decided natively. |
-| Type lattice, shapes & generalization | `TypeLattice.lean`, `TypeLatticeRefinement.lean`, `RecordShape.lean`, `GeneralizationSafety.lean`, `Monomorphization.lean` | `spec/oak/lattice.oak`, `spec/oak/shapes.oak`, `spec/oak/generalization.oak`, `spec/oak/mono.oak` | 58 | partial | Finite lattice laws, structural shape checks, generalization, and monomorphization laws decided natively; meta-theoretic soundness remains in Lean. |
+| Type lattice, shapes & generalization | `TypeLattice.lean`, `TypeLatticeRefinement.lean`, `RecordShape.lean`, `GeneralizationSafety.lean`, `Monomorphization.lean` | `spec/oak/lattice.oak`, `spec/oak/shapes.oak`, `spec/oak/generalization.oak`, `spec/oak/mono.oak` | 63 | partial | Finite lattice laws, structural shape checks, generalization, and monomorphization laws decided natively; meta-theoretic soundness remains in Lean. The order in which a variant's payload takes an instance's arguments under a constructor result (five laws of `mono.oak`) is stated in Oak alone: the Lean model's template has no result clause. |
 | ADTs, sums, aggregate equality & patterns | `ADTSemantics.lean`, `AggregateEquality.lean`, `PatternAnalysis.lean`, `Exhaustiveness.lean` | `spec/oak/adts.oak`, `spec/oak/sums.oak`, `spec/oak/aggregate_equality.oak`, `spec/oak/patterns.oak` | 42 | partial | Exhaustiveness, sum/record equality, and pattern matching laws decided natively. |
 | Extents, bounds, loops & quantifiers | `Extents.lean`, `ExtentsRefinement.lean`, `IndexBounds.lean`, `BoundedLoop.lean`, `Loops.lean` | `spec/oak/extents.oak`, `spec/oak/extents_lean.oak`, `spec/oak/loops.oak`, `spec/oak/quantifiers.oak`, `spec/oak/witnesses.oak` | 53 | partial | Finite extent guards, unrolled loops, bounded quantifiers, and witness checks decided natively; 4 linear-arithmetic extent laws remain in `extents_lean.oak`. |
 | Effects, discharge & layout | `Effects.lean`, `EffectRows.lean`, `Discharge.lean`, `Layout.lean`, `RecordLayout.lean` | `spec/oak/effects.oak`, `spec/oak/discharge.oak`, `spec/oak/layout.oak` | 33 | partial | Effect-row discipline, discharge obligations, and layout alignment laws decided natively. |

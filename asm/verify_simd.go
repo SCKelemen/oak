@@ -15,18 +15,10 @@ import (
 // instructions, asm/verify_vector.go), so a vector local, parameter, or
 // result is an aggregate of lane terms like any other array.
 
-// simdMember recognizes the callee `simd.<member>` of a call.
-func simdMember(fn ast.Expression) (string, bool) {
-	access, isAccess := fn.(*ast.IndexExpression)
-	if !isAccess || !access.Dot {
-		return "", false
-	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	member, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "simd" {
-		return "", false
-	}
-	return member.Value, true
+// simdMember recognizes a call of `simd.<member>`: one the checker marked
+// as the library's (ast.CallLibrary), not one that is only spelled so.
+func simdMember(call *ast.InvocationExpression) (string, bool) {
+	return call.LibraryMember("simd")
 }
 
 // simdOpShape splits a vector member into its operation and shape
@@ -387,11 +379,14 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 		}
 		// The entry memory, behind the path's writes (asm/effects.go): a
 		// load after a vector store reads the stored lanes.
+		// A derived span reads its root at start + i, as an element read
+		// does (spanElementTerm).
+		position = lo.spanIndex(name, position)
 		var entry *term
 		if lo.concrete != nil && position.kind == termConst {
-			entry = constTerm(elementValue(name, position.value, bits), bits)
+			entry = constTerm(elementValue(root, position.value, bits), bits)
 		} else {
-			entry = selectTerm(name, position, bits)
+			entry = selectTerm(root, position, bits)
 		}
 		lanes[k] = lo.spanReader.memoryAt(lo.writes[root], position, entry)
 	}
@@ -405,7 +400,7 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 // The bound is the checker's (the store is dominated by a length guard).
 // Reports whether the call was a vector store.
 func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, reason string, ok bool) {
-	member, isSimd := simdMember(call.Function)
+	member, isSimd := simdMember(call)
 	if !isSimd {
 		return false, "", false
 	}
@@ -480,7 +475,9 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 		if k > 0 {
 			at = binaryTerm("add", index, constTerm(uint64(k), 32))
 		}
-		lo.writes = appendWrite(lo.writes, root, at, truncate(lane, bits), lo.path)
+		// A derived span writes its root at start + i, as an element
+		// assignment does: the log is the root's.
+		lo.writes = appendWrite(lo.writes, root, lo.spanIndex(ident.Value, at), truncate(lane, bits), lo.path)
 	}
 	return true, "", true
 }

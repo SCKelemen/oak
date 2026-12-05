@@ -1,0 +1,34 @@
+// A result that names the parameters in exchanged places gives the payload the
+// argument of the place it names: in Rel[u8, i64] the payload of Swap is an
+// i64, the instance is laid out with it, and 300 is read back on every lane
+// (docs/spec/30-adts-patterns.md section 9.4). Found after the review: the
+// instance was laid out with the u8 of the declaration's order, the built
+// program stored 300 as 44 on the C lane and natively, and `oak prove --solver
+// go` decided that it is 300. Until the layout followed the result the
+// compiled lanes were refused the instance (OAK-T0304).
+// finding: library-language-requests-2026-11 D54
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e01-exchanged-narrower-member.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Swap(300)
+  get(r) == 300 ? 30 | (get(r) == 44 ? 44 | 1)
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

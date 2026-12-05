@@ -1,0 +1,32 @@
+// size_of, align_of and offset_of of instances whose results move a parameter,
+// and of the records that hold them: Rel[i64, u8] is eight bytes, a tag and a
+// u8 for either variant. Found after the review: it was sixteen, with an i64
+// for Swap.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/layout-builtins.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Wide: type = struct { r: Rel[u8, i64], k: u32 }
+Narrow: type = struct { r: Rel[i64, u8], k: u32 }
+Far: type = struct { r: One[[1]u8, [64]u8] }
+
+main: (): i32 {
+  a: i32 = size_of[Rel[u8, i64]]() == u32(16) ? 0 | 1
+  b: i32 = size_of[Rel[i64, u8]]() == u32(8) ? 0 | 2
+  c: i32 = align_of[Rel[i64, u8]]() == u32(4) ? 0 | 4
+  d: i32 = size_of[Far]() == u32(68) ? 0 | 8
+  e: i32 = size_of[Wide]() == u32(24) ? 0 | 16
+  f: i32 = size_of[Narrow]() == u32(12) ? 0 | 32
+  g: i32 = offset_of[Narrow](k) == u32(8) ? 0 | 64
+  a + b + c + d + e + f + g == 0 ? 42 | a + b + c + d + e + f + g
+}

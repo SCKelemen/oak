@@ -1,0 +1,34 @@
+// A theorem over a parameter of an indexed sum type, about a match of a
+// declaration whose every variant fixes its index, with a wildcard after the
+// one arm the instance has: no Expr[i64] is a Flag, so the theorem that says
+// the value is one an arm of the instance gives is true and is never refuted.
+// Found after the review: `oak prove` refuted it in its default mode and with
+// `--solver go`, with the tag of the excluded variant as the counterexample.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/parameter-of-two.wildcard.oak
+// frontend: accept
+// build: exit 41
+// native: exit 41
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+value: (e: Expr[i64]): i32 = e ?
+  | .Int(p0) => 1
+  | _ => 8
+
+run: (): i32 {
+  c0: Expr[i64] = .Int(7)
+  value(c0)
+}
+
+holds: theorem (e: Expr[i64]) { value(e) == 1 }
+fails: theorem (e: Expr[i64]) { value(e) != 1 }
+closed: theorem () { run() == 1 }
+
+main: (): i32 = run() == 1 ? 41 | 1

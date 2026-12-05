@@ -144,7 +144,7 @@ func SubstituteTypeAST(expr ast.Expression, bindings map[string]ast.Expression) 
 		if !okLeft || !okIndex {
 			return nil, false
 		}
-		return &ast.IndexExpression{Token: t.Token, Left: left, Index: index, Dot: t.Dot, Align: t.Align, TypeForm: t.TypeForm}, true
+		return &ast.IndexExpression{Token: t.Token, Left: left, Index: index, Dot: t.Dot, Align: t.Align, TypeForm: t.TypeForm, Read: t.Read}, true
 	case *ast.FunctionTypeExpression:
 		out := &ast.FunctionTypeExpression{Token: t.Token, Effects: t.Effects, EffectsDeclared: t.EffectsDeclared}
 		for _, parameter := range t.Parameters {
@@ -359,6 +359,9 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 		return "", false
 	}
 	if tc.adtInstantiations[symbol] {
+		if register {
+			tc.noteIndexedInstance(name, symbol, args)
+		}
 		return symbol, true
 	}
 	if !register {
@@ -377,6 +380,7 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 		tc.adtInstantiations = make(map[string]bool)
 	}
 	tc.adtInstantiations[symbol] = true
+	tc.noteIndexedInstance(name, symbol, args)
 	tc.instantiateSumPayloads(inst, symbol, args)
 	return symbol, true
 }
@@ -616,6 +620,11 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 		}
 		args = append(args, arg)
 	}
+	// In a payload of a sum type, an argument that is a parameter of the
+	// sum spelled like a type in scope has no instance of its own here:
+	// the declaration is refused, and resolved as it was
+	// (sum_instances.go).
+	tc.refuseRecordOfAmbiguousParameter(expr, name, args)
 	// An argument the template stores in a field is the type of a value
 	// (docs/spec/20-types.md section 3.2).
 	admitted, restricted := tc.requireValueTypeArguments(expr, name, args)

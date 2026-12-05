@@ -69,6 +69,7 @@ const (
 	TwinRenameReorder = "rename-then-reorder"
 	TwinAddReorder    = "add-then-reorder"
 	TwinSplit         = "split-file"
+	TwinDirectory     = "directory-of-one"
 )
 
 // The lanes a twin is put to. On the build lane it is built at the
@@ -177,7 +178,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinBlockTail,
-		Does:  "In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`.",
+		Does:  "In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer` and the last `try`.",
 		Keeps: "`docs/spec/10-syntax.md` section 4c",
 	},
 	{
@@ -214,6 +215,11 @@ var twinTransformations = []twinTransformation{
 		Name:  TwinAddReorder,
 		Does:  "Two together, for one program in four drawn from the seed: the unused functions of `unused-local-function` and `unused-local-generic` are added, and then the declarations stand in the reverse order.",
 		Keeps: "The sections of `unused-local-function`, `unused-local-generic` and `reverse-declarations`",
+	},
+	{
+		Name:  TwinDirectory,
+		Does:  "Nothing is rewritten. The file stands alone in a directory, under its own name, and the directory is built where the file was.",
+		Keeps: "`docs/spec/83-modules.md` section 2; `docs/spec/115-tooling.md` section 1",
 	},
 }
 

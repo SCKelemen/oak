@@ -25,6 +25,38 @@ func (i *Integer) Inspect() string {
 func (i *Integer) Kind() ObjectKind { return INTEGER }
 func (i *Integer) Type() ObjectType { return INTEGER_OBJ }
 
+// UnsignedDecimal spells an Integer that carries a value of an unsigned
+// type of the given width. An Integer is 64 bits without a type, and
+// Inspect reads them signed: a u64 of 2^63 or more is a negative number
+// there. Whoever knows the type from the checker spells the value here: a
+// session where it prints a value, and assert_eq where it names one.
+//
+// The width of a u128 that an Integer carries is 64: such a value is a u64
+// that widened, or a literal under 2^64, and its bits are the low half
+// (evaluator/u128.go). One of 2^64 or more is a U128, which spells itself.
+func UnsignedDecimal(carrier int64, bits int) string {
+	if bits <= 0 || bits >= 64 {
+		return strconv.FormatUint(uint64(carrier), 10)
+	}
+	return strconv.FormatUint(uint64(carrier)&(1<<bits-1), 10)
+}
+
+// UnsignedWidth is the width UnsignedDecimal reads an Integer of the
+// fixed-width unsigned type at, and 0 for every other name.
+func UnsignedWidth(name string) int {
+	switch name {
+	case "u8":
+		return 8
+	case "u16":
+		return 16
+	case "u32":
+		return 32
+	case "u64", "u128":
+		return 64
+	}
+	return 0
+}
+
 // U128 is a value of the 128-bit unsigned integer type (docs/spec/20-types.md
 // section 11): the two 64-bit halves of its bit pattern. It is a distinct
 // object from Integer so that a path not taught the width fails on the
@@ -280,6 +312,11 @@ type ADTVariantDef struct {
 	Literal       Object   // optional literal tag
 	ResultName    string   // enclosing ADT name for an explicit indexed result
 	ResultIndices []string // constructor result indices in source order
+	// Excluded is the declaration's own statement that no value of the
+	// type is this variant (ast.ADTVariant.Excluded): the declaration of
+	// an instance of an indexed sum type, handed to a checker that
+	// validates a rewritten program.
+	Excluded bool
 }
 
 // A binding is one name in a scope.

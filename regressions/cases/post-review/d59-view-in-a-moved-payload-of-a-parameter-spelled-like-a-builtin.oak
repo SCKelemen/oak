@@ -1,0 +1,25 @@
+// A type parameter may be spelled like a builtin type, and inside its
+// declaration the name is the parameter (docs/spec/20-types.md section
+// 11.0b): with `Swap: u8 => One[B, u8]` the payload of One[u32, []u16] is the view. A function may
+// not return a value that holds a view of its own local (OAK-B0109,
+// docs/spec/50-borrowing.md section 8b), for every command. Found with
+// the case beside it; with a name of its own the program is
+// d55-view-in-a-moved-payload.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/rows-u8/indexed-view-returned.named.oak
+// frontend: reject OAK-B0109
+One[u8, B]: type =
+  | Swap: u8 => One[B, u8]
+
+leak: (): One[u32, []u16] {
+  a: [4]u16 = [1, 2, 3, 4]
+  r: One[u32, []u16] = .Swap(view(&a))
+  r
+}
+
+main: (): i32 {
+  r: One[u32, []u16] = leak()
+  r ?
+    | .Swap(v) => (v[0] == u16(1) ? 42 | 1)
+}

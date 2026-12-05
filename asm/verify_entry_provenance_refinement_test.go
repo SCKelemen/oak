@@ -50,8 +50,8 @@ func TestEntryReadableProvenanceCorrespondence(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		arch string
-		cls RegClass
+		arch  string
+		cls   RegClass
 		entry func(int) bool
 	}{
 		{ArchArm64, ClassX, func(r int) bool { return r >= 19 && r <= 30 }},

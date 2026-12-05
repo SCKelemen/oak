@@ -404,6 +404,123 @@ func TestValueProgramsCheck(t *testing.T) {
 	t.Logf("%d shapes of operation, %d rows", len(part.Ops), part.count())
 }
 
+// TestValuePrograms holds the programs a reader without a compiler
+// executable is given (ValuePrograms; the census of instruction forms,
+// asm/census, lowers them) to the suite: the recorded table of operations
+// reads back as the type checker's operations, and each program is the
+// text the native lane of TestValues is given for its part, with the
+// operations and the rows of that part.
+func TestValuePrograms(t *testing.T) {
+	ops, _ := valueOperationsOfTheChecker(t)
+	text, err := os.ReadFile(ValueOperationsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(text, formatValueOperations(ops)) {
+		t.Fatalf("%s is not the type checker's table (TestValueOperations says what differs and how to record it), so the programs made from it are not the suite's", ValueOperationsFile)
+	}
+	read, err := parseValueOperations(ValueOperationsFile, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != len(ops) {
+		t.Fatalf("%s reads back as %d operations, and the checker has %d", ValueOperationsFile, len(read), len(ops))
+	}
+	for i, op := range ops {
+		if got := read[i]; got.Family != op.Family || got.Template != op.Template || !slices.Equal(got.Operands, op.Operands) || got.Result != op.Result {
+			t.Errorf("%s reads back as the template %q over %q in %s yielding %s, and the checker's operation is %q over %q in %s yielding %s", op.Name(), got.Template, got.Operands, got.Family, got.Result, op.Template, op.Operands, op.Family, op.Result)
+		}
+	}
+	for _, bad := range []string{
+		"float-intrinsics\tmin(f32, f32)\n",                 // two fields
+		"float-intrinsics\tmin(f32, f33)\tf32\n",            // not a type
+		"float-intrinsics\tmin(f32,f32)\tf32\n",             // not as a name is spelled
+		"integer-operators\tu8 + u8 + u8\tu8\n",             // not one operator
+		"integer-operators\tu8 plus u8\tu8\n",               // not an operator
+		"integer-operators\tu8 + u16\tu16\n",                // another family
+		"integer-operators\tu8 + u8\tsimd.U8x16\n",          // not a scalar
+		"bool\t!Bool\tBool\nbool\t!Bool\tBool\n",            // twice
+		"float-intrinsics\tf32(1.5)\tf32\n",                 // a literal is of the literals
+		"integer-operators\t-\tu8\n",                        // no operand
+		"integer-operators\tu8\tu8\n",                       // no operator
+		"machine-intrinsics\tarm64.rev32(u32) + u32\tu32\n", // a call and more
+	} {
+		if _, err := parseValueOperations("table", []byte(bad)); err == nil {
+			t.Errorf("this table is accepted:\n%s", bad)
+		}
+	}
+
+	ledgerText, err := os.ReadFile(ValueLedgerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := parseValueLedger(ledgerText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverageText, err := os.ReadFile(ValueCoverageFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := parseValueCoverage(coverageText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The parts as TestValues makes them, with the recorded seed.
+	parts := valueParts(ops, func(op valueOperation) []valueRow {
+		rows, err := recordedValueRows(op, DefaultValueSeed, ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	})
+	programs, err := ValuePrograms(ValuesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(programs) != len(parts) {
+		t.Fatalf("ValuePrograms gives %d programs, and the suite has %d parts", len(programs), len(parts))
+	}
+	operations, rows, native := 0, 0, map[string]int{}
+	for i, part := range parts {
+		program := programs[i]
+		if program.Name != part.Name() || program.Family != part.Family {
+			t.Errorf("program %d is %s of the family %s, and the part is %s of %s", i, program.Name, program.Family, part.Name(), part.Family)
+			continue
+		}
+		if program.Source != part.runtimeProgram(nil, true) {
+			t.Errorf("%s: the program is not the text the native lane is given for the part", program.Name)
+		}
+		if len(program.Operations) != len(part.Ops) {
+			t.Errorf("%s: the program has %d operations, and the part %d", program.Name, len(program.Operations), len(part.Ops))
+			continue
+		}
+		for k, op := range part.Ops {
+			operation := program.Operations[k]
+			if operation.Name != op.Name() || operation.Rows != len(part.Rows[k]) || operation.Kernel != fmt.Sprintf("%s%d", valueKernelPrefix, k) {
+				t.Errorf("%s: operation %d is %s in %s with %d rows, and the part's is %s with %d", program.Name, k, operation.Name, operation.Kernel, operation.Rows, op.Name(), len(part.Rows[k]))
+			}
+			// The kernel is a function of the program, and it holds the
+			// operation alone.
+			if declared := fmt.Sprintf("\n%s: (", operation.Kernel); strings.Count(program.Source, declared) != 1 || !strings.Contains(program.Source, " effects { } = "+op.apply(probeOperands[:len(op.Operands)])+"\n") {
+				t.Errorf("%s: the program does not declare %s once as %s alone", program.Name, operation.Kernel, op.Name())
+			}
+			entry, recorded := coverage[laneNative][op.Name()]
+			switch reason, _, _ := strings.Cut(entry, " "); {
+			case !recorded && operation.Native != "":
+				t.Errorf("%s: %s has no entry for the native lane, and the program says %q", ValueCoverageFile, op.Name(), operation.Native)
+			case recorded && (operation.Native != reason || !slices.Contains([]string{ValueNativeLeftToC, ValueNativeRefused, ValueNativeRefusedByCC}, reason)):
+				t.Errorf("%s: the native lane's entry for %s is %q, and the program says %q", ValueCoverageFile, op.Name(), entry, operation.Native)
+			}
+			native[operation.Native]++
+			operations++
+			rows += operation.Rows
+		}
+	}
+	t.Logf("%d programs of %d operations and %d rows; the native lane of the differential runs %d of the operations, leaves %d to the C backend, refuses %d and has %d left out for the C compiler",
+		len(programs), operations, rows, native[""], native[ValueNativeLeftToC], native[ValueNativeRefused], native[ValueNativeRefusedByCC])
+}
+
 // TestValueOutcomeText holds the spelling of an outcome and the rule for
 // a NaN.
 func TestValueOutcomeText(t *testing.T) {

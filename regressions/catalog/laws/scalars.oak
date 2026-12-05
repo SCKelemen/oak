@@ -1,0 +1,61 @@
+// Laws of the scalar instruction functions of arm64 and of the two scalar
+// consumers of a mask (docs/spec/92-ffi.md section 3.2, 93-simd.md
+// section 1.2), each with a parameter: a prover settles one by its lowering
+// to terms, where the programs of the sweep are closed and are settled by
+// evaluating. A law whose name starts with `f_` is false, a neighbor of a
+// true one: a prover is to refute it or to leave it open. The others are
+// true: a prover is to decide them or to leave them open
+// (regressions/catalog/README.md, "The laws").
+
+// True.
+rev32_involution: theorem (x: u32) { arm64.rev32(arm64.rev32(x)) == x }
+rev64_involution: theorem (x: u64) { arm64.rev64(arm64.rev64(x)) == x }
+rbit32_involution: theorem (x: u32) { arm64.rbit32(arm64.rbit32(x)) == x }
+rbit64_involution: theorem (x: u64) { arm64.rbit64(arm64.rbit64(x)) == x }
+clz32_bounded: theorem (x: u32) { arm64.clz32(x) <= u32(32) }
+clz64_bounded: theorem (x: u64) { arm64.clz64(x) <= u64(64) }
+clz32_zero_iff_top: theorem (x: u32) { (arm64.clz32(x) == u32(0)) == (x >= u32(0x80000000)) }
+clz32_width_iff_zero: theorem (x: u32) { (arm64.clz32(x) == u32(32)) == (x == u32(0)) }
+cnt32_bounded: theorem (x: u32) { arm64.cnt32(x) <= u32(32) }
+cnt64_bounded: theorem (x: u64) { arm64.cnt64(x) <= u64(64) }
+cnt32_not: theorem (x: u32) { arm64.cnt32(^x) == u32(32) - arm64.cnt32(x) }
+cnt64_not: theorem (x: u64) { arm64.cnt64(^x) == u64(64) - arm64.cnt64(x) }
+rorv32_mod: theorem (x: u32, n: u32) { arm64.rorv32(x, n) == arm64.rorv32(x, n % u32(32)) }
+rorv64_mod: theorem (x: u64, n: u64) { arm64.rorv64(x, n) == arm64.rorv64(x, n % u64(64)) }
+rorv32_zero: theorem (x: u32) { arm64.rorv32(x, u32(0)) == x }
+rorv32_width: theorem (x: u32) { arm64.rorv32(x, u32(32)) == x }
+rorv32_one: theorem (x: u32) { arm64.rorv32(x, u32(1)) == (x >> u32(1)) | (x << u32(31)) }
+rorv64_one: theorem (x: u64) { arm64.rorv64(x, u64(1)) == (x >> u64(1)) | (x << u64(63)) }
+umulh_commutes: theorem (a: u64, b: u64) { arm64.umulh(a, b) == arm64.umulh(b, a) }
+umulh_zero: theorem (a: u64) { arm64.umulh(a, u64(0)) == u64(0) }
+umulh_one: theorem (a: u64) { arm64.umulh(a, u64(1)) == u64(0) }
+umulh_shift: theorem (a: u64) { arm64.umulh(a, u64(0x100000000)) == a >> u64(32) }
+ctz32_bounded: theorem (x: u32) { simd.ctz_u32(x) <= u32(32) }
+ctz32_width_iff_zero: theorem (x: u32) { (simd.ctz_u32(x) == u32(32)) == (x == u32(0)) }
+ctz64_width_iff_zero: theorem (x: u64) { (simd.ctz_u64(x) == u64(64)) == (x == u64(0)) }
+ctz32_is_clz_of_rbit: theorem (x: u32) { simd.ctz_u32(x) == arm64.clz32(arm64.rbit32(x)) }
+popcount32_is_cnt32: theorem (x: u32) { simd.popcount_u32(x) == arm64.cnt32(x) }
+popcount64_is_cnt64: theorem (x: u64) { simd.popcount_u64(x) == arm64.cnt64(x) }
+
+// False.
+f_rev32_identity: theorem (x: u32) { arm64.rev32(x) == x }
+f_rev64_identity: theorem (x: u64) { arm64.rev64(x) == x }
+f_rbit32_identity: theorem (x: u32) { arm64.rbit32(x) == x }
+f_rbit32_is_rev32: theorem (x: u32) { arm64.rbit32(x) == arm64.rev32(x) }
+f_clz32_below_width: theorem (x: u32) { arm64.clz32(x) < u32(32) }
+f_clz64_below_width: theorem (x: u64) { arm64.clz64(x) < u64(64) }
+f_clz64_bounded_by_32: theorem (x: u64) { arm64.clz64(x) <= u64(32) }
+f_cnt32_below_width: theorem (x: u32) { arm64.cnt32(x) < u32(32) }
+f_cnt64_below_width: theorem (x: u64) { arm64.cnt64(x) < u64(64) }
+f_cnt32_not: theorem (x: u32) { arm64.cnt32(^x) == arm64.cnt32(x) }
+f_rorv32_width_is_zero: theorem (x: u32) { arm64.rorv32(x, u32(32)) == u32(0) }
+f_rorv32_is_shift: theorem (x: u32, n: u32) { arm64.rorv32(x, n) == x >> (n % u32(32)) }
+f_rorv64_mod_32: theorem (x: u64, n: u64) { arm64.rorv64(x, n) == arm64.rorv64(x, n % u64(32)) }
+f_rorv32_left: theorem (x: u32) { arm64.rorv32(x, u32(1)) == (x << u32(1)) | (x >> u32(31)) }
+f_umulh_is_product: theorem (a: u64, b: u64) { arm64.umulh(a, b) == a * b }
+f_umulh_zero_always: theorem (a: u64, b: u64) { arm64.umulh(a, b) == u64(0) }
+f_umulh_shift_31: theorem (a: u64) { arm64.umulh(a, u64(0x100000000)) == a >> u64(31) }
+f_ctz32_below_width: theorem (x: u32) { simd.ctz_u32(x) < u32(32) }
+f_ctz32_is_clz32: theorem (x: u32) { simd.ctz_u32(x) == arm64.clz32(x) }
+f_ctz64_bounded_by_63: theorem (x: u64) { simd.ctz_u64(x) <= u64(63) }
+f_popcount32_is_clz: theorem (x: u32) { simd.popcount_u32(x) == arm64.clz32(x) }

@@ -1,0 +1,31 @@
+// An instance whose result moves a parameter, held in a field of a record: the
+// record is laid out around the instance's own layout. Found after the review,
+// with the payload at the boundary.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/field.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+Box: type = struct { r: Rel[u8, i64], k: u32 }
+
+get: (b: Box): i64 = b.r ?
+  | .Both(v) => v
+  | .Swap(s) => s + i64(b.k)
+
+probe: (): i32 {
+  b: Box = Box { r: .Swap(300), k: 7 }
+  get(b) == 307 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

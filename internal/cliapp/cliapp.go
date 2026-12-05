@@ -27,6 +27,8 @@ import (
 //     points at the empty device: a ~/.config/oak left by another program
 //     can neither change nor break a build.
 //   - The root rejects unknown flags, like every other command.
+//   - The help of a command shows, after the name of a flag that takes a
+//     value, what the value is (value_names.go).
 //   - The handler of every command in root runs behind the internal-error
 //     boundary (docs/spec/15-diagnostics.md §13.1): a panic is reported as
 //     one OAK-I0001 line and the command exits with InternalError.
@@ -41,6 +43,7 @@ func New(root *clix.Command, opts ...clix.AppOption) *clix.App {
 	app.AutoConfig = &off
 	app.ConfigPath = os.DevNull
 	app.Flags().SetStrict(true)
+	showValueNames(app, root)
 	return app
 }
 

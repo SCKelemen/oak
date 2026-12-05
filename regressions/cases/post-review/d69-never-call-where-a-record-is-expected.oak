@@ -1,0 +1,28 @@
+// A call of a function that does not return is a value of type `never`,
+// which flows into every expected position because no value is produced
+// (docs/spec/20-types.md section 3): here it is an arm of a conditional
+// whose other arm is a record. Found after the review: the C backend
+// wrote the call as a value of a carrier that C converts to a scalar and
+// to nothing else, `oak vet` accepted the program, and every build
+// stopped in the C compiler ("returning 'oak_never' from a function with
+// incompatible result type 'oak_Pair'").
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/never-wide/w2-call-as-a-record-result.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Pair: type = struct { a: u32, b: u32 }
+
+stop: (): never = stop()
+
+f: (k: u32): Pair = k > 100 ? stop() | Pair { a: k, b: 0 }
+
+gives: theorem () { f(42).a == 42 }
+
+misses: theorem () { f(42).a == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(42).a))

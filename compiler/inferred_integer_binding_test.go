@@ -87,12 +87,22 @@ main: (): i32 {
   x := -5
   x < 0 ? 42 | 1
 }`},
-	// The comparison holds at 32 and at 64 bits. How wide the binding is
-	// stays an open decision (docs/notes/v1-roadmap-2026-11.md section 6,
-	// Q4) and is not pinned here.
-	{name: "literal above 2147483647", want: 42, src: `main: (): i32 {
+	// A literal that no context types is held to the range of int, as one
+	// that a context types is held to its type's
+	// (docs/spec/25-type-inference.md section 3a): the host's int has 32
+	// bits. The binding was built, and every lane kept the low 32 bits of
+	// the literal, the C lane with a warning of the C compiler. Which type
+	// such a literal has stays an open decision
+	// (docs/notes/v1-roadmap-2026-11.md section 6, Q4), and the range
+	// follows it.
+	{name: "literal above 2147483647", refused: "literal 3000000000 does not fit in type int", src: `main: (): i32 {
   x := 3000000000
   x != 0 ? 42 | 1
+}`},
+	{name: "the last int", want: 42, src: `main: (): i32 {
+  x := 2147483647
+  y := -2147483648
+  x > 0 && y < 0 ? 42 | 1
 }`},
 	{name: "copied to an inferred binding", want: 42, src: `main: (): i32 {
   x := 5

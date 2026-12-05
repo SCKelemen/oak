@@ -1,0 +1,32 @@
+// Storage declared without a value holds the first variant with a zero
+// payload, and the payload is the one the first variant's result gives: in
+// First[[2]u8, [4]u8], with `Swap: A => First[B, A]` first, an array of four.
+// Found after the review: the interpreter and the backends built the array of
+// two the declaration's order gives, `oak prove` decided that its length is 2,
+// and the checker types the binder as an array of four.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A15
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/longer-array.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_four
+// prove: refuted|open is_two
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+count: (r: First[[2]u8, [4]u8]): u32 = r ?
+  | .Swap(s) => len(s)
+  | .Both(b) => u32(0)
+
+probe: (): u32 {
+  r: First[[2]u8, [4]u8]
+  count(r)
+}
+
+is_four: theorem () { probe() == u32(4) }
+is_two: theorem () { probe() == u32(2) }
+
+main: (): i32 = probe() == u32(4) ? 42 | 1

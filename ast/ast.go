@@ -126,6 +126,22 @@ func (i *Identifier) SourceSpelling() string {
 	}
 }
 
+// ReturnBindingPrefix begins the spelling that the lowering of early
+// returns gives a binding of a body whose name has more than one binding
+// there, `return__binding_<n>` (parser/return_bindings.go,
+// docs/spec/10-syntax.md section 2e). It holds the reserved sequence, so
+// no program writes it.
+const ReturnBindingPrefix = "return__binding_"
+
+// RespelledByReturnLowering reports an identifier of the program that the
+// lowering of early returns spelled apart from the other bindings of its
+// name. Other rewrites respell binders too, their own among them (a
+// parameter of a helper that derivation generates), and those are not the
+// program's declarations.
+func (i *Identifier) RespelledByReturnLowering() bool {
+	return i != nil && i.Origin == RenamedSourceIdentifier && strings.HasPrefix(i.Value, ReturnBindingPrefix)
+}
+
 func (i *Identifier) expressionNode()      {}
 func (i *Identifier) TokenLiteral() string { return i.Token.Literal }
 func (i *Identifier) String() string       { return i.Value }
@@ -436,6 +452,9 @@ type IndexExpression struct {
 	// section 2a): the base address is a multiple of Align. Zero when the
 	// type states none. Set only when Index is the span or view marker.
 	Align uint32
+	// Read is what the type checker read the expression as, where one
+	// read it (IndexReading).
+	Read IndexReading `json:"-"`
 }
 
 // IndexTypeForm distinguishes type constructors from value/member indexing.
@@ -445,6 +464,36 @@ const (
 	IndexValue IndexTypeForm = iota
 	IndexGenericType
 	IndexArrayType
+)
+
+// IndexReading is what the type checker read an index expression as
+// (docs/spec/83-modules.md section 3.4).
+//
+// One node holds three things: an element of a value, `text[i]`; a field
+// of a value, `p.x`; and a variant of a type, `Shape.Dot`. The spelling
+// does not tell them apart. A sum type, a generic type and a type that is
+// another type are not in the scope of values, so a parameter, a local or
+// the binder of a pattern may carry the name of one, and `bytes[i]` under
+// `bytes: type = i64` is an element of the parameter `bytes`. The type
+// checker has the scope and the declared types. It decides, and writes
+// what it decided here (typechecker, checkIndexExpression); a stage that
+// has to know asks the record and no table of names. The interpreter does
+// (evaluator/index_reading.go).
+type IndexReading uint8
+
+const (
+	// IndexUnread is an expression no type checker read: one of a tree
+	// that was never checked, or one a pass wrote after the checker ran.
+	IndexUnread IndexReading = iota
+	// IndexElement is an element of the value before the brackets,
+	// `text[i]`. What stands in the brackets is an expression, whatever
+	// it is spelled like.
+	IndexElement
+	// IndexField is a field of the value before the dot, `p.x`.
+	IndexField
+	// IndexVariant is a variant of the type that the name before the dot
+	// is the name of, `Shape.Dot`.
+	IndexVariant
 )
 
 func (ie *IndexExpression) expressionNode()      {}
@@ -798,7 +847,49 @@ const (
 	// recursion. Any other binding in scope that carries the function's
 	// name, such as the parameter of a function literal, is a CallValue.
 	CallSelf
+	// CallLibrary is a call of a member of a compiler-known library, `c`,
+	// `arm64` or `simd` (docs/spec/92-ffi.md sections 2 and 3,
+	// docs/spec/93-simd.md): `arm64.rev32(x)`, `simd.add_u32x4(a, b)`,
+	// `c.Int(n)`, and the forms of `c` that carry a bracket,
+	// `c.borrow[T](p, n)` and `c.msg_send[(c.Int) -> c.Ptr](o, s, i)`.
+	//
+	// The mark promises what the spelling of the callee cannot: where the
+	// call stands, the name before the dot is the library's and no binding
+	// of the program's, and for `arm64` and `simd` the member is one of the
+	// library's catalog. A library's name steps aside for a binding of its
+	// spelling (docs/spec/92-ffi.md section 2), so `arm64.rev32(x)` under a
+	// local `arm64` is a method of the local's type or a function `rev32`
+	// with the local as its first argument (docs/spec/10-syntax.md section
+	// 13), and only a scope tells the two apart. The checker has the
+	// scope. It sets the mark where it types the call as the library's
+	// (typechecker/ffi.go, markLibraryCall), a pass that writes such a call
+	// after the checker has run sets it where it writes the call, and a
+	// pass that copies a call copies the mark with it. A call without the
+	// mark is not a library call, whatever its callee is spelled like.
+	CallLibrary
 )
+
+// LibraryMember reads call as `library.member(...)`, a call of a member of
+// the compiler-known library (CallLibrary), and returns the member. It is
+// the one reading of such a call: the callee's spelling alone says nothing,
+// because the library's name steps aside for a binding of its spelling, so
+// a call the checker (or the pass that wrote it) did not mark is not a
+// library call here, and a tree no checker typed holds none.
+func (call *InvocationExpression) LibraryMember(library string) (member string, ok bool) {
+	if call == nil || call.CheckedBinding != CallLibrary {
+		return "", false
+	}
+	access, isAccess := call.Function.(*IndexExpression)
+	if !isAccess || !access.Dot {
+		return "", false
+	}
+	base, isBase := access.Left.(*Identifier)
+	name, isName := access.Index.(*Identifier)
+	if !isBase || !isName || base.Value != library {
+		return "", false
+	}
+	return name.Value, true
+}
 
 type InvocationExpression struct {
 	BaseNode
@@ -978,11 +1069,39 @@ func (as *AssignmentStatement) String() string {
 
 // Pattern matching expression
 type MatchExpression struct {
+	// Try is set on the match the lowering of a `try` wrote
+	// (compiler/try.go), and says which variants it wrote it with.
+	Try TryMatch `json:"-"`
 	BaseNode
 	Token     token.Token // '?' token
 	Scrutinee Expression
 	Arms      []*MatchArm
 }
+
+// TryMatch is what the lowering of a `try` read from the spelling of the
+// function's result (docs/spec/10-syntax.md section 2d) and wrote into the
+// match that stands for the `try`: `Result[…]` is the pair Ok and Err,
+// `Option[…]` the pair Some and None. The arms of such a match are the
+// lowering's text and not the program's, so the type checker judges the
+// function's result and the operand against the pair before it reads the
+// arms (typechecker/propagation.go), and what it refuses it refuses at
+// the `try`, in terms of the program's types. The zero value marks a
+// match the program wrote.
+type TryMatch struct {
+	// Ok is the variant whose payload the `try` binds, Err the variant it
+	// leaves the function with: empty on a match the program wrote.
+	Ok, Err string
+	// ErrPayload is true when Err carries the error (`Result`) and false
+	// when it carries nothing (`Option`).
+	ErrPayload bool
+	// Rewrap is true for a `try e` that is its block's value: the Ok arm
+	// wraps the payload again, where the other forms hold the rest of the
+	// block.
+	Rewrap bool
+}
+
+// Lowered reports whether the match stands for a `try`.
+func (t TryMatch) Lowered() bool { return t.Ok != "" }
 
 // TryExpression is the propagation form `try e` (docs/spec/10-syntax.md
 // section 2d): in a block whose value is the enclosing function's Result
@@ -1393,6 +1512,19 @@ type ADTVariant struct {
 	Payload Expression // optional payload type, e.g. Some: T
 	Literal Expression // optional literal tag/default, e.g. Ok: 200
 	Result  Expression // optional indexed result type, e.g. Expr[i64]
+	// Excluded says that no value of this declaration is this variant. It
+	// is set on the declaration of an instance of an indexed sum type
+	// (docs/spec/30-adts-patterns.md section 9), for a variant whose
+	// result does not unify with the instance: Flag in Expr_i64, with
+	// `Flag: Bool => Expr[Bool]`. The type checker decides it
+	// (typechecker.VariantExcluded) and every stage behind it reads it
+	// here. The variant stays in the list with its tag and its payload,
+	// so the layout and the other tags are those of every instance
+	// (docs/spec/90-backend.md section 5c). It is false on a declaration
+	// the program wrote, on an instance of a sum type that is not
+	// indexed, and wherever the checker has not decided: a reader that
+	// does not know the field sees what it saw.
+	Excluded bool `json:",omitempty"`
 }
 
 func (v *ADTVariant) String() string {

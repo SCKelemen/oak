@@ -1,0 +1,29 @@
+// The same at an argument that is an array: in Rel[[4]u8, u32] the payload of
+// Swap is a u32. Found after the review: `oak vet` accepted it and the build
+// stopped in the C compiler on an incompatible type.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e09-composite-index-array.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[[4]u8, u32]): u32 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[[4]u8, u32] = .Swap(70000)
+  get(r) == u32(70000) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

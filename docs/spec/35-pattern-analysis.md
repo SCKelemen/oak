@@ -113,7 +113,7 @@ Inside `.Some(v)`:
 - `v` has the constructor payload type `T`;
 - the constructor fact may be consumed by later refinement/proof machinery.
 
-If an enclosing context already proves that a scrutinee can only have one constructor, an arm for another constructor is **impossible**, not merely redundant.
+If an enclosing context already proves that a scrutinee can only have one constructor, an arm for another constructor is **impossible**, not merely redundant. An enclosing arm proves it of a name only where its body cannot give the name another value (`30-adts-patterns.md` §8).
 
 Conceptually, if `x` is already refined to `.Some`, then:
 
@@ -146,6 +146,32 @@ Only reachable arms participate in the type of a match expression.
 A redundant or refinement-impossible arm has semantic result type `never` for the purpose of the branch join. Its body must not force a reachable branch to widen.
 
 The compiler should avoid cascading body diagnostics from an arm whose impossibility has already been established by pattern analysis, except for diagnostics required to establish that the pattern itself is malformed.
+
+### 7.1 The body of an arm that is ruled out is checked
+
+An arm that is ruled out is still an expression of the program, and every lane writes it. Its body is checked as the body of any other arm: its names are resolved, its calls are bound, its operators take their checked forms, and what is an error in an arm that counts is the same error here, for `oak vet` and for every build. The warning stays, and the program that is accepted is accepted with it.
+
+"The compiler should avoid cascading body diagnostics from an arm whose impossibility has already been established" speaks of diagnostics that follow from the impossibility. The body is read without it, so there are none:
+
+- the binders of the arm's pattern have the payload types the sum type declares;
+- inside an arm that the scrutinee's refinement makes impossible, the scrutinee is the variant the arm's own pattern names, and not the one an enclosing arm narrowed it to;
+- the arm's type stays out of the join and widens nothing. The lanes write the arm's value where the match's value goes, so it is held to the type of the match: the type the position expects, or, where no position types the match, the join of the arms that count. A body of another type is the mismatch it is in any arm (`OAK-T1101`).
+
+The later analyses read such an arm as they read any other: the borrow rules, the effect rows and the discipline hold in it.
+
+A match whose arms are all ruled out has no arm that counts, and its type is `never`, the empty join: its scrutinee has a type no value has. Where a position types it, each arm is held to that type and the match stands there as any value of type `never` does (`20-types.md` §3). Where none does, each arm is checked alone, and a binding of the match is a binding of type `never` (`20-types.md` §3.2): `x := e ? .A(j) => j + k` with `e: Only[Bool]` and `Only[T]: type = | A: u32 => Only[u32]`. Every lane builds both as code that cannot be reached (`90-backend.md` §5d): the arms are written for what they do, and nothing is stored in a binding of type `never`. Until 2026-12-04 the binding stopped the C compiler in a program that names `never` nowhere, and the match in an argument, a field, an element, a payload or a store stopped the code generator (requests note, D69).
+
+One arm is left to another reading. In an instance of a generic function, the arm for a variant that the instance's indices exclude (`30-adts-patterns.md` §9.1) is the arm of another instance: the template writes it for the instance that has the variant, and its body is typed by that variant's result. In
+
+```oak
+eval[T]: (e: Expr[T]): T = e ? .Int(k) => k | .Flag(b) => b | .Id(x) => x
+```
+
+the body `b` is a `Bool`, which is `T` in the instance at `Bool` and is no `T` in the instance at `u32`. That arm is checked in the instance that has the variant, and where the program has no such instance it is checked nowhere, like a template that nothing instantiates (`20-types.md` §11.2). An arm of an instance that names another constructor than the one an enclosing arm narrowed the scrutinee to is not such an arm, and is checked.
+
+**Not settled:** what a lane writes for the arm of an excluded variant in the instance that excludes it. Each lane writes it today, at the instance's types: an evaluator whose arms give a `u32` and a record is accepted, and the C compiler stops on the record returned for a `u32`.
+
+Found after the review. The checker left the body of an arm that is ruled out unread, and each lane wrote it as it is spelled: a name that nothing declares, a member of a library or the construction of a refinement in such an arm stopped the C compiler in a program `oak vet` had accepted and a prover had decided a theorem about; a division there was C's division, with no trap on a zero divisor; and a block there could yield a view of its own local.
 
 ## 8. Counterexamples
 
@@ -187,7 +213,7 @@ OAK-T0203  refinement-impossible/unreachable match arm
 
 `OAK-T0201` is an error.
 
-`OAK-T0202` and `OAK-T0203` are warnings tagged as unnecessary code and should provide source-level reasons/help.
+`OAK-T0202` and `OAK-T0203` are warnings tagged as unnecessary code and should provide source-level reasons/help. Neither is issued for an arm of the match that a `try` is lowered to (`10-syntax.md` §2d): the arm is the lowering's, and the program has none to remove.
 
 Machine-readable diagnostic data for `OAK-T0201` should carry the generated counterexample patterns so LSP/editor tooling does not need to parse prose.
 

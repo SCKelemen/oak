@@ -34,13 +34,25 @@ func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker, mov
 		}
 		written := &ast.Identifier{Token: infix.Token, Value: callee}
 		moved.record(passOperators, written, nil)
+		// The call carries what the checker resolved the operator to, as
+		// a call the program writes carries what the checker bound it to:
+		// no reader behind the rewrite has to tell this call from a
+		// builtin's by its spelling, which a function bound to an operator
+		// may share with one (`operator(+) fma`).
 		call := &ast.InvocationExpression{
-			Token:     infix.Token,
-			Function:  written,
-			Arguments: []ast.Expression{infix.Left, infix.Right},
+			Token:          infix.Token,
+			Function:       written,
+			Arguments:      []ast.Expression{infix.Left, infix.Right},
+			CheckedBinding: tc.OperatorCallBinding(infix.Token),
 		}
 		slot.Set(reflect.ValueOf(ast.Expression(call)))
 	}}
+	// The checker resolves an operator by its token, which a
+	// specialization shares with its template: the declaration of a
+	// template inside a body was rewritten with its instances, and what
+	// the rewrite wrote there was held to the record of moved names. No
+	// stage reads the declaration, so it stays as the program wrote it.
+	visitor.lowered = true
 	visitor.walk(reflect.ValueOf(program), false)
 }
 

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 )
 
 const (
@@ -84,6 +85,16 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 			switch e := expr.(type) {
 			case *ast.Identifier:
 				if params[e.Value] || byName[e.Value] == nil || (adt.Name != nil && e.Value == adt.Name.Value) {
+					return
+				}
+				// A name the resolver reads as a builtin type is that type
+				// where a type is written, whatever the program declares
+				// under it (section 11.0c of docs/spec/20-types.md): it
+				// names no declaration to check first. As in the search
+				// for a cycle (findByValueCycle), the rule is applied where
+				// the name is written in a declaration under a name of its
+				// own.
+				if builtinTypeNames[e.Value] && adt.Name != nil && !builtinTypeNames[adt.Name.Value] {
 					return
 				}
 				if !seen[e.Value] {
@@ -244,6 +255,17 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 	// Precompute which type parameters of each generic ADT are actually stored
 	// by value, so phantom parameters (Idx[Node] storing only raw: u32) do not
 	// create false containment edges.
+	//
+	// The answer is asked of an argument's place. A constructor result that
+	// names a parameter at another place than its own gives the payload the
+	// argument of that place (docs/spec/30-adts-patterns.md section 9.4), so
+	// a parameter stored in such a payload makes the argument there stored,
+	// as the layout reads it (VariantArgumentPlaces). The argument at the
+	// parameter's own place stays stored: an instance that excludes the
+	// variant lays its payload out in the declaration's order. Paired by
+	// position alone, `Node: type = struct { next: One[u32, Node] }` with
+	// `Swap: A => One[B, A]` was no cycle, and the zero value of a Node,
+	// which holds a Node, never ended.
 	valueParams := make(map[string][]bool, len(decls))
 	var computeValueParams func(name string, visiting map[string]bool) []bool
 	computeValueParams = func(name string, visiting map[string]bool) []bool {
@@ -266,6 +288,9 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 				paramIdx[tp.Name.Value] = i
 			}
 		}
+		// places are the places the variant being walked takes its
+		// parameters' arguments from, nil for the declaration's order.
+		var places []int
 		var walk func(expr ast.Expression)
 		walk = func(expr ast.Expression) {
 			if expr == nil {
@@ -275,6 +300,9 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			case *ast.Identifier:
 				if idx, ok := paramIdx[e.Value]; ok {
 					used[idx] = true
+					if places != nil {
+						used[places[idx]] = true
+					}
 				}
 			case *ast.RecordLiteral:
 				for _, f := range e.FieldOrder {
@@ -316,8 +344,10 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			if v == nil {
 				continue
 			}
+			places = VariantArgumentPlaces(decl, v)
 			walk(v.Literal)
 			walk(v.Payload)
+			places = nil
 		}
 		valueParams[name] = used
 		return used
@@ -334,7 +364,7 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 		if reported[name] {
 			continue
 		}
-		if cycle := findByValueCycle(name, decls, valueParams); len(cycle) > 0 {
+		if cycle := findByValueCycle(name, decls, valueParams, tc.builtinNameInside); len(cycle) > 0 {
 			tc.addCodedError(adt, CodeRecursiveValueType, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
 			reported[name] = true
 		}
@@ -404,9 +434,40 @@ func fixedArrayElementSyntax(e *ast.IndexExpression, decls map[string]*ast.ADTTy
 	return nil, false
 }
 
-func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool) []string {
+// builtinNameInside is the declaration that the search for a type which
+// holds itself follows a builtin type's name to, where the name is
+// written inside the declaration within; it reports false where the name
+// holds no declaration there (findByValueCycle).
+//
+// Inside a declaration under a name of its own a builtin's name is the
+// builtin. Inside a declaration under a builtin's name the search follows
+// the name to the declaration in scope under that spelling, as it did
+// before section 11.0c of docs/spec/20-types.md was true of it: in one
+// file, and in the root package, that is the declaration of the spelling.
+// In a package that is not the root a declaration stands under an
+// internal name, and the scope is the package's: its own declaration of
+// the spelling, or the one it imports under it (SetPackageRenames). So
+// `pub u8: type = u8 where value > 5` is refused in a package as it is
+// in one file, and so are two declarations of a package under each
+// other's builtin names (requests note, D85).
+func (tc *TypeChecker) builtinNameInside(within, written string) (string, bool) {
+	if builtinTypeNames[within] {
+		return written, true
+	}
+	if path, name, mangled := modules.Demangle(within); mangled && builtinTypeNames[name] {
+		if internal, bound := tc.packageRenames[path][written]; bound {
+			return internal, true
+		}
+	}
+	return "", false
+}
+
+func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool, builtinNameInside func(within, written string) (string, bool)) []string {
 	var dfs func(cur string, path []string, active map[string]bool, depth int) []string
 	var walkExpr func(expr ast.Expression, params map[string]bool, path []string, active map[string]bool, depth int) []string
+	// walking is the declarations whose definitions are being read, the
+	// innermost last: the declaration a name under the search is written in.
+	var walking []string
 
 	walkExpr = func(expr ast.Expression, params map[string]bool, path []string, active map[string]bool, depth int) []string {
 		if expr == nil || depth > maxRecursiveTypeCheckDepth {
@@ -417,11 +478,40 @@ func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams m
 			if params[e.Value] {
 				return nil
 			}
-			if e.Value == start {
+			// A name the resolver reads as a builtin type holds no
+			// declaration, whatever the program declares under it
+			// (section 11.0c of docs/spec/20-types.md): a field annotated
+			// `u32` is four bytes beside a sum type named `u32`. Followed
+			// to the declaration, `Rec: type = struct { n: u32 }` beside
+			// `u32: type = First | Second: Rec` was refused as a type that
+			// holds itself (OAK-T0902) where the same program with the sum
+			// type under another name is accepted.
+			//
+			// The rule is applied where the name is written in a
+			// declaration under a name of its own. Inside a declaration
+			// under a builtin's name the search is what it was, so a
+			// declaration that writes its own builtin name (`u8: type = u8
+			// where value > 5`) and a cycle among declarations under
+			// builtin names (`u8` over `u16` beside `u16` over `u8`) stay
+			// refused: accepted, each builds, and the default mode of
+			// `oak prove` does not end on it (road map decision Q74).
+			//
+			// In a package that is not the root the declaration stands
+			// under an internal name and the name it writes is followed
+			// in the package's scope (builtinNameInside).
+			name := e.Value
+			if builtinTypeNames[name] && len(walking) > 0 {
+				followed, held := builtinNameInside(walking[len(walking)-1], name)
+				if !held {
+					return nil
+				}
+				name = followed
+			}
+			if name == start {
 				return append(append([]string(nil), path...), start)
 			}
-			if _, isDecl := decls[e.Value]; isDecl && !active[e.Value] {
-				return dfs(e.Value, path, active, depth+1)
+			if _, isDecl := decls[name]; isDecl && !active[name] {
+				return dfs(name, path, active, depth+1)
 			}
 		case *ast.RecordLiteral:
 			for _, f := range e.FieldOrder {
@@ -480,6 +570,8 @@ func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams m
 		}
 		active[cur] = true
 		defer delete(active, cur)
+		walking = append(walking, cur)
+		defer func() { walking = walking[:len(walking)-1] }()
 		nextPath := append(path, cur)
 		params := make(map[string]bool, len(decl.TypeParams))
 		for _, tp := range decl.TypeParams {

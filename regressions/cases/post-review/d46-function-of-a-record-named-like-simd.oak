@@ -1,0 +1,33 @@
+// Under the local `simd`, a record, `simd.xor_u8x16(y, u32(1))` is the
+// program's function `xor_u8x16` with the local as its first argument
+// (docs/spec/10-syntax.md section 13). Above the local's declaration the
+// name is the library's (docs/spec/92-ffi.md section 2,
+// docs/spec/93-simd.md): the vector of sixteen copies of `x`, xored with
+// itself, has no lane set. `main` returns 42 on the C lane and on the
+// native lane, and the theorem is decided. Found after the review, with
+// the method of a local named like the `arm64` library (D46). The probe
+// has `add_u32x4` for the member; the case has operations the standard
+// library uses, so that the native lane emits for it no instruction form
+// that its census does not hold already (asm/census/README.md).
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/simd-add_u32x4-local-record.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided own_call
+Vec: type = struct { v: u32 }
+
+xor_u8x16: (a: Vec, p: u32, q: u32): u32 = p + q * a.v
+
+f: (x: u8): u32 {
+  va: simd.U8x16 = simd.splat_u8x16(x)
+  y: u32 = simd.any_u8x16(simd.xor_u8x16(va, va)) ? u32(0) | u32(x)
+  simd: Vec = Vec { v: 1 }
+  simd.xor_u8x16(y, u32(1))
+}
+
+own_call: theorem (x: u8) { f(x) == u32(x) + u32(1) }
+
+main: (): i32 = f(u8(41)) == u32(42) ? 42 | 1

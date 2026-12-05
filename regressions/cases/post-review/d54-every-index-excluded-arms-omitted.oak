@@ -1,0 +1,34 @@
+// A value of an indexed sum type at an index that leaves one variant, matched
+// without the arm of the variant the instance excludes: no Expr[u8] is a Int
+// or a Flag, the match is exhaustive, and every lane gives each variant the
+// instance has its arm. Found after the review: the native lane refused the
+// match, "the machine traps where Oak yields a value" at the excluded tag,
+// because nothing behind the checker knew which variants the instance has.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/every-index.omit.oak
+// frontend: accept
+// build: exit 41
+// native: exit 41
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+value: (e: Expr[u8]): i32 = e ?
+  | .Id(p2) => 3
+
+run: (): i32 {
+  c0: Expr[u8] = .Id(9)
+  value(c0)
+}
+
+holds: theorem (e: Expr[u8]) { value(e) == 3 }
+fails: theorem (e: Expr[u8]) { value(e) != 3 }
+closed: theorem () { run() == 3 }
+
+main: (): i32 = run() == 3 ? 41 | 1

@@ -150,8 +150,8 @@ func conversionHelperSource(oakName string) string {
 // emitConversionCall routes a conversion-function invocation to its helper
 // (checked stays fail-closed until Result lowers). Reports whether handled.
 func (cg *CodeGenerator) emitConversionCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || len(call.Arguments) != 1 {
+	ident, isBuiltin := builtinCallee(call)
+	if !isBuiltin || len(call.Arguments) != 1 {
 		return false
 	}
 	target, op, _, ok := typechecker.ConversionParts(ident.Value)

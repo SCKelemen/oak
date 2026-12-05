@@ -36,7 +36,7 @@ func (lr *returnLowering) unwindSourceReturns(block *ast.BlockStatement, outer [
 				cleanup := frame.block.Statements[len(frame.block.Statements)-len(frame.block.DeferredAt):]
 				for k, at := range frame.block.DeferredAt {
 					if at <= frame.statement {
-						actions = append(actions, cloneStatement(cleanup[k]))
+						actions = append(actions, lr.copyStatement(cleanup[k]))
 					}
 				}
 			}
@@ -142,7 +142,7 @@ func (lr *returnLowering) normalizeCleanupTail(block *ast.BlockStatement) {
 		actions := block.Statements[end:]
 		block.Statements[end-1] = returnExprStmt(lr.withReturnValue(tail.Expression, func(value ast.Expression) ast.Statement {
 			cleanup := &ast.BlockStatement{Token: block.Token, DeferredFrom: 1}
-			cleanup.Statements = append([]ast.Statement{returnExprStmt(value)}, cloneStatements(actions)...)
+			cleanup.Statements = append([]ast.Statement{returnExprStmt(value)}, lr.copyStatements(actions)...)
 			return returnExprStmt(&ast.BlockExpression{Token: block.Token, Block: cleanup})
 		}))
 		block.Statements = block.Statements[:end]
