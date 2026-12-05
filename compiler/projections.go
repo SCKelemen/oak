@@ -311,7 +311,7 @@ func secondNames(s *synth, path string, projected []ast.Statement, names map[str
 			args = append(args, s.id(param.Name.Value))
 		}
 		result, _ := cloneSyntax(reflect.ValueOf(fn.ReturnType)).Interface().(ast.Expression)
-		out = append(out, s.fnExpr(protocolSecondNames+modules.Escape(path)+modules.Separator+written, params, result, s.call(fn.Name.Value, args...)))
+		out = append(out, s.fnExpr(protocolSecondNames+modules.Escape(path)+modules.Separator+written, params, result, s.callOfHelper(fn.Name.Value, args...)))
 	}
 	return out
 }

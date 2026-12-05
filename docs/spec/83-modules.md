@@ -366,6 +366,36 @@ constructs, and the name is the builtin where a type is written
 u8 = u8(x)` the name is the parameter, which is its argument at each
 instance, in the annotations and in the call.
 
+**A call the compiler writes is the builtin's.** A derived body, a codec,
+the projections of a protocol and the functions of a literal set are text
+the compiler writes into the package that asked for it (section 6.6,
+`112-protocols.md` §2), and a callee in that text is a spelling like any
+other. Where the text calls a builtin, `u8(0)` for the zero of a reserved
+field, `u32(n)` for a typed constant, `len`, `assert`, a named conversion,
+the call is the builtin's whatever the program declares under the name:
+the generator says on the call what it wrote, and the checker does not ask
+of such a call whether it constructs a refinement of the program, which is
+the one declaration that answers for a builtin's name before the builtin
+does. So `derive.reserved_zero` over a field `reserved: u8` is the same
+function with and without `u8: type = u16 where value > 5` beside it. The
+kernel of a literal set is held to the same: it is the library's text, and
+it is the compiler that puts it into a program, which imports nothing for
+it. A floating-point intrinsic and a layout query cannot be written so,
+because each steps aside for a declaration of the program by design, and
+no generator calls one. The theorem decider of the default `oak prove`
+follows the checker here, as `oak prove --solver go` does: a call the
+checker bound to the builtin is the builtin's, whatever the program
+declares under the name (`asm/verify.go` `guardOf`; the `prove` lanes of
+the two D77 cases).
+
+What a call that the program writes means is not changed by this: beside
+`u32: type = u8 where value > 5` the program's own `u32(1)` constructs the
+refinement, also where the program wrote it in a guard or an effect that
+a projection carries. Nor is the text of a package the program imports
+the compiler's in this sense. What a declaration of the program under a
+builtin's name does to an imported package's own calls, and whether a
+declaration may take such a name at all, is road map decision Q74.
+
 **Every stage reads the binding.** What a call is a call of is decided
 once, by the type checker, which has the scope the call is written in,
 and is written on the call (`ast.CallBinding`: a builtin, a function of
@@ -1040,6 +1070,13 @@ not be spelled like a declaration in scope (`OAK-T1003`): one that the
 program declares a function or a binding under takes the reserved
 `__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
 it reads as (`90-backend.md` §17).
+
+A call of a builtin in a generated body is the builtin's, whatever the
+program declares under its name (section 3.4): the builder that makes the
+body has one function for a builtin's call, one for a library member's,
+one for a helper's and one for a refinement the generator means, and none
+that writes a call by a bare spelling.
+
 ### 6.7 Generic packages
 
 A package may declare parameters after its name and is then a template that

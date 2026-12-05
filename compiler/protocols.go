@@ -11,9 +11,6 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"reflect"
 	"sort"
 	"strings"
@@ -414,13 +411,13 @@ func (m *protocolMachine) rewriteQuantifiers(node ast.Node, prefix string, s *sy
 			key := predicateKey(form, field, binder, pred)
 			for _, q := range m.quantifiers {
 				if q.key == key {
-					return s.call(q.helperName(prefix), s.id("data"))
+					return s.callOfHelper(q.helperName(prefix), s.id("data"))
 				}
 			}
 			return nil
 		}
 		use := quantifierUse{form: form, field: field, sub: sub}
-		return s.call(use.helperName(prefix), s.id("data"))
+		return s.callOfHelper(use.helperName(prefix), s.id("data"))
 	})
 }
 
@@ -454,21 +451,20 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		if m.decl.Exported {
 			src = "pub " + src
 		}
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
 		if q.pred != nil {
 			pred := q.pred
-			rewriteExpressions(program.Statements[0], func(e ast.Expression) ast.Expression {
+			rewriteExpressions(declaration, func(e ast.Expression) ast.Expression {
 				if ident, isIdent := e.(*ast.Identifier); isIdent && ident.Value == "__oak_predicate" {
 					return cloneExpression(pred)
 				}
 				return nil
 			})
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }
@@ -1550,13 +1546,13 @@ func (m *protocolMachine) project() []ast.Statement {
 		var next *ast.FunctionStatement
 		if anyGuarded {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.decl("oak_result", s.id(stateType), s.id("state")),
 				s.decl("oak_done", s.id("Bool"), s.boolean(false)),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		} else {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		}
 		legal.Exported, next.Exported = exported, exported
@@ -1596,8 +1592,8 @@ func (m *protocolMachine) project() []ast.Statement {
 				run := s.fn(prefix+"_run", []*ast.FunctionParameter{stateParam(), s.param("bytes", s.view(s.id("u8")))}, s.id(stateType),
 					s.decl("current", s.id(stateType), s.id("state")),
 					s.decl("i", s.id("u32"), s.u32(0)),
-					s.loop(s.lt(s.id("i"), s.call("len", s.id("bytes"))),
-						s.assign("current", s.call(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
+					s.loop(s.lt(s.id("i"), s.callOfBuiltin("len", s.id("bytes"))),
+						s.assign("current", s.callOfHelper(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
 						s.assign("i", s.add(s.id("i"), s.u32(1)))),
 					s.expr(s.id("current")))
 				run.Exported = exported
@@ -1678,7 +1674,7 @@ func (m *protocolMachine) project() []ast.Statement {
 		nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.block(body...)))
 	}
 	next := s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), s.param("data", s.span(s.id(dataType))), stepParam()}, s.id(stateType),
-		s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
+		s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
 		s.decl(local, s.id(dataType), s.index(s.id("data"), s.intLit(0))),
 		s.decl("oak_result", s.id(stateType), s.id("state")),
 		s.decl("oak_done", s.id("Bool"), s.boolean(false)),
@@ -1705,7 +1701,7 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	record := s.recordType(monitorType, nil, s.set("state", s.id(stateType)), s.set("violations", s.id("u32")))
 	record.Exported = exported
 	initial := s.fnExpr(prefix+"_monitor", nil, s.id(monitorType),
-		s.record(monitorType, s.set("state", s.call(prefix+"_initial")), s.set("violations", s.u32(0))))
+		s.record(monitorType, s.set("state", s.callOfHelper(prefix+"_initial")), s.set("violations", s.u32(0))))
 	initial.Exported = exported
 
 	monitorState := func() *ast.IndexExpression { return s.field(s.index(s.id("m"), s.u32(0)), "state") }
@@ -1722,8 +1718,8 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	legalArgs = append(legalArgs, s.id("step"))
 	nextArgs = append(nextArgs, s.id("step"))
 	observe := s.fnExpr(prefix+"_observe", params, s.id("Bool"),
-		s.cond(s.call(prefix+"_legal", legalArgs...),
-			s.block(s.store(monitorState(), s.call(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
+		s.cond(s.callOfHelper(prefix+"_legal", legalArgs...),
+			s.block(s.store(monitorState(), s.callOfHelper(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
 			s.block(s.expr(s.cond(s.lt(violations(), s.u32(4294967295)),
 				s.block(s.store(violations(), s.add(violations(), s.u32(1))), s.expr(s.boolean(false))),
 				s.block(s.expr(s.boolean(false))))))))
@@ -1897,12 +1893,11 @@ func (m *protocolMachine) stateMarkers() []ast.Statement {
 	}
 	for _, state := range names {
 		src := fmt.Sprintf("%s: type = struct { %s_: u8 }\n", state, snakeCase(state))
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }
@@ -1975,7 +1970,15 @@ func (m *protocolMachine) checkFactIndices(t *ast.ProtocolTransition, fn *ast.Fu
 
 // typestateResult reads a fallible transition's result type,
 // `Result[Handle[To], Handle[From]]` (docs/spec/112-protocols.md section
-// 5a): the template, the Ok arm's state and the Err arm's state.
+// 5a): the template, the Ok arm's state and the Err arm's state. The name
+// at its head is read as the lowering of `try` reads it, by the
+// declaration it names and not by the identifier's text (declaredName,
+// compiler/try.go): the Result of a package that is not the root stands
+// under an internal name, and a transition over it was read as no
+// fallible one, so the handle that an arm of its result binds had no
+// provenance for the next transition (OAK-B0112, "requires consuming
+// authority, but its resource provenance is not traceable") where the
+// same text builds in the root (library request D86).
 func typestateResult(typ ast.Expression) (template, okState, errState string, ok bool) {
 	// The parser spells `Result[A, B]` as `(Result[A])[B]`: the outer index
 	// is the Err arm, the inner one the Ok arm.
@@ -1988,7 +1991,7 @@ func typestateResult(typ ast.Expression) (template, okState, errState string, ok
 		return "", "", "", false
 	}
 	result, isIdent := inner.Left.(*ast.Identifier)
-	if !isIdent || result == nil || result.Value != "Result" {
+	if !isIdent || result == nil || declaredName(result.Value) != "Result" {
 		return "", "", "", false
 	}
 	okTemplate, okState, okIndexed := typestateIndex(inner.Index)

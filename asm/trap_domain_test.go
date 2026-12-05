@@ -5,13 +5,16 @@ import (
 	"testing"
 )
 
-// A guard outside the concrete witness set must not disappear from a
-// universal proof merely because the remaining paths return the right value.
+// A guard outside the grid of witness inputs must not disappear from a
+// universal proof merely because the remaining paths return the right
+// value. The trap-domain obligation refutes it and names b=1234, and the
+// witness run on that input makes it a mismatch (trapWitnessInputs); it
+// was witness-checked, and built, while the witnesses ran the grid alone.
 func TestVerifyTrapDomainOutsideWitnesses(t *testing.T) {
 	v := verifyCase(t, "rare: (b: u32) -> u32", "b",
 		"  bind w0 = b\n  cmp w0, #1234\n  b.eq trap\n  ret\ntrap:\n  brk #1")
-	if v.Kind != VerdictWitnessed || !strings.Contains(v.Message, "trap-domain obligation is not proven") {
-		t.Fatalf("an extra machine trap at b=1234 must fail its trap-domain obligation: %s: %s", v.Kind, v.Message)
+	if v.Kind != VerdictMismatch || !strings.Contains(v.Message, "b=1234") || !strings.Contains(v.Message, "the machine traps where Oak yields") {
+		t.Fatalf("an extra machine trap at b=1234 must be a mismatch there: %s: %s", v.Kind, v.Message)
 	}
 }
 
@@ -22,7 +25,9 @@ func TestVerifyTrapDomainSymbolic(t *testing.T) {
 		want         VerdictKind
 	}{
 		{"same_assert", "{\n assert(b != u32(1234))\n b\n}", VerdictProven},
-		{"unrelated_assert", "{\n assert(b != u32(0))\n b\n}", VerdictWitnessed},
+		// The obligation names b=1234, where the machine traps and this
+		// body yields: a mismatch on the run, no longer only unproven.
+		{"unrelated_assert", "{\n assert(b != u32(0))\n b\n}", VerdictMismatch},
 		{"unsupported_assert", "{\n assert(unknown_predicate(b))\n b\n}", VerdictWitnessed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -33,7 +38,8 @@ func TestVerifyTrapDomainSymbolic(t *testing.T) {
 		})
 	}
 	// An assertion on the other source arm cannot justify the machine's
-	// unconditional exclusion. No small concrete witness reaches b=1234.
+	// unconditional exclusion. No input of the grid reaches b=1234; the
+	// obligation names a=10, b=1234 and the run there is the mismatch.
 	source := "a < u32(10) ? {\n assert(b != u32(1234))\n b\n} | b"
 	wrong := "  bind w0 = a\n  bind w1 = b\n  cmp w1, #1234\n  b.eq trap\n  mov w0, w1\n  ret\ntrap:\n  brk #1"
 	correct := strings.Replace(wrong, "  cmp w1, #1234", "  cmp w0, #10\n  b.hs done\n  cmp w1, #1234", 1)
@@ -41,7 +47,7 @@ func TestVerifyTrapDomainSymbolic(t *testing.T) {
 	for _, test := range []struct {
 		name, machine string
 		want          VerdictKind
-	}{{"wrong_arm", wrong, VerdictWitnessed}, {"matching_arm", correct, VerdictProven}} {
+	}{{"wrong_arm", wrong, VerdictMismatch}, {"matching_arm", correct, VerdictProven}} {
 		t.Run(test.name, func(t *testing.T) {
 			v := verifyCase(t, "nested: (a, b: u32) -> u32", source, test.machine)
 			if v.Kind != test.want {
@@ -64,7 +70,14 @@ func TestVerifyTrapDomainMemoryAndVector(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			v := verifyCase(t, test.declaration, test.source, test.machine)
-			if v.Kind != VerdictWitnessed || !strings.Contains(v.Message, "trap-domain obligation is not proven") {
+			// A vector result has no witness run: the failed obligation
+			// alone withholds the proof. The others are run on the input
+			// the obligation names and are a mismatch there.
+			refused := v.Kind == VerdictWitnessed && strings.Contains(v.Message, "trap-domain obligation is not proven")
+			if test.name != "vector" {
+				refused = v.Kind == VerdictMismatch && strings.Contains(v.Message, "i=1234") && strings.Contains(v.Message, "the machine traps where Oak yields")
+			}
+			if !refused {
 				t.Fatalf("an extra trap must not bypass admission via %s: %s: %s", test.name, v.Kind, v.Message)
 			}
 			if test.name != "vector" {
