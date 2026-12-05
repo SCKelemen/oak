@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -17,12 +18,12 @@ import (
 // stored. Two readers of a line wrote an expression of the effect again
 // at another place, where it read something else:
 //
-//   - the bound of an index (lineGuard) stands in front of the line's
-//     guard, which is evaluated before the effect. `data.pos = data.pos +
-//     1; data.cells[data.pos] = v` was bounded by the `pos` before the
-//     step: at the last cell name_legal admitted the step and name_next
-//     trapped on the store. An index that an arm of the effect binds was
-//     another binding's name there: undefined, or a global of the program.
+//   - the bound of an index (lineGuard) is a term of the line's guard,
+//     which is evaluated before the effect. `data.pos = data.pos + 1;
+//     data.cells[data.pos] = v` was bounded by the `pos` before the step:
+//     at the last cell name_legal admitted the step and name_next trapped
+//     on the store. An index that an arm of the effect binds was another
+//     binding's name there: undefined, or a global of the program.
 //   - the model-checker module wrote every right-hand side and every
 //     index over the record before the step, so for an effect that reads
 //     its own stores it was the module of another machine, and TLC
@@ -42,8 +43,7 @@ import (
 //     the construction of the place's type (typed).
 //   - when it is evaluated. A statement of the effect is evaluated under
 //     the line's guard, so what it stored is too: the bound of an index
-//     that reads it stands after the guard, where the bound of an index
-//     over the record before the effect stands in front (lineGuard).
+//     of the effect stands behind the guard (lineGuard).
 //
 // The reading is the one the program has: whether the language means the
 // statements of an effect in order or at once is not decided, and nothing
@@ -75,8 +75,7 @@ type effectReading struct {
 	// other is the first statement that is neither a store nor a local:
 	// one that the model-checker module does not translate.
 	other ast.Statement
-	// refusals are the indexes that no bound in front of the guard can
-	// say.
+	// refusals are the indexes that no bound in the line's guard can say.
 	refusals []effectRefusal
 	// unreadable is a path that a right-hand side reads and whose value
 	// the reading cannot write: one a branch of the effect may have
@@ -611,4 +610,50 @@ func (r *effectReader) refuseRead(path *ast.IndexExpression, shape string) {
 // under reports that shape is a path below prefix.
 func under(shape, prefix string) bool {
 	return len(shape) > len(prefix) && strings.HasPrefix(shape, prefix) && (shape[len(prefix)] == '.' || shape[len(prefix)] == '[')
+}
+
+// adopt gives an expression that another builder wrote the tokens of this
+// one: every token the other minted is minted anew here, in the order the
+// expression is walked, and an identifier that names a declaration stays
+// one (name). The other builder is one whose text is not all used, and
+// what is left out mints nothing here. A copy of a node the other wrote
+// that stands twice in the text takes tokens of its own each time, so no
+// two nodes of a function share one (synth).
+func (s *synth) adopt(from *synth, e ast.Expression) ast.Expression {
+	tokenType := reflect.TypeOf(token.Token{})
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Struct:
+			if v.Type() == tokenType {
+				if !v.CanSet() {
+					return
+				}
+				if tok := v.Interface().(token.Token); tok.Synthetic && tok.SemanticContext == from.context {
+					minted := s.tok(tok.TokenKind, tok.Literal)
+					if from.declared[tok.ByteStart] {
+						if s.declared == nil {
+							s.declared = map[int]bool{}
+						}
+						s.declared[minted.ByteStart] = true
+					}
+					v.Set(reflect.ValueOf(minted))
+				}
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				walk(v.Field(i))
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(&e))
+	return e
 }

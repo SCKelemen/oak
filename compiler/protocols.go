@@ -1128,54 +1128,63 @@ func literalIndex(e ast.Expression) (int64, bool) {
 // line"). Every reading of the declaration — name_legal and name_next, the
 // static projection, the exclusivity theorems, the model-checker module —
 // takes its guard from here, so an out-of-range step is illegal in all of
-// them rather than a trap in some. The bounds come first, inner indexes
-// before the paths that use them, so evaluating a bound never indexes out
-// of range itself; a bound the guard also spells is stated twice rather
-// than trusted to be evaluated first. nil when the line has neither.
+// them rather than a trap in some. nil when the line has neither.
 //
-// A bound says what the line will index. The guard is evaluated before
-// the effect, so the bound of an index of the effect is written over the
-// record before the effect, with what the statements before the index
-// stored (readEffect, compiler/protocol_effect.go). Such a bound holds an
-// expression of the effect, which the effect evaluates under the guard:
-// it stands after the guard, so that a guard that keeps a statement from
-// trapping keeps the bound from it too. And the bound of an index that
-// an arm of the guard binds stands at the head of that arm, where its
-// name means what the index reads.
+// A bound says what the line will index, and it is evaluated where the
+// index is:
+//
+//   - The bounds of the guard's own indexes come first, inner indexes
+//     before the paths that use them, so evaluating the guard never
+//     indexes out of range; a bound the guard also spells is stated twice
+//     rather than trusted to be evaluated first. The bound of an index
+//     that an arm of the guard binds stands at the head of that arm,
+//     where its name means what the index reads.
+//   - The guard is evaluated before the effect, so the bound of an index
+//     of the effect is written over the record before the effect, with
+//     what the statements before the index stored (readEffect,
+//     compiler/protocol_effect.go). It stands behind the guard, in the
+//     order of the statements: the effect evaluates its indexes and what
+//     it stores under the guard, so a guard that keeps a statement from
+//     trapping (`when data.d != 0 then { data.cells[n / data.d] = v }`)
+//     keeps the bound from it, and name_legal says no where the guard
+//     does. Where nothing traps the conjunction is the same either way.
+//     A bound the guard's indexes already state is not stated again.
 func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.Expression {
 	var terms []ast.Expression
 	seen := map[string]bool{}
-	bound := func(use dataIndex) ast.Expression {
+	states := func(use dataIndex) bool {
 		key := fmt.Sprintf("%s<%d", use.index.String(), use.length)
 		if _, isLiteral := literalIndex(use.index); isLiteral || seen[key] {
-			return nil
+			return false
 		}
 		seen[key] = true
-		return s.lt(cloneExpression(use.index), s.u32(use.length))
+		return true
 	}
 	var guard ast.Expression
 	if line.Guard != nil {
 		guard = cloneExpression(line.Guard)
 		for _, use := range m.guardIndexes(s, guard) {
-			if term := bound(use); term != nil {
-				terms = append(terms, term)
+			if states(use) {
+				terms = append(terms, s.lt(cloneExpression(use.index), s.u32(use.length)))
 			}
 		}
 	}
-	var inOrder []ast.Expression
-	for _, use := range m.readEffect(s, line).indexes {
-		switch term := bound(use); {
-		case term == nil:
-		case use.inOrder:
-			inOrder = append(inOrder, term)
-		default:
-			terms = append(terms, term)
+	// The effect is read by a builder of its own: the reading writes more
+	// than a line uses (the value of every store, for the module), and
+	// what is not used must mint no token of this function's builder, or
+	// the text around it would carry other tokens than it has without it.
+	// What is used takes this builder's tokens (adopt).
+	reader := newSynth(s.context+" effect", s.generated)
+	var behind []ast.Expression
+	for _, use := range m.readEffect(reader, line).indexes {
+		if states(use) {
+			behind = append(behind, s.lt(s.adopt(reader, cloneExpression(use.index)), s.u32(use.length)))
 		}
 	}
 	if guard != nil {
 		terms = append(terms, guard)
 	}
-	terms = append(terms, inOrder...)
+	terms = append(terms, behind...)
 	if len(terms) == 0 {
 		return nil
 	}
