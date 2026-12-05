@@ -149,12 +149,16 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 	tc.noteRefinementInstances(set)
 }
 
-// noteRefinementInstances records every specialization for `oak vet`.
+// noteRefinementInstances records every specialization for `oak vet`,
+// each generic refinement under the name the program gave it: one the
+// root declares under a name it gives up stands in the set under an
+// internal spelling (ast.GivenUpName), which no line of a command says.
 func (tc *TypeChecker) noteRefinementInstances(set *refinementTemplateSet) {
 	tc.refinementTemplates = map[string][]string{}
 	for name, instances := range set.instances {
+		written := WrittenTypeName(name)
 		for _, instance := range instances {
-			tc.refinementTemplates[name] = append(tc.refinementTemplates[name], instance.Name.Value)
+			tc.refinementTemplates[written] = append(tc.refinementTemplates[written], instance.Name.Value)
 		}
 	}
 }
