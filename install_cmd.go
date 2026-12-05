@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/envcmd"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/target"
 )
@@ -83,7 +85,17 @@ func installPackage(stdout, stderr io.Writer, o installOptions, dir string) int 
 	output := filepath.Join(bin, name)
 	notes := newBuildReports(stderr)
 	comp := compiler.New().WithPackageDir(dir).WithProfile(o.profile).WithDiagnosticSink(notes.sink)
-	if err := compileBinaryTo(stdout, stderr, comp, output, defaultAsmMode(tgt), tgt, o.cpu); err != nil {
+	// The executable is not written over what the build read
+	// (internal/outpath): $OAKBIN may be a directory of the module.
+	err = compileBinaryChecked(stdout, stderr, comp, output, defaultAsmMode(tgt), tgt, o.cpu, func(read *outpath.Inputs) error {
+		return read.Check(outpath.Derived("the executable", output, "$OAKBIN"))
+	})
+	var refusal *outpath.Refusal
+	if errors.As(err, &refusal) {
+		fmt.Fprintln(stderr, refusal)
+		return 1
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "oak install: %v\n", err)
 		return 1
 	}

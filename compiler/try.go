@@ -77,6 +77,33 @@ type tryLowering struct {
 	// refused records every try already reported, so the leftover sweep
 	// reports one refusal once (docs/spec/15-diagnostics.md section 9).
 	refused map[*ast.TryExpression]bool
+	// written holds, for each try that stands in a function whose result
+	// is not spelled as one of the two, that result as the program wrote
+	// it, and the empty text where the function declares none: the
+	// refusal of such a try names it.
+	written map[*ast.TryExpression]string
+}
+
+// noteResult records the written result of a function that does not
+// propagate for every try of its body. A function inside the body is a
+// function of its own and is told its own result.
+func (l *tryLowering) noteResult(body ast.Node, result ast.Expression) {
+	spelled := ""
+	if result != nil && !reflect.ValueOf(result).IsNil() {
+		spelled = result.String()
+	}
+	walkSyntax(reflect.ValueOf(body), func(node any) bool {
+		switch n := node.(type) {
+		case *ast.FunctionLiteral, *ast.FunctionStatement:
+			return false
+		case *ast.TryExpression:
+			if l.written == nil {
+				l.written = map[*ast.TryExpression]string{}
+			}
+			l.written[n] = spelled
+		}
+		return true
+	})
 }
 
 func (l *tryLowering) report(node ast.Node, format string, args ...interface{}) {
@@ -100,6 +127,8 @@ func lowerTry(program *ast.Program) error {
 		l.sites = 0
 		if kind, propagates := tryKindOf(fn.ReturnType); propagates {
 			fn.Body = l.lowerTail(fn.Body, kind)
+		} else {
+			l.noteResult(fn.Body, fn.ReturnType)
 		}
 		// A function literal with a declared Result or Option return type
 		// is a function of its own: a try in its body returns from the
@@ -109,6 +138,8 @@ func lowerTry(program *ast.Program) error {
 			if literal, isLiteral := e.(*ast.FunctionLiteral); isLiteral && literal.Body != nil {
 				if kind, propagates := tryKindOf(literal.ReturnType); propagates {
 					literal.Body.Statements = l.lowerBlock(literal.Body.Statements, literal.Body.DeferredFrom, kind)
+				} else {
+					l.noteResult(literal.Body, literal.ReturnType)
 				}
 			}
 			return e, nil
@@ -126,14 +157,28 @@ func lowerTry(program *ast.Program) error {
 			if declared, isFunction := node.(*ast.FunctionStatement); isFunction && declared.Body != nil {
 				if kind, propagates := tryKindOf(declared.ReturnType); propagates {
 					declared.Body = l.lowerTail(declared.Body, kind)
+				} else {
+					l.noteResult(declared.Body, declared.ReturnType)
 				}
 			}
 			return true
 		})
 	}
-	// Whatever is left is a try the rule does not cover.
+	// Whatever is left is a try the rule does not cover: one in a
+	// function whose result is not spelled as one of the two, which is
+	// told what the result is written as, or one that stands where its
+	// function's value is not made.
 	_ = transformSyntax(reflect.ValueOf(program), func(e ast.Expression) (ast.Expression, error) {
-		if t, isTry := e.(*ast.TryExpression); isTry && !l.refused[t] {
+		t, isTry := e.(*ast.TryExpression)
+		if !isTry || l.refused[t] {
+			return e, nil
+		}
+		switch written, elsewhere := l.written[t]; {
+		case elsewhere && written == "":
+			l.report(t, "try here does not return from the function: the function declares no result, and a try propagates only from a function whose result is written Result[…] or Option[…]")
+		case elsewhere:
+			l.report(t, "try here does not return from the function: the function's result is written %s, and a try propagates only from a function whose result is written Result[…] or Option[…]; the declared return type is read as spelled, not through an alias", written)
+		default:
 			l.report(t, "try here does not return from the function: propagate only in a block whose value is the function's Result or Option — the body, or a tail `?` arm — as `x: T = try e` or `_ = try e`; the declared return type is read as spelled, Result[…] or Option[…], not through an alias")
 		}
 		return e, nil
@@ -166,7 +211,7 @@ func (l *tryLowering) lowerTail(expr ast.Expression, kind tryKind) ast.Expressio
 		l.sites++
 		name := tryName(l.sites, "ok")
 		rewrap := &ast.VariantExpression{Token: e.Token, Variant: ident(e.Token, kind.ok), Payload: ident(e.Token, name)}
-		return l.match(e, kind, &ast.BindingPattern{Token: e.Token, Name: ident(e.Token, name)}, rewrap)
+		return l.match(e, kind, &ast.BindingPattern{Token: e.Token, Name: ident(e.Token, name)}, rewrap, true)
 	}
 	return expr
 }
@@ -232,7 +277,7 @@ func (l *tryLowering) lowerBlock(stmts []ast.Statement, deferredFrom int, kind t
 		rest = l.lowerBlock(rest[:len(rest):len(rest)], 0, kind)
 		body := &ast.BlockExpression{Token: t.Token, Block: &ast.BlockStatement{Token: t.Token, Statements: rest}}
 		lowered := append([]ast.Statement(nil), stmts[:i]...)
-		return append(lowered, &ast.ExpressionStatement{Token: t.Token, Expression: l.match(t, kind, okPattern, body)})
+		return append(lowered, &ast.ExpressionStatement{Token: t.Token, Expression: l.match(t, kind, okPattern, body, false)})
 	}
 	return stmts
 }
@@ -254,8 +299,10 @@ func tryOf(stmt ast.Statement) *ast.TryExpression {
 }
 
 // match builds `e ? | .Err(err) => .Err(err) | .Ok(pattern) => body` (or
-// the None/Some pair) at the try's position.
-func (l *tryLowering) match(t *ast.TryExpression, kind tryKind, okPattern ast.Pattern, body ast.Expression) *ast.MatchExpression {
+// the None/Some pair) at the try's position. rewrap says that body wraps
+// the payload again (`try e` as a block's value), and not the rest of a
+// block.
+func (l *tryLowering) match(t *ast.TryExpression, kind tryKind, okPattern ast.Pattern, body ast.Expression, rewrap bool) *ast.MatchExpression {
 	errArm := &ast.MatchArm{Token: t.Token}
 	if kind.errPayload {
 		l.sites++
@@ -267,7 +314,13 @@ func (l *tryLowering) match(t *ast.TryExpression, kind tryKind, okPattern ast.Pa
 		errArm.Body = &ast.VariantExpression{Token: t.Token, Variant: ident(t.Token, kind.err)}
 	}
 	okArm := &ast.MatchArm{Token: t.Token, Pattern: &ast.VariantPattern{Token: t.Token, Variant: ident(t.Token, kind.ok), Payload: okPattern}, Body: body}
-	return &ast.MatchExpression{Token: t.Token, Scrutinee: t.Operand, Arms: []*ast.MatchArm{errArm, okArm}}
+	// The match says that a try stands here and which pair the spelling
+	// gave it: what the spelled name is, the type checker decides
+	// (typechecker/propagation.go).
+	return &ast.MatchExpression{
+		Try:   ast.TryMatch{Ok: kind.ok, Err: kind.err, ErrPayload: kind.errPayload, Rewrap: rewrap},
+		Token: t.Token, Scrutinee: t.Operand, Arms: []*ast.MatchArm{errArm, okArm},
+	}
 }
 
 // tryName is a generated binder under the compiler's oak_ prefix (the
