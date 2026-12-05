@@ -1,0 +1,40 @@
+// The payload of a zeroed sum is the zero value of the first variant's
+// payload, and a match binds it. The interpreter had no zero value for the
+// payload here, a generic record whose field hands its parameter to a
+// generic refinement. Where the payload was written as an application it
+// made the variant with no payload at all, so the binder of the arm was
+// bound to nothing; where it was written as one name the whole sum was the
+// unit value, and a match with no wildcard arm found no arm. Both provers
+// left these theorems open where the built program gives 0
+// (docs/spec/125-verification.md section 4.4).
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided read
+// prove: decided in_full
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Holder: type = struct { t: Table[41], n: u8 }
+Direct: type =
+  | Left: Table[41]
+  | Right
+Either: type =
+  | Left: Holder
+  | Right
+
+of_payload: (): u32 {
+  x: Direct
+  x ? | .Left(t) => u32(t.n) | .Right => u32(9)
+}
+
+of_arms: (): u32 {
+  x: Either
+  x ? | .Left(h) => u32(h.n) | .Right => u32(1)
+}
+
+read: theorem () { of_payload() == u32(0) }
+
+in_full: theorem () { of_arms() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_payload() + of_arms())) + 42
