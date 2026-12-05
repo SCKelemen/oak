@@ -1,0 +1,40 @@
+// An instance of a generic function is a member of a cycle of tail calls
+// like any other function of the program (docs/spec/85-discipline.md
+// section 2): `g[Has]` calls `k`, `k` calls `h[Has]`, `h[Has]` calls `f`
+// and `f` calls `g[Has]`, and the program exits 42 after five million
+// turns. Found after the review: `oak vet` accepted the program and every
+// build stopped on an internal error (OAK-I0001). A build copied the
+// helper `f` into the generic function `h` with its declaration of `g`,
+// and the check of the expanded program refused the specialization of `h`
+// for it (OAK-T1007). A helper that declares a function keeps its call
+// (docs/spec/90-backend.md section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/table/programs/generic.third.constrained-function.body/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_three
+// prove: refuted|open counts_four
+Shape: type = { v: u32 }
+Has: type = struct { v: u32 }
+
+h[U: Shape]: (p: U, n: u32, acc: u32): u32 {
+  b: Has = Has { v: p.v }
+  f(b, n, acc + 1)
+}
+
+k: (p: Has, n: u32, acc: u32): u32 = h(p, n, acc)
+
+f: (p: Has, n: u32, acc: u32): u32 {
+  g[T]: (q: T, m: u32, total: u32): u32 = m == 0 ? total | k(Has { v: 0 }, m - 1, total)
+  g(p, n, acc)
+}
+
+check: (): u32 = f(Has { v: 0 }, u32(3), u32(0))
+
+counts_three: theorem () { check() == u32(3) }
+
+counts_four: theorem () { check() == u32(4) }
+
+main: (): i32 = f(Has { v: 0 }, u32(5000000), u32(0)) == u32(5000000) ? 42 | 1
