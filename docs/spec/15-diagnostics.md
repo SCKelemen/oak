@@ -1288,6 +1288,22 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a type that is another type is made by its name in every package
+
+A type that is another type (`Ow: type = u16`) has one variant, named like
+the type. The elaborator gave that variant the declaration's internal name
+with the declaration, since the two shared one name in the syntax tree, and
+the program's labels found no variant: the forms that make and read a value
+by the type's own name were accepted in the root and refused in every other
+package (requests note, D88). The variant keeps its written name
+(`83-modules.md` §7). No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package; `m.Ow.Ow(300)` in a file that imports the package `m` |
+| `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
+| `OAK-T1001` (`undefined variable`) | `OAK-T1101` (`variant Ow payload: expected T, got int`), as in one file | `Ow.Ow(300)` of a type with a parameter (`Ow[T]: type = T`), a form that does not give the parameter, in the same places |
+
 ### 2026-12-05: an instance of a generic package holds what the importer meant
 
 An instance of a generic package was a copy made of spellings: the
@@ -1905,6 +1921,7 @@ primitive type is the binding of that name, at the binding's type
 | accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
 | accepted | `OAK-T1101` | A record literal's field whose value is a binding spelled like a primitive type, of a type the field does not take: `P { x: u8 }` with a parameter `u8: u64` and a field `x: u8`. The field was typed by the spelling, the built program kept the low eight bits of the value, and the interpreter left the field out. |
 | `OAK-T1101` | accepted | The same field with a binding spelled `i32` of the field's own type, which was `field x expects u32, got i32`. |
+
 ### 2026-12-02: a return in a block statement, a statement that is a record
 
 `return e` leaves the function from anywhere in its body (`10-syntax.md`

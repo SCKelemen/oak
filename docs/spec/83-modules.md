@@ -1221,6 +1221,19 @@ declaration's and are renamed. A qualified name (`m.u8`) says its package
 and is the declaration. An import whose only use was such a written type
 is unused (`OAK-M0107`, section 3.3).
 
+**A variant keeps its written name.** A variant's name is a label, and no
+package renames it. A type that is another type (`Ow: type = u16`) has
+one variant, named like the type, by which a value is made and read:
+`Ow.Ow(300)`, `.Ow(300)` where the position gives the type, a match on
+`.Ow(w)` (`30-adts-patterns.md`). Its declaration takes the internal
+name and that variant keeps the name `Ow`, as the variants of every sum
+type do, so the three forms mean in a package, in a module declared
+inside a file, and in a file that imports the type by name, opens its
+package or writes the type with its package (`m.Ow.Ow(300)`,
+`v: m.Ow = .Ow(300)`) what they mean in one file. A stage that tells
+such a type by the name of its one variant reads the declaration's
+written name for it (`typechecker.VariantNamesDeclaration`).
+
 The internal name of declaration `name` in package `path` is
 
 ```text
