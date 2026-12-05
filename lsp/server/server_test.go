@@ -301,3 +301,28 @@ func TestHoverOnADeclarationWithoutAValue(t *testing.T) {
 		c.request("textDocument/hover", map[string]interface{}{"textDocument": map[string]string{"uri": uri}, "position": at})
 	}
 }
+
+func TestDidChangeEnforcesMaxSourceBytes(t *testing.T) {
+	s := newServer(strings.NewReader(""), io.Discard, io.Discard)
+	path := filepath.Join(t.TempDir(), "main.oak")
+	initial := "main: (): i32 = 0\n"
+	s.mu.Lock()
+	s.docs[path] = initial
+	s.mu.Unlock()
+
+	huge := strings.Repeat("a", MaxSourceBytes+1)
+	s.didChange(path, fileURI(path), nil, []contentChange{{Text: huge}})
+	if got, _ := s.document(path); got != initial {
+		t.Fatalf("oversized full didChange mutated doc to %d bytes", len(got))
+	}
+
+	// Incremental edit that would push doc over MaxSourceBytes must also be ignored.
+	chunk := strings.Repeat("b", (MaxSourceBytes/2)+10)
+	s.didChange(path, fileURI(path), nil, []contentChange{
+		{Range: &wireRange{Start: wirePosition{0, 0}, End: wirePosition{0, 0}}, Text: chunk},
+		{Range: &wireRange{Start: wirePosition{0, 0}, End: wirePosition{0, 0}}, Text: chunk},
+	})
+	if got, _ := s.document(path); got != initial {
+		t.Fatalf("oversized incremental didChange mutated doc to %d bytes", len(got))
+	}
+}

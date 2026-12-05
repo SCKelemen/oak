@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -77,16 +78,23 @@ func validDigest(value string) bool {
 	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == value
 }
 
+func buildDirPaths(key string) (root, buildDir, shard, path string, err error) {
+	if !validDigest(key) {
+		return "", "", "", "", errors.New("malformed cache key")
+	}
+	root, err = Dir()
+	if err != nil {
+		return "", "", "", "", err
+	}
+	buildDir = filepath.Join(root, "build")
+	shard = filepath.Join(buildDir, key[:2])
+	return root, buildDir, shard, filepath.Join(shard, key), nil
+}
+
 // entryPath is the base path for a key's manifest and content-named binary.
 func entryPath(key string) (string, error) {
-	if !validDigest(key) {
-		return "", errors.New("malformed cache key")
-	}
-	dir, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "build", key[:2], key), nil
+	_, _, _, path, err := buildDirPaths(key)
+	return path, err
 }
 
 type manifest struct {
@@ -139,15 +147,16 @@ func FileDigest(path string) (string, error) {
 // digest, so the program is compiled again (docs/spec/115-tooling.md
 // section 3.1).
 func Lookup(key string) (string, bool) {
-	path, err := entryPath(key)
+	root, buildDir, shard, path, err := buildDirPaths(key)
 	if err != nil {
 		return "", false
 	}
-	info, err := os.Lstat(path + ".json")
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+	for _, d := range []string{root, buildDir, shard} {
+		if err := CheckPrivateDir(d); err != nil {
+			return "", false
+		}
 	}
-	data, err := os.ReadFile(path + ".json")
+	data, err := ReadPrivateFile(path + ".json")
 	if err != nil {
 		return "", false
 	}
@@ -162,7 +171,10 @@ func Lookup(key string) (string, bool) {
 		os.Remove(binary)
 		return "", false
 	}
-	info, err = os.Lstat(binary)
+	if err := CheckPrivateFile(binary); err != nil {
+		return "", false
+	}
+	info, err := os.Lstat(binary)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", false
 	}
@@ -179,23 +191,37 @@ func Lookup(key string) (string, bool) {
 // The source is a regular, non-empty file, or nothing is stored
 // (ErrNotRegular, ErrEmpty): a build's staging file, never a device.
 func Store(key, source string) error {
-	path, err := entryPath(key)
+	root, buildDir, shard, path, err := buildDirPaths(key)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	dirs := []string{root, buildDir, shard}
+	for i, d := range dirs {
+		if i == 0 {
+			err = os.MkdirAll(d, 0o700)
+		} else if err = os.Mkdir(d, 0o700); errors.Is(err, fs.ErrExist) {
+			err = nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := CheckPrivateDir(d); err != nil {
+			return err
+		}
 	}
 	// Recorded as scratch where it is made: a command that a signal ends
 	// while the copy below is under way does not return from here
 	// (internal/childproc).
-	work, removeWork, err := childproc.MkdirScratch(filepath.Dir(path), ".entry-")
+	work, removeWork, err := childproc.MkdirScratch(shard, ".entry-")
 	if err != nil {
 		return err
 	}
 	defer removeWork()
 	staging := filepath.Join(work, "binary")
 	if err := Copy(source, staging); err != nil {
+		return err
+	}
+	if err := os.Chmod(staging, 0o700); err != nil {
 		return err
 	}
 	digest, err := FileDigest(staging)

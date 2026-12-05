@@ -114,14 +114,44 @@ with_client: (opt: Options, args: [*]process.Inputs, store: []u8, headers: []u32
       }
 }
 
+has_tls12_flag: (args: [*]process.Inputs, store: []u8): Bool {
+  count: u32 = process.inputs_arg_count(args)
+  at: u32 = u32(1)
+  positional: Bool = false
+  found: Bool = false
+  while at < count && !positional {
+    token: []u8 = process.inputs_arg(args, store, at)
+    same(token, "--") ? { positional = true } |
+    same(token, "--tlsv1.2") ? { found = true } |
+    same(token, "-X") || same(token, "--request") || same(token, "-d") || same(token, "--data") || same(token, "--data-raw") ||
+    same(token, "-H") || same(token, "--header") || same(token, "-o") || same(token, "--output") || same(token, "--cacert") ||
+    same(token, "-m") || same(token, "--max-time") || same(token, "--tls-max") ? {
+      at = at + u32(1)
+    }
+    at = at + u32(1)
+  }
+  found
+}
+is_https_url: (url: []u8): Bool {
+  len(url) >= u32(8) &&
+  (url[0] == u8(104) || url[0] == u8(72)) &&
+  (url[1] == u8(116) || url[1] == u8(84)) &&
+  (url[2] == u8(116) || url[2] == u8(84)) &&
+  (url[3] == u8(112) || url[3] == u8(80)) &&
+  (url[4] == u8(115) || url[4] == u8(83)) &&
+  url[5] == u8(58) && url[6] == u8(47) && url[7] == u8(47)
+}
+
 execute: (opt: Options, args: [*]process.Inputs, store: []u8, headers: []u32): i32 {
   opt.help || opt.version ? {
     shown: Bool = opt.help ? { print_usage() } | { host.host_write_all(host.host_stdout(), str_bytes("oakcurl 0.1 (HTTP/1.1 HTTP/2 HTTP/3 TLS QUIC)\n")) }
     shown ? i32(0) | i32(23)
   } | {
     roots: []u8 = process.inputs_arg(args, store, opt.roots_arg)
+    addr: []u8 = process.inputs_arg(args, store, opt.url_arg)
     version: tls.Version = opt.max12 ? { .Tls12 } | opt.tls13 ? { .Tls13 } | { .Negotiate }
-    rc: i32 = !is_valid_utf8(roots) ? i32(2) | {
+    rc: i32 = !is_valid_utf8(roots) ? i32(2) |
+      has_tls12_flag(args, store) && !is_https_url(addr) ? i32(3) | {
       ca_path: string = str_from_utf8(roots)
       with_client(opt, args, store, headers, http.client(opt.protocol, version, ca_path))
     }

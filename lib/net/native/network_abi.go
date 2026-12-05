@@ -26,7 +26,11 @@ func addHandle[T any](table *handles[T], value T, err error) C.int64_t {
 
 //export oak_http_client
 func oak_http_client(protocol, version C.uint32_t, roots unsafe.Pointer, n C.size_t) C.int64_t {
-	c, err := newHTTPClient(uint32(protocol), uint32(version), textAt(roots, n))
+	rootPath, ok := checkedTextAt(roots, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	c, err := newHTTPClient(uint32(protocol), uint32(version), rootPath)
 	return addHandle(&webClients, c, err)
 }
 
@@ -62,12 +66,17 @@ func oak_http_fetch_mode(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsafe.P
 	if !ok {
 		return result(0, expired)
 	}
-	if count != 4 {
+	method, ok1 := checkedTextAt(m, mn)
+	urlStr, ok2 := checkedTextAt(u, un)
+	media, ok3 := checkedTextAt(ct, cn)
+	body, ok4 := checkedBytesAt(p, n)
+	dst, ok5 := checkedBytesAt(out, cap)
+	if count != 4 || meta == nil || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 		return result(0, invalid)
 	}
 	ctx, cancel := deadline(uint32(ms))
 	defer cancel()
-	info, err := fetchFromOak(c, ctx, textAt(m, mn), textAt(u, un), textAt(ct, cn), bytesAt(p, n), bytesAt(out, cap), direct != 0)
+	info, err := fetchFromOak(c, ctx, method, urlStr, media, body, dst, direct != 0)
 	if err != nil {
 		return result(0, err)
 	}
@@ -77,23 +86,28 @@ func oak_http_fetch_mode(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsafe.P
 
 //export oak_http_client_close
 func oak_http_client_close(id C.int64_t) {
-	if c, ok := webClients.get(int64(id)); ok {
-		webClients.remove(int64(id))
+	if c, ok := webClients.take(int64(id)); ok {
 		c.close()
 	}
 }
 
 //export oak_tcp_listen
 func oak_tcp_listen(a unsafe.Pointer, an C.size_t, c unsafe.Pointer, cn C.size_t, k unsafe.Pointer, kn C.size_t) C.int64_t {
+	addr, ok1 := checkedTextAt(a, an)
+	cert, ok2 := checkedTextAt(c, cn)
+	key, ok3 := checkedTextAt(k, kn)
+	if !ok1 || !ok2 || !ok3 {
+		return result(0, invalid)
+	}
 	var conf *tls.Config
 	if cn != 0 || kn != 0 {
 		var err error
-		conf, err = serverTLS(textAt(c, cn), textAt(k, kn), "")
+		conf, err = serverTLS(cert, key, "")
 		if err != nil {
 			return result(0, err)
 		}
 	}
-	ln, err := net.Listen("tcp", textAt(a, an))
+	ln, err := net.Listen("tcp", addr)
 	if err == nil && conf != nil {
 		ln = tls.NewListener(ln, conf)
 	}
@@ -112,13 +126,17 @@ func oak_tcp_accept(id C.int64_t) C.int64_t {
 
 //export oak_tcp_dial
 func oak_tcp_dial(a unsafe.Pointer, an C.size_t, secure, version C.uint32_t, roots unsafe.Pointer, rn C.size_t, ms C.uint32_t) C.int64_t {
+	addr, ok1 := checkedTextAt(a, an)
+	rootPath, ok2 := checkedTextAt(roots, rn)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
 	ctx, cancel := deadline(uint32(ms))
 	defer cancel()
-	addr := textAt(a, an)
 	var conn net.Conn
 	var err error
 	if secure != 0 {
-		conf, e := clientTLS(uint32(version), textAt(roots, rn))
+		conf, e := clientTLS(uint32(version), rootPath)
 		if e != nil {
 			return result(0, e)
 		}
@@ -131,8 +149,7 @@ func oak_tcp_dial(a unsafe.Pointer, an C.size_t, secure, version C.uint32_t, roo
 
 //export oak_tcp_stop
 func oak_tcp_stop(id C.int64_t) {
-	if ln, ok := tcpListeners.get(int64(id)); ok {
-		tcpListeners.remove(int64(id))
+	if ln, ok := tcpListeners.take(int64(id)); ok {
 		_ = ln.Close()
 	}
 }
@@ -143,7 +160,11 @@ func oak_net_stream_io(id C.int64_t, p unsafe.Pointer, n C.size_t, write, ms C.u
 	if !ok {
 		return result(0, expired)
 	}
-	count, err := streamIO(s, bytesAt(p, n), write != 0, uint32(ms))
+	buf, ok := checkedBytesAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	count, err := streamIO(s, buf, write != 0, uint32(ms))
 	return result(int64(count), err)
 }
 
@@ -164,8 +185,7 @@ func oak_net_stream_finish(id C.int64_t) C.int64_t {
 
 //export oak_net_stream_close
 func oak_net_stream_close(id C.int64_t) {
-	if s, ok := byteStreams.get(int64(id)); ok {
-		byteStreams.remove(int64(id))
+	if s, ok := byteStreams.take(int64(id)); ok {
 		if q, ok := s.(*quic.Stream); ok {
 			q.CancelRead(0)
 		}
@@ -175,7 +195,11 @@ func oak_net_stream_close(id C.int64_t) {
 
 //export oak_udp_bind
 func oak_udp_bind(p unsafe.Pointer, n C.size_t) C.int64_t {
-	addr, err := net.ResolveUDPAddr("udp", textAt(p, n))
+	addrStr, ok := checkedTextAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	addr, err := net.ResolveUDPAddr("udp", addrStr)
 	if err != nil {
 		return result(0, invalid)
 	}
@@ -192,17 +216,26 @@ func oak_udp_send(id C.int64_t, a unsafe.Pointer, an C.size_t, p unsafe.Pointer,
 	if !ok {
 		return result(0, expired)
 	}
-	addr, err := netip.ParseAddrPort(textAt(a, an))
+	addrStr, ok1 := checkedTextAt(a, an)
+	payload, ok2 := checkedBytesAt(p, n)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
+	addr, err := netip.ParseAddrPort(addrStr)
 	if err != nil {
 		return result(0, invalid)
 	}
-	sent, err := s.send(addr, bytesAt(p, n), uint32(ms))
+	sent, err := s.send(addr, payload, uint32(ms))
 	return result(int64(sent), err)
 }
 
 //export oak_udp_dial
 func oak_udp_dial(p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
-	s, err := dialUDP(textAt(p, n), uint32(ms))
+	addrStr, ok := checkedTextAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	s, err := dialUDP(addrStr, uint32(ms))
 	return addHandle(&udpSockets, s, err)
 }
 
@@ -212,7 +245,11 @@ func oak_udp_send_connected(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.uin
 	if !ok {
 		return result(0, expired)
 	}
-	sent, err := s.send(netip.AddrPort{}, bytesAt(p, n), uint32(ms))
+	payload, ok := checkedBytesAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	sent, err := s.send(netip.AddrPort{}, payload, uint32(ms))
 	return result(int64(sent), err)
 }
 
@@ -222,7 +259,11 @@ func oak_udp_receive_payload(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.ui
 	if !ok {
 		return result(0, expired)
 	}
-	return result(s.receive(bytesAt(p, n), nil, uint32(ms)))
+	dst, ok := checkedBytesAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	return result(s.receive(dst, nil, uint32(ms)))
 }
 
 //export oak_udp_batch
@@ -231,10 +272,15 @@ func oak_udp_batch(id C.int64_t, writing C.uint32_t, p unsafe.Pointer, n C.size_
 	if !ok {
 		return result(0, expired)
 	}
-	if count > maxUDPBatch {
+	buf, ok := checkedBytesAt(p, n)
+	if !ok || count > maxUDPBatch || (count > 0 && sizes == nil) {
 		return result(0, invalid)
 	}
-	done, err := s.batch(writing != 0, bytesAt(p, n), uint32(width), unsafe.Slice((*uint32)(sizes), int(count)), uint32(ms))
+	var sizeSlice []uint32
+	if count > 0 {
+		sizeSlice = unsafe.Slice((*uint32)(sizes), int(count))
+	}
+	done, err := s.batch(writing != 0, buf, uint32(width), sizeSlice, uint32(ms))
 	return result(int64(done), err)
 }
 
@@ -244,14 +290,16 @@ func oak_udp_send_addr_port(id C.int64_t, peer unsafe.Pointer, count C.size_t, z
 	if !ok {
 		return result(0, expired)
 	}
-	if count != 1 {
+	zoneStr, ok1 := checkedTextAt(zone, zn)
+	payload, ok2 := checkedBytesAt(p, n)
+	if count != 1 || peer == nil || !ok1 || !ok2 {
 		return result(0, invalid)
 	}
-	addr, err := (*addrPortValue)(peer).addrPort(textAt(zone, zn))
+	addr, err := (*addrPortValue)(peer).addrPort(zoneStr)
 	if err != nil {
 		return result(0, err)
 	}
-	sent, err := s.send(addr, bytesAt(p, n), uint32(ms))
+	sent, err := s.send(addr, payload, uint32(ms))
 	return result(int64(sent), err)
 }
 
@@ -261,7 +309,12 @@ func oak_udp_receive(id C.int64_t, p unsafe.Pointer, n C.size_t, peer unsafe.Poi
 	if !ok {
 		return result(0, expired)
 	}
-	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(peer, pn)}, uint32(ms)))
+	dst, ok1 := checkedBytesAt(p, n)
+	peerBuf, ok2 := checkedBytesAt(peer, pn)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
+	return result(s.receive(dst, &udpSource{name: peerBuf}, uint32(ms)))
 }
 
 //export oak_udp_receive_addr_port
@@ -270,16 +323,17 @@ func oak_udp_receive_addr_port(id C.int64_t, p unsafe.Pointer, n C.size_t, peer 
 	if !ok {
 		return result(0, expired)
 	}
-	if count != 1 {
+	dst, ok1 := checkedBytesAt(p, n)
+	zoneBuf, ok2 := checkedBytesAt(zone, zn)
+	if count != 1 || peer == nil || !ok1 || !ok2 {
 		return result(0, invalid)
 	}
-	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(zone, zn), peer: (*addrPortValue)(peer)}, uint32(ms)))
+	return result(s.receive(dst, &udpSource{name: zoneBuf, peer: (*addrPortValue)(peer)}, uint32(ms)))
 }
 
 //export oak_udp_close
 func oak_udp_close(id C.int64_t) {
-	if s, ok := udpSockets.get(int64(id)); ok {
-		udpSockets.remove(int64(id))
+	if s, ok := udpSockets.take(int64(id)); ok {
 		_ = s.Close()
 	}
 }
@@ -300,14 +354,18 @@ func oak_net_port(id C.int64_t) C.int64_t {
 
 //export oak_quic_listen
 func oak_quic_listen(a unsafe.Pointer, an C.size_t, c unsafe.Pointer, cn C.size_t, k unsafe.Pointer, kn C.size_t, proto unsafe.Pointer, pn C.size_t) C.int64_t {
-	if pn == 0 || pn > 255 {
+	addr, ok1 := checkedTextAt(a, an)
+	cert, ok2 := checkedTextAt(c, cn)
+	key, ok3 := checkedTextAt(k, kn)
+	alpn, ok4 := checkedTextAt(proto, pn)
+	if pn == 0 || pn > 255 || !ok1 || !ok2 || !ok3 || !ok4 {
 		return result(0, invalid)
 	}
-	conf, err := serverTLS(textAt(c, cn), textAt(k, kn), textAt(proto, pn))
+	conf, err := serverTLS(cert, key, alpn)
 	if err != nil {
 		return result(0, err)
 	}
-	ln, err := quic.ListenAddr(textAt(a, an), conf, nil)
+	ln, err := quic.ListenAddr(addr, conf, nil)
 	return addHandle(&quicListeners, ln, err)
 }
 
@@ -325,17 +383,20 @@ func oak_quic_accept(id C.int64_t, ms C.uint32_t) C.int64_t {
 
 //export oak_quic_dial
 func oak_quic_dial(a unsafe.Pointer, an C.size_t, proto unsafe.Pointer, pn C.size_t, roots unsafe.Pointer, rn C.size_t, ms C.uint32_t) C.int64_t {
-	if pn == 0 || pn > 255 {
+	addr, ok1 := checkedTextAt(a, an)
+	alpn, ok2 := checkedTextAt(proto, pn)
+	rootPath, ok3 := checkedTextAt(roots, rn)
+	if pn == 0 || pn > 255 || !ok1 || !ok2 || !ok3 {
 		return result(0, invalid)
 	}
-	conf, err := clientTLS(13, textAt(roots, rn))
+	conf, err := clientTLS(13, rootPath)
 	if err != nil {
 		return result(0, err)
 	}
-	conf.NextProtos = []string{textAt(proto, pn)}
+	conf.NextProtos = []string{alpn}
 	ctx, cancel := deadline(uint32(ms))
 	defer cancel()
-	conn, err := quic.DialAddr(ctx, textAt(a, an), conf, nil)
+	conn, err := quic.DialAddr(ctx, addr, conf, nil)
 	return addHandle(&quicConns, conn, err)
 }
 
@@ -359,16 +420,14 @@ func oak_quic_stream(id C.int64_t, open, ms C.uint32_t) C.int64_t {
 
 //export oak_quic_close
 func oak_quic_close(id C.int64_t) {
-	if c, ok := quicConns.get(int64(id)); ok {
-		quicConns.remove(int64(id))
+	if c, ok := quicConns.take(int64(id)); ok {
 		_ = c.CloseWithError(0, "")
 	}
 }
 
 //export oak_quic_stop
 func oak_quic_stop(id C.int64_t) {
-	if ln, ok := quicListeners.get(int64(id)); ok {
-		quicListeners.remove(int64(id))
+	if ln, ok := quicListeners.take(int64(id)); ok {
 		_ = ln.Close()
 	}
 }

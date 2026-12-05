@@ -318,6 +318,7 @@ path_match_chunk: (pattern: []u8, start: u32, end: u32, name: []u8, at: u32): u3
         scalar: PathScalar = path_scalar_at(name, s)
         r = scalar.value
         s = scalar.next
+        r == u32(47) ? { failed = true }
       }
       p = p + u32(1)
       negated: Bool = false
