@@ -9,7 +9,6 @@ import (
 	"github.com/SCKelemen/oak/borrowchecker"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/ice"
-	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -19,6 +18,11 @@ import (
 type inlineSourceCheck struct {
 	diagnostics []*diagnostic.Diagnostic
 	unchanged   *SemanticModel
+	// made says that the program as written was checked and accepted: by
+	// the type checker and the borrow checker, at their gates, under the
+	// compilation's profile. Its diagnostics are the program's, and a
+	// check that follows it is read for its errors alone (ofSecondCheck).
+	made bool
 	// expanded says that a call was expanded: the program as written was
 	// checked and accepted, and the tree the lanes read is another.
 	expanded bool
@@ -76,6 +80,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, loans...)
 		ice.Resume(outer)
 		sourceCheck.unchanged = &SemanticModel{Tree: &source, TypeChecker: tc}
+		sourceCheck.made = true
 		sourceCheck.copies = moved.copiesOf(copies)
 		for node, copied := range copies {
 			call, isCall := node.(*ast.InvocationExpression)
@@ -239,43 +244,34 @@ func checkProgramLoans(program *ast.Program, tc *typechecker.TypeChecker) []*dia
 	return bc.Diagnostics()
 }
 
-// Report warnings retained by both checks once, while preserving obligations
-// visible only on the source and diagnostics introduced by a rewrite.
-func additionalInlineDiagnostics(current, source []*diagnostic.Diagnostic) []*diagnostic.Diagnostic {
-	if len(source) == 0 || len(current) == 0 {
+// ofSecondCheck returns what a check of the tree the lanes read adds to
+// what the program is told, once the program as written has been checked
+// (inlineCheckedCalls): the errors, and nothing else.
+//
+// The diagnostics of the first check are the program's. They were gated
+// where they were made, under the compilation's profile, and the model
+// lists them. The second check reads the same program with its helpers
+// expanded, or with a rewrite made, and what it finds beside an error is
+// either what the first check found, at the place the helper is written,
+// or a statement about the expansion: a helper's match copied into an arm
+// of its caller, where the name that stands for its parameter is narrowed,
+// has an arm that is unreachable there (OAK-T0203) or covered (OAK-T0202),
+// and the arm is reachable and needed in the helper as written. Such a
+// warning joined the build's list, so the strict profile refused in a
+// build a program that `oak vet --profile strict` accepts, with the advice
+// to remove an arm the program needs
+// (docs/spec/90-backend.md section 12). A warning, an information and a
+// recorded assumption of the second check are therefore not listed and
+// not gated.
+//
+// An error of the second check is not the program's either: with an
+// expansion made it is the compiler's (refuseExpansion).
+//
+// Where no first check was made the one check there is reads the program
+// as written, and all it says is the program's.
+func (check inlineSourceCheck) ofSecondCheck(current []*diagnostic.Diagnostic) []*diagnostic.Diagnostic {
+	if !check.made {
 		return current
 	}
-	type site struct {
-		code, title, message, file, pkg string
-		severity                        diagnostic.DiagnosticSeverity
-		at                              lsp.Range
-	}
-	key := func(d *diagnostic.Diagnostic) site {
-		return site{d.Code, d.Title, d.Message, d.File, d.Package, d.Severity, d.Range}
-	}
-	reported := make(map[site][]*diagnostic.Diagnostic, len(source))
-	for _, d := range source {
-		k := key(d)
-		reported[k] = append(reported[k], d)
-	}
-	var additional []*diagnostic.Diagnostic
-	for _, d := range current {
-		k := key(d)
-		matches := reported[k]
-		found := false
-		for i, prior := range matches {
-			if reflect.DeepEqual(d.Data, prior.Data) && reflect.DeepEqual(d.Labels, prior.Labels) {
-				// Consume one matching observation so independent obligations
-				// at the same source position survive both passes.
-				matches[i] = matches[len(matches)-1]
-				reported[k] = matches[:len(matches)-1]
-				found = true
-				break
-			}
-		}
-		if !found {
-			additional = append(additional, d)
-		}
-	}
-	return additional
+	return diagnosticErrors(current)
 }

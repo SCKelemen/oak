@@ -1,0 +1,16 @@
+// A parameter repeats no declaration of its package
+// (docs/spec/83-modules.md section 3.4): `limit` is a binding of the
+// package, so the parameter `limit` of `g` is refused, as it is in the
+// same function without the type parameter and in the one with a
+// constraint. Found after the review: a generic function without a
+// constraint escaped the rule at package level as it did in a body, and
+// the program was accepted and gave 42.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.variable-of-the-package.template-of-the-package.oak
+// frontend: reject OAK-T1003
+limit: u32 = 9
+
+g[T]: (p: T, limit: u32): u32 = limit + 40
+
+main: (): i32 = g(u8(0), 2) == 42 ? 42 | 1

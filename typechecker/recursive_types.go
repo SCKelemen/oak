@@ -386,11 +386,33 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 	if decl == nil || v == nil || decl.Refinement != nil || len(decl.Variants) != 1 || v.Literal != nil || v.Name == nil || decl.Name == nil {
 		return false
 	}
-	if v.Name.Value != decl.Name.Value {
+	if !VariantNamesDeclaration(v, decl.Name.Value) {
 		return false
 	}
 	id, ok := v.Payload.(*ast.Identifier)
 	return ok && id.Value == decl.Name.Value
+}
+
+// VariantNamesDeclaration reports whether a variant stands under the name
+// of its declaration: the one variant of a type that is another type
+// (`Ow: type = u16`), of a declaration that names itself, of a record and
+// of a record composition. declared is the declaration's name as a stage
+// reads it: the written name in the root, and the internal name in any
+// other package, where the variant of a type that is another type keeps
+// the written name as its label, as every variant does
+// (docs/spec/83-modules.md section 7; compiler/own_variant.go). Every
+// stage that tells such a declaration by its variant's name asks here: a
+// comparison of the two names alone takes the declaration for a sum type
+// in every package but the root (requests note, D88).
+func VariantNamesDeclaration(variant *ast.ADTVariant, declared string) bool {
+	if variant == nil || variant.Name == nil {
+		return false
+	}
+	if variant.Name.Value == declared {
+		return true
+	}
+	_, written, internal := modules.Demangle(declared)
+	return internal && written == variant.Name.Value
 }
 
 // DeclaredAsItself reports whether decl is the spelling `X: type = X`: the

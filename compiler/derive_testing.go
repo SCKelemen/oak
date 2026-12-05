@@ -174,13 +174,25 @@ func (d *deriver) testCommandType(kind string, fn *ast.FunctionStatement) (*ast.
 			return bad("(command: TestCommand): Option[T]")
 		}
 		option, ok := fn.ReturnType.(*ast.IndexExpression)
-		if !ok || option.Dot || !isIdentifierType(option.Left, "Option") {
+		if !ok || option.Dot {
+			return bad("(command: TestCommand): Option[T]")
+		}
+		// The Option is the declaration the result names, as the module
+		// pass resolved it in the scope of the request: the library's, or
+		// the package's own, which stands in the program under the
+		// package's name for it. The helper writes that declaration
+		// (testDecodeHelper). Read by its text, a package's own `Option`
+		// was no Option, and the request the root is given was refused in
+		// a package (library request D87).
+		head, ok := option.Left.(*ast.Identifier)
+		if !ok || declaredName(head.Value) != "Option" {
 			return bad("(command: TestCommand): Option[T]")
 		}
 		ident, ok := option.Index.(*ast.Identifier)
 		if !ok {
 			return bad("(command: TestCommand): Option[T]")
 		}
+		d.result = head.Value
 		return ident, true
 	}
 	return nil, false
@@ -414,5 +426,5 @@ func (d *deriver) testDecodeHelper(name, typeName string, decl *ast.ADTType, nod
 		}
 		chain = s.cond(s.and(conditions...), s.block(s.expr(s.variant("Some", v.construct(s, typeName, fields)))), chain)
 	}
-	return s.fn(name, []*ast.FunctionParameter{s.param("command", s.id("TestCommand"))}, s.app("Option", s.id(typeName)), s.expr(chain)), true
+	return s.fn(name, []*ast.FunctionParameter{s.param("command", s.id("TestCommand"))}, s.app(d.result, s.id(typeName)), s.expr(chain)), true
 }
