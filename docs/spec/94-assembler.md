@@ -8831,8 +8831,12 @@ contract, whether it is a float, a constant index through it, and, where
 no guard was handed over, the constructor's own case, which refuses it.
 The Go serializer of the lowering written in Oak (`asm/syntax.go`)
 leaves a theorem with a construction to the Go lowering, as it does one
-under any other name. No call is read by its spelling once the checker
-has marked it: a constant index through a construction (`t[u8(1)]`,
+under any other name. The checker's binding decides where the call carries one, both ways:
+a call it bound to the builtin (`ast.CallIntrinsic`), such as the
+`u8(0)` the compiler writes for a derived check beside a refinement
+named `u8`, is the constructor and has no predicate (`guardOf`); a call
+without a binding is read by its name among the guards. No call is read
+by its spelling once the checker has marked it: a constant index through a construction (`t[u8(1)]`,
 whose predicate fails) was read as the constant, and the theorem
 decided where the program traps. The functions of `asm/` that read a
 call or a type by its name are listed with what keeps a refinement from
@@ -9066,6 +9070,30 @@ a result, the caller in C), `asm/builtin_type_name_test.go` (ten
 builtin names beside a refinement, a record and a sum type under each:
 neither the name nor a record with a field of it is read; a fixed
 width is the builtin; a refinement under its own name is its base).
+
+**The inputs of a trap witness (2026-12-05).** A body without a
+summarized loop whose two-way trap-domain obligation is not proven is
+"witness-checked", and built, unless a witness run shows the two sides
+trapping on different inputs (`machineTrapsWhereOakYields`,
+`oakTrapsWhereMachineYields`). Those runs took the grid alone, so a
+difference on an input the grid does not hold was never a mismatch: a
+machine body that traps at `b = 1234`, on a negative `i32`, or at the
+minimum, against an Oak body that returns its argument there, was
+witness-checked although the refuted obligation printed the very input.
+A trap witness now runs three sets (`trapWitnessInputs`). First the
+input the refuted obligation names: the decision's model, laid over an
+input of the grid and taking the names the grid binds (scalars and span
+lengths), so it is a witness only once both sides ran on it; an element
+or a package cell the model chose is not carried. Then the grid. Then
+the edges of "The inputs of a witness", ordered one value at a time
+across the parameters, each of the last two sets under the same budget
+of runs. A mismatch needs what it needed before: the machine's run
+trapping and the Oak run yielding without a trap of its own, or the
+reverse. What stays open: an obligation the deciders leave undecided
+names no input, and a constant only the machine compares with is then
+reached only if the grid or an edge holds it; a vector result has no
+witness run; a body with a summarized loop takes the loop witness's
+inputs. No verdict rises: the wider inputs can only refute.
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is

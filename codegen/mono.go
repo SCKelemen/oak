@@ -106,24 +106,7 @@ func (cg *CodeGenerator) specializeADT(template *ast.ADTType, inst typechecker.I
 // or a function type is that type (typechecker/structural_atoms.go), and
 // everything else a type name.
 func argumentExpression(atom string) ast.Expression {
-	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
-		return structural
-	}
-	numeric := len(atom) > 0
-	for i := 0; i < len(atom); i++ {
-		if atom[i] < '0' || atom[i] > '9' {
-			numeric = false
-			break
-		}
-	}
-	if numeric {
-		value := int64(0)
-		for i := 0; i < len(atom); i++ {
-			value = value*10 + int64(atom[i]-'0')
-		}
-		return &ast.IntegerLiteral{Value: value}
-	}
-	return &ast.Identifier{Value: atom}
+	return typechecker.ArgumentAtomSyntax(atom)
 }
 
 // genericAnnotationName resolves a generic type annotation expression
@@ -178,7 +161,9 @@ func flattenAnnotationApplication(expr ast.Expression) (string, []ast.Expression
 func annotationAtom(expr ast.Expression) (string, bool) {
 	switch t := expr.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value), true
+		// The number the program wrote, as the checker names the instance
+		// (docs/spec/20-types.md section 11.0).
+		return typechecker.ValueArgumentAtom(t), true
 	case *ast.Identifier:
 		if t.Value == "" || t.Value == "*" {
 			return "", false // view/span markers are not type arguments

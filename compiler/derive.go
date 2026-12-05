@@ -243,14 +243,14 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 		// The formatter threads a text builder over the caller's span and
 		// finishes it: derived bodies use the library's flat spellings, which
 		// the library sugar resolves afterwards (compiler/stdlib.go).
-		fn.Body = s.call("finish_text", s.call(helper, s.call("text_builder"), s.id(fn.Parameters[1].Name.Value), s.id(fn.Parameters[0].Name.Value)))
+		fn.Body = s.callOfMember("finish_text", s.callOfHelper(helper, s.callOfMember("text_builder"), s.id(fn.Parameters[1].Name.Value), s.id(fn.Parameters[0].Name.Value)))
 		return
 	}
 	args := make([]ast.Expression, 0, len(fn.Parameters))
 	for _, param := range fn.Parameters {
 		args = append(args, s.id(param.Name.Value))
 	}
-	fn.Body = s.call(helper, args...)
+	fn.Body = s.callOfHelper(helper, args...)
 }
 
 // helperContext is the resolution context of generated syntax: the owning
@@ -474,7 +474,7 @@ func (d *deriver) equalTerm(s *synth, left, right ast.Expression, typeExpr ast.E
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, left, right), true
+	return s.callOfHelper(helper, left, right), true
 }
 
 func (d *deriver) hashHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
@@ -535,7 +535,7 @@ func (d *deriver) hashTerm(s *synth, value ast.Expression, typeExpr ast.Expressi
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, value), true
+	return s.callOfHelper(helper, value), true
 }
 
 func sameIdentifierType(a, b ast.Expression) bool {
@@ -696,7 +696,7 @@ func (d *deriver) compareTerm(s *synth, ordering string, left, right func() ast.
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, left(), right()), true
+	return s.callOfHelper(helper, left(), right()), true
 }
 
 // isSpanOfU8 recognizes the `[*]u8` destination parameter.
@@ -743,9 +743,9 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 			[]*ast.FunctionParameter{g.param("b", g.id("TextBuilder")), g.param("dst", g.span(g.id("u8"))), g.param("v", g.id("i64"))},
 			g.id("TextBuilder"),
 			g.cond(g.lt(g.id("v"), g.intLit(0)),
-				g.call("append_u64", g.call("append_rune", g.id("b"), g.id("dst"), g.u32(45)), g.id("dst"),
-					g.add(g.call("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
-				g.call("append_u64", g.id("b"), g.id("dst"), g.call("u64_bits_i64", g.id("v"))))))
+				g.callOfMember("append_u64", g.callOfMember("append_rune", g.id("b"), g.id("dst"), g.u32(45)), g.id("dst"),
+					g.add(g.callOfBuiltin("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
+				g.callOfMember("append_u64", g.id("b"), g.id("dst"), g.callOfBuiltin("u64_bits_i64", g.id("v"))))))
 	}
 	short := modules.DemangleText(d.spell(typeName))
 	if index := strings.LastIndexByte(short, '.'); index >= 0 && !strings.Contains(short[:index], "[") {
@@ -753,7 +753,7 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 	}
 	s := newSynth(d.helperContext(decl, name), d.generatedFor("format", typeName))
 	literal := func(builder func() ast.Expression, text string) ast.Expression {
-		return s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str(text)))
+		return s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str(text)))
 	}
 	var body ast.Expression
 	if shape, isRecord := recordShape(decl); isRecord {
@@ -801,7 +801,7 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 			if !ok {
 				return nil, false
 			}
-			arms = append(arms, s.arm(variant.Name.Value, "x", s.call("append_rune", term, s.id("dst"), s.u32(41))))
+			arms = append(arms, s.arm(variant.Name.Value, "x", s.callOfMember("append_rune", term, s.id("dst"), s.u32(41))))
 		}
 		body = s.match(s.id("v"), arms...)
 	}
@@ -825,19 +825,19 @@ func (d *deriver) formatTerm(s *synth, builder func() ast.Expression, value ast.
 		switch {
 		case ident.Value == "Bool":
 			return s.cond(value,
-				s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str("true"))),
-				s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str("false")))), true
+				s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str("true"))),
+				s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str("false")))), true
 		case signedFormatTypes[ident.Value]:
-			return s.call(signedFormatHelper, builder(), s.id("dst"), s.conv("i64", value)), true
+			return s.callOfHelper(signedFormatHelper, builder(), s.id("dst"), s.conv("i64", value)), true
 		default:
-			return s.call("append_u64", builder(), s.id("dst"), s.conv("u64", value)), true
+			return s.callOfMember("append_u64", builder(), s.id("dst"), s.conv("u64", value)), true
 		}
 	}
 	helper, ok := d.helper("format", declared, node)
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, builder(), s.id("dst"), value), true
+	return s.callOfHelper(helper, builder(), s.id("dst"), value), true
 }
 
 // spell returns the type text a generated signature uses for a type name:
@@ -946,7 +946,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 func (d *deriver) argumentAtom(arg ast.Expression) (string, bool) {
 	switch a := arg.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", a.Value), true
+		return typechecker.ValueArgumentAtom(a), true
 	case *ast.Identifier:
 		if derivePrimitives[a.Value] || a.Value == "string" {
 			return a.Value, true
@@ -989,7 +989,7 @@ func spellType(expr ast.Expression) string {
 	case *ast.Identifier:
 		return t.Value
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value)
+		return typechecker.ValueArgumentAtom(t)
 	case *ast.IndexExpression:
 		if base, args, ok := flattenApplication(t); ok {
 			spelled := make([]string, 0, len(args))
@@ -1082,7 +1082,7 @@ func (d *deriver) reservedZeroHelper(name, typeName string, decl *ast.ADTType, n
 				if !ok {
 					return nil, false
 				}
-				statements = append(statements, s.assign("ok", s.and(s.id("ok"), s.call(helper, value))))
+				statements = append(statements, s.assign("ok", s.and(s.id("ok"), s.callOfHelper(helper, value))))
 			}
 		}
 	}
