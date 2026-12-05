@@ -1283,6 +1283,26 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a builtin type's name is read in a package as in one file
+
+Written alone where a type stands, a builtin type's name is the builtin,
+whatever the program declares under it (`20-types.md` §11.0c). The pass
+that elaborates a package took every identifier spelled like a declaration
+of the package, or like a name the file imports, for that declaration, so
+one text had two meanings by the package it stood in (requests note,
+D85). The pass leaves the name as written where a type stands, and where
+it is called beside a declaration that is no refinement (`83-modules.md`
+§7). The verdict of one file is the one kept. No code is new and none is
+renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| a type error of the declaration (`OAK-T1101`, `OAK-T0603` and others) | accepted, as in one file | A text that writes a builtin type's name alone where a type stands and stores a value of the builtin, in a package that is not the root and declares a type under the name, or in a file that imports the name or opens its package: `held: u8` with 3 beside `u8: type = u16 where value > 5` |
+| accepted, with the declaration's width | `OAK-T1501`, as in one file | The same text with a value only the declaration holds: `held: u8` with 300 |
+| `OAK-T1001` | accepted, as in one file | A call of the name beside a declaration that is no refinement (a struct, a sum type, a type that is another type), in such a package or file: the builtin's conversion |
+| accepted, or refused by the declaration's predicate | `OAK-M0107` | A file that imports the name and writes it only where a type stands: nothing of the import is used |
+| `OAK-T0602` | accepted | A refinement in such a package or file whose base is written with a builtin type's name that the file imports: the base is the builtin |
+
 ### 2026-12-04: a builtin type's name is placed as it is checked
 
 Where a type is written, a name of a builtin type is read as the builtin,

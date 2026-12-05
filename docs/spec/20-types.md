@@ -645,6 +645,19 @@ record literal of a struct's name, a variant of a sum type's. Inside a
 declaration that has a type parameter of the name, the name is the
 parameter (§11.0b).
 
+The rule is the same in every package. A package that is not the root may
+declare the type, and a file may import the name or open its package; the
+pass that gives a package's declarations their internal names leaves a
+builtin type's name as it is written where a type stands
+(`83-modules.md` §7), so the position is the builtin there as it is in
+one file: a field annotated `u8` in a package that declares
+`u8: type = u16 where value > 5` is a byte, and 300 is no value of it. A
+call of the name is the declaration's where the declaration in scope is a
+refinement, whose construction a call is in every scope (§12), and the
+builtin's conversion beside any other declaration of the name, in a
+package as in one file. A qualified name (`m.u8`) is the declaration,
+written with its package.
+
 Every stage reads the name so: the type the checker gives the position,
 the layout of a record and of a tagged union with such a field or payload
 (`40-records.md` §6), the number `size_of` returns, the bytes the size
@@ -679,7 +692,14 @@ builtin names are refused as types that hold themselves, although each
 name is the builtin where it is written. That is what the stages do
 today and no rule of the language: accepted, such a program builds, and
 the default mode of `oak prove` does not end on it. Whether it should be
-accepted belongs to road map decision Q74.
+accepted belongs to road map decision Q74. In a package that is not the
+root the search follows the name in the package's scope, to its own
+declaration of the spelling or to the one it imports under it, so the
+same declarations are refused there as in one file. Two packages with one
+import are another arrangement and no cycle: where `a` imports `u16`
+from `b` and declares `u8: type = u16 where value > 5`, and `b` declares
+`u16: type = u8 where value > 5`, nothing under `u8` is in scope in `b`,
+each base is the builtin, and the module is accepted.
 
 `internal/builtinnamed` holds this reading with a table: each kind of
 declaration under each such spelling in each position a type is written
