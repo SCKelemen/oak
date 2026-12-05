@@ -325,8 +325,8 @@ var kinds = []kind{
 	{
 		library:   true,
 		name:      "list-under-a-span",
-		decls:     "put: (s: [*]u8): u8 {\n  s[1] = s[0] + s[2]\n  s[1]\n}\n",
-		twinDecls: "put: (s: [*]u8): u8 {\n  s[1] = s[0] + s[2]\n  s[1]\n}\n",
+		decls:     put,
+		twinDecls: put,
 		swaps:     [][2]string{{"x := put([7, 0, 9])", "a: [3]u8 = [7, 0, 9]\n  x := put(span(&a))"}},
 		use:       "argument", statements: []string{"x := put([7, 0, 9])"}, value: "u32(x)",
 	},
@@ -383,6 +383,75 @@ var kinds = []kind{
 		},
 		value: "words[0] + words[1] + words[2] + words[3]",
 	},
+	// The three forms where a body is read another way: in an instance
+	// of a generic function, whose body the first check reads once for
+	// each instance and under the instance's own positions, and in a
+	// function of a module of the file.
+	{
+		name:      "list-under-a-span",
+		decls:     put + "tail_of[T]: (seed: T): u8 {\n  t: [*]u8 = [1, 2, 0]\n  t[2] = t[0] + t[1]\n  t[2] + put([2, 0, 3])\n}\n",
+		twinDecls: put + "tail_of[T]: (seed: T): u8 {\n  a: [3]u8 = [1, 2, 0]\n  t: [*]u8 = span(&a)\n  t[2] = t[0] + t[1]\n  b: [3]u8 = [2, 0, 3]\n  t[2] + put(span(&b))\n}\n",
+		use:       "in-a-generic-function", statements: []string{"x := tail_of[u8](1)", "y := tail_of[u16](1)"}, value: "u32(x) + u32(y)",
+	},
+	{
+		name:      "list-under-a-span",
+		decls:     moduleOf("pub " + put + "pub total: (): u32 {\n  t: [*]u8 = [1, 2, 0]\n  t[2] = t[0] + t[1]\n  u32(t[2]) + u32(put([7, 0, 6]))\n}\n"),
+		twinDecls: moduleOf("pub " + put + "pub total: (): u32 {\n  a: [3]u8 = [1, 2, 0]\n  t: [*]u8 = span(&a)\n  t[2] = t[0] + t[1]\n  b: [3]u8 = [7, 0, 6]\n  u32(t[2]) + u32(put(span(&b)))\n}\n"),
+		use:       "in-a-module", statements: []string{"x := " + Imported + ".total()"}, value: "x",
+	},
+	{
+		name:      "constructor-without-its-type",
+		decls:     indexed + "pick[T]: (seed: T): u32 {\n  x := .Int(16)\n  y := .Flag(true)\n" + arms("6") + "  a + b\n}\n",
+		twinDecls: indexed + "pick[T]: (seed: T): u32 {\n  x: Expr[i64] = .Int(16)\n  y: Expr[Bool] = .Flag(true)\n" + arms("6") + "  a + b\n}\n",
+		use:       "in-a-generic-function", statements: []string{"p := pick[u8](1)", "q := pick[u16](1)"}, value: "p + q",
+	},
+	{
+		name:      "constructor-without-its-type",
+		decls:     moduleOf("pub " + indexed + "pub pick: (): u32 {\n  x := .Int(16)\n  y := .Flag(true)\n" + arms("14") + "  a + b\n}\n"),
+		twinDecls: moduleOf("pub " + indexed + "pub pick: (): u32 {\n  x: Expr[i64] = .Int(16)\n  y: Expr[Bool] = .Flag(true)\n" + arms("14") + "  a + b\n}\n"),
+		use:       "in-a-module", statements: []string{"x := " + Imported + ".pick()"}, value: "x",
+	},
+	{
+		name:      "scalar-view-of-records",
+		decls:     pairs + "seen[T]: (seed: T): u32 {\n  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 2, hi: 3 }]\n  words: []u32 = view_as[u32](view(&pairs))\n  words[0] + words[1] + words[2] + words[3]\n}\n",
+		twinDecls: "seen[T]: (seed: T): u32 {\n  flat: [4]u32 = [1, 2, 2, 3]\n  words: []u32 = view(&flat)\n  words[0] + words[1] + words[2] + words[3]\n}\n",
+		use:       "in-a-generic-function", statements: []string{"p := seen[u8](1)", "q := seen[u16](1)"}, value: "p + q",
+	},
+	// The target of the view is the function's type parameter.
+	{
+		name:      "scalar-view-of-records",
+		decls:     pairs + "first_of[T]: (seed: T): T {\n  pairs: [2]Pair = [Pair { lo: 16, hi: 2 }, Pair { lo: 6, hi: 7 }]\n  words: []T = view_as[T](view(&pairs))\n  words[0]\n}\n",
+		twinDecls: "first_of: (seed: u32): u32 {\n  flat: [4]u32 = [16, 2, 6, 7]\n  words: []u32 = view(&flat)\n  words[0]\n}\n",
+		swaps:     [][2]string{{"first_of[u32](1)", "first_of(1)"}},
+		use:       "under-a-type-parameter", statements: []string{"p := first_of[u32](1)"}, value: "p",
+	},
+	{
+		name:      "scalar-view-of-records",
+		decls:     moduleOf("pub " + pairs + "pub seen: (): u32 {\n  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 7 }]\n  words: []u32 = view_as[u32](view(&pairs))\n  words[0] + words[1] + words[2] + words[3]\n}\n"),
+		twinDecls: moduleOf("pub seen: (): u32 {\n  flat: [4]u32 = [1, 2, 6, 7]\n  words: []u32 = view(&flat)\n  words[0] + words[1] + words[2] + words[3]\n}\n"),
+		use:       "in-a-module", statements: []string{"x := " + Imported + ".seen()"}, value: "x",
+	},
+}
+
+// put stores into the span it is handed and gives what it stored.
+const put = "put: (s: [*]u8): u8 {\n  s[1] = s[0] + s[2]\n  s[1]\n}\n"
+
+// arms reads the two constructors of indexed bound as x and y: a is
+// what the first gives, and b is 2.
+func arms(first string) string {
+	return "  a: u32 = x ? | .Int(n) => (n == 16 ? " + first + " | 7)\n  b: u32 = y ? | .Flag(f) => (f ? 2 | 9)\n"
+}
+
+// moduleOf is the declarations, each written with its pub, as the module
+// of the file.
+func moduleOf(declarations string) string {
+	var out strings.Builder
+	out.WriteString("module " + Imported + " {\n")
+	for _, line := range strings.Split(strings.TrimSuffix(declarations, "\n"), "\n") {
+		out.WriteString("  " + line + "\n")
+	}
+	out.WriteString("}\n")
+	return out.String()
 }
 
 // held is what a place adds to a program: declarations before the

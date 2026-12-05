@@ -3690,11 +3690,13 @@ record, a length, a sum, a function; the refinement constructed
 somewhere in the program, and constructed nowhere) at each place an
 instance stands (a local, a parameter, a result, a global, a field, an
 element, a payload, a layout query, a named type, a module of the
-file, a package the program imports), a list under a span, a
-constructor without its type and the scalar views, with no rewrite,
-with an identity of integers and of Bools in the same function and in
-another, and with the standard library as the only rewrite; each
-program beside its twin, the same program with the form written out. `TestABuildChecksEveryRowAgainAsItWasChecked` holds that a
+file, a package the program imports); a list under a span, a
+constructor without its type and the scalar views, each in a function,
+in an instance of a generic function and in a function of a module;
+with no rewrite, with an identity of integers and of Bools in the same
+function and in another, and with the standard library as the only
+rewrite; each program beside its twin, the same program with the form
+written out. `TestABuildChecksEveryRowAgainAsItWasChecked` holds that a
 build's front end accepts and emits every program as it does the twin,
 and that the forms only a check writes are refused where a program
 writes them. `TestEveryCorpusProgramIsCheckedAgainAsItWasChecked` makes
