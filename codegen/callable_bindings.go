@@ -120,7 +120,12 @@ func (cg *CodeGenerator) emitIndirectVariadicCall(call *ast.InvocationExpression
 		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: variadic callable element has no supported C type"))
 		return true
 	}
+	// The callee is a value, written as the program named it: in
+	// parentheses, so that no function-like macro of a header takes the
+	// call (the general call in emitExpressionFragment).
+	cg.output.WriteString("(")
 	cg.emitExpressionFragment(call.Function, tc)
+	cg.output.WriteString(")")
 	cg.emitVariadicArguments(fixed, cg.elementCType(element), call, tc)
 	return true
 }
