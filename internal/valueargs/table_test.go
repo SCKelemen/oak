@@ -315,6 +315,9 @@ func TestAValueArgumentIsHeldToItsKind(t *testing.T) {
 // value (docs/spec/20-types.md section 11.0a).
 func TestAnArgumentIsALiteral(t *testing.T) {
 	base := t.TempDir()
+	if keep := os.Getenv(envKeep); keep != "" {
+		base = keep
+	}
 	var lines []string
 	for index, form := range valueargs.Forms() {
 		got := run(filepath.Join(base, fmt.Sprintf("form-%02d", index)), form.Source, false)
@@ -350,6 +353,9 @@ func TestAnArgumentIsALiteral(t *testing.T) {
 // program wrote, in a name a C compiler takes.
 func TestAnArgumentNamesItsInstance(t *testing.T) {
 	base := t.TempDir()
+	if keep := os.Getenv(envKeep); keep != "" {
+		base = keep
+	}
 	var lines []string
 	for index, pair := range valueargs.Pairs() {
 		got := run(filepath.Join(base, fmt.Sprintf("pair-%02d", index)), pair.Source, false)
