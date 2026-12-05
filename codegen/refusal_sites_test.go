@@ -62,8 +62,12 @@ type refusalPlace struct {
 }
 
 // openRefusalPlaces is the number of sites recorded as open, over the
-// names, the messages and the checks of the C stage. It only falls.
-const openRefusalPlaces = 3
+// names, the messages and the checks of the C stage. It only falls, but
+// for a check that reads what `oak vet` does not have: the fourth is the
+// C stage's reading of the emitted unit for an export's symbol
+// (OAK-C0602, library request D73), which no command that generates no
+// code can make.
+const openRefusalPlaces = 4
 
 // failClosedNames records every name the emitter writes for what it cannot
 // emit (FailClosedPrefixes).
@@ -160,6 +164,7 @@ var cStageChecks = map[string]refusalPlace{
 	"checkSectionSpellings(":                     {1, open, "OAK-R0401 is a rule of the target's object format, and `oak vet` is given no target"},
 	"checkExportInternalNames(":                  {1, open, "OAK-F0102, OAK-F0108 and OAK-F0109 for a symbol the generated C uses: the names are the C stage's, and a build linked by the Oak assembler alone generates no C"},
 	"comp.checkAtomicAdmission(":                 {1, open, "OAK-R0402 is a rule of the target's processor, and `oak vet` is given no target"},
+	"checkHostExports(":                          {1, open, "OAK-C0602 for an export under a function the generated C names: which names a unit binds or calls is known once the unit is emitted, and `oak vet` generates no code and is given no target"},
 }
 
 // TestEveryEmitterRefusalIsRecorded holds the emitter's source to the
@@ -186,7 +191,7 @@ func TestEveryEmitterRefusalIsRecorded(t *testing.T) {
 	// Every statement of the stage that ends it early is one of those
 	// checks, or hands on what a step it called returned.
 	early := regexp.MustCompile(`return CBuildOutput\{\}, (.*)`).FindAllStringSubmatch(stage, -1)
-	if want := 7; len(early) != want {
+	if want := 8; len(early) != want {
 		t.Errorf("the C stage ends early at %d statements, and %d are recorded: a refusal it makes by itself is recorded in cStageChecks, with the check that refuses the program first", len(early), want)
 	}
 

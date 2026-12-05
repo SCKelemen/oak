@@ -1336,10 +1336,12 @@ renumbered.
 The diagnostic is made after the C is emitted, by the C stage, from what
 the C compiler and the preprocessor of the target say. So `oak vet`
 accepts a program that a build for one target refuses with it. Beside it
-that holds only of what the C stage reads of an export's symbol
+that holds of the few codes whose condition is a fact of the target or of
+the emitted unit: what the C stage reads of an export's symbol
 (`OAK-C0602` above and the second kind of `OAK-F0108`, `92-ffi.md`
-§2.9.3); `90-backend.md` §5b holds every restriction of the compiled
-lanes to `oak vet`. Which names a header defines is known to
+§2.9.3), `OAK-R0401` and `OAK-R0402`; `90-backend.md` §5b holds every
+restriction of the compiled lanes to `oak vet`. Which names a header
+defines is known to
 the C compiler of the target and to nothing before it. For the same
 reason the code has no case in `compiler/testdata/diagnostics`, whose
 programs are rejected before any C is written, and it is outside the
