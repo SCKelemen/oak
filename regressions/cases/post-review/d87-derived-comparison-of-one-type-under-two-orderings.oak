@@ -1,0 +1,49 @@
+// A package may derive a comparison of one type under two types named
+// `Ordering`: its own, and one of another package that it names through
+// the alias (docs/spec/83-modules.md section 6.6). Each request's result
+// names a declaration, and its function returns that one. Here the
+// record `Outer` is compared under both, and it holds an `Inner`, which
+// has a request of its own under the module's `Ordering`: the function
+// for `Outer` under the other package's calls one for `Inner` under the
+// other package's, which the compiler generates beside the first.
+// Found after the review: the derive took one `Ordering` for the whole
+// program, the one whose internal name sorts first, here that of `a`,
+// and refused both requests whose result is the module's own (OAK-M0202).
+// finding: library-language-requests-2026-11 D87
+// roadmap: A22
+// probe: fixes/probes/batch10/derive-compare-reads-its-packages-ordering/implementer/table/placed/ordering.m-nested-under-both.nested-modules.after
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+module a {
+  pub Ordering: type = Greater | Equal | Less
+}
+
+module m {
+  import("main/a")
+
+  Ordering: type = Less | Equal | Greater
+
+  Inner: type = struct { k: i32 }
+
+  Outer: type = struct { inner: Inner, y: i32 }
+
+  inner_cmp: (left: Inner, right: Inner): Ordering = derive.compare
+
+  outer_cmp_theirs: (left: Outer, right: Outer): a.Ordering = derive.compare
+
+  outer_cmp: (left: Outer, right: Outer): Ordering = derive.compare
+
+  pub run: (): i32 {
+    mine: Ordering = inner_cmp(Inner { k: 1 }, Inner { k: 2 })
+    theirs: a.Ordering = outer_cmp_theirs(Outer { inner: Inner { k: 3 }, y: 1 }, Outer { inner: Inner { k: 2 }, y: 9 })
+    again: Ordering = outer_cmp(Outer { inner: Inner { k: 2 }, y: 9 }, Outer { inner: Inner { k: 2 }, y: 9 })
+    first: i32 = mine ? | .Less => 30 | .Equal => 1 | .Greater => 3
+    second: i32 = theirs ? | .Less => 5 | .Equal => 4 | .Greater => 2
+    third: i32 = again ? | .Less => 5 | .Equal => 10 | .Greater => 6
+    first + second + third
+  }
+}
+
+main: (): i32 = m.run()

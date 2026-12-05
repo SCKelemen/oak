@@ -1078,7 +1078,10 @@ accepts exactly the encodings `test_encode` produces (range-checked, unused
 words zero) and returns `None` otherwise. The encoding is injective and
 canonical, so the command reducer moves through decodable commands toward the
 smallest payloads, and a target that rejects `None` with `test_assume` never
-executes an undecodable history. `Option` requires `import(std)`. Any other
+executes an undecodable history. `Option` requires `import(std)`; the
+decoder returns the `Option` its result names where the request is written
+(`83-modules.md` §6.6), the library's or one the program declares, in any
+package. Any other
 payload shape rejects (`OAK-M0203`); a wrong signature rejects (`OAK-M0202`).
 Model preconditions and legality remain the author's: derivation supplies the
 plumbing, not the semantics.
