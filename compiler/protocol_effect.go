@@ -163,6 +163,9 @@ type effectReader struct {
 	// reason is the first thing the reader met outside an index, in the
 	// value it reads, that it cannot say.
 	reason string
+	// blind is what the reader says of an index that stands in something
+	// it does not read (unread), empty outside one.
+	blind string
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
 	// is set aside.
@@ -220,20 +223,145 @@ const (
 	effectReference  = "a statement before it may store into through a reference to the record"
 )
 
+// The reader's rule, kind by kind.
+//
+// A statement of an effect is read where it stands (the top of the
+// effect, a branch, a block that a value holds) and in the order the
+// effect runs it. What the reader does with a store, an assignment and an
+// index in it depends on its kind, and on the kinds of the expressions
+// and of the patterns it holds. The three lists below say it for every
+// kind package ast declares. statement, visit and patternKind read them:
+// a kind that is not on its list is read as one that may store or assign
+// anything (unread), and what is refused for it says the kind and that
+// the projection does not read it. TestTheReaderOfAnEffectReadsItsEveryIndex
+// holds each list against the kinds the package declares, so a kind the
+// language grows fails the test until the list says what the reader does
+// with it.
+
+// effectHow is how the reader reads a kind of statement.
+type effectHow int
+
+const (
+	// effectUnreadKind is a kind the reader does not read, and the zero
+	// value: a kind that is not on the list is one. It may store or
+	// assign anything, so from it on no path of the record and no local
+	// is said, and an index in it is refused.
+	effectUnreadKind effectHow = iota
+	// effectReadKind is a kind statement has a case for.
+	effectReadKind
+	// effectDeclaringKind is a declaration: it stores and assigns
+	// nothing. The name it declares is no name of the guard, and it is
+	// walked for its indexes.
+	effectDeclaringKind
+	// effectClosedKind is a declaration whose bodies are its own (a
+	// module, a protocol, a concurrent test). It stores and assigns
+	// nothing of the effect's, the name it declares is no name of the
+	// guard, and what it holds is not the effect's to read. The checker
+	// refuses one in a body (OAK-T0000).
+	effectClosedKind
+)
+
+// effectStatementKind is the reader's rule for a kind of statement.
+type effectStatementKind struct {
+	how effectHow
+	// body says that the parser makes the kind in a body, so that an
+	// effect can hold one.
+	body bool
+	// rule is what the reader does with a store, an assignment and an
+	// index in a statement of the kind.
+	rule string
+}
+
+var effectStatements = map[reflect.Type]effectStatementKind{
+	reflect.TypeOf((*ast.IndexAssignmentStatement)(nil)): {effectReadKind, true, "a store, `p = v` or `p[i] = v`: the indexes of p are read from left to right, then v. At the top of the effect and with a value the reader can say, the path is that value from here on; in a branch, or with another value, the path is not said from here on. A store through something that is no path of the record leaves the record, or the local it stores into, unsaid"},
+	reflect.TypeOf((*ast.VariableDeclaration)(nil)):      {effectReadKind, true, "a local: its value is read. The local is its value until its block ends; with no value, or with one the reader cannot say, it is not said"},
+	reflect.TypeOf((*ast.AssignmentStatement)(nil)):      {effectReadKind, true, "an assignment to a name: its value is read. A local assigned in the block that declares it, with a value the reader can say, is that value from here on. Any other name is not said from here on: a local assigned in a branch or a loop, a name that is no local of the effect, the record assigned whole"},
+	reflect.TypeOf((*ast.ExpressionStatement)(nil)):      {effectReadKind, true, "an expression that stands as a statement (a conditional, a match, a block, a call): read as an expression (effectExpressions)"},
+	reflect.TypeOf((*ast.BlockStatement)(nil)):           {effectReadKind, true, "a block: a branch. Its statements are read in order; a store in it is one the effect may not make, and a local of it ends with it"},
+	reflect.TypeOf((*ast.UnsafeBlock)(nil)):              {effectReadKind, true, "an unsafe block: a block"},
+	reflect.TypeOf((*ast.WhileStatement)(nil)):           {effectReadKind, true, "a loop: read twice. What its condition and its body store and assign is unsaid in the condition, in the body and after the loop, and nothing else is"},
+	reflect.TypeOf((*ast.BreakStatement)(nil)):           {effectReadKind, true, "a break: it stores, assigns and indexes nothing"},
+	reflect.TypeOf((*ast.FunctionStatement)(nil)):        {effectReadKind, true, "a function the effect declares: its name and its parameters are no names of the guard, and its body is a branch, read where it is declared"},
+	reflect.TypeOf((*ast.ReturnStatement)(nil)):          {effectReadKind, false, "a return, in a function the effect declares: its value is read. The parser writes an early return as the value of its block, and leaves none"},
+	reflect.TypeOf((*ast.IfStatement)(nil)):              {effectReadKind, false, "the branch statement lowering makes of a conditional, after the projection: its condition is read, and its two sides are alternatives"},
+	reflect.TypeOf((*ast.DeferStatement)(nil)):           {effectUnreadKind, false, "a deferred statement: the parser moves the statement to where it runs and leaves none, and one that stands in an effect is not read"},
+	reflect.TypeOf((*ast.ADTType)(nil)):                  {effectDeclaringKind, true, "a type the effect declares"},
+	reflect.TypeOf((*ast.InterfaceType)(nil)):            {effectDeclaringKind, true, "an interface the effect declares"},
+	reflect.TypeOf((*ast.ImportStatement)(nil)):          {effectDeclaringKind, true, "an import"},
+	reflect.TypeOf((*ast.TagDeclaration)(nil)):           {effectDeclaringKind, true, "a tag schema the effect declares"},
+	reflect.TypeOf((*ast.LiteralsDeclaration)(nil)):      {effectDeclaringKind, true, "a set of literals the effect declares"},
+	reflect.TypeOf((*ast.ModuleDeclaration)(nil)):        {effectClosedKind, true, "a module the effect declares"},
+	reflect.TypeOf((*ast.ProtocolDeclaration)(nil)):      {effectClosedKind, true, "a protocol the effect declares"},
+	reflect.TypeOf((*ast.ConcurrentDeclaration)(nil)):    {effectClosedKind, true, "a concurrent test the effect declares"},
+	reflect.TypeOf((*ast.InterfaceMethod)(nil)):          {effectUnreadKind, false, "a method of an interface: a part of its declaration, and no statement of a body"},
+	reflect.TypeOf((*ast.TypeParameter)(nil)):            {effectUnreadKind, false, "a type parameter: a part of a declaration, and no statement of a body"},
+	reflect.TypeOf((*ast.PackageStatement)(nil)):         {effectUnreadKind, false, "the package clause of a file, and no statement of a body"},
+	reflect.TypeOf((*ast.REPLCommand)(nil)):              {effectUnreadKind, false, "a command of the interactive session, and no statement of a body"},
+}
+
+// effectExpressions is the reader's rule for each kind of expression:
+// what visit does with it. Its operands are read from left to right
+// (docs/spec/10-syntax.md section 3d).
+var effectExpressions = map[reflect.Type]string{
+	reflect.TypeOf((*ast.Identifier)(nil)):              "a name: the payload, the record and a name of the program are themselves; a local of the effect is its value; a name the effect binds or declares otherwise is no name of the guard, unless the text the reader keeps binds it itself",
+	reflect.TypeOf((*ast.IndexExpression)(nil)):         "a path of the record (`data.f`, `data.f[i]`, `data.f[i].g`): its indexes are read from left to right, each is given its bound or refused, and the path is what the statements before it left in it. Anything else that is indexed or selected: its operands",
+	reflect.TypeOf((*ast.InvocationExpression)(nil)):    "a call: the callee, then the arguments in order; a call stores nothing of the effect's. A quantifier form of the projection (count, all, any, none over a field of the record) stays as written: it reads the field and what its predicate reads, and its binder is its own",
+	reflect.TypeOf((*ast.PrefixExpression)(nil)):        "`&place`: a reference, and from it on the place (the record, or the name) is not said. Any other operator: its operand",
+	reflect.TypeOf((*ast.InfixExpression)(nil)):         "the left operand, then the right",
+	reflect.TypeOf((*ast.MatchExpression)(nil)):         "a match, and a conditional, which is one: the scrutinee, then the arms as alternatives, each a branch in which the names of its pattern are the arm's",
+	reflect.TypeOf((*ast.BlockExpression)(nil)):         "a block that is a value: a branch, as a block that is a statement",
+	reflect.TypeOf((*ast.FunctionLiteral)(nil)):         "a function written in an expression: its parameters are its own, and its body is a branch",
+	reflect.TypeOf((*ast.QuantifierExpression)(nil)):    "`forall` and `exists`: the binders are the quantifier's own, and the body is read twice, as a loop's is",
+	reflect.TypeOf((*ast.RecordLiteral)(nil)):           "the values of the fields in order; both places that hold a value hold what stands for it",
+	reflect.TypeOf((*ast.ArrayLiteral)(nil)):            "the elements in order",
+	reflect.TypeOf((*ast.SliceExpression)(nil)):         "the sequence, then the bounds; the bounds of a slice are no indexes that a line bounds",
+	reflect.TypeOf((*ast.TryExpression)(nil)):           "its operand",
+	reflect.TypeOf((*ast.VariantExpression)(nil)):       "its payload",
+	reflect.TypeOf((*ast.ImportExpression)(nil)):        "its arguments",
+	reflect.TypeOf((*ast.FieldAccessorExpression)(nil)): "the name of a field: nothing to read",
+	reflect.TypeOf((*ast.FunctionTypeExpression)(nil)):  "a type: nothing to read",
+	reflect.TypeOf((*ast.IntegerLiteral)(nil)):          "a literal",
+	reflect.TypeOf((*ast.FloatLiteral)(nil)):            "a literal",
+	reflect.TypeOf((*ast.StringLiteral)(nil)):           "a literal",
+	reflect.TypeOf((*ast.Boolean)(nil)):                 "a literal",
+}
+
+// effectPatternKind is the reader's rule for a kind of pattern: whether
+// the parser makes one in an arm, and the names it binds there
+// (patternNames).
+type effectPatternKind struct {
+	body bool
+	rule string
+}
+
+var effectPatterns = map[reflect.Type]effectPatternKind{
+	reflect.TypeOf((*ast.LiteralPattern)(nil)):  {true, "binds nothing"},
+	reflect.TypeOf((*ast.BindingPattern)(nil)):  {true, "binds its name; `_` binds nothing"},
+	reflect.TypeOf((*ast.VariantPattern)(nil)):  {true, "binds what the pattern of its payload binds"},
+	reflect.TypeOf((*ast.WildcardPattern)(nil)): {false, "binds nothing; the rewrite of `try` makes one, after the projection, and the parser writes `_` as a binding"},
+}
+
 // readEffect reads the effect of a line in order.
 func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *effectReading {
 	out := &effectReading{written: map[string]bool{}}
 	if line == nil || line.Effects == nil {
 		return out
 	}
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth}
-	r.scopes = []*effectScope{{depth: 1}}
+	r := newEffectReader(m, s, out)
 	// The statements are read in place, on a copy of the effect: what a
 	// statement reads is written as what it is where the statement
 	// stands, and the line keeps its own text.
 	copied, _ := cloneSyntax(reflect.ValueOf(line.Effects.Statements)).Interface().([]ast.Statement)
 	r.statements(copied)
 	return out
+}
+
+// newEffectReader is a reader at the top of an effect, before its first
+// statement.
+func newEffectReader(m *protocolMachine, s *synth, out *effectReading) *effectReader {
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth}
+	r.scopes = []*effectScope{{depth: 1}}
+	return r
 }
 
 // notSayable records the first statement at the top of the effect that is
@@ -256,8 +384,16 @@ func (r *effectReader) statements(list []ast.Statement) {
 // effect, in a branch (a block, an arm, a body), or in a block that an
 // expression holds. It is read in place: the statement is a copy.
 func (r *effectReader) statement(stmt ast.Statement) {
+	if stmt == nil {
+		return
+	}
+	how := effectStatements[reflect.TypeOf(stmt)].how
+	if how == effectUnreadKind {
+		r.notSayable(stmt)
+		r.unread(stmt, "a statement")
+		return
+	}
 	switch n := stmt.(type) {
-	case nil:
 	case *ast.IndexAssignmentStatement:
 		r.store(n)
 	case *ast.VariableDeclaration:
@@ -323,17 +459,83 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		// stores nothing.
 		r.notSayable(stmt)
 		n.Value = r.visit(n.Value)
-	case *ast.DeferStatement:
-		r.notSayable(stmt)
-		r.forget()
-		r.inBranch(func() { r.statement(n.Body) })
 	default:
-		// A statement the reader has no reading of: it is walked for its
-		// indexes, and what it leaves is not said.
+		// A kind with no case of its own: a declaration, by the list.
 		r.notSayable(stmt)
-		r.forget()
-		r.fields(reflect.ValueOf(stmt))
+		switch how {
+		case effectDeclaringKind:
+			for _, name := range effectDeclares(stmt) {
+				r.bind(name, effectFunction)
+			}
+			r.fields(reflect.ValueOf(stmt))
+		case effectClosedKind:
+			for _, name := range effectDeclares(stmt) {
+				r.bind(name, effectFunction)
+			}
+		default:
+			// The list says the kind is read, and no case reads it.
+			r.unread(stmt, "a statement")
+		}
 	}
+}
+
+// effectDeclares are the names a declaration that is no local and no
+// function gives the body it stands in.
+func effectDeclares(stmt ast.Statement) []string {
+	var names []string
+	add := func(id *ast.Identifier) {
+		if id != nil && id.Value != "" {
+			names = append(names, id.Value)
+		}
+	}
+	switch n := stmt.(type) {
+	case *ast.ADTType:
+		add(n.Name)
+	case *ast.InterfaceType:
+		add(n.Name)
+	case *ast.TagDeclaration:
+		add(n.Name)
+	case *ast.LiteralsDeclaration:
+		add(n.Name)
+	case *ast.ModuleDeclaration:
+		add(n.Name)
+	case *ast.ProtocolDeclaration:
+		add(n.Name)
+	case *ast.ConcurrentDeclaration:
+		add(n.Name)
+	case *ast.ImportStatement:
+		if n.Alias != nil {
+			add(n.Alias)
+		} else {
+			add(n.Path)
+		}
+		for _, name := range n.Names {
+			add(name)
+		}
+	}
+	return names
+}
+
+// unread reads a statement or an expression of a kind the reader has no
+// rule for: one that is not on its list, or that the list says is not
+// read. It may store, assign and bind anything. So what holds it is not
+// said; from it on no path of the record and no local is said; and an
+// index in it is refused. Each says the kind, and that the projection
+// does not read it.
+func (r *effectReader) unread(node ast.Node, what string) {
+	kind := fmt.Sprintf("of a kind the projection does not read (%T)", node)
+	if r.kept != noDepth {
+		r.cannotSay("holds %s %s", what, kind)
+	}
+	r.unfollow(fmt.Sprintf("%s before it may store into: it is %s", what, kind))
+	for name := range r.locals {
+		delete(r.locals, name)
+		r.unsaid[name] = fmt.Sprintf("%s before it may assign: it is %s", what, kind)
+	}
+	blind := r.blind
+	r.blind = fmt.Sprintf("stands in %s %s", what, kind)
+	r.fields(reflect.ValueOf(node))
+	r.blind = blind
 }
 
 // store reads a store through a path: the indexes of the path from left
@@ -730,15 +932,36 @@ func patternNames(pattern ast.Pattern) []string {
 	return nil
 }
 
+// patternKind is the first pattern in a pattern, itself or one it holds,
+// whose kind is not on the list (effectPatterns), nil where every kind
+// is: patternNames knows what those bind.
+func patternKind(pattern ast.Pattern) ast.Pattern {
+	if pattern == nil {
+		return nil
+	}
+	if _, listed := effectPatterns[reflect.TypeOf(pattern)]; !listed {
+		return pattern
+	}
+	if variant, isVariant := pattern.(*ast.VariantPattern); isVariant && variant.Payload != nil {
+		return patternKind(variant.Payload)
+	}
+	return nil
+}
+
 // visit reads an expression where it stands, in place (the expression is
 // of the reader's copy of the effect), and returns what stands for it: an
 // expression over the record before the effect and the payload. Its
 // operands are read from left to right, which is the order they are
 // evaluated in (docs/spec/10-syntax.md section 3d).
 func (r *effectReader) visit(e ast.Expression) ast.Expression {
-	switch n := e.(type) {
-	case nil:
+	if e == nil {
 		return nil
+	}
+	if _, listed := effectExpressions[reflect.TypeOf(e)]; !listed {
+		r.unread(e, "an expression")
+		return e
+	}
+	switch n := e.(type) {
 	case *ast.Identifier:
 		if value, isLocal := r.locals[n.Value]; isLocal {
 			// A local of the effect is its value.
@@ -788,10 +1011,9 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		} else {
 			n.Function = r.visit(n.Function)
 		}
-		// A call stores nothing of the effect's: the record and the
-		// locals are values, a function the effect declares captures
-		// neither (OAK-T0401), and a reference to one is seen where it is
-		// taken.
+		// A call of a function of the program stores nothing of the
+		// effect's: the record and the locals are values, and a reference
+		// to one is seen where it is taken.
 		for i := range n.Arguments {
 			n.Arguments[i] = r.visit(n.Arguments[i])
 		}
@@ -887,11 +1109,21 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 				for _, name := range patternNames(arm.Pattern) {
 					r.bind(name, effectArm)
 				}
+				blind := r.blind
+				if kind := patternKind(arm.Pattern); kind != nil {
+					// A pattern of a kind that is not on the list may
+					// bind any name of its arm.
+					said := fmt.Sprintf("a pattern of a kind the projection does not read (%T)", kind)
+					r.cannotSay("holds %s", said)
+					r.blind = "stands under " + said
+				}
 				arm.Body = r.visit(arm.Body)
+				r.blind = blind
 			})
 		})
 		return n
 	}
+	// Any other kind on the list holds operands, and nothing else.
 	r.fields(reflect.ValueOf(e))
 	return e
 }
@@ -1018,6 +1250,9 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 		if _, constant := literalIndex(n.Index); r.placed > placed && !constant {
 			r.refuse("reads %s", r.placedAs)
 			r.told = r.placed
+		}
+		if r.blind != "" {
+			r.refuse("%s", r.blind)
 		}
 		use := dataIndex{index: n.Index, inOrder: r.reads > reads, written: r.index, writtenAs: r.indexText}
 		r.index, r.indexText, r.kept = outer, outerText, kept

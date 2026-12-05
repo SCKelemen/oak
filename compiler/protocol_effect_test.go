@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"context"
+	goast "go/ast"
+	goparser "go/parser"
+	gotoken "go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,6 +86,10 @@ type effectRow struct {
 	// the words of the rule: the words are another change's to give. The
 	// row holds that the program is refused.
 	another string
+	// checker, when not empty, is the code the checker refuses the program
+	// with, where the projection accepts the line: the row holds that the
+	// refusal is the checker's, and no refusal of the line's shape.
+	checker string
 }
 
 func (r effectRow) text() string {
@@ -562,6 +569,45 @@ func effectRows() []effectRow {
 			main:    effectEdge(".Set(3)"),
 			refusal: "of the effect reads data.reps, which a statement before it stores a part of" + sayable},
 
+		// A statement of a kind that declares stores and assigns nothing,
+		// and what the checker refuses in a body is the checker's to
+		// refuse, in its words.
+		{name: "an index after a type the effect declares reads a field no statement stores", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { Pair: type = { a: u32, b: u32 }; data.cells[data.pos] = to }"},
+			main:  effectStep("data[0].cells[3] == 7", ".Set(7)")},
+		{name: "an index after a type the effect declares reads a field no statement stores, past the array", data: other, init: "pos: 6, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { Mode: type = On | Off; data.cells[data.pos] = to }"},
+			main:  effectEdge(".Set(7)")},
+		{name: "an index after an import reads a field no statement stores", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { import(testing); data.cells[data.pos] = to }"},
+			main:  effectStep("data[0].cells[3] == 7", ".Set(7)")},
+		{name: "a module declared in an effect is the checker's to refuse", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { module m { pub one: (): u32 = 1 }; data.cells[data.pos] = 5 }"},
+			main:  effectEdge(out), checker: "OAK-T0000"},
+		{name: "a protocol declared in an effect is the checker's to refuse", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { Inner: protocol = { initial A; go: A -> A }; data.cells[data.pos] = 5 }"},
+			main:  effectEdge(out), checker: "OAK-T0000"},
+		{name: "a concurrent test declared in an effect is the checker's to refuse", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { Race: concurrent { setup { } thread { } thread { } check { } }; data.cells[data.pos] = 5 }"},
+			main:  effectEdge(out), checker: "OAK-T0000"},
+		{name: "a set of literals declared in an effect is the checker's to refuse", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { Verbs: literals = { \"GET \", \"POST \" }; data.cells[data.pos] = 5 }"},
+			main:  effectEdge(out), checker: "OAK-T0000"},
+
+		// What the checker holds, and the reader of an effect was read
+		// with: a local is spelled as no name around it. A program that
+		// could spell one so would have a name that the reader has to be
+		// read for again.
+		{name: "a local of a block is spelled as no local of the effect", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; data.pos = to == 1 ? { k: u32 = to; data.cells[k] } | { u32(1) } }"},
+			main:  effectEdge(out), checker: "OAK-T1003"},
+		{name: "a local of a block is not spelled as the payload", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { to: u32 = 1; data.cells[to] } | { u32(1) } }"},
+			main:  effectEdge(out), checker: "OAK-T1003"},
+		{name: "a local of a block is not spelled as a name of the program", before: "t: u32 = 0\n", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { t: u32 = 1; data.cells[t] } | { u32(1) } }"},
+			main:  effectEdge(out), checker: "OAK-T1003"},
+
 		// A record literal holds the value of a field in two places.
 		{name: "a field of a record literal in an index reads a field an earlier statement stored", before: effectSlot, lines: []string{slotStored},
 			main: effectStep("data[0].cells[3] == 5 && data[0].pos == 3", ".Set(3)")},
@@ -655,6 +701,15 @@ func TestAnEffectIsReadInOrderByEveryReaderOfItsLine(t *testing.T) {
 		names[row.name] = true
 		t.Run(row.name, func(t *testing.T) {
 			model, err := row.compilation(t).Check().Get()
+			if row.checker != "" {
+				if err == nil {
+					t.Fatalf("accepted (main gives %s), want the checker's refusal %s: the reader of an effect leans on it", effectMain(model, 30*time.Second), row.checker)
+				}
+				if !strings.Contains(err.Error(), row.checker) || strings.Contains(err.Error(), "OAK-M0301") {
+					t.Errorf("refused, and not by the checker with %s alone:\n%s", row.checker, firstLines(err.Error(), 6))
+				}
+				return
+			}
 			if row.refusal != "" {
 				if err == nil {
 					t.Fatalf("accepted (main gives %s), want a refusal: %s", effectMain(model, 30*time.Second), row.refusal)
@@ -921,6 +976,25 @@ func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
 // that is a value, the target of a store such a block holds, a record
 // and an array that a statement stores, an argument, a path inside an
 // index. They are read as parsed; no checker has seen them.
+//
+// The places an index can stand in are the kinds of statement, of
+// expression and of pattern that package ast declares, and the reader's
+// rule is a list of each (effectStatements, effectExpressions,
+// effectPatterns in compiler/protocol_effect.go). The test holds the
+// lists:
+//
+//   - to the package: a kind the package declares and a list does not
+//     have fails, with where to say what the reader does with it, and so
+//     does a kind a list has and the package does not;
+//   - to the effects it reads: every kind that can stand in a body is one
+//     an effect of the test holds, so its indexes are walked here;
+//   - to the reader: a statement of a kind the list says is read, or
+//     declares, leaves the record said, and one of a kind the list says
+//     is not read leaves it unsaid; and a kind taken off a list is read
+//     as one that may store anything, in words that say the kind and that
+//     the projection does not read it.
+//
+// So a kind the language grows cannot pass through the reader unread.
 func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 	const grid = "Slot: type = struct { x: u32, y: u32 }\nGate: protocol = {\n  data { pos: u32, slot: Slot, cells: [4]u32, more: [3]u32, grid: [2][4]u32 }\n  init { pos: 0, slot: { x: 0, y: 0 }, cells: [4]u32{ 0, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }, grid: [2][4]u32{ [4]u32{ 0, 0, 0, 0 }, [4]u32{ 0, 0, 0, 0 } } }\n  initial Idle\n  "
 	sources := map[string]string{}
@@ -958,6 +1032,28 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 		"an assignment in a loop":       "set(to: u32): Idle -> Idle then { k: u32 = 0; while k < 2 { k = data.cells[k] } }",
 		"a store through a stored path": "set(to: u32): Idle -> Idle then { data.pos = data.more[to]; data.cells[data.pos] = data.more[data.pos] }",
 
+		// One for each kind that the rows and the places above do not
+		// hold.
+		"a break":                     "set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 4 { data.cells[to] == 9 ? { break } | { }; i = i + 1 } }",
+		"a type":                      "set(to: u32): Idle -> Idle then { Pair: type = { a: u32, b: u32 }; data.cells[to] = 1 }",
+		"an interface":                "set(to: u32): Idle -> Idle then { Shape: interface = fn (self) area() -> u32; data.cells[to] = 1 }",
+		"an import":                   "set(to: u32): Idle -> Idle then { import(testing); data.cells[to] = 1 }",
+		"a tag schema":                "set(to: u32): Idle -> Idle then { json: tag = { name: string }; data.cells[to] = 1 }",
+		"a set of literals":           "set(to: u32): Idle -> Idle then { Verbs: literals = { \"GET \", \"POST \" }; data.cells[to] = 1 }",
+		"a module":                    "set(to: u32): Idle -> Idle then { module m { pub one: (): u32 = 1 }; data.cells[to] = 1 }",
+		"a protocol":                  "set(to: u32): Idle -> Idle then { Inner: protocol = { initial A; go: A -> A }; data.cells[to] = 1 }",
+		"a concurrent test":           "set(to: u32): Idle -> Idle then { Race: concurrent { setup { } thread { } thread { } check { } }; data.cells[to] = 1 }",
+		"a quantifier":                "set(to: u32): Idle -> Idle then { data.pos = forall (i: u8) { data.cells[to] == u32(i) } ? 1 | 2 }",
+		"a quantifier form":           "set(to: u32): Idle -> Idle then { data.pos = count(data.grid, row, row[data.more[to]] == 0) }",
+		"a slice":                     "set(to: u32): Idle -> Idle then { data.pos = pick(data.cells[0:data.more[to]], data.cells[to]) }",
+		"a try":                       "set(to: u32): Idle -> Idle then { data.pos = try pick(data.cells[to]) }",
+		"a float and a string":        "set(to: u32): Idle -> Idle then { data.pos = pick(1.5, \"x\", true, data.cells[to]) }",
+		"a field accessor":            "set(to: u32): Idle -> Idle then { data.pos = pick(.x, data.cells[to]) }",
+		"a variant with a payload":    "set(to: u32): Idle -> Idle then { data.pos = pick(.Got(data.cells[to])) }",
+		"an import that is a value":   "set(to: u32): Idle -> Idle then { t := import(testing); data.cells[to] = 1 }",
+		"a function type":             "set(to: u32): Idle -> Idle then { f: (u32) -> u32 = pick; data.cells[f(to)] = 1 }",
+		"a pattern that binds a name": "set(to: u32): Idle -> Idle then { data.pos = (to ? | 0 => data.cells[to] | n => data.more[n]) }",
+
 		"a guard: a comparison":           "set(to: u32): Idle -> Idle when data.cells[to] == data.more[to + 1]",
 		"a guard: a block that is an arm": "set(to: u32): Idle -> Idle when (to != 9 ? { t: u32 = data.cells[to]; t == data.more[to] } | { false })",
 		"a guard: a store in a block":     "set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[to] = data.more[to]; true } | { false })",
@@ -972,6 +1068,8 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 		sources[name] = grid + line + "\n}\n"
 	}
 	effects, indexes, guards := 0, 0, 0
+	// held are the kinds of node the effects of the test hold.
+	held := map[reflect.Type]bool{}
 	for name, source := range sources {
 		tree, err := New().WithSource("p.oak", source).Parse().Get()
 		if err != nil {
@@ -1004,6 +1102,7 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 					continue
 				}
 				effects++
+				effectKindsOf(reflect.ValueOf(line.Effects), held)
 				reading := m.readEffect(newSynth("reader", nil), line)
 				for _, use := range m.dataIndexes(line.Effects) {
 					indexes++
@@ -1016,6 +1115,244 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 	}
 	if effects < 80 || indexes < 100 || guards < 20 {
 		t.Errorf("%d effects with %d indexes and %d indexes of guards were read, want the table's and the places' own", effects, indexes, guards)
+	}
+
+	// The lists against the kinds package ast declares, and against the
+	// effects read above.
+	declared := astKinds(t)
+	statements, expressions, patterns := map[string]reflect.Type{}, map[string]reflect.Type{}, map[string]reflect.Type{}
+	for kind := range effectStatements {
+		statements[kind.Elem().Name()] = kind
+	}
+	for kind := range effectExpressions {
+		expressions[kind.Elem().Name()] = kind
+	}
+	for kind := range effectPatterns {
+		patterns[kind.Elem().Name()] = kind
+	}
+	for _, list := range []struct {
+		marks, name, of string
+		kinds           map[string]reflect.Type
+	}{
+		{"statementNode", "effectStatements", "statement", statements},
+		{"expressionNode", "effectExpressions", "expression", expressions},
+		{"patternNode", "effectPatterns", "pattern", patterns},
+	} {
+		if len(declared[list.marks]) < 4 {
+			t.Fatalf("package ast declares %d kinds of %s: the sources were not read", len(declared[list.marks]), list.of)
+		}
+		for kind := range declared[list.marks] {
+			if _, listed := list.kinds[kind]; !listed {
+				t.Errorf("ast.%s is a kind of %s, and the reader of an effect has no rule for it: say in %s (compiler/protocol_effect.go) what the reader does with a store, an assignment, an index and a name in it. Until then it is read as a kind that may store anything, and a line that holds one is refused where an index reads the record after it", kind, list.of, list.name)
+			}
+		}
+		for kind, typ := range list.kinds {
+			if !declared[list.marks][kind] {
+				t.Errorf("%s has a rule for ast.%s, which is no kind of %s that package ast declares: take it out", list.name, kind, list.of)
+				continue
+			}
+			if rule, isStatement := effectStatements[typ]; isStatement && !rule.body {
+				continue
+			}
+			if rule, isPattern := effectPatterns[typ]; isPattern && !rule.body {
+				continue
+			}
+			if !held[typ] {
+				t.Errorf("no effect of this test holds an ast.%s: add one with an index in it, so that the walk reads what the reader does there", kind)
+			}
+		}
+	}
+
+	// The list of statements against the reader: a statement of a kind
+	// the list says is read, or declares, leaves the record said, and one
+	// of a kind it says is not read leaves no path said.
+	tree, err := New().WithSource("p.oak", grid+"set(to: u32): Idle -> Idle then { data.pos = to }\n}\n").Parse().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, _ := analyzeProtocolDecls(Protocols(tree)[0], ProtocolDeclarationsOf(tree.Root), func(string, ast.Node, string, ...interface{}) {})
+	if machine == nil {
+		t.Fatal("the protocol has no machine")
+	}
+	for kind, rule := range effectStatements {
+		statement, isStatement := reflect.New(kind.Elem()).Interface().(ast.Statement)
+		if !isStatement {
+			t.Errorf("ast.%s is on the list of statements and is no statement", kind.Elem().Name())
+			continue
+		}
+		r := newEffectReader(machine, newSynth("reader", nil), &effectReading{written: map[string]bool{}})
+		r.statement(statement)
+		unsaid := len(r.parts) > 0 && r.parts[len(r.parts)-1].shape == "data"
+		if unsaid != (rule.how == effectUnreadKind) {
+			t.Errorf("ast.%s: the list says the reader reads it: %v; a statement of the kind leaves the record unsaid: %v", kind.Elem().Name(), rule.how != effectUnreadKind, unsaid)
+		}
+	}
+	for kind := range effectExpressions {
+		expression, isExpression := reflect.New(kind.Elem()).Interface().(ast.Expression)
+		if !isExpression {
+			t.Errorf("ast.%s is on the list of expressions and is no expression", kind.Elem().Name())
+			continue
+		}
+		r := newEffectReader(machine, newSynth("reader", nil), &effectReading{written: map[string]bool{}})
+		r.visit(expression)
+		if len(r.parts) > 0 {
+			t.Errorf("ast.%s is on the list of expressions, and an expression of the kind leaves the record unsaid", kind.Elem().Name())
+		}
+	}
+
+	// A kind that is not read: what is refused for it says the kind, and
+	// that the projection does not read it. One that the list says is not
+	// read (a deferred statement, which the parser leaves none of, built
+	// here), and one of each list taken off it.
+	refusals := func(line string, change func(effect *ast.BlockStatement)) string {
+		t.Helper()
+		tree, err := New().WithSource("p.oak", grid+line+"\n}\n").Parse().Get()
+		if err != nil {
+			t.Fatalf("%s: %v", line, firstLines(err.Error(), 3))
+		}
+		decl := Protocols(tree)[0]
+		m, _ := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(tree.Root), func(string, ast.Node, string, ...interface{}) {})
+		if m == nil {
+			t.Fatalf("%s: the protocol has no machine", line)
+		}
+		if change != nil {
+			change(decl.Transitions[0].Effects)
+		}
+		var said []string
+		for _, refusal := range m.readEffect(newSynth("reader", nil), decl.Transitions[0]).refusals {
+			said = append(said, "the index "+refusal.index+" of the effect "+refusal.message)
+		}
+		return strings.Join(said, "\n")
+	}
+	const afterAStore = "set(to: u32): Idle -> Idle then { data.cells[to] = 1; data.more[data.pos] = 2 }"
+	deferred := refusals(afterAStore, func(effect *ast.BlockStatement) {
+		effect.Statements[0] = &ast.DeferStatement{Body: effect.Statements[0]}
+	})
+	for _, want := range []string{
+		"the index to of the effect stands in a statement of a kind the projection does not read (*ast.DeferStatement)",
+		"the index (data.pos) of the effect reads data.pos, which a statement before it may store into: it is of a kind the projection does not read (*ast.DeferStatement)",
+	} {
+		if !strings.Contains(deferred, want) {
+			t.Errorf("a deferred statement in an effect: no refusal\n    %s\nin:\n%s", want, deferred)
+		}
+	}
+	if said := refusals(afterAStore, nil); said != "" {
+		t.Errorf("the same effect without the deferred statement is refused:\n%s", said)
+	}
+	for _, off := range []struct {
+		kind  reflect.Type
+		take  func() (put func())
+		line  string
+		wants []string
+	}{
+		{reflect.TypeOf((*ast.BreakStatement)(nil)), func() func() {
+			kind := reflect.TypeOf((*ast.BreakStatement)(nil))
+			rule := effectStatements[kind]
+			delete(effectStatements, kind)
+			return func() { effectStatements[kind] = rule }
+		}, "set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 4 { i == 2 ? { break } | { }; i = i + 1 }; data.cells[data.pos] = 1 }", []string{
+			"the index (data.pos) of the effect reads data.pos, which a statement before it may store into: it is of a kind the projection does not read (*ast.BreakStatement)",
+		}},
+		{reflect.TypeOf((*ast.TryExpression)(nil)), func() func() {
+			kind := reflect.TypeOf((*ast.TryExpression)(nil))
+			rule := effectExpressions[kind]
+			delete(effectExpressions, kind)
+			return func() { effectExpressions[kind] = rule }
+		}, "set(to: u32): Idle -> Idle then { data.pos = try pick(data.cells[to]); data.more[data.pos] = 1 }", []string{
+			"the index to of the effect stands in an expression of a kind the projection does not read (*ast.TryExpression)",
+			"the index (data.pos) of the effect reads data.pos, which a statement before it gives a value that the line's guard cannot say: the value holds an expression of a kind the projection does not read (*ast.TryExpression)",
+		}},
+		{reflect.TypeOf((*ast.LiteralPattern)(nil)), func() func() {
+			kind := reflect.TypeOf((*ast.LiteralPattern)(nil))
+			rule := effectPatterns[kind]
+			delete(effectPatterns, kind)
+			return func() { effectPatterns[kind] = rule }
+		}, "set(to: u32): Idle -> Idle then { data.pos = (to ? | 0 => data.cells[to] | _ => data.more[to]) }", []string{
+			"the index to of the effect stands under a pattern of a kind the projection does not read (*ast.LiteralPattern)",
+		}},
+	} {
+		if said := refusals(off.line, nil); said != "" {
+			t.Errorf("%s: with ast.%s on its list the effect is refused:\n%s", off.line, off.kind.Elem().Name(), said)
+		}
+		put := off.take()
+		said := refusals(off.line, nil)
+		put()
+		for _, want := range off.wants {
+			if !strings.Contains(said, want) {
+				t.Errorf("ast.%s taken off its list: no refusal\n    %s\nin:\n%s", off.kind.Elem().Name(), want, said)
+			}
+		}
+	}
+}
+
+// astKinds are the kinds package ast declares: the types that have the
+// method which marks a statement, an expression or a pattern, read off
+// the package's sources.
+func astKinds(t *testing.T) map[string]map[string]bool {
+	t.Helper()
+	kinds := map[string]map[string]bool{"statementNode": {}, "expressionNode": {}, "patternNode": {}}
+	directory := filepath.Join("..", "ast")
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := gotoken.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := goparser.ParseFile(fset, filepath.Join(directory, name), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			function, isFunction := decl.(*goast.FuncDecl)
+			if !isFunction || function.Recv == nil || len(function.Recv.List) != 1 {
+				continue
+			}
+			of, marks := kinds[function.Name.Name]
+			if !marks {
+				continue
+			}
+			receiver := function.Recv.List[0].Type
+			if pointer, isPointer := receiver.(*goast.StarExpr); isPointer {
+				receiver = pointer.X
+			}
+			if named, isNamed := receiver.(*goast.Ident); isNamed {
+				of[named.Name] = true
+			}
+		}
+	}
+	return kinds
+}
+
+// effectKindsOf notes the type of every node a subtree holds.
+func effectKindsOf(v reflect.Value, held map[reflect.Type]bool) {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return
+		}
+		if v.Kind() == reflect.Pointer {
+			held[v.Type()] = true
+		}
+		effectKindsOf(v.Elem(), held)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).IsExported() {
+				effectKindsOf(v.Field(i), held)
+			}
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			effectKindsOf(v.Index(i), held)
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			effectKindsOf(iter.Value(), held)
+		}
 	}
 }
 
