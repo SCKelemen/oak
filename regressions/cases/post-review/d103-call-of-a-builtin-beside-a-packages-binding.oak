@@ -1,0 +1,29 @@
+// A binding that holds no function is never called: beside it a call of
+// its name is the builtin's, before a dot and after one, and a call of a
+// builtin type's name is the builtin's conversion
+// (docs/spec/83-modules.md section 3.4). Found after the review: in a
+// package that is not the root the callee was renamed to the package's
+// binding, and the call was refused as a call of a value that is no
+// function (OAK-T1202) where the same declarations in one file give 42
+// (docs/spec/83-modules.md section 7).
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module m {
+  len: u32 = 7
+  u16: u32 = 300
+  pub count: (): u32 {
+    xs: [3]u32 = [40, 1, 1]
+    len(xs) + xs.len() + len
+  }
+  pub narrow: (x: u8): u16 = u16(x)
+  pub wide: (): u32 = u16
+}
+
+held: theorem (x: u8) { m.count() == 13 && m.narrow(x) == u16(x) && m.wide() == 300 }
+
+main: (): i32 = m.count() == 13 && m.narrow(29) == 29 && m.wide() == 300 ? 42 | 7
