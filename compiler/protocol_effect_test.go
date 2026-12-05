@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -333,6 +334,16 @@ func effectRows() []effectRow {
 		{name: "a function declared in a branch is the program's again after the branch", before: "at: (j: u32): u32 = 0\n",
 			lines: []string{"set(to: u32): Idle -> Idle then { to != 9 ? { at: (j: u32): u32 = j; data.pos = at(to) } | { }; data.cells[at(to)] = 5 }"},
 			main:  effectStep("data[0].cells[0] == 5 && data[0].pos == 3", ".Set(3)")},
+		{name: "an index of a store that a block in a right-hand side holds has its bound",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to != 9 ? { data.cells[to] = 9; 1 } | { 2 } }"},
+			main:  effectEdge(out)},
+		{name: "an index of a store that a block in a right-hand side holds has its bound, and the step is taken",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to != 9 ? { data.cells[to] = 9; 1 } | { 2 } }"},
+			main:  effectStep("data[0].cells[3] == 9 && data[0].pos == 1", ".Set(3)")},
+		{name: "an index in a record that a statement stores has its bound", before: "Slot: type = struct { x: u32, y: u32 }\n",
+			data: "slot: Slot, cells: [4]u32", init: "slot: { x: 0, y: 0 }, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.slot = Slot{ x: data.cells[to], y: to } }"},
+			main:  effectEdge(out)},
 		{name: "an index reads a field that a block in a right-hand side stores",
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 0 ? { data.cells[0] = 9; 1 } | { 2 }; data.cells[data.cells[0]] = 5 }"},
 			main:    effectEdge(out),
@@ -690,6 +701,83 @@ func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
 		if !named {
 			t.Errorf("the construction %s of the guard does not name the builtin for this builder (synth.name)", id)
 		}
+	}
+}
+
+// The reader of an effect reads every index of the effect: each index
+// into an array of the record that a walk of the effect finds, wherever
+// it stands, is one the reader has read, so that it has its bound or its
+// refusal. The effects are those of the table's rows and one for each
+// place an index can stand in: a loop and its condition, a block, an
+// unsafe block, a function of the effect, an arm, a block or a match
+// that is a value, the target of a store such a block holds, a record
+// and an array that a statement stores, an argument, a path inside an
+// index. They are read as parsed; no checker has seen them.
+func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
+	const grid = "Slot: type = struct { x: u32, y: u32 }\nGate: protocol = {\n  data { pos: u32, slot: Slot, cells: [4]u32, more: [3]u32, grid: [2][4]u32 }\n  init { pos: 0, slot: { x: 0, y: 0 }, cells: [4]u32{ 0, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }, grid: [2][4]u32{ [4]u32{ 0, 0, 0, 0 }, [4]u32{ 0, 0, 0, 0 } } }\n  initial Idle\n  "
+	sources := map[string]string{}
+	for _, row := range effectRows() {
+		if !row.inModule {
+			sources[row.name] = row.text()
+		}
+	}
+	for name, line := range map[string]string{
+		"a loop and its condition":      "set(to: u32): Idle -> Idle then { i: u32 = 0; while data.cells[i] < data.more[to] { data.cells[to + i] = 1; i = i + 1 } }",
+		"a block":                       "set(to: u32): Idle -> Idle then { { data.cells[to] = 1 } }",
+		"an unsafe block":               "set(to: u32): Idle -> Idle then { unsafe { data.cells[to] = 1 } }",
+		"a function of the effect":      "set(to: u32): Idle -> Idle then { at: (j: u32): u32 { data.cells[j + to] = 1; data.more[to] }; data.pos = at(to) }",
+		"an arm":                        "set(to: u32): Idle -> Idle then { to == 0 ? { data.cells[to] = 1 } | { data.more[to] = 2 } }",
+		"a block that is a value":       "set(to: u32): Idle -> Idle then { data.pos = to == 0 ? { data.cells[to] = 1; data.more[to] } | { 2 } }",
+		"a match that is a value":       "set(to: u32): Idle -> Idle then { data.pos = (to ? | 0 => data.cells[to] | _ => data.more[to]) }",
+		"a record a statement stores":   "set(to: u32): Idle -> Idle then { data.slot = Slot{ x: data.cells[to], y: data.more[to + 1] } }",
+		"an array a statement stores":   "set(to: u32): Idle -> Idle then { data.more = [3]u32{ data.cells[to], data.cells[to + 1], 0 } }",
+		"an argument":                   "set(to: u32): Idle -> Idle then { data.pos = pick(data.cells[to], data.more[pick(to, to)]) }",
+		"a path inside an index":        "set(to: u32): Idle -> Idle then { data.grid[data.more[to]][data.cells[data.pos]] = 1 }",
+		"a store into a local array":    "set(to: u32): Idle -> Idle then { tmp: [4]u32 = data.cells; tmp[data.more[to]] = data.cells[to] }",
+		"a negation and a sum":          "set(to: u32): Idle -> Idle then { data.pos = -data.cells[to] + data.more[to] * data.cells[to + 2] }",
+		"a statement after the effect":  "set(to: u32): Idle -> Idle then { defer data.cells[to] = 1; data.pos = data.more[to] }",
+		"a reference to an element":     "set(to: u32): Idle -> Idle then { bump(&data.cells[to]); data.more[to] = 1 }",
+		"a function in an expression":   "set(to: u32): Idle -> Idle then { data.pos = pick(fn(j: u32): u32 = data.cells[j], data.more[to]) }",
+		"a function with a block":       "set(to: u32): Idle -> Idle then { data.pos = pick(fn(j: u32): u32 { data.cells[j] = 1; data.more[j] }, to) }",
+		"a conditional in an index":     "set(to: u32): Idle -> Idle then { data.cells[to == 0 ? data.more[to] | data.pos] = 1 }",
+		"a comparison in a scrutinee":   "set(to: u32): Idle -> Idle then { data.cells[to] == data.more[to] ? { data.pos = 1 } | { } }",
+		"an assignment to a local":      "set(to: u32): Idle -> Idle then { k: u32 = 0; k = data.cells[to]; data.pos = k }",
+		"a local with no value":         "set(to: u32): Idle -> Idle then { k: u32; k = data.more[to]; data.cells[k] = 1 }",
+		"an assignment in a loop":       "set(to: u32): Idle -> Idle then { k: u32 = 0; while k < 2 { k = data.cells[k] } }",
+		"a store through a stored path": "set(to: u32): Idle -> Idle then { data.pos = data.more[to]; data.cells[data.pos] = data.more[data.pos] }",
+	} {
+		sources[name] = grid + line + "\n}\n"
+	}
+	effects, indexes := 0, 0
+	for name, source := range sources {
+		tree, err := New().WithSource("p.oak", source).Parse().Get()
+		if err != nil {
+			t.Errorf("%s: the effect does not parse: %v", name, firstLines(err.Error(), 3))
+			continue
+		}
+		for _, decl := range Protocols(tree) {
+			m, _ := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(tree.Root), func(string, ast.Node, string, ...interface{}) {})
+			if m == nil {
+				t.Errorf("%s: the protocol has no machine", name)
+				continue
+			}
+			for _, line := range decl.Transitions {
+				if line.Effects == nil {
+					continue
+				}
+				effects++
+				reading := m.readEffect(newSynth("reader", nil), line)
+				for _, use := range m.dataIndexes(line.Effects) {
+					indexes++
+					if key := use.index.String() + "<" + strconv.FormatInt(use.length, 10); !reading.written[key] {
+						t.Errorf("%s: the index %s of an array of %d, which a walk of the effect of %s finds, is one the reader has not read: it has no bound and no refusal", name, use.index.String(), use.length, line.Name.Value)
+					}
+				}
+			}
+		}
+	}
+	if effects < 80 || indexes < 100 {
+		t.Errorf("%d effects with %d indexes were read, want the table's and the places' own", effects, indexes)
 	}
 }
 
