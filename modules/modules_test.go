@@ -132,6 +132,72 @@ func TestDemangleTextSpellsInstances(t *testing.T) {
 	}
 }
 
+// A member of an instance of a generic package carries the instance's path,
+// and the path the atoms of its arguments (docs/spec/83-modules.md sections
+// 6.7 and 7). An atom is a name of the elaborated program: the internal
+// name of a package's type, the encoding of an application or of an array
+// type. A message prints each as the source spells it; an instance at a
+// type of a package printed that type's internal name.
+func TestDemangleTextSpellsTheArgumentsOfAnInstance(t *testing.T) {
+	member := func(path, name string) string { return Mangle(path, name) }
+	own := Mangle("example.com/m", "Ow")
+	for _, tt := range []struct{ text, want string }{
+		// A builtin and an integer are spelled as they are.
+		{member(InstancePath("example.com/pair", []string{"u8", "3"}), "make"), "example.com/pair@u8,3.make"},
+		// A type of a package.
+		{member(InstancePath("example.com/g", []string{own}), "probe"), "example.com/g@example.com/m.Ow.probe"},
+		// An application of a generic type, of the root and of a package.
+		{member(InstancePath("example.com/g", []string{ApplicationAtom("Box", []string{"u8"})}), "probe"), "example.com/g@Box[u8].probe"},
+		{member(InstancePath("example.com/g", []string{ApplicationAtom(Mangle("example.com/m", "Box"), []string{own})}), "probe"), "example.com/g@example.com/m.Box[example.com/m.Ow].probe"},
+		// An array type.
+		{member(InstancePath("example.com/g", []string{ArrayAtom("2", "u8")}), "probe"), "example.com/g@[2]u8.probe"},
+		// A member of an instance of an instance's type.
+		{member(InstancePath("example.com/g", []string{member(InstancePath("example.com/pair", []string{"u8", "3"}), "Pair")}), "probe"), "example.com/g@example.com/pair@u8,3.Pair.probe"},
+		// A nested module of an instance.
+		{member(InstancePath("example.com/g", []string{own})+"/inner", "probe"), "example.com/g@example.com/m.Ow/inner.probe"},
+		// The path of an instance in a message, as a word of its own.
+		{"import \"" + InstancePath("example.com/g", []string{own}) + "\" is unused", "import \"example.com/g@example.com/m.Ow\" is unused"},
+	} {
+		if got := DemangleText(tt.text); got != tt.want {
+			t.Errorf("DemangleText(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+}
+
+// The atoms of two arguments are one only where the arguments are one
+// (section 7): an application and a type whose name is the application's
+// customary symbol were one atom, `Box_u8`, and so were an array and a
+// type named for it.
+func TestAtomsOfAnApplicationAndOfAnArrayAreTheirOwn(t *testing.T) {
+	atoms := map[string]string{}
+	for spelled, atom := range map[string]string{
+		"Box[u8]":       ApplicationAtom("Box", []string{"u8"}),
+		"Box_u8":        "Box_u8",
+		"Box[u8][u8]":   ApplicationAtom(ApplicationAtom("Box", []string{"u8"}), []string{"u8"}),
+		"Box[u8, u8]":   ApplicationAtom("Box", []string{"u8", "u8"}),
+		"Box_u8[u8]":    ApplicationAtom("Box_u8", []string{"u8"}),
+		"Box[u8_u8]":    ApplicationAtom("Box", []string{"u8_u8"}),
+		"[2]u8":         ArrayAtom("2", "u8"),
+		"u8_2":          "u8_2",
+		"u8[2]":         ApplicationAtom("u8", []string{"2"}),
+		"[2][3]u8":      ArrayAtom("2", ArrayAtom("3", "u8")),
+		"[3][2]u8":      ArrayAtom("3", ArrayAtom("2", "u8")),
+		"m.Box[u8]":     ApplicationAtom(Mangle("example.com/m", "Box"), []string{"u8"}),
+		"m.Box_8":       Mangle("example.com/m", "Box_8"),
+		"m.Box_u8":      Mangle("example.com/m", "Box_u8"),
+		"m.Box[m.Ow]":   ApplicationAtom(Mangle("example.com/m", "Box"), []string{Mangle("example.com/m", "Ow")}),
+		"m.Box_m.Ow...": Mangle("example.com/m", "Box") + "_" + Mangle("example.com/m", "Ow"),
+	} {
+		if other, taken := atoms[atom]; taken {
+			t.Errorf("%s and %s have one atom, %q", spelled, other, atom)
+		}
+		atoms[atom] = spelled
+		if strings.Contains(atom, InstanceMark) || strings.Contains(atom, AtomSeparator) || strings.Contains(atom, "/") {
+			t.Errorf("the atom of %s, %q, holds a mark of the path", spelled, atom)
+		}
+	}
+}
+
 // A package has a path and a member has a name. A word with nothing on
 // one side of the separator is no internal name, and a message that holds
 // one says what it says: the diagnostic of the reservation named "the
