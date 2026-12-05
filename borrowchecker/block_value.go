@@ -341,17 +341,13 @@ func (bc *BorrowChecker) addNamedOwners(expr ast.Expression, env *typechecker.Ty
 
 // addCallOwners follows a call's result to the arguments it can borrow.
 func (bc *BorrowChecker) addCallOwners(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, owners map[string]bool) {
-	callee, named := call.Function.(*ast.Identifier)
-	if !named {
+	if !namedCallee(call) {
 		bc.addNamedOwners(call.Function, env, owners)
 	}
-	if named && len(call.Arguments) > 0 {
-		switch callee.Value {
-		case "subslice", "view_as", "span_as", "str_bytes", "str_from_utf8":
-			// The result is the first argument's borrow, derived.
-			bc.addValueOwners(call.Arguments[0], env, owners)
-			return
-		}
+	if builtinCall(call, "subslice", "view_as", "span_as", "str_bytes", "str_from_utf8") && len(call.Arguments) > 0 {
+		// The result is the first argument's borrow, derived.
+		bc.addValueOwners(call.Arguments[0], env, owners)
+		return
 	}
 	// A declared function's result borrows what its region parameters
 	// lend, and nothing else (section 8c, the callee's obligation).

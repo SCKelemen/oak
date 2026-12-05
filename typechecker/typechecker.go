@@ -3330,6 +3330,32 @@ func writtenBindingName(binding ast.CallBinding) string {
 	return fmt.Sprintf("binding %d", binding)
 }
 
+// recordDeclaredCallee writes on a call by name that its callee is a
+// declaration (ast.CallBinding), given the scheme the nearest binding of
+// the name holds: a declaration of the package, where that binding is the
+// package's, and the function's own call, where it is the signature bound
+// for recursion. Any other call by name keeps the record it has, a value
+// in scope or a form of a library; a call through a foreign function
+// pointer is one through a value whatever holds the pointer.
+//
+// The function's own call is known by the binding the callee resolved to,
+// never by the name: a parameter of a function literal or a pattern's
+// binder may carry the same name (docs/spec/85-discipline.md §2).
+func (tc *TypeChecker) recordDeclaredCallee(expr *ast.InvocationExpression, scheme *TypeScheme, foreign bool) {
+	id, named := expr.Function.(*ast.Identifier)
+	if !named || scheme == nil {
+		return
+	}
+	if tc.globalEnv != nil && !foreign {
+		if top, _ := tc.globalEnv.Get(id.Value); top == scheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
+	}
+	if scheme == tc.selfSignature {
+		expr.CheckedBinding = ast.CallSelf
+	}
+}
+
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
 	callChecks.Add(1)
 	expr.CheckedBinding = ast.CallUnresolved
@@ -3705,18 +3731,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		return nil
 	}
 
-	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
-		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
-			expr.CheckedBinding = ast.CallPackageBinding
-		}
-	}
-	// The function's own call is known by the binding the callee resolved
-	// to, the signature bound for recursion, never by the name: a parameter
-	// of a function literal or a pattern's binder may carry the same name
-	// (docs/spec/85-discipline.md §2).
-	if _, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && funcScheme == tc.selfSignature {
-		expr.CheckedBinding = ast.CallSelf
-	}
+	tc.recordDeclaredCallee(expr, funcScheme, foreignFn != nil)
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
 	// extern binding, c.span_of(v) / c.span_mut_of(s) stands for two

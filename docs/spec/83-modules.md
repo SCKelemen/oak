@@ -298,11 +298,13 @@ the meaning of the call:
   `OAK-T1003`: it was accepted and never called, since the construction is
   read before any scope is asked.
 
-Every stage after the elaborator tells a builtin from a function by the
-spelling of the callee. So the elaborator gives a function of the root
-package that is spelled like a builtin, and a binding of function type in
-any package, the internal name `0fn_<name>` (section 7) in its declaration
-and at every use, the way it gives every other package's members theirs.
+The type checker types a call whose callee is spelled like a builtin by
+the builtin's rule before it asks any scope for the name; only the
+construction of a refinement is read before that. So the elaborator gives
+a function of the root package that is spelled like a builtin, and a
+binding of function type in any package, the internal name `0fn_<name>`
+(section 7) in its declaration and at every use, the way it gives every
+other package's members theirs.
 A function declared inside a body is called by its name as well, so it
 takes the name the same way, in any package, from its declaration to the
 end of its block, which is where it is in scope (`10-syntax.md` §3): `len`
@@ -347,9 +349,15 @@ lowering of the builtin, and refuse the call the checker types as one
 generates no code runs it. Under every other primitive type's name the
 built program has the checker's value: `u8(x)` beside a local `u8` that
 holds a function is the conversion on every lane. `string` is the one
-name of which the interpreter has no builtin: `string(s)` beside a value
-of that name that holds a function is a call of the value there, where
-the checker reads the constructor and the compiled lanes refuse the call.
+name of which the interpreter has no builtin. Today it stops at
+`string(s)`, with a value of that name in scope or without one, where the
+checker reads the constructor and the compiled lanes refuse the call;
+until it read the checker's binding it evaluated the callee as a name of
+the scope, and beside a value that holds a function it called the value.
+This paragraph says what the stages do, and is no rule: what the four
+machine-sized constructors and `string(s)` are to do on a lane is open
+(`docs/notes/v1-roadmap-2026-11.md` section 6, Q4), and so is which of
+the two bullets holds beside a value of the name.
 
 A type, unlike a function or a value, takes the call: a refinement
 declared under the name of a primitive type is what a call of the name
@@ -388,6 +396,71 @@ a projection carries. Nor is the text of a package the program imports
 the compiler's in this sense. What a declaration of the program under a
 builtin's name does to an imported package's own calls, and whether a
 declaration may take such a name at all, is road map decision Q74.
+
+**Every stage reads the binding.** What a call is a call of is decided
+once, by the type checker, which has the scope the call is written in,
+and is written on the call (`ast.CallBinding`: a builtin, a function of
+the package, a value in scope, the function's own call, the construction
+of a refinement, a member of a compiler-known library; a method by the
+name the checker resolved). No stage behind the checker decides it again
+from the callee's spelling, or from a scope of its own: the C backend,
+the Lean extraction and the Metal emitter (`90-backend.md` §5b), the
+borrow checker, the discipline analysis, the effect analysis, the claims
+and the layout checks, the lowering, the host form of a kernel, the
+interpreter, and the statements a session writes for Lean. Each has the
+functions that say what a call is in a file of its own (`callee.go`), and
+a test that holds its sources to them.
+
+The renaming above does not make that redundant, because a type keeps its
+name. A refinement may be declared under any builtin's name, `view: type
+= u16 where value > 5`, and `view(x)` is then its construction. The
+stages that compared spellings each had a program of their own: the
+borrow checker refused that construction by the builtin's rule ("view()
+argument x must be &owner of an owned array"), and one under `str_bytes`
+as a string view of no tracked source, in programs that every lane builds
+under any other name. Nor does a scope of a stage's own agree with the
+checker's by itself: the interpreter asked the scope a call runs in
+whether a library's name is bound, which holds what the body around a
+function declares below it (`92-ffi.md` §2); the effect analysis found
+the binder of an arm under the name of a function of the package and
+held a call through the binder to that function's rows
+(`60-effects-allocation.md` §2a), and charged the conversion `u8(a)`
+beside a value named `u8` that holds a function as a call through the
+value.
+
+Two kinds of call carry no binding, and are read by their spelling,
+which is all there is of them: a call in a tree no checker has typed yet,
+which the passes before the checker read (the loader, the lowerings of
+the derived forms, the source inliner; what the inliner expands is then
+held to the binding of a check of the source); and a call in the arm of a
+match that an instance of a generic function excludes, which no checker
+types and nothing runs (`35-pattern-analysis.md` §7.1). A call a pass
+writes behind the checker carries a binding like any other: the rewrite
+of an operator writes the call of the function the checker resolved the
+operator to, with that function's binding (`10-syntax.md` §14).
+
+**The record is of the callee the stages read.** The checker respells
+the callee of a call of a generic function to the instance the call makes
+(`20-types.md` §11.2), and the record of the call is the instance's: a
+declaration of the package where the instance is a function of the
+program, the function's own call inside the instance, and a value in
+scope where the template reads the body it is declared in, since its
+instance is then a function of that body. The call of a function without
+a constraint is typed again under the instance's name, which makes the
+record. The call of a constrained function is typed under the name the
+program wrote, where its contract is checked, and respelled afterwards,
+and it kept the record of that name: the instance of a constrained
+function declared inside a body was called as a value in scope, by the
+function around it and by itself, where it is a function of the program.
+Every stage that asks the record read it so. A call of the instance to
+itself in tail position was no loop, and a tail cycle of equal signatures
+through it no trampoline: the program was accepted with a record
+(`OAK-D0102`) and a deep recursion ended it on a signal at `--opt 0`,
+where the same function without the constraint, or at the package, is a
+loop (`85-discipline.md` §2). A call that only reads an array of the
+package was refused while the array is lent (`OAK-B0103`), and a view the
+instance returns from the view it is handed had no owner (`OAK-B0109`;
+`50-borrowing.md` §2).
 
 **A name that only the importing package declares is unbound.** The
 members of the build's root keep the names the program gave them in the
