@@ -87,3 +87,21 @@ func TestWitnessContentInputs(t *testing.T) {
 		t.Error("the prefix memory is not shared below three and the span's own from there")
 	}
 }
+
+// A callee that compares the elements of two float spans, reached by a
+// call: the summary of the call gave the callee's span parameters a
+// contract without the element's floatness, so `left[i] == right[i]` was
+// equality of the bits on the machine's side and the IEEE comparison on
+// the Oak side. The two part where an element is a NaN, which the memory
+// of all ones is: a caller that does nothing but call was a mismatch.
+func TestWitnessContentsThroughACallOverFloatSpans(t *testing.T) {
+	const frame = "  bind x0, w1 = left\n  bind x2, w3 = right\n  clobber x29, x30\n  frame 16\n  sub sp, sp, #16\n  stp x29, x30, [sp]\n"
+	const leave = "  ldp x29, x30, [sp]\n  add sp, sp, #16\n  ret"
+	for _, elem := range []string{"f32", "f64", "u32"} {
+		helper := "sync: (left: []" + elem + ", right: []" + elem + ") -> u32 {\n  i: u32 = 0\n  while i < len(left) && i < len(right) && left[i] == right[i] {\n    i = i + u32(1)\n  }\n  i\n}"
+		v := verifyWithHelper(t, "caller: (left: []"+elem+", right: []"+elem+") -> u32", "sync(left, right)", frame+"  bl sync\n"+leave, helper)
+		if v.Kind == VerdictMismatch || v.Kind == VerdictTrusted {
+			t.Errorf("%s: a caller that only calls: %s: %s", elem, v.Kind, v.Message)
+		}
+	}
+}
