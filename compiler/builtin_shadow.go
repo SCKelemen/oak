@@ -337,10 +337,15 @@ func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.I
 //     (typechecker/called_binders.go).
 func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) bool {
 	name := id.Value
-	// A type parameter under the name is the parameter in its function,
-	// where a type stands and where the name is called: its declaration
-	// keeps the spelling those keep.
-	if r.parameters[id] {
+	// A builtin type's name is a type wherever one stands, whatever is
+	// declared under it; the name of a builtin that is called is no type
+	// by itself, and where a type stands it names the declaration.
+	typeByItself := typechecker.BuiltinType(name)
+	// A type parameter under a builtin type's name is the parameter in
+	// its function, where a type stands and where the name is called:
+	// its declaration keeps the spelling those keep. Under any other
+	// name the parameter is renamed with its uses.
+	if r.parameters[id] && typeByItself {
 		return true
 	}
 	if r.queries[id] {
@@ -351,7 +356,10 @@ func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) 
 	}
 	switch {
 	case declared.types[name]:
-		if r.alone[id] || r.queried[id] {
+		// The bracket of a layout query holds a type: the builtin type
+		// under its name, and the declaration under any other
+		// (`size_of[len]()` beside a type `len`).
+		if r.alone[id] || (r.queried[id] && typeByItself) {
 			return true
 		}
 		if r.called[id] || r.calledByName[id] {
@@ -361,7 +369,7 @@ func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) 
 			return !declared.refinements[name] && !declared.records[name]
 		}
 	case declared.values[name]:
-		if r.alone[id] || r.queried[id] {
+		if r.alone[id] || (r.queried[id] && typeByItself) {
 			return true
 		}
 		if declared.callables[name] {
