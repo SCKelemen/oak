@@ -9067,6 +9067,80 @@ builtin names beside a refinement, a record and a sum type under each:
 neither the name nor a record with a field of it is read; a fixed
 width is the builtin; a refinement under its own name is its base).
 
+**The inputs of a trap witness (2026-12-05).** A body without a
+summarized loop whose two-way trap-domain obligation is not proven is
+"witness-checked", and built, unless a witness run shows the two sides
+trapping on different inputs (`machineTrapsWhereOakYields`,
+`oakTrapsWhereMachineYields`). Those runs took the grid alone, so a
+difference on an input the grid does not hold was never a mismatch: a
+machine body that traps at `b = 1234`, on a negative `i32`, or at the
+minimum, against an Oak body that returns its argument there, was
+witness-checked although the refuted obligation printed the very input.
+A trap witness now runs three sets (`trapWitnessInputs`). First the
+input the refuted obligation names: the decision's model, laid over an
+input of the grid and taking the names the grid binds (scalars and span
+lengths), so it is a witness only once both sides ran on it; an element
+or a package cell the model chose is not carried. Then the grid. Then
+the edges of "The inputs of a witness", ordered one value at a time
+across the parameters, each of the last two sets under the same budget
+of runs. A mismatch needs what it needed before: the machine's run
+trapping and the Oak run yielding without a trap of its own, or the
+reverse. What stays open: an obligation the deciders leave undecided
+names no input, and a constant only the machine compares with is then
+reached only if the grid or an edge holds it; a vector result has no
+witness run; a body with a summarized loop takes the loop witness's
+inputs. No verdict rises: the wider inputs can only refute.
+
+**The contents of a witness's spans (2026-12-05).** Every witness
+input read one memory, the fixed one (`elementValue`): element `k` of a
+span is a mix of the span's name and `k`. So on every input two spans
+had contents of their own and were equal nowhere but by chance, and no
+element was zero or all ones but by chance. A body that compares two
+spans, or looks for a zero, took one side of that comparison on all of
+the grid and the edges: a machine loop that answers "not the same" for
+every pair of non-empty spans agreed with a body that compares them on
+all 190 inputs that ran, and was witness-checked. A witness input may now
+name another memory (`witnessElement`, which every concrete read of an
+element goes through on both sides, so the two runs of one input read
+one memory): every span the same mix; every element zero; every element
+all ones; the spans equal in their first three elements and their own
+from there. After the grid and the edges a loop witness runs these
+(`witnessContentInputs`), each standing in up to three inputs of the
+grid whose first span holds two elements or more, and, for a unit with
+two spans or more, the shared memories again with every span at the
+longest's length, under an allowance of their own. A unit's line says
+how many of them ran. What stays open: the memories are four, chosen by
+hand, and say nothing of a body that turns on one particular element
+value other than zero and all ones; a record span's leaves share the
+memory's rule and are not varied apart; the trap witnesses of a body
+without a loop still read the fixed memory; a vector parameter's lanes
+are the grid's. No unit becomes proven by these inputs. One label can
+rise, and did for one unit of the library: a unit none of whose witness
+inputs ran to an end was "not verified ... no completed witness"
+(trusted), and is witness-checked once one of these does. `base32_decode`
+traps on both sides on every input of the fixed memory, whose bytes are
+not base-32 text, and agrees on one input of another memory; its line
+says "on 1 concrete inputs", which is the whole of its evidence.
+
+**The leaves of a record on a witness (2026-12-05).** The edge inputs
+of "The inputs of a witness" stood in each integer *parameter*; a record
+parameter's leaves, which the grid binds by name (`p.x`), stayed the
+grid's: small and never negative, whatever their types. Each integer
+leaf of a record parameter now has edge inputs of its own, at its own
+width: the edges of its type and the first four constants of the body
+themselves (not their neighbours: a record of sixteen leaves would
+otherwise bring thousands of inputs). A Bool leaf, a float leaf and a
+tag stay the grid's. And a trap witness of a body without a loop, which
+read the fixed memory alone, runs a fourth set after the edges: the
+inputs that name another memory ("The contents of a witness's spans"),
+under the same budget of runs. A machine text that also traps where the
+first bytes of two spans are equal was witness-checked, the input its
+refuted obligation named carrying no element; it is a mismatch on the
+memory in which every span holds the same contents. What stays open: the
+named input still carries no element, so an obligation refuted at one
+particular element value is decided only if a memory holds it; a leaf's
+constants are four.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

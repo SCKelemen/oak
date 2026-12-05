@@ -165,7 +165,24 @@ const (
 	// declaration where a type is written (asm oakTypeOf, namedType;
 	// nativegen layoutOf). A verdict stored before may be of a unit
 	// proven against the declaration's layout; none is read.
-	verdictCacheNamespace     = "verdict-cache-44-builtin-type-name"
+	//
+	// 45: a trap witness runs the input the refuted trap obligation
+	// names and the edges of each integer parameter after the grid, so a
+	// unit whose sides trap on different inputs off the grid is a
+	// mismatch where it was witness-checked (docs/spec/94-assembler.md,
+	// The inputs of a trap witness).
+	//
+	// 46: a loop witness also runs inputs that name a memory other than
+	// the fixed one (every span the same contents, all zero, all ones, a
+	// shared prefix), so a unit's line counts them and a body that
+	// compares spans is refuted where it was witness-checked
+	// (docs/spec/94-assembler.md, The contents of a witness's spans).
+	//
+	// 47: a witness's edge inputs stand in each integer leaf of a record
+	// parameter, and a trap witness of a body without a loop also runs
+	// the inputs that name another memory (docs/spec/94-assembler.md,
+	// The leaves of a record on a witness).
+	verdictCacheNamespace     = "verdict-cache-47-witness-record-leaves"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

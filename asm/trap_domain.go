@@ -751,11 +751,15 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		// A loop proof carries its own admission (decideLoopTrapDomains).
 		return result
 	}
-	unproven := func(reason string) Verdict {
-		return verdictWithCallees(Verdict{
+	unproven := func(reason string, named ...map[string]uint64) Verdict {
+		verdict := Verdict{
 			Kind:    VerdictWitnessed,
 			Message: fmt.Sprintf("asm unit %s: value/effect comparison proven (evidence, not proof: the machine trap-domain obligation is not proven; %s)", fn.Name, reason),
-		}, result.Callees)
+		}
+		if len(named) != 0 {
+			verdict.counterexample = named[0]
+		}
+		return verdictWithCallees(verdict, result.Callees)
 	}
 	// lowerSource collects the Oak body's traps. With expand false the
 	// calls the machine left opaque stay call applications, as the value
@@ -822,7 +826,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			result.trapsAdmitted = true
 			return result
 		}
-		reason, covered := oakTrapsCovered(fn, source, machineTrap)
+		reason, named, covered := oakTrapsCovered(fn, source, machineTrap)
 		if !covered && !source.expandCallApplications {
 			// The Oak side summarized a call the machine inlined: its trap
 			// speaks of the call's uninterpreted result where the machine
@@ -831,7 +835,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// trap set, lowered again from the callees' bodies.
 			if expanded, _, lowered := lowerSource(true); lowered {
 				if covered = machineReturnsRefuteTraps(exec, nil, expanded.domainCondition(), expanded.traps); !covered {
-					_, covered = oakTrapsCovered(fn, expanded, machineTrap)
+					_, named, covered = oakTrapsCovered(fn, expanded, machineTrap)
 				}
 			}
 		}
@@ -840,8 +844,8 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			return result
 		}
 		if _, isVector := vectorShape(sig.ReturnType); !isVector {
-			if env, found := oakTrapsWhereMachineYields(fn, sig, oakBody, exec.resultChunk, exec.hasResult); found {
-				return verdictWithCallees(Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnvSorted(env))}, result.Callees)
+			if env, found := oakTrapsWhereMachineYields(fn, sig, oakBody, exec.resultChunk, exec.hasResult, named); found {
+				return verdictWithCallees(Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: Oak traps where the machine yields a value", fn.Name, describeWitness(sortedNames(env), env))}, result.Callees)
 			}
 		}
 		return verdictWithCallees(Verdict{
@@ -901,7 +905,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// outside this slice. A failed obligation is not itself a
 			// concrete source counterexample; preserve the separate
 			// witness mismatch check.
-			return unproven(proof.Message)
+			return unproven(proof.Message, proof.counterexample)
 		}
 	}
 	return admit()
@@ -926,7 +930,11 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 //
 // Each source trap is its path and its condition, decided on its own: the
 // trap is a premise under which some machine end must hold.
-func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (string, bool) {
+//
+// Where a decision refutes a source trap, named is the input it names:
+// the decision's model, which the trap witness runs on both sides
+// (oakTrapsWhereMachineYields).
+func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (reason string, named map[string]uint64, covered bool) {
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	never := machineTrap.kind == termConst && machineTrap.value&1 == 0
 	proof := sourceTrapProof{source: machineTrap, splitDisjunctions: true, work: &trapWork{limit: trapWorkLimit}}
@@ -974,10 +982,10 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 			fmt.Fprintf(os.Stderr, "verify %s: source trap %d: %s\n", fn.Name, k, decision.Message)
 		}
 		if decision.Kind != VerdictProven {
-			return fmt.Sprintf("source trap %d of %d: %s", k+1, len(source.traps), decision.Message), false
+			return fmt.Sprintf("source trap %d of %d: %s", k+1, len(source.traps), decision.Message), decision.counterexample, false
 		}
 	}
-	return "", true
+	return "", nil, true
 }
 
 // machineReturnsRefuteTraps decides the converse obligation from the
@@ -1612,10 +1620,20 @@ ends:
 // obligation was left undecided or refuted, to tell a definite difference
 // from an undecided one; an input on which either run fails for another
 // reason says nothing.
-func oakTrapsWhereMachineYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool) (map[string]uint64, bool) {
+//
+// The inputs are trapWitnessInputs: the input the refuted obligation
+// named, the grid, and the edges, each of the last two under the budget.
+func oakTrapsWhereMachineYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool, named map[string]uint64) (map[string]uint64, bool) {
 	evaluated := 0
-	for _, env := range loopWitnessInputs(fn, sig) {
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, sig, named)
+	for at, env := range inputs {
+		if at == gridFrom || at == edgesFrom || at == contentsFrom {
+			evaluated = 0
+		}
 		if evaluated >= trapWitnessBudget {
+			if at < contentsFrom {
+				continue // on to the next part
+			}
 			break
 		}
 		concrete := prepareLowering(fn, sig, env)
