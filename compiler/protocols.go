@@ -1925,7 +1925,15 @@ func (m *protocolMachine) checkFactIndices(t *ast.ProtocolTransition, fn *ast.Fu
 
 // typestateResult reads a fallible transition's result type,
 // `Result[Handle[To], Handle[From]]` (docs/spec/112-protocols.md section
-// 5a): the template, the Ok arm's state and the Err arm's state.
+// 5a): the template, the Ok arm's state and the Err arm's state. The name
+// at its head is read as the lowering of `try` reads it, by the
+// declaration it names and not by the identifier's text (declaredName,
+// compiler/try.go): the Result of a package that is not the root stands
+// under an internal name, and a transition over it was read as no
+// fallible one, so the handle that an arm of its result binds had no
+// provenance for the next transition (OAK-B0112, "requires consuming
+// authority, but its resource provenance is not traceable") where the
+// same text builds in the root (library request D86).
 func typestateResult(typ ast.Expression) (template, okState, errState string, ok bool) {
 	// The parser spells `Result[A, B]` as `(Result[A])[B]`: the outer index
 	// is the Err arm, the inner one the Ok arm.
@@ -1938,7 +1946,7 @@ func typestateResult(typ ast.Expression) (template, okState, errState string, ok
 		return "", "", "", false
 	}
 	result, isIdent := inner.Left.(*ast.Identifier)
-	if !isIdent || result == nil || result.Value != "Result" {
+	if !isIdent || result == nil || declaredName(result.Value) != "Result" {
 		return "", "", "", false
 	}
 	okTemplate, okState, okIndexed := typestateIndex(inner.Index)

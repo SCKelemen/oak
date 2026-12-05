@@ -7,10 +7,10 @@
 // construction and refused the program in text no reader can open,
 // "refinement u64 checks a u8, got u16", placed at the derive's clause; with
 // the refinement under a name of its own the program gave 42. The decider
-// of the default `oak prove` still reads the callee's spelling against the
-// names of the program's refinements and leaves `steady` open, where
-// `oak prove --solver go` decides it: the `prove` lane is in the ledger
-// until that reader takes the checker's binding.
+// of the default `oak prove` read the callee's spelling against the names
+// of the program's refinements and left `steady` open, where
+// `oak prove --solver go` decided it, until that reader took the checker's
+// binding (asm/verify.go guardOf).
 // finding: library-language-requests-2026-11 D77
 // roadmap: A22, G10
 // probe: fixes/probes/batch10/generated-calls-by-spelling/cases/derived-hash.refinement-under-u64.named.oak
