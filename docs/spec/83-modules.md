@@ -418,6 +418,72 @@ after elaboration a pass rewrites both into variant expressions
 (`compiler/variants.go`), so the checker, lowering, and backend see one
 construction form.
 
+**A value under the name of a type.** The checker keeps the names of sum
+types, of generic types and of types that are another type apart from
+the bindings of values, so a parameter, a local or the binder of a
+pattern may be spelled like one, and like a type that a selective or an
+open import binds; a parameter and a local may be spelled like a type of
+the standard library too, and the binder of a pattern may not, since a
+capitalized name in a pattern is a variant. A record type, a composition
+and a refinement bind their names where values are bound: a parameter or
+a local of such a name is `OAK-T1003`, and the binder of a pattern is
+accepted. A binding of the package may not carry the name of any of them
+(`OAK-M0103`, `OAK-M0107`, `OAK-M0115`, `OAK-T1003`). Under
+`bytes: type = i64`, in
+
+```oak
+first: (bytes: []u8, i: u32): u8 = bytes[i]
+```
+
+the name before the bracket is the parameter and the expression an
+element of it, for the checker and on every lane. What the name means is
+**not settled**, and this paragraph says what the stages do: brackets
+and the bare name read the value; a dot after the name of a sum type, a
+generic type or a type that is another type reads the type, so the field
+of a record under such a name is a variant the type does not have
+(`OAK-T1401`), for a parameter and for the binder of a pattern; a dot
+after the binder of a pattern under the name of a record type or of a
+composition reads the field; and a type position reads the type of the
+value (`90-backend.md` §5b).
+
+**An index expression is what the checker read.** An element of a value,
+`text[i]`, a field of a value, `p.x`, and a variant of a type,
+`Shape.Dot`, are one node of the tree, and the type checker is the stage
+that tells them apart: it has the scope and the declared types. It
+writes what it read on the expression (`ast.IndexReading`), and the
+interpreter, which `oak prove` and a session run, reads that record and
+no table of names (`evaluator/index_reading.go`). It asked its own table
+of declared types, and before the scope: a name the table holds, with a
+name after the dot or in the brackets, was a variant of the type. So
+`bytes[i]` above was a value of the type `bytes` with the variant `i`.
+Compared for equality or matched against a pattern with a wildcard, that
+value stopped nothing: `oak prove` refuted a theorem the built program
+satisfies, in both modes, and a session printed another value than the
+program gives. Anywhere else the evaluation stopped on it, a session
+showed the error, and the provers decided by a rung that does not
+evaluate or left the theorem open. The same held of a field read with a
+dot from the binder of a pattern under the name of a record type or of a
+composition, which the table holds as well; of the indexes the host form
+of a kernel writes (`56-kernels.md` §2a), `oak_priv_<name>[oak_lane]`,
+`oak_sh<n>[oak_lane]` and an array of the kernel read by `lane(G)`, under
+a type of the program with the array's name; and, by a spelling of its
+own, of a name in brackets spelled `raw`, which was read as the accessor
+of a sum value that only a tree no checker read may hold. No compiled
+lane was wrong: the lowering and the C backend take an index by its dot
+or its brackets, and the native lane gave the built program's value
+wherever the interpreter gave another.
+
+An expression that carries no reading is read by its syntax, by the rule
+the checker applies: a variant only where a dot is written after the
+name of a declared type that is no record type, and a name in brackets
+after a value that has elements is an expression. Such an expression is
+evaluated as an index in two places: in a tree no checker read, and in
+the host form of a kernel, which the interpreter writes after the checker
+has run. A checked program holds three more without a reading, each
+typed by another rule and evaluated by it: the callee of a call, the
+target of a store, and what a template declares, which only its instances
+run.
+
 ### 3.5 Nested modules
 
 A file may declare a package inside itself:
