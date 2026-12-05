@@ -20,10 +20,12 @@
 // type. A row states one kind of handing-on (a value or a type parameter
 // handed to a refinement, a record, a length, a sum, a function), at one
 // place an instance stands, with one rewrite. The program and its twin
-// are accepted by `oak vet` and by the check a build makes, and main
-// returns 42 in both. The last rows state, as programs, the forms the
-// first check leaves in the tree: no program may write them, and each is
-// refused where it is written.
+// are accepted by `oak vet` and by the check a build makes, which the
+// test of this package holds, and main is written to return 42 in both:
+// the cases of the corpus hold that value on the lanes that build
+// (regressions/cases/post-review, d104). The last rows state, as
+// programs, the forms the first check leaves in the tree: no program may
+// write them, and each is refused where it is written.
 package checkedagain
 
 import (
