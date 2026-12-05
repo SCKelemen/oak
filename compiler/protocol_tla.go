@@ -195,7 +195,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 				for _, field := range fields {
 					fieldDomain := domain + fieldConstant(field.Name)
 					if fieldType, isIdent := field.Value.(*ast.Identifier); isIdent {
-						if refinement, refined := m.refinements[fieldType.Value]; refined {
+						if refinement, refined := declaredRefinement(m.refinements, fieldType.Value); refined {
 							set, err := refinementSet(fieldDomain, refinement, env)
 							if err != nil {
 								return "", fmt.Errorf("protocol %s: %s", m.name, err)
@@ -212,7 +212,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 				continue
 			}
 			if payloadType, isIdent := step.payload.Type.(*ast.Identifier); isIdent {
-				if refinement, refined := m.refinements[payloadType.Value]; refined {
+				if refinement, refined := declaredRefinement(m.refinements, payloadType.Value); refined {
 					// A refined payload's domain is the set its predicate
 					// defines; the configuration assigns nothing.
 					set, err := refinementSet(domain, refinement, env)
@@ -486,7 +486,7 @@ func payloadRecordFields(typ ast.Expression, records map[string]*ast.RecordLiter
 	if !isIdent {
 		return nil, false
 	}
-	record, isRecord := records[typeName.Value]
+	record, isRecord := declaredRecord(records, typeName.Value)
 	if !isRecord {
 		return nil, false
 	}
@@ -531,7 +531,7 @@ func ProtocolTLCConfigDeclared(decl *ast.ProtocolDeclaration, decls ProtocolDecl
 		if !isIdent || decls.Refinements == nil {
 			return false
 		}
-		_, is := decls.Refinements[id.Value]
+		_, is := declaredRefinement(decls.Refinements, id.Value)
 		return is
 	}
 	var b strings.Builder
@@ -697,7 +697,7 @@ func tlaDomainWithMode(typ ast.Expression, records map[string]*ast.RecordLiteral
 	if !ok {
 		return "Nat"
 	}
-	if record, isRecord := records[id.Value]; isRecord {
+	if record, isRecord := declaredRecord(records, id.Value); isRecord {
 		var fields []string
 		for _, f := range record.FieldOrder {
 			fields = append(fields, fmt.Sprintf("%s: %s", f.Name, tlaDomainWithMode(f.Value, records, executable)))

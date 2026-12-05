@@ -901,6 +901,17 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.emitForeignHeaders()
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
+	if !cg.headerItems && cg.typeChecker != nil && len(cg.typeChecker.MeasuredConstants()) > 0 {
+		// The headers of the measured constants' hook (emitMeasuredInit),
+		// which is written with the globals, after the program's types.
+		// Every header of a unit is included before the first line that
+		// comes from the program, so that a declaration and its uses are
+		// read under one set of macros: a record declared before
+		// <stdlib.h> and read after it had two of its fields written as
+		// one where the header defines one name as the other
+		// (docs/spec/90-backend.md, "C identifier mangling").
+		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n#endif\n")
+	}
 	if !cg.headerItems && !cg.assemblyLinked {
 		// The storage class of a function nothing outside the unit names
 		// (linkage). A macro, so one flag gives every function back its
@@ -5745,7 +5756,20 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				cg.output.WriteString(cg.functionSymbol(ident.Value))
 			}
 		} else {
+			// A call through a value: a local, a parameter or a binder that
+			// holds a function, or any other expression that gives one. The
+			// value is written as the program named it, and a header of the
+			// unit may define that name as a function-like macro, which the
+			// C preprocessor invokes wherever a parenthesis follows the name:
+			// `putchar_unlocked( 5 )` wrote a byte to standard output and
+			// never called the function the local held. A parenthesis around
+			// the callee is the form C itself gives for this (C99 7.1.4
+			// paragraph 1): no parenthesis follows the name, so no macro of
+			// any header takes the call
+			// (docs/spec/90-backend.md, "C identifier mangling").
+			cg.output.WriteString("(")
 			cg.emitExpressionFragment(e.Function, tc)
+			cg.output.WriteString(")")
 		}
 		cg.output.WriteString("( ")
 		for i, arg := range e.Arguments {

@@ -1,0 +1,28 @@
+// A derived function compares, hashes, orders and renders members that
+// are fixed-width integers, Bool, and declared records and sum types
+// (docs/spec/83-modules.md section 6.6). A member annotated `f32` is the
+// builtin f32, whatever the program declares under the name
+// (docs/spec/20-types.md section 11.0c), and no derive has a rule for a
+// float: the request is refused. Found after the review: the derive asked
+// the program's declarations for the member's name first. Beside a struct
+// without fields declared under `f32` it wrote the equality of that
+// struct, which compares nothing; `oak vet` accepted, and on every lane
+// two records that differ in the member were equal, with `oak prove`
+// refuting the theorem that says they are told apart. Beside a struct
+// with a field the generated equality was refused in text the program
+// never wrote (OAK-T1104). Without the declaration the request is
+// refused; the declaration was a way past that.
+// finding: library-language-requests-2026-11 D80
+// roadmap: A13
+// frontend: reject OAK-M0203
+f32: type = struct { }
+
+Reading: type = struct { level: f32, channel: u16 }
+
+same: (a: Reading, b: Reading): Bool = derive.equal
+
+main: (): i32 {
+  low: Reading = Reading { level: 1.25, channel: 1 }
+  high: Reading = Reading { level: 1.5, channel: 1 }
+  (same(low, low) && !same(low, high)) ? 42 | 7
+}

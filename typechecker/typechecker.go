@@ -1199,6 +1199,19 @@ var constParameterKinds = map[string]bool{
 	"int": true, "uint": true, "ptr": true, "uptr": true, "byte": true, "rune": true,
 }
 
+// ConstParameterKind reports whether name, written after the colon of a
+// type parameter, is the integer kind of a value parameter
+// (docs/spec/20-types.md section 11.0). The checker asks these names before
+// the requirements a program declares (isConstParameter), so the name
+// there is the builtin kind whatever the program declares under it; any
+// other name after the colon is a requirement, an interface or a record
+// shape of the program. The pass that renames a package's names asks
+// here, so that a package reads `[N: u8]` as one file does
+// (compiler/unqualified.go).
+func ConstParameterKind(name string) bool {
+	return constParameterKinds[name]
+}
+
 // isConstParameter reports whether a type parameter declares an integer
 // kind and so ranges over integer constants.
 func isConstParameter(param *ast.TypeParameter) bool {
@@ -3308,6 +3321,32 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	}
 }
 
+// recordDeclaredCallee writes on a call by name that its callee is a
+// declaration (ast.CallBinding), given the scheme the nearest binding of
+// the name holds: a declaration of the package, where that binding is the
+// package's, and the function's own call, where it is the signature bound
+// for recursion. Any other call by name keeps the record it has, a value
+// in scope or a form of a library; a call through a foreign function
+// pointer is one through a value whatever holds the pointer.
+//
+// The function's own call is known by the binding the callee resolved to,
+// never by the name: a parameter of a function literal or a pattern's
+// binder may carry the same name (docs/spec/85-discipline.md §2).
+func (tc *TypeChecker) recordDeclaredCallee(expr *ast.InvocationExpression, scheme *TypeScheme, foreign bool) {
+	id, named := expr.Function.(*ast.Identifier)
+	if !named || scheme == nil {
+		return
+	}
+	if tc.globalEnv != nil && !foreign {
+		if top, _ := tc.globalEnv.Get(id.Value); top == scheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
+	}
+	if scheme == tc.selfSignature {
+		expr.CheckedBinding = ast.CallSelf
+	}
+}
+
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
 	callChecks.Add(1)
 	expr.CheckedBinding = ast.CallUnresolved
@@ -3663,18 +3702,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		return nil
 	}
 
-	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
-		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
-			expr.CheckedBinding = ast.CallPackageBinding
-		}
-	}
-	// The function's own call is known by the binding the callee resolved
-	// to, the signature bound for recursion, never by the name: a parameter
-	// of a function literal or a pattern's binder may carry the same name
-	// (docs/spec/85-discipline.md §2).
-	if _, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && funcScheme == tc.selfSignature {
-		expr.CheckedBinding = ast.CallSelf
-	}
+	tc.recordDeclaredCallee(expr, funcScheme, foreignFn != nil)
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
 	// extern binding, c.span_of(v) / c.span_mut_of(s) stands for two
@@ -5673,8 +5701,20 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 	return &RecordType{Fields: fields}
 }
 
+// checkIndexExpression types `Type.Variant`, `p.x` and `text[i]`, which
+// are one node, and writes which of the three it read on the expression
+// where it types it as one (ast.IndexReading). The names of sum types, of
+// generic types and of types that are another type are not in the scope
+// of values, so a parameter, a local or the binder of a pattern may carry
+// the name of one, and only the reading made here says which of the two
+// the name before a dot or a bracket is. The interpreter asks the record
+// and no table of names (evaluator/index_reading.go).
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	expr.Left = tc.resolveReturnPlace(expr.Left)
+	// The expression is read again for each instance of a generic function
+	// and for each context an operand is tried in: the record is of the
+	// reading that types it.
+	expr.Read = ast.IndexUnread
 	if expr.TypeForm == ast.IndexGenericType {
 		tc.addError(expr, "type application %s cannot be used as a value", expr)
 		return nil
@@ -5696,6 +5736,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 				for _, v := range adtDef.Variants {
 					if v.Name == variantName {
 						// Valid variant - return the ADT type
+						expr.Read = ast.IndexVariant
 						return &ADTType{Name: adtTypeName}
 					}
 				}
@@ -5727,6 +5768,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		if fieldType, guaranteed := tc.constrainedFieldType(typeVar, ident.Value); guaranteed {
+			expr.Read = ast.IndexField
 			return fieldType
 		}
 		tc.addError(expr, "field %s is not guaranteed by constraints on type parameter %s", ident.Value, typeVar.Name)
@@ -5749,6 +5791,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
 			if fieldType, ok := recordType.Fields[fieldName]; ok {
+				expr.Read = ast.IndexField
 				return fieldType
 			}
 			tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", fieldName, recordType)
@@ -5775,6 +5818,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		tc.recordRefinedIndexProof(expr, arrayType, indexType)
 		// Index should ideally be unsigned, but we allow any numeric for now
 		// In the future, we could require u32 specifically for array indices
+		expr.Read = ast.IndexElement
 		return arrayType.ElementType
 	}
 

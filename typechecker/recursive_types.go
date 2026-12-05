@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 )
 
 const (
@@ -363,7 +364,7 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 		if reported[name] {
 			continue
 		}
-		if cycle := findByValueCycle(name, decls, valueParams); len(cycle) > 0 {
+		if cycle := findByValueCycle(name, decls, valueParams, tc.builtinNameInside); len(cycle) > 0 {
 			tc.addCodedError(adt, CodeRecursiveValueType, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
 			reported[name] = true
 		}
@@ -433,7 +434,35 @@ func fixedArrayElementSyntax(e *ast.IndexExpression, decls map[string]*ast.ADTTy
 	return nil, false
 }
 
-func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool) []string {
+// builtinNameInside is the declaration that the search for a type which
+// holds itself follows a builtin type's name to, where the name is
+// written inside the declaration within; it reports false where the name
+// holds no declaration there (findByValueCycle).
+//
+// Inside a declaration under a name of its own a builtin's name is the
+// builtin. Inside a declaration under a builtin's name the search follows
+// the name to the declaration in scope under that spelling, as it did
+// before section 11.0c of docs/spec/20-types.md was true of it: in one
+// file, and in the root package, that is the declaration of the spelling.
+// In a package that is not the root a declaration stands under an
+// internal name, and the scope is the package's: its own declaration of
+// the spelling, or the one it imports under it (SetPackageRenames). So
+// `pub u8: type = u8 where value > 5` is refused in a package as it is
+// in one file, and so are two declarations of a package under each
+// other's builtin names (requests note, D85).
+func (tc *TypeChecker) builtinNameInside(within, written string) (string, bool) {
+	if builtinTypeNames[within] {
+		return written, true
+	}
+	if path, name, mangled := modules.Demangle(within); mangled && builtinTypeNames[name] {
+		if internal, bound := tc.packageRenames[path][written]; bound {
+			return internal, true
+		}
+	}
+	return "", false
+}
+
+func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool, builtinNameInside func(within, written string) (string, bool)) []string {
 	var dfs func(cur string, path []string, active map[string]bool, depth int) []string
 	var walkExpr func(expr ast.Expression, params map[string]bool, path []string, active map[string]bool, depth int) []string
 	// walking is the declarations whose definitions are being read, the
@@ -466,14 +495,23 @@ func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams m
 			// builtin names (`u8` over `u16` beside `u16` over `u8`) stay
 			// refused: accepted, each builds, and the default mode of
 			// `oak prove` does not end on it (road map decision Q74).
-			if builtinTypeNames[e.Value] && len(walking) > 0 && !builtinTypeNames[walking[len(walking)-1]] {
-				return nil
+			//
+			// In a package that is not the root the declaration stands
+			// under an internal name and the name it writes is followed
+			// in the package's scope (builtinNameInside).
+			name := e.Value
+			if builtinTypeNames[name] && len(walking) > 0 {
+				followed, held := builtinNameInside(walking[len(walking)-1], name)
+				if !held {
+					return nil
+				}
+				name = followed
 			}
-			if e.Value == start {
+			if name == start {
 				return append(append([]string(nil), path...), start)
 			}
-			if _, isDecl := decls[e.Value]; isDecl && !active[e.Value] {
-				return dfs(e.Value, path, active, depth+1)
+			if _, isDecl := decls[name]; isDecl && !active[name] {
+				return dfs(name, path, active, depth+1)
 			}
 		case *ast.RecordLiteral:
 			for _, f := range e.FieldOrder {

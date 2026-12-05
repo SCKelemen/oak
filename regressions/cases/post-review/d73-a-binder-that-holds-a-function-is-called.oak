@@ -1,0 +1,28 @@
+// A call through the binder of a match arm calls the function the
+// payload holds, whatever the binder is named (docs/spec/90-backend.md,
+// "C identifier mangling"). Found after the review, with the local and
+// the parameter: the C backend wrote `putchar_unlocked( 5 )`, which the
+// C preprocessor takes for a macro of <stdio.h> on macOS, and the built
+// program wrote a byte to standard output and gave 5 for 6.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// probe: fixes/probes/batch10/program-names-in-emitted-c/findings/callee-under-a-macro/local_putchar_unlocked.oak
+// frontend: accept
+// build: exit 6
+// sanitize: clean
+// native: exit 6
+// prove: decided gives
+Held: type = Function: (u32) -> u32 | Nothing
+
+inc: (x: u32): u32 = x + 1
+
+through: (held: Held, seed: u32): u32 {
+  given: u32 = held ?
+    | .Function(putchar_unlocked) => putchar_unlocked(seed)
+    | .Nothing => 0
+  given
+}
+
+gives: theorem () { through(.Function(inc), 5) == 6 }
+
+main: (): i32 = i32_bits_u32(through(.Function(inc), 5))

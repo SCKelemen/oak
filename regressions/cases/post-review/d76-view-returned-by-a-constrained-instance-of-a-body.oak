@@ -1,0 +1,31 @@
+// A function that returns a view it is handed lends what the argument
+// lends: the result has the argument's owner (docs/spec/50-borrowing.md).
+// An instance of a generic function is that function wherever its
+// template is declared (docs/spec/20-types.md section 11.2). Found after
+// the review: the checker recorded the call of an instance of a
+// constrained function declared inside a body as a call through a value
+// in scope, which has no region contract, and the borrow checker refused
+// the binding of the result ("cannot establish the backing owner of this
+// view or span", OAK-B0109). The same function without the constraint,
+// or at the package, is accepted.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/instances/table/rows/b6-returns-the-view-it-is-handed-and-the-view-is-read__body-constrained.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided is
+Shape: type = { v: u32 }
+
+Has: type = struct { v: u32 }
+
+f: (x: u32): u32 {
+  same[T: Shape]: (p: T, w: []u32): []u32 = w
+  buf: [2]u32 = [x, 2]
+  w: []u32 = same(Has { v: x }, view(&buf))
+  w[0] + w[1] - 2
+}
+
+is: theorem () { f(42) == 42 }
+
+main: (): i32 = f(42) == 42 ? 42 | 7

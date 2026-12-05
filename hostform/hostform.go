@@ -33,7 +33,7 @@ func Uses(fn *ast.FunctionStatement) bool {
 	walkNodes(fn.Body, func(n ast.Node) {
 		switch v := n.(type) {
 		case *ast.InvocationExpression:
-			if id, ok := v.Function.(*ast.Identifier); ok && (id.Value == "lane" || id.Value == "barrier" || id.Value == "simd_shuffle_xor") {
+			if kernelCall(v, "lane", "barrier", "simd_shuffle_xor") {
 				used = true
 			}
 		case *ast.VariableDeclaration:
@@ -55,8 +55,7 @@ func GroupSize(fn *ast.FunctionStatement) (int64, error) {
 		if !ok || err != nil {
 			return
 		}
-		id, ok := call.Function.(*ast.Identifier)
-		if !ok || id.Value != "lane" {
+		if !kernelCall(call, "lane") {
 			return
 		}
 		if len(call.Arguments) != 1 {
@@ -118,10 +117,10 @@ func Check(fn *ast.FunctionStatement) error {
 		}
 		switch v := n.(type) {
 		case *ast.InvocationExpression:
-			if id, ok := v.Function.(*ast.Identifier); ok && id.Value == "barrier" && !top[v] {
+			if kernelCall(v, "barrier") && !top[v] {
 				err = fmt.Errorf("barrier() is a statement at the kernel body's top level, not inside a loop, a conditional, or an expression")
 			}
-			if id, ok := v.Function.(*ast.Identifier); ok && id.Value == "simd_shuffle_xor" {
+			if kernelCall(v, "simd_shuffle_xor") {
 				// A shuffle reads another lane at a point every lane has
 				// reached: its statement is at the top level, its source a
 				// top-level scalar local declared before it.
@@ -243,7 +242,7 @@ func shufflesIn(s ast.Statement) []*ast.InvocationExpression {
 		switch v := e.(type) {
 		case nil:
 		case *ast.InvocationExpression:
-			if id, ok := v.Function.(*ast.Identifier); ok && id.Value == "simd_shuffle_xor" && len(v.Arguments) == 2 {
+			if kernelCall(v, "simd_shuffle_xor") && len(v.Arguments) == 2 {
 				out = append(out, v)
 			}
 			for _, a := range v.Arguments {
@@ -288,7 +287,7 @@ func plan(fn *ast.FunctionStatement, size int64) (*hostPlan, error) {
 	for _, s := range block.Statements {
 		if es, ok := s.(*ast.ExpressionStatement); ok {
 			if call, isCall := es.Expression.(*ast.InvocationExpression); isCall {
-				if id, isIdent := call.Function.(*ast.Identifier); isIdent && id.Value == "barrier" {
+				if kernelCall(call, "barrier") {
 					p.phases = append(p.phases, phase)
 					phase = nil
 					continue
@@ -461,7 +460,7 @@ func (rw *rewriter) expr(e ast.Expression) ast.Expression {
 		}
 		return v
 	case *ast.InvocationExpression:
-		if id, ok := v.Function.(*ast.Identifier); ok && id.Value == "lane" {
+		if kernelCall(v, "lane") {
 			return rw.laneRef()
 		}
 		if temp, isShuffle := rw.temps[v]; isShuffle {
@@ -519,7 +518,7 @@ func mentionsLane(e ast.Expression) bool {
 	found := false
 	walkNodes(e, func(n ast.Node) {
 		if call, ok := n.(*ast.InvocationExpression); ok {
-			if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "lane" {
+			if kernelCall(call, "lane") {
 				found = true
 			}
 		}
