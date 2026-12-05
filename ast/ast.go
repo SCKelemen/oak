@@ -452,6 +452,9 @@ type IndexExpression struct {
 	// section 2a): the base address is a multiple of Align. Zero when the
 	// type states none. Set only when Index is the span or view marker.
 	Align uint32
+	// Read is what the type checker read the expression as, where one
+	// read it (IndexReading).
+	Read IndexReading `json:"-"`
 }
 
 // IndexTypeForm distinguishes type constructors from value/member indexing.
@@ -461,6 +464,36 @@ const (
 	IndexValue IndexTypeForm = iota
 	IndexGenericType
 	IndexArrayType
+)
+
+// IndexReading is what the type checker read an index expression as
+// (docs/spec/83-modules.md section 3.4).
+//
+// One node holds three things: an element of a value, `text[i]`; a field
+// of a value, `p.x`; and a variant of a type, `Shape.Dot`. The spelling
+// does not tell them apart. A sum type, a generic type and a type that is
+// another type are not in the scope of values, so a parameter, a local or
+// the binder of a pattern may carry the name of one, and `bytes[i]` under
+// `bytes: type = i64` is an element of the parameter `bytes`. The type
+// checker has the scope and the declared types. It decides, and writes
+// what it decided here (typechecker, checkIndexExpression); a stage that
+// has to know asks the record and no table of names. The interpreter does
+// (evaluator/index_reading.go).
+type IndexReading uint8
+
+const (
+	// IndexUnread is an expression no type checker read: one of a tree
+	// that was never checked, or one a pass wrote after the checker ran.
+	IndexUnread IndexReading = iota
+	// IndexElement is an element of the value before the brackets,
+	// `text[i]`. What stands in the brackets is an expression, whatever
+	// it is spelled like.
+	IndexElement
+	// IndexField is a field of the value before the dot, `p.x`.
+	IndexField
+	// IndexVariant is a variant of the type that the name before the dot
+	// is the name of, `Shape.Dot`.
+	IndexVariant
 )
 
 func (ie *IndexExpression) expressionNode()      {}
@@ -871,6 +904,22 @@ type InvocationExpression struct {
 	// receiver as its first parameter (docs/spec/90-backend.md).
 	ResolvedMethod string      `json:",omitempty"`
 	CheckedBinding CallBinding `json:"-"`
+	// Written is what the compiler meant by a call it wrote before the
+	// checker ran: CallIntrinsic for a call of a builtin, in the text a
+	// derive, a codec, a protocol's projection or a literal set generates
+	// (docs/spec/83-modules.md section 3.4). A call the program writes has
+	// none, and neither has a call the compiler writes of a library member
+	// or of a helper of its own.
+	//
+	// The callee of such a call is a builtin's spelling, and a spelling is
+	// looked up where it stands: beside `u8: type = u16 where value > 5`
+	// the generated `u8(0)` was the refinement's construction. The checker
+	// resets CheckedBinding when it checks a call, so the generator cannot
+	// say there what it wrote; it says it here, the checker does not ask
+	// the program's declarations about such a call, and holds that it
+	// bound the call to the builtin (typechecker, checkInvocationExpression).
+	// A pass that copies a call copies the mark with it.
+	Written CallBinding `json:"-"`
 	// FrameBorrow is what the borrow checker found about the arguments
 	// (borrowchecker/frame_borrow.go). A backend that turns a tail call
 	// into a jump within the caller's frame reads it

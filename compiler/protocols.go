@@ -11,9 +11,6 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"reflect"
 	"sort"
 	"strings"
@@ -147,6 +144,31 @@ type ProtocolDeclarations struct {
 // ProtocolDeclarationsOf collects both from a program.
 func ProtocolDeclarationsOf(program *ast.Program) ProtocolDeclarations {
 	return ProtocolDeclarations{Records: RecordDeclarations(program), Refinements: RefinementDeclarations(program)}
+}
+
+// declaredRecord is the record a type written as name is: the record the
+// program declares under the name, and none where the checker reads the
+// name as a builtin type. Where a type is written such a name is the
+// builtin, whatever the program declares under it (docs/spec/20-types.md
+// section 11.0c), and every form a protocol is read in holds to that: its
+// projection into Oak, which the checker types, and the model checker's
+// module, which was written from the declaration (requests note, D75).
+func declaredRecord(records map[string]*ast.RecordLiteral, name string) (*ast.RecordLiteral, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	record, declared := records[name]
+	return record, declared
+}
+
+// declaredRefinement is the refinement a type written as name is, by the
+// rule of declaredRecord.
+func declaredRefinement(refinements map[string]*ast.ADTType, name string) (*ast.ADTType, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	refinement, declared := refinements[name]
+	return refinement, declared
 }
 
 // refinementBase is the base scalar of a refinement declaration, "" when
@@ -353,7 +375,7 @@ func (m *protocolMachine) checkQuantifiers(node ast.Node, where string, report f
 				return nil
 			}
 		} else {
-			record, isRecord := m.records[element]
+			record, isRecord := declaredRecord(m.records, element)
 			if !isRecord {
 				report(CodeProtocolShape, e, "%s: %s over data.%s, %s: %s is not a declared record", where, form, field, sub, element)
 				ok = false
@@ -389,13 +411,13 @@ func (m *protocolMachine) rewriteQuantifiers(node ast.Node, prefix string, s *sy
 			key := predicateKey(form, field, binder, pred)
 			for _, q := range m.quantifiers {
 				if q.key == key {
-					return s.call(q.helperName(prefix), s.id("data"))
+					return s.callOfHelper(q.helperName(prefix), s.id("data"))
 				}
 			}
 			return nil
 		}
 		use := quantifierUse{form: form, field: field, sub: sub}
-		return s.call(use.helperName(prefix), s.id("data"))
+		return s.callOfHelper(use.helperName(prefix), s.id("data"))
 	})
 }
 
@@ -429,21 +451,20 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		if m.decl.Exported {
 			src = "pub " + src
 		}
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
 		if q.pred != nil {
 			pred := q.pred
-			rewriteExpressions(program.Statements[0], func(e ast.Expression) ast.Expression {
+			rewriteExpressions(declaration, func(e ast.Expression) ast.Expression {
 				if ident, isIdent := e.(*ast.Identifier); isIdent && ident.Value == "__oak_predicate" {
 					return cloneExpression(pred)
 				}
 				return nil
 			})
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }
@@ -602,7 +623,7 @@ func (m *protocolMachine) payloadScalar(name string) (base string, refined bool,
 	if _, scalar := commandScalars[name]; scalar {
 		return name, false, true
 	}
-	if decl, isRefinement := m.refinements[name]; isRefinement {
+	if decl, isRefinement := declaredRefinement(m.refinements, name); isRefinement {
 		base := refinementBase(decl)
 		if base == "u8" || base == "u16" {
 			return base, true, true
@@ -723,7 +744,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 				report(CodeProtocolShape, t.Param.Name, "transition %s: a payload is one of u8, u16, u32, Bool, or a record of those", t.Name.Value)
 				ok = false
 			} else if _, _, scalar := m.payloadScalar(typeName.Value); !scalar {
-				if record, isRecord := m.records[typeName.Value]; isRecord {
+				if record, isRecord := declaredRecord(m.records, typeName.Value); isRecord {
 					for _, field := range record.FieldOrder {
 						fieldType, fieldIsIdent := field.Value.(*ast.Identifier)
 						if _, _, fieldScalar := m.payloadScalar(fieldTypeName(fieldType, fieldIsIdent)); !fieldScalar {
@@ -947,7 +968,7 @@ func (m *protocolMachine) dataPathType(e ast.Expression) ast.Expression {
 			return m.decl.Data.Fields[field.Value]
 		}
 		if element, isIdent := m.dataPathType(idx.Left).(*ast.Identifier); isIdent {
-			if record, isRecord := m.records[element.Value]; isRecord {
+			if record, isRecord := declaredRecord(m.records, element.Value); isRecord {
 				return record.Fields[field.Value]
 			}
 		}
@@ -1448,13 +1469,13 @@ func (m *protocolMachine) project() []ast.Statement {
 		var next *ast.FunctionStatement
 		if anyGuarded {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.decl("oak_result", s.id(stateType), s.id("state")),
 				s.decl("oak_done", s.id("Bool"), s.boolean(false)),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		} else {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		}
 		legal.Exported, next.Exported = exported, exported
@@ -1494,8 +1515,8 @@ func (m *protocolMachine) project() []ast.Statement {
 				run := s.fn(prefix+"_run", []*ast.FunctionParameter{stateParam(), s.param("bytes", s.view(s.id("u8")))}, s.id(stateType),
 					s.decl("current", s.id(stateType), s.id("state")),
 					s.decl("i", s.id("u32"), s.u32(0)),
-					s.loop(s.lt(s.id("i"), s.call("len", s.id("bytes"))),
-						s.assign("current", s.call(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
+					s.loop(s.lt(s.id("i"), s.callOfBuiltin("len", s.id("bytes"))),
+						s.assign("current", s.callOfHelper(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
 						s.assign("i", s.add(s.id("i"), s.u32(1)))),
 					s.expr(s.id("current")))
 				run.Exported = exported
@@ -1576,7 +1597,7 @@ func (m *protocolMachine) project() []ast.Statement {
 		nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.block(body...)))
 	}
 	next := s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), s.param("data", s.span(s.id(dataType))), stepParam()}, s.id(stateType),
-		s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
+		s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
 		s.decl(local, s.id(dataType), s.index(s.id("data"), s.intLit(0))),
 		s.decl("oak_result", s.id(stateType), s.id("state")),
 		s.decl("oak_done", s.id("Bool"), s.boolean(false)),
@@ -1603,7 +1624,7 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	record := s.recordType(monitorType, nil, s.set("state", s.id(stateType)), s.set("violations", s.id("u32")))
 	record.Exported = exported
 	initial := s.fnExpr(prefix+"_monitor", nil, s.id(monitorType),
-		s.record(monitorType, s.set("state", s.call(prefix+"_initial")), s.set("violations", s.u32(0))))
+		s.record(monitorType, s.set("state", s.callOfHelper(prefix+"_initial")), s.set("violations", s.u32(0))))
 	initial.Exported = exported
 
 	monitorState := func() *ast.IndexExpression { return s.field(s.index(s.id("m"), s.u32(0)), "state") }
@@ -1620,8 +1641,8 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	legalArgs = append(legalArgs, s.id("step"))
 	nextArgs = append(nextArgs, s.id("step"))
 	observe := s.fnExpr(prefix+"_observe", params, s.id("Bool"),
-		s.cond(s.call(prefix+"_legal", legalArgs...),
-			s.block(s.store(monitorState(), s.call(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
+		s.cond(s.callOfHelper(prefix+"_legal", legalArgs...),
+			s.block(s.store(monitorState(), s.callOfHelper(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
 			s.block(s.expr(s.cond(s.lt(violations(), s.u32(4294967295)),
 				s.block(s.store(violations(), s.add(violations(), s.u32(1))), s.expr(s.boolean(false))),
 				s.block(s.expr(s.boolean(false))))))))
@@ -1795,12 +1816,11 @@ func (m *protocolMachine) stateMarkers() []ast.Statement {
 	}
 	for _, state := range names {
 		src := fmt.Sprintf("%s: type = struct { %s_: u8 }\n", state, snakeCase(state))
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }

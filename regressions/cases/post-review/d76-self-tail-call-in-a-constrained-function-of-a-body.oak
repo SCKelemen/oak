@@ -1,0 +1,32 @@
+// A function whose only call of itself is a tail call is a loop
+// (docs/spec/85-discipline.md section 2), and an instance of a generic
+// function is the function it is wherever its template is declared and
+// whether or not the template has a contract (docs/spec/20-types.md
+// section 11.2). Found after the review: the checker types the call of a
+// constrained function under the name the program wrote and respells the
+// callee to the instance afterwards, and the call kept that name's
+// record. For a function declared inside a body the record is a value in
+// scope, so the instance's call of itself was no call of its own to the
+// tail lowering: `oak vet` recorded OAK-D0102, the C held the call, and
+// five million turns ended the program on a signal at `--opt 0`, where
+// the same function without the constraint, or at the package, is a loop
+// and gives its value.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/instances/table/rows/i7-self-tail-call-in-the-template__body-constrained.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided three
+Shape: type = { v: u32 }
+
+Has: type = struct { v: u32 }
+
+f: (x: u32, n: u32): u32 {
+  count[T: Shape]: (p: T, m: u32, total: u32): u32 = m == 0 ? total | count(p, m - 1, total + 1)
+  count(Has { v: x }, n, 0)
+}
+
+three: theorem () { f(0, 3) == 3 }
+
+main: (): i32 = f(0, 5000000) == 5000000 ? 42 | 7

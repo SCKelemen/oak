@@ -1,0 +1,31 @@
+// The binder of a pattern may carry the name of a record type, and a dot
+// after it reads a field of the value it binds: `main` returns 42 and the
+// theorem holds. Only the type checker tells this from a variant of a
+// type, by the scope it has, and it writes what it read on the expression
+// (docs/spec/83-modules.md section 3.4). Found after the review: the
+// interpreter's table of declared types holds the record types as well,
+// and it made of `point.x` a value of the type `point` with the variant
+// `x`, which a pattern with a wildcard does not stop on. Every build read
+// the field; `oak prove --solver go` refuted the theorem, `oak prove`
+// left it open because its two evaluations disagreed, and a session
+// printed 0.
+// finding: library-language-requests-2026-11 D84
+// roadmap: B4
+// probe: fixes/probes/batch10/interpreter-reads-a-type-under-a-values-name/implementer/readers/dot-patternbinder-struct-named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided read
+P: type = struct { x: u8, y: u8 }
+
+Pair: type = Both: P
+
+point: type = struct { v: u8 }
+
+first: (h: Pair): u32 = h ? | .Both(point) => (point.x ? | 1 => 1 | _ => 0)
+
+of_first: (): u32 = first(.Both(P { x: 1, y: 2 }))
+
+read: theorem () { of_first() == 1 }
+
+main: (): i32 = of_first() == 1 ? 42 | 7
