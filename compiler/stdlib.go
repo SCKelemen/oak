@@ -111,6 +111,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		}
 	}
 	yieldLanguageNames(tree, lib.Root, user)
+	keepLibraryOffProgramTypes(lib.Root, user, prelude, testingImported)
 	tree.Root.Statements = append(declarations, user...)
 	if imported || coreOnly {
 		templates := make(map[string]bool)
@@ -136,6 +137,118 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		tree.Prelude = "core"
 	}
 	return nil
+}
+
+// The spliced library names no declaration of the program
+// (docs/spec/83-modules.md sections 3.4 and 9; library request D94).
+//
+// The spliced text is a package of its own for the scope of a value: its
+// tokens are stamped `std`, and a local of the library is checked against
+// the library's scope and not the root's (loadStandardLibrary). A type is
+// not scoped so: the checker has one table of types for the program. A
+// type of the program under the name of a parameter, a local, a type
+// parameter or a pattern's binder of a library function was therefore
+// read in the library's own text. `value: type = struct { v: Bool }`
+// beside `import(std)` was OAK-T1003 at a parameter of the core prelude;
+// a sum type under `key` was asked for a variant of the library's
+// (OAK-T1401); and beside a library package imported by its path, a type
+// under `item` passed the first check and was refused by the check of
+// the optimizer's rewrite, an internal error of the compiler on a program
+// that is accepted with the type under any other name.
+//
+// So an identifier of the spliced text that is spelled like a type the
+// program declares takes the spelling the elaborator gives an identifier
+// of a package that is spelled like a member of the root
+// (outOfPackageName), binders and uses alike: it is the walk a package
+// gets (elaborate), given the library's text. The library declares none
+// of those names at its top, since a declaration of the program under a
+// library export is refused before this (libraryExportConflict), so each
+// is a binder of a library function and its uses. A label names nothing
+// in scope and keeps its spelling, and so does what the library takes
+// from the language (outOfPackage.note). A type of the program under a
+// builtin's name has given the name up already and is under no spelling
+// the library writes (compiler/builtin_shadow.go).
+//
+// The names of the floating-point intrinsics and of the compiler-known
+// libraries are left out, as they are for a package (unqualifiedNamesOf):
+// the library writes them for the language's as well as for binders of
+// its own, and which an identifier is takes its scopes to say.
+
+// splicedSpellings holds, for each text the compiler splices, the
+// spellings of its identifiers that are no label: what a program's type
+// can meet there. The text is fixed for a build of the compiler, so the
+// set is made once for each.
+var splicedSpellings sync.Map
+
+// spellingsOfSplice returns the set for the spliced text given by its
+// prelude and whether the testing library is in it.
+func spellingsOfSplice(library *ast.Program, prelude string, testing bool) map[string]bool {
+	key := prelude
+	if testing {
+		key += "+testing"
+	}
+	if held, made := splicedSpellings.Load(key); made {
+		return held.(map[string]bool)
+	}
+	spellings := map[string]bool{}
+	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+		if !label {
+			spellings[id.Value] = true
+		}
+	}}).walk(reflect.ValueOf(library), false)
+	held, _ := splicedSpellings.LoadOrStore(key, spellings)
+	return held.(map[string]bool)
+}
+
+// keepLibraryOffProgramTypes renames the identifiers of the spliced
+// library that are spelled like a type the program declares. user are the
+// program's statements; the members of every package but the root stand
+// there under internal names, which the library cannot spell.
+func keepLibraryOffProgramTypes(library *ast.Program, user []ast.Statement, prelude string, testing bool) {
+	var types []string
+	for _, stmt := range user {
+		switch stmt.(type) {
+		case *ast.ADTType, *ast.InterfaceType:
+		default:
+			continue
+		}
+		name := declarationName(stmt)
+		if name == "" || strings.Contains(name, "__") || builtinTypeName(name) || stepsAside(name) {
+			continue
+		}
+		if _, internal := ast.BuiltinShadowed(name); internal {
+			continue
+		}
+		if _, internal := ast.GivenUp(name); internal {
+			continue
+		}
+		types = append(types, name)
+	}
+	if len(types) == 0 {
+		return
+	}
+	written := spellingsOfSplice(library, prelude, testing)
+	outside := &outOfPackage{names: map[string]bool{}, kept: map[*ast.Identifier]bool{}}
+	for _, name := range types {
+		if written[name] {
+			outside.names[name] = true
+		}
+	}
+	if len(outside.names) == 0 {
+		return
+	}
+	(&syntaxVisitor{
+		expr: func(slot reflect.Value) {
+			if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
+				outside.note(expr)
+			}
+		},
+		ident: func(id *ast.Identifier, label bool) {
+			if !label {
+				outside.rename(id)
+			}
+		},
+	}).walk(reflect.ValueOf(library), false)
 }
 
 // splicedPrelude says which prelude a program splices: the flat one where
