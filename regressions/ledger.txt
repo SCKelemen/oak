@@ -17,4 +17,3 @@
 #
 # Last full run: 2026-11-29, `specification` @ 7401ebad, darwin/arm64,
 # Apple clang 21.
-
