@@ -1083,13 +1083,7 @@ func specializeInstantiations(tc *typechecker.TypeChecker, templates map[string]
 // expression: an integer constant, an array, view, span or function type
 // (typechecker/structural_atoms.go), or a type name.
 func argumentExpressionOf(atom string) ast.Expression {
-	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
-		return structural
-	}
-	if n, err := strconv.ParseInt(atom, 10, 64); err == nil {
-		return &ast.IntegerLiteral{Value: n}
-	}
-	return &ast.Identifier{Value: atom}
+	return typechecker.ArgumentAtomSyntax(atom)
 }
 
 // constantScalarTypes are the declared types of the globals the native

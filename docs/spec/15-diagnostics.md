@@ -1383,6 +1383,27 @@ code is new and none is renumbered.
 | one `OAK-B0110` for `oak vet`; two in the model of a build, of one text and place | one | The assumption of an `unsafe` block about a borrow written as an argument, in a program of which a build expands a helper. The payload held the checker's name of the borrow, which ends in the address of the call, and each check reads its own copy of the tree. |
 | the checker's name of the borrow, `$argument:1:0x…`, in the Lean statement that `:lean` prints | `(argument 2)`, as the message names it | The same assumption over a symbolic region, in a session. Two sessions over one text printed two statements. |
 
+### 2026-12-05: a value argument is held to its kind
+
+The argument of a value parameter is a constant within the parameter's
+kind wherever it is given, and the constant is the number the program
+wrote (`20-types.md` §11.0; requests note, D95). A call of a generic
+function asked the kind. A type application and the name of a generic
+function as a value did not, and the call asked it of the literal's low
+64 bits read as signed. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T1501` | A type application that gives a value parameter a value its kind does not hold, `Buf[300]` for `Buf[N: u8]`: in every position a type is written in, and through a parameter that a generic type or a generic function hands on. The instance was a type of 300 bytes on every lane. |
+| accepted | `OAK-T1501` | The name of a generic function as a value where the type of its position gives a value parameter such a value: `f: (Buf[300]) -> u32 = cap` for `cap[N: u8]`. The function read 300 on every lane. |
+| `OAK-T1501` at the template's line, "literal 300 does not fit in type u8" | `OAK-T1501` where the name stands, "cap: literal 300 does not fit in type u8 (const parameter N)" | The same where the function's body uses the parameter at its kind: the literal's own check refused the instance. |
+| accepted by `oak vet`; refused by the C compiler in a build | `OAK-T1501` | A literal of 2^63 and above for a parameter of a signed kind, at a call or in a type application: `count[18446744073709551615]()` for `count[N: i64]`. It was read as -1, `oak prove` decided theorems of that value, and the instance was named with a minus sign. |
+| `OAK-T1501`, "literal -1 does not fit in type u8" | `OAK-T1501`, "literal 18446744073709551615 does not fit in type u8" | The same literal at a call for a parameter of an unsigned kind narrower than 64 bits: the words name the number the program wrote. |
+| `OAK-T1501` at a call, `OAK-T0602` in a refinement's application; accepted by `oak vet` and refused by the C compiler in a type application | accepted | A literal of 2^63 and above for a parameter of kind `u64`, and of `uptr` or `uint` where the target gives them 64 bits: the kind holds it. The instance is named by the number. |
+
+A diagnostic that names an instance at such a literal spells it by the
+number, `Tag[18446744073709551615]`, where it said `Tag_-1`.
+
 ### 2026-12-05: a derive reads a builtin type's name as the checker does
 
 A derived function is written from the declaration of a type

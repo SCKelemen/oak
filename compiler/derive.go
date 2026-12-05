@@ -1002,7 +1002,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 func (d *deriver) argumentAtom(arg ast.Expression) (string, bool) {
 	switch a := arg.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", a.Value), true
+		return typechecker.ValueArgumentAtom(a), true
 	case *ast.Identifier:
 		if derivePrimitives[a.Value] || a.Value == "string" {
 			return a.Value, true
@@ -1045,7 +1045,7 @@ func spellType(expr ast.Expression) string {
 	case *ast.Identifier:
 		return t.Value
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value)
+		return typechecker.ValueArgumentAtom(t)
 	case *ast.IndexExpression:
 		if base, args, ok := flattenApplication(t); ok {
 			spelled := make([]string, 0, len(args))

@@ -7855,7 +7855,7 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Const parameters: integer literals appear as type arguments
 	// (Ring[u8, 16] — docs/spec/20-types.md).
 	if intLit, ok := expr.(*ast.IntegerLiteral); ok {
-		return &ConstIntType{Value: intLit.Value}
+		return valueArgumentOf(intLit)
 	}
 
 	if ident, ok := expr.(*ast.Identifier); ok {
