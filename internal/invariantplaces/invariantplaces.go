@@ -24,6 +24,13 @@
 // directory. Two rows write the types with no qualifier and no import
 // that binds them, which no package may: their program does not check.
 //
+// A package's one function is named `answer`: the explorer writes a
+// program of its own around the protocol and names a parameter of it
+// `run`, which a function of that name in the root meets (it is refused
+// with the checker's words about text the program did not write). That
+// is the explorer's to repair; the rows are about which theorems are
+// read, and keep clear of it.
+//
 // Each row is written twice. Broken, the protocol's one step lets the
 // count reach five and the theorem says it stays at most three: the
 // prover refutes the invariant at a reachable state, and so does a model
@@ -105,19 +112,19 @@ func Rows(broken bool) []Row {
 	}
 	const imported = `import("` + module + `/m")`
 	nested := func(inside string) string {
-		return "module m {\n" + gate("  ", "pub ") + inside + "  pub run: (): i32 = 42\n}\n"
+		return "module m {\n" + gate("  ", "pub ") + inside + "  pub answer: (): i32 = 42\n}\n"
 	}
 	beside := func(binding, qualifier string) string {
-		return "module u {\n  " + binding + "\n" + theorem("  ", qualifier) + "  pub run_u: (): i32 = 42\n}\n"
+		return "module u {\n  " + binding + "\n" + theorem("  ", qualifier) + "  pub answer_u: (): i32 = 42\n}\n"
 	}
 	const (
 		head     = "package main\n\n"
 		mainOne  = "main: (): i32 = 42\n"
-		mainM    = "main: (): i32 = m.run()\n"
-		mainBoth = "main: (): i32 = (m.run() + u.run_u()) / 2\n"
+		mainM    = "main: (): i32 = m.answer()\n"
+		mainBoth = "main: (): i32 = (m.answer() + u.answer_u()) / 2\n"
 		manifest = "module " + module + "\noak 0.1.0\n"
 	)
-	packageM := "package m\n\n" + gate("", "pub ") + "pub run: (): i32 = 42\n"
+	packageM := "package m\n\n" + gate("", "pub ") + "pub answer: (): i32 = 42\n"
 	importer := head + imported + "\n" + mainM
 	file := func(target string) Argument { return Argument{Target: target, Protocol: "Gate"} }
 	inFile := func(protocol string) Argument { return Argument{Target: "main.oak", Protocol: protocol, Reads: true} }
@@ -154,13 +161,13 @@ func Rows(broken bool) []Row {
 		{Name: "N-pkg", What: "a nested module's protocol, the theorem in a package in a directory that imports the module", Argument: inFile("m.Gate"), InPackage: true,
 			Others: []Argument{inRoot("m.Gate")},
 			Files: map[string]string{
-				"main.oak":      head + `import("` + module + `/laws")` + "\n" + nested("") + "main: (): i32 = (m.run() + laws.run_l()) / 2\n",
-				"laws/laws.oak": "package laws\n\n" + imported + "\n" + theorem("", "m.") + "pub run_l: (): i32 = 42\n",
+				"main.oak":      head + `import("` + module + `/laws")` + "\n" + nested("") + "main: (): i32 = (m.answer() + laws.answer_l()) / 2\n",
+				"laws/laws.oak": "package laws\n\n" + imported + "\n" + theorem("", "m.") + "pub answer_l: (): i32 = 42\n",
 			}},
 		// The protocol is a package's in a directory, which the root imports.
 		{Name: "D-own", What: "a directory package's protocol, the theorem beside it in the package's file", Argument: inRoot("m.Gate"), InPackage: true,
 			Others: []Argument{{Target: "m", Protocol: "Gate", Reads: true}, {Target: "m/m.oak", Protocol: "Gate", Reads: true}},
-			Files:  map[string]string{"main.oak": importer, "m/m.oak": "package m\n\n" + gate("", "pub ") + theorem("", "") + "pub run: (): i32 = 42\n"}},
+			Files:  map[string]string{"main.oak": importer, "m/m.oak": "package m\n\n" + gate("", "pub ") + theorem("", "") + "pub answer: (): i32 = 42\n"}},
 		{Name: "D-file", What: "a directory package's protocol, the theorem in another file of the package", Argument: inRoot("m.Gate"), InPackage: true,
 			Others: []Argument{{Target: "m", Protocol: "Gate", Reads: true}, file("m/m.oak")},
 			Files:  map[string]string{"main.oak": importer, "m/m.oak": packageM, "m/laws.oak": "package m\n\n" + theorem("", "")}},
@@ -172,13 +179,13 @@ func Rows(broken bool) []Row {
 			Files:  map[string]string{"main.oak": head + imported + "\n" + theorem("", "m.") + mainM, "m/m.oak": packageM}},
 		{Name: "D-root-alias", What: "a directory package's protocol, the theorem in its importer through an alias", Argument: inRoot("x.Gate"),
 			Others: []Argument{file("m/m.oak")},
-			Files:  map[string]string{"main.oak": head + "x := " + imported + "\n" + theorem("", "x.") + "main: (): i32 = x.run()\n", "m/m.oak": packageM}},
+			Files:  map[string]string{"main.oak": head + "x := " + imported + "\n" + theorem("", "x.") + "main: (): i32 = x.answer()\n", "m/m.oak": packageM}},
 		{Name: "D-root-sel", What: "a directory package's protocol, the theorem in its importer through a selective import", Argument: inRoot(module + "/m.Gate"),
 			Others: []Argument{file("m/m.oak")},
-			Files:  map[string]string{"main.oak": head + "{ GateState, GateData, run } := " + imported + "\n" + theorem("", "") + "main: (): i32 = run()\n", "m/m.oak": packageM}},
+			Files:  map[string]string{"main.oak": head + "{ GateState, GateData, answer } := " + imported + "\n" + theorem("", "") + "main: (): i32 = answer()\n", "m/m.oak": packageM}},
 		{Name: "D-root-open", What: "a directory package's protocol, the theorem in its importer through an open import", Argument: inRoot(module + "/m.Gate"),
 			Others: []Argument{file("m/m.oak")},
-			Files:  map[string]string{"main.oak": head + "open " + imported + "\n" + theorem("", "") + "main: (): i32 = run()\n", "m/m.oak": packageM}},
+			Files:  map[string]string{"main.oak": head + "open " + imported + "\n" + theorem("", "") + "main: (): i32 = answer()\n", "m/m.oak": packageM}},
 		{Name: "D-root-bare", What: "a directory package's protocol, the theorem in its importer with no qualifier and an import that binds the alias alone", Argument: Argument{Target: ".", Protocol: "m.Gate"},
 			Others: []Argument{file("m/m.oak")},
 			Files:  map[string]string{"main.oak": head + imported + "\n" + theorem("", "") + mainM, "m/m.oak": packageM}},
@@ -187,7 +194,7 @@ func Rows(broken bool) []Row {
 			Files: map[string]string{
 				"main.oak": head + imported + "\n" + `import("` + module + `/u")` + "\n" + mainBoth,
 				"m/m.oak":  packageM,
-				"u/u.oak":  "package u\n\n" + imported + "\n" + theorem("", "m.") + "pub run_u: (): i32 = 42\n",
+				"u/u.oak":  "package u\n\n" + imported + "\n" + theorem("", "m.") + "pub answer_u: (): i32 = 42\n",
 			}},
 	}
 	for i := range rows {
