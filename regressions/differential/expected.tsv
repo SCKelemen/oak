@@ -548,6 +548,10 @@ cases/post-review/d69-try-over-the-programs-own-option-with-other-variants.oak	r
 cases/post-review/d69-try-over-the-programs-own-result-with-a-third-variant.oak	refused-oak	-	-
 cases/post-review/d69-try-over-the-programs-own-result.oak	built	42	e3b0c44298
 cases/post-review/d69-try-whose-arm-for-the-error-cannot-be-taken.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-payload-beside-a-refinement.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-protocols-array.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-in-a-protocols-record-field.oak	built	42	e3b0c44298
+cases/post-review/d74-builtin-type-name-of-a-parameter-beside-a-sum-type.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

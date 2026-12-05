@@ -34,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/internal/listcmd"
 	"github.com/SCKelemen/oak/internal/lspcmd"
 	"github.com/SCKelemen/oak/internal/modcmd"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/internal/protocolcmd"
 	"github.com/SCKelemen/oak/internal/replcmd"
@@ -82,13 +83,14 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	} {
 		root.AddCommand(cmd)
 	}
-	// build, run, install, prove and test start other programs (the C
-	// compiler, the program, the solver, the test program and its workers)
-	// and can be abandoned wherever they are: a signal ends them and
-	// everything they started (docs/spec/115-tooling.md section 1,
-	// "Signals"; internal/childproc). A signal that came before this point
-	// has canceled the context, and the command does not begin.
-	for _, name := range []string{"build", "run", "install", "prove", "test"} {
+	// build, run, install, prove, test and protocol start other programs
+	// (the C compiler, the program, the solver, the test program and its
+	// workers, Java and TLC) and can be abandoned wherever they are: a
+	// signal ends them and everything they started
+	// (docs/spec/115-tooling.md section 1, "Signals"; internal/childproc).
+	// A signal that came before this point has canceled the context, and
+	// the command does not begin.
+	for _, name := range []string{"build", "run", "install", "prove", "test", "protocol"} {
 		cmd := root.ResolvePath([]string{name})
 		run := cmd.Run
 		cmd.Run = func(ctx *clix.Context) error {
@@ -183,12 +185,20 @@ func compileFile(stdout, stderr io.Writer, filename string) int {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1
 	}
-	output, err := file.EmitC().Get()
+	// What the file's package reads holds the name of the C beside it
+	// (internal/outpath): `file.c` may be a link to a source.
+	read := &outpath.Inputs{}
+	read.Add(outpath.Source, filename)
+	output, err := file.WithInputObserver(readInto(read)).EmitC().Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	outputFile := strings.TrimSuffix(filename, ".oak") + ".c"
+	if err := read.Check(outpath.Default(outputFile)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := os.WriteFile(outputFile, []byte(output), 0o644); err != nil {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1

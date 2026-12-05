@@ -93,6 +93,16 @@ var (
 	removeAll = os.RemoveAll
 )
 
+// sweepPasses is how many times the sweep removes a path whose removal
+// fails. A command that is busy in its own code runs on while the process
+// ends, and may write a file by name into a recorded directory while the
+// directory is removed: a write that lands after the directory's entries
+// were removed, and before the directory is, makes that removal fail on a
+// directory that is not empty. The next pass removes what was written. The
+// number bounds a path that cannot be removed at all, and a command that
+// keeps writing.
+const sweepPasses = 4
+
 // child is one running program.
 type child struct {
 	cmd *exec.Cmd
@@ -318,7 +328,11 @@ func (s *supervisor) end(sig os.Signal, code int) {
 	// sweep.
 	s.mu.Lock()
 	for path := range s.scratch {
-		_ = removeAll(path)
+		for pass := 0; pass < sweepPasses; pass++ {
+			if removeAll(path) == nil {
+				break
+			}
+		}
 	}
 	testPoint(PointSwept, "")
 	os.Exit(code)
@@ -647,6 +661,21 @@ func Output(cmd *exec.Cmd) ([]byte, error) {
 	cmd.Stdout = &stdout
 	err := Run(cmd)
 	return stdout.Bytes(), err
+}
+
+// CombinedOutput runs cmd with Run and returns its standard output and its
+// standard error together, as cmd.CombinedOutput does.
+func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.Stdout != nil {
+		return nil, errors.New("childproc: Stdout already set")
+	}
+	if cmd.Stderr != nil {
+		return nil, errors.New("childproc: Stderr already set")
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	err := Run(cmd)
+	return output.Bytes(), err
 }
 
 // RunForeground runs the user's program: cmd is started in this process's
