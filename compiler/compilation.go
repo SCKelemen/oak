@@ -182,6 +182,9 @@ type Compilation struct {
 	// topLevelStatements admits statements at the top level of the source,
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
+	// sessionValue is where a session wrote the binding it wraps an
+	// expression in (compiler/session_value.go).
+	sessionValue *sessionValue
 	// importsBeforeUse waives the unused-import rule for a session's own
 	// sources, and joinedFiles the import placement rule for a source that
 	// is several files joined (compiler/import_rules.go).

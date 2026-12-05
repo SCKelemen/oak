@@ -71,7 +71,7 @@ var writesNoCall = map[string]string{
 
 const (
 	sessionFile    = "repl/session.go"
-	sessionWrapper = `fmt.Fprintf(&out, "%s := %s\n", resultBinding, expression)`
+	sessionWrapper = `fmt.Fprintf(&out, "%s := %s\n", sessionValueText, expression)`
 )
 
 // generatedCallFaults reads Go sources by path and says what breaks the

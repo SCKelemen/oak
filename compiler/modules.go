@@ -1108,6 +1108,7 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 		if !parsed {
 			return nil, false
 		}
+		l.comp.ownSessionValue(name, file.Root)
 		pkg.Files = append(pkg.Files, file)
 	}
 	l.statements = false
