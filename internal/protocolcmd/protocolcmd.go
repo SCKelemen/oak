@@ -13,6 +13,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/outpath"
@@ -98,12 +99,11 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 		return 1
 	}
-	for _, decl := range compiler.Protocols(tree) {
-		if decl.Name.Value != o.tla {
-			continue
-		}
-		theorems := compiler.InvariantTheorems(tree.Root, decl)
-		module, err := compiler.ProtocolTLADeclared(decl, path, compiler.ProtocolDeclarationsOf(tree.Root), theorems)
+	// The protocol is one the file declares, or, as `m.Name`, one of a
+	// module nested in it, read among that module's declarations.
+	if decl, program := protocolNamed(tree.Root, o.tla); decl != nil {
+		theorems := compiler.InvariantTheorems(program, decl)
+		module, err := compiler.ProtocolTLADeclared(decl, path, compiler.ProtocolDeclarationsOf(program), theorems)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 1
@@ -120,7 +120,7 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 			}
 		}
 		if o.cfg != "" {
-			if err := os.WriteFile(o.cfg, []byte(compiler.ProtocolTLCConfigDeclared(decl, compiler.ProtocolDeclarationsOf(tree.Root), theorems)), 0o644); err != nil {
+			if err := os.WriteFile(o.cfg, []byte(compiler.ProtocolTLCConfigDeclared(decl, compiler.ProtocolDeclarationsOf(program), theorems)), 0o644); err != nil {
 				fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 				return 1
 			}
@@ -172,11 +172,8 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 		return 2
 	}
-	for _, decl := range compiler.Protocols(tree) {
-		if decl.Name.Value != name {
-			continue
-		}
-		report, err := compiler.ProtocolConformanceWith(decl, string(module), compiler.RecordDeclarations(tree.Root), compiler.InvariantTheorems(tree.Root, decl))
+	if decl, program := protocolNamed(tree.Root, name); decl != nil {
+		report, err := compiler.ProtocolConformanceWith(decl, string(module), compiler.RecordDeclarations(program), compiler.InvariantTheorems(program, decl))
 		if err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 2
@@ -210,7 +207,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 				read.AddNamed("--against", against)
 				read.AddNamed("--against-cfg", opts.againstCfg)
 				read.AddNamed("--map", opts.mappingFile)
-				if planned, err := compiler.ProtocolRefinement(decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg); err == nil {
+				if planned, err := compiler.ProtocolRefinement(decl, string(module), compiler.RecordDeclarations(program), opts.mapping, handCfg); err == nil {
 					for i, name := range compiler.RefinementFiles(planned) {
 						file := filepath.Join(opts.outDir, name)
 						if i == 0 && given(file) {
@@ -223,7 +220,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 					}
 				}
 			}
-			ref, err := compiler.CheckRefinementBeside(nil, decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg, opts.outDir, given)
+			ref, err := compiler.CheckRefinementBeside(nil, decl, string(module), compiler.RecordDeclarations(program), opts.mapping, handCfg, opts.outDir, given)
 			if err != nil {
 				fmt.Fprintf(stderr, "oak protocol: refinement: %v\n", err)
 				return 2
@@ -339,4 +336,32 @@ func splitTopLevel(s string, sep rune) []string {
 		}
 	}
 	return append(parts, string(runes[start:]))
+}
+
+// protocolNamed finds the protocol a command names in a parsed file, and
+// the declarations it is read among: `Name` is a protocol the file
+// declares, and `m.Name` one that the module `m` nested in the file
+// declares (docs/spec/83-modules.md section 3.5). A protocol is its
+// package's: the file's own name for one does not name a module's.
+func protocolNamed(root *ast.Program, name string) (*ast.ProtocolDeclaration, *ast.Program) {
+	program := root
+	parts := strings.Split(name, ".")
+	for _, module := range parts[:len(parts)-1] {
+		var body *ast.Program
+		for _, stmt := range program.Statements {
+			if nested, isModule := stmt.(*ast.ModuleDeclaration); isModule && nested.Name != nil && nested.Name.Value == module && nested.Body != nil {
+				body = &ast.Program{Statements: nested.Body.Statements}
+			}
+		}
+		if body == nil {
+			return nil, nil
+		}
+		program = body
+	}
+	for _, stmt := range program.Statements {
+		if decl, isProtocol := stmt.(*ast.ProtocolDeclaration); isProtocol && decl.Name != nil && decl.Name.Value == parts[len(parts)-1] {
+			return decl, program
+		}
+	}
+	return nil, nil
 }

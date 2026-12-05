@@ -590,7 +590,75 @@ func variantName(transition string) string {
 // VirtualIrq -> virtual_irq.
 // ProtocolPrefix is the snake_case prefix of a protocol's projected
 // functions: `Turnstile` -> `turnstile` (docs/spec/112-protocols.md §2).
-func ProtocolPrefix(name string) string { return snakeCase(name) }
+//
+// The declaration of a protocol of a package that is not the root carries
+// the package's internal name for it after the lowering (lowerProtocols),
+// and what it projects are members of the package under their internal
+// names (ProtocolProjection). For such a name the prefix is that of the
+// functions' second names (protocolSecondNames), so that a reader that
+// writes `ProtocolPrefix(decl.Name.Value) + "_legal"` finds a function
+// that calls the member, as it found the member while a projection's name
+// was the same in every package.
+func ProtocolPrefix(name string) string {
+	if path, member, internal := modules.Demangle(name); internal && path != "" && member != "" {
+		return protocolSecondNames + modules.Escape(path) + modules.Separator + snakeCase(member)
+	}
+	return snakeCase(name)
+}
+
+// protocolSecondNames begins the second name of a function that a protocol
+// of a package that is not the root projects: the prefix, the package's
+// escaped path, the separator, and the name the source spells the
+// projection by (`__oak_protocol__example_dcom_sm__virtual_irq_legal`).
+//
+// A program cannot write such a name: it holds the reserved sequence. It
+// meets no other name the compiler makes: it begins with the separator,
+// which no member's internal name does (a package has a path), and no
+// other family of generated names begins with this prefix
+// (TestASecondNameOfAProjectionMeetsNoOtherName). And two of them are one
+// name only for one projection: an escaped path holds no separator, so
+// the first one after the prefix ends the path, and what follows is a
+// projected name, of which a package has each once (lowerProtocols).
+const protocolSecondNames = "__oak_protocol__"
+
+// ProtocolProjection is the name, in the elaborated program, of what a
+// protocol projects under the spelling `<Name><suffix>` (a type: suffix
+// "State") or `<name><suffix>` (a function: suffix "_legal"): the
+// spelling itself for a protocol of the root, and the package's internal
+// name for it elsewhere. It is the one place that says where a projection
+// stands: a reader of a protocol asks it, and does not make the name from
+// the declaration's (docs/spec/112-protocols.md section 2).
+func ProtocolProjection(decl *ast.ProtocolDeclaration, suffix string) string {
+	path, name := protocolPackage(decl)
+	written := name + suffix
+	if strings.HasPrefix(suffix, "_") {
+		written = snakeCase(name) + suffix
+	}
+	if path == "" {
+		return written
+	}
+	return modules.Mangle(path, written)
+}
+
+// ProtocolName is the name the source gives a protocol, whichever package
+// declares it.
+func ProtocolName(decl *ast.ProtocolDeclaration) string {
+	_, name := protocolPackage(decl)
+	return name
+}
+
+// protocolPackage is the package of a protocol that is not the root's,
+// and the name its source gives it. The declaration of such a protocol
+// carries the internal name after the lowering.
+func protocolPackage(decl *ast.ProtocolDeclaration) (path, name string) {
+	if decl == nil || decl.Name == nil {
+		return "", ""
+	}
+	if path, member, internal := modules.Demangle(decl.Name.Value); internal && path != "" && member != "" {
+		return path, member
+	}
+	return "", decl.Name.Value
+}
 
 func snakeCase(name string) string {
 	var out strings.Builder
@@ -1060,7 +1128,7 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 	declared := map[string]bool{}
 	projectedBy := map[string]string{}
 	functions := map[string]*ast.FunctionStatement{}
-	templates := map[string]int{}
+	templates := recordTemplates(program.Statements)
 	for _, stmt := range program.Statements {
 		if name := declarationName(stmt); name != "" {
 			declared[name] = true
@@ -1074,11 +1142,6 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 				functions[receiver.Value+"::"+fn.Name.Value] = fn
 			}
 		}
-		if adt, isADT := stmt.(*ast.ADTType); isADT && adt.Name != nil && len(adt.TypeParams) > 0 && len(adt.Variants) == 1 {
-			if _, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
-				templates[adt.Name.Value] = len(adt.TypeParams)
-			}
-		}
 	}
 	for _, stmt := range program.Statements {
 		decl, isProtocol := stmt.(*ast.ProtocolDeclaration)
@@ -1087,37 +1150,41 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 			continue
 		}
 		found = true
+		// A protocol of a package that is not the root: its declaration
+		// has the name the source gives it while it is analyzed and
+		// projected (the module pass renames a declaration whose name is
+		// a member, as a protocol's is where it projects its handle), and
+		// the package's internal name for it after, as every member's
+		// declaration has (ProtocolProjection, ProtocolPrefix).
+		path := projectionPackage(tree, decl.Name)
+		if _, written := protocolPackage(decl); decl.Name != nil {
+			decl.Name.Value = written
+		}
 		machine, ok := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(program), report)
 		if !ok {
 			continue
 		}
-		machine.typestate = map[string]bool{}
-		for _, r := range decl.Resources {
-			// A record template with one type parameter per index — the
-			// state, then one per `fact` clause — carries the protocol in
-			// its type (section 5a). Any other parameter count (region
-			// parameters, ordinary generics) leaves the resource ungoverned
-			// by type, as before.
-			if r != nil && templates[r.Value] == 1+len(decl.Facts) {
-				machine.typestate[r.Value] = true
+		projected, byState, staticFacts, hasStatic := machine.projections(templates)
+		if path != "" {
+			// The projection takes the package's names, and each function
+			// of it a second name under which the readers that make a
+			// projection's name from the protocol's find it (projections.go).
+			names := inPackage(path, projected, byState, &staticFacts)
+			for written := range names {
+				if _, held := tree.Modules.Exports[path][written]; !held && !modules.Reserved(written) {
+					report(CodeProtocolShape, decl.Name, "protocol %s projects %s, which the package %s does not hold as a member", decl.Name.Value, written, path)
+					ok = false
+				}
 			}
-		}
-		projected := machine.project()
-		if len(machine.typestate) > 0 {
-			projected = append(projected, machine.stateMarkers()...)
-		}
-		// The machine in the handle's type (section 2b), for a protocol that
-		// governs no resource: its own handle is the resource.
-		var staticFacts typechecker.ResourceProtocolDeclaration
-		hasStatic := false
-		if len(decl.Resources) == 0 {
-			var staticDecls []ast.Statement
-			staticDecls, staticFacts = machine.staticProjection()
-			projected = append(projected, staticDecls...)
-			hasStatic = true
-		}
-		if decl.Data != nil {
-			projected = append(projected, machine.quantifierHelpers(snakeCase(machine.name), machine.name+"Data")...)
+			// The record of the lowering names the protocol for the
+			// backends, which make the state type's name from it.
+			for _, stmt := range projected {
+				if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Lowering != nil {
+					fn.Lowering.Protocol = modules.Mangle(path, machine.name)
+				}
+			}
+			second := newSynth(helperContext(decl.Name.Token.SemanticContext, machine.name+"SecondNames"), generatedFor(decl.Name, "protocol %s", machine.name))
+			projected = append(projected, secondNames(second, path, projected, names)...)
 		}
 		for _, generated := range projected {
 			name := declarationName(generated)
@@ -1154,6 +1221,9 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 		}
 		if facts, has := machine.resourceFacts(functions, report); has {
 			resources = append(resources, facts)
+		}
+		if path != "" {
+			decl.Name.Value = modules.Mangle(path, machine.name)
 		}
 	}
 	if len(diags) != 0 {

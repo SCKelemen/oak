@@ -32,7 +32,6 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 	if program == nil || decl == nil || decl.Name == nil {
 		return nil
 	}
-	name := decl.Name.Value
 	var theorems []*ast.FunctionStatement
 	for _, stmt := range program.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
@@ -40,7 +39,7 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 			continue
 		}
 		state, isIdent := fn.Parameters[0].Type.(*ast.Identifier)
-		if !isIdent || state.Value != name+"State" {
+		if !isIdent || state.Value != ProtocolProjection(decl, "State") {
 			continue
 		}
 		hasData := decl.Data != nil
@@ -49,7 +48,7 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 		}
 		if hasData {
 			data, isIdent := fn.Parameters[1].Type.(*ast.Identifier)
-			if !isIdent || data.Value != name+"Data" {
+			if !isIdent || data.Value != ProtocolProjection(decl, "Data") {
 				continue
 			}
 		}
