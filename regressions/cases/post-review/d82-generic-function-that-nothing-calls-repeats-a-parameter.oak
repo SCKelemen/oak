@@ -1,0 +1,16 @@
+// A generic function is held to the scope it is declared in whether or
+// not anything calls it (docs/spec/83-modules.md section 3.4): the
+// parameter `n` of `g` repeats the parameter `n` of `f` and is
+// refused. Found after the review: a generic function without a
+// constraint is checked as its instances, and one that has none was held
+// to no name at all, so the program was accepted and gave 42.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.parameter-around.template-never-called.oak
+// frontend: reject OAK-T1003
+f: (x: u32, n: u32): u32 {
+  g[T]: (p: T, n: u32): u32 = n + 40
+  x + n
+}
+
+main: (): i32 = f(40, 2) == 42 ? 42 | 1

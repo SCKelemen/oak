@@ -25,7 +25,7 @@ import (
 //     local to its one use, lifts a capturing literal to a function of the
 //     package, and writes the captured names as arguments of the call;
 //   - the source inliner (inline.go) splices a helper's body, with the
-//     names it reads and the functions it declares, into the caller;
+//     names it reads, into the caller;
 //   - the operator rewrite (operators.go) writes the name of the function
 //     an operator is bound to where the operator stood;
 //   - derivation (derive.go) writes parameters and locals of its own into
@@ -37,13 +37,20 @@ import (
 // This file is the check on that, and it does not rest on the passes
 // being right. A pass says, for each identifier it wrote or moved, which
 // binder of the body it must find where it now stands (or none: the name
-// is the package's), and for each declaration it put into a body, that
-// only the identifiers it moved with it may find it. When the last pass
-// has run and every lane still shares one tree, the compilation resolves
-// the bodies again (name_scopes.go) and holds each record to what the
-// scope finds. A difference is the compiler's mistake, and the program it
-// would have built computes something the source does not say: the build
-// stops with an internal error at the identifier.
+// is the package's). When the last pass has run and every lane still
+// shares one tree, the compilation resolves the bodies again
+// (name_scopes.go) and holds each record to what the scope finds. A
+// difference is the compiler's mistake, and the program it would have
+// built computes something the source does not say: the build stops with
+// an internal error at the identifier.
+//
+// No pass puts a declaration into a body. The inliner did: it spliced a
+// helper with the functions its body declared, under spellings of its
+// own, and recorded each so that only the names moved with it could find
+// it. A declaration means something by the body it stands in, to the
+// checker and to the analyses behind it, and no record of names holds
+// that: a helper that declares a function keeps its call
+// (inlinableBodyWithScalarLocals).
 //
 // The checker copies syntax as well. An instance of a generic function
 // that reads the body it is declared in is a function of that body: a
@@ -64,9 +71,6 @@ type movedNames struct {
 	// means maps an identifier a pass wrote or moved to the binder it must
 	// resolve to in the body it stands in.
 	means map[*ast.Identifier]movedName
-	// owned maps a declaration a pass put into a body to the pass: only
-	// the identifiers of means may resolve to it.
-	owned map[any]string
 	// touched are the functions of the package the capturing-literal pass
 	// wrote names into. They are checked when that pass is done, before
 	// the inliner runs: an expansion consumes the call it replaces, and a
@@ -105,20 +109,13 @@ const (
 )
 
 func newMovedNames() *movedNames {
-	return &movedNames{means: map[*ast.Identifier]movedName{}, owned: map[any]string{}}
+	return &movedNames{means: map[*ast.Identifier]movedName{}}
 }
 
 // record notes that id, written or moved by pass, must find binder.
 func (m *movedNames) record(pass string, id *ast.Identifier, binder any) {
 	if m != nil && id != nil {
 		m.means[id] = movedName{binder: binder, pass: pass, name: id.Value}
-	}
-}
-
-// own notes that pass put the declaration into a body.
-func (m *movedNames) own(pass string, binder any) {
-	if m != nil && binder != nil {
-		m.owned[binder] = pass
 	}
 }
 
@@ -189,7 +186,7 @@ func (m *movedNames) repairs(pass string) bool {
 // part the record needs to follow the copy: the identifiers it holds and
 // the binders they must find.
 func (m *movedNames) copiesOf(copies map[any]reflect.Value) map[any]any {
-	if m == nil || len(m.means)+len(m.owned) == 0 {
+	if m == nil || len(m.means) == 0 {
 		return nil
 	}
 	kept := map[any]any{}
@@ -205,9 +202,6 @@ func (m *movedNames) copiesOf(copies map[any]reflect.Value) map[any]any {
 		keep(id)
 		keep(recorded.binder)
 	}
-	for binder := range m.owned {
-		keep(binder)
-	}
 	return kept
 }
 
@@ -215,7 +209,7 @@ func (m *movedNames) copiesOf(copies map[any]reflect.Value) map[any]any {
 // copyOf returns the copy of a node of the tree the passes worked on
 // (cloneSyntaxGraph).
 func (m *movedNames) follow(copyOf func(node any) (any, bool)) {
-	if m == nil || len(m.means)+len(m.owned) == 0 {
+	if m == nil || len(m.means) == 0 {
 		return
 	}
 	binderOf := func(binder any) any {
@@ -236,11 +230,7 @@ func (m *movedNames) follow(copyOf func(node any) (any, bool)) {
 		recorded.binder = binderOf(recorded.binder)
 		means[id] = recorded
 	}
-	owned := make(map[any]string, len(m.owned))
-	for binder, pass := range m.owned {
-		owned[binderOf(binder)] = pass
-	}
-	m.means, m.owned = means, owned
+	m.means = means
 }
 
 // spelledLikeBuiltin reports a callee the checker reads by its spelling
@@ -274,11 +264,10 @@ func describeBinder(binder any) string {
 
 // failures resolves the bodies of the given functions of the package and
 // returns one line for each recorded identifier that finds another binder
-// than the one recorded, for each copy of one in an instance that finds
-// neither that binder nor its copy, and for each identifier no pass wrote
-// that finds a declaration a pass put into its body.
+// than the one recorded, and for each copy of one in an instance that
+// finds neither that binder nor its copy.
 func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
-	if m == nil || len(m.means)+len(m.owned) == 0 {
+	if m == nil || len(m.means) == 0 {
 		return nil
 	}
 	var failures []string
@@ -332,13 +321,6 @@ func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
 					id.Value, id.Token.Line, id.Token.Column, owner, strings.Join(slices.Compact(passes), " or "), describeBinder(found), strings.Join(slices.Compact(meant), " or ")))
 				return
 			}
-		}
-		if found == nil {
-			return
-		}
-		if pass, put := m.owned[found]; put {
-			failures = append(failures, fmt.Sprintf("%s at %d:%d in %s finds %s, which %s put there",
-				id.Value, id.Token.Line, id.Token.Column, owner, describeBinder(found), pass))
 		}
 	}}
 	if m.instance != nil {
@@ -422,8 +404,7 @@ func (m *movedNames) touchedFunctions() []*ast.FunctionStatement {
 // order nameWalk reads them: a walk of a copy of the body reads the copies
 // in the same order.
 type bodyNames struct {
-	uses    []*ast.Identifier
-	binders []any
+	uses []*ast.Identifier
 	// found is the binder of each use, nil for a name the body does not
 	// bind, and callee whether the use is the callee of a call.
 	found  []any
@@ -441,10 +422,7 @@ func namesOf(expr ast.Expression, scope *nameScope) *bodyNames {
 			names.found = append(names.found, scope.find(id.Value))
 			names.callee = append(names.callee, callee)
 		},
-		bound: func(binder any) {
-			names.binders = append(names.binders, binder)
-			names.inside[binder] = true
-		},
+		bound: func(binder any) { names.inside[binder] = true },
 	}
 	walk.expression(expr, scope)
 	return names

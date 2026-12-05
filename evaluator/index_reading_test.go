@@ -124,6 +124,7 @@ var typeTableReads = map[string]struct {
 	"quantifierDomain":      {1, "the values of the sum type a binder's type names: a type position"},
 	"zeroLeaves":            {6, "the zero of a declared type, by the type a declaration writes: a type position"},
 	"zeroValue":             {6, "the zero of a declared type, by the type a declaration writes: a type position"},
+	"typeDeclared":          {4, "whether a type a declaration writes is one the interpreter has been told, for the words of the error where its storage has no zero value: a type position"},
 	"evalArithmeticCall":    {2, "the library's types Result and Overflow, by their own names, for the value a checked operation gives"},
 	"evalCheckedConversion": {2, "the library's types Result and Overflow, by their own names, for the value a checked conversion gives"},
 	"checkedResult":         {2, "the library's types Result and Overflow, by their own names, for the value a checked float conversion gives"},

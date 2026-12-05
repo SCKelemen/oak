@@ -1,0 +1,57 @@
+// A generic record whose field applies a generic refinement to the record's
+// own parameter, `slot: Under[M]`, declared without a value: every field is
+// zero, the refined one too, since 0 is not 41. The interpreter substituted
+// the field itself, read `Under[41]` as an array of a type `Under`, found no
+// such type and bound the storage to the unit value: reading a field of it
+// stopped the evaluation, and both provers left these theorems open where
+// the built program gives 0 (docs/spec/125-verification.md section 4.4). The
+// storage is a local, a global, an element, a field of another record, and a
+// record that is stored into after it is declared.
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided local
+// prove: decided global
+// prove: decided element
+// prove: decided field
+// prove: decided stored
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Holder: type = struct { t: Table[41], n: u8 }
+held: Table[41]
+
+of_local: (): u32 {
+  x: Table[41]
+  u32(u8_trunc_u64(x.slot)) + u32(x.n)
+}
+
+of_global: (): u32 = u32(u8_trunc_u64(held.slot)) + u32(held.n)
+
+of_element: (): u32 {
+  x: [2]Table[41]
+  u32(x[1].n)
+}
+
+of_field: (): u32 {
+  x: Holder
+  u32(x.t.n) + u32(x.n)
+}
+
+of_store: (): u32 {
+  x: Table[41]
+  x.n = 5
+  u32(x.n) - 5
+}
+
+local: theorem () { of_local() == u32(0) }
+
+global: theorem () { of_global() == u32(0) }
+
+element: theorem () { of_element() == u32(0) }
+
+field: theorem () { of_field() == u32(0) }
+
+stored: theorem () { of_store() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_local() + of_global() + of_element() + of_field() + of_store())) + 42

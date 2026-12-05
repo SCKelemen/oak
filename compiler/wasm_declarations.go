@@ -63,7 +63,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 			// No code: uses of the declared type are checked where they occur.
 		case *ast.VariableDeclaration:
 			if err := classifyWasmGlobal(declaration, targetConstants, earlier); err != nil {
-				return optIRProfile{}, nil, err
+				return optIRProfile{}, nil, &wasmPlaced{node: declaration, err: err}
 			}
 			name := declaration.Name.Value
 			if folded, ok := wasmZeroGlobal(declaration, tc, mutated, targetConstants); ok {
@@ -72,7 +72,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 				profile.globals[name] = wasmGlobalReason(declaration, tc, mutated, targetConstants)
 			}
 		default:
-			return optIRProfile{}, nil, fmt.Errorf("wasm: top-level %T is outside %s (functions, type/record/tag declarations and global bindings only)", statement, wasm.Profile)
+			return optIRProfile{}, nil, &wasmPlaced{node: statement, err: fmt.Errorf("wasm: top-level %T is outside %s (functions, type/record/tag declarations and global bindings only)", statement, wasm.Profile)}
 		}
 	}
 	// constantGlobals is the native backend's fold under the C backend's
