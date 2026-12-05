@@ -1,0 +1,22 @@
+// A call through a parameter calls the function the parameter holds,
+// whatever the parameter is named (docs/spec/90-backend.md, "C identifier
+// mangling"). Found after the review: the C backend wrote the call as
+// `getchar_unlocked(  )`, and where a header of the unit defines that
+// name as a function-like macro of no argument (the <stdio.h> of macOS
+// does) the built program read standard input and gave what it read, or
+// the end of the input, where the function the parameter holds gives 7.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// probe: fixes/probes/batch10/program-names-in-emitted-c/findings/callee-under-a-macro/zero_getchar_unlocked.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided gives
+seven: (): u32 = 7
+
+call: (getchar_unlocked: () -> u32): u32 = getchar_unlocked()
+
+gives: theorem () { call(seven) == 7 }
+
+main: (): i32 = i32_bits_u32(call(seven))

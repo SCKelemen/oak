@@ -1,0 +1,32 @@
+// The binder of a pattern may carry the name of a composition of record
+// types, and a dot after it reads a field of the value it binds: `main`
+// returns 42 and the theorem holds. A composition has no variant, and the
+// type checker reads the field and writes that on the expression
+// (docs/spec/83-modules.md section 3.4). Found after the review: the
+// interpreter's table of declared types holds a composition like any
+// declared type, with nothing that tells it from a sum type, and it made
+// of `wide.x` a value of the type `wide` with the variant `x`. Every
+// build read the field; `oak prove --solver go` refuted the theorem,
+// `oak prove` left it open because its two evaluations disagreed, and a
+// session printed 0. The syntax does not tell the two apart here: only
+// the checker's reading does.
+// finding: library-language-requests-2026-11 D84
+// roadmap: B4
+// probe: fixes/probes/batch10/interpreter-reads-a-type-under-a-values-name/implementer/readers/dot-patternbinder-composition-named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided read
+P: type = struct { x: u8, y: u8 }
+
+Pair: type = Both: P
+
+wide: type = P & { z: u32 }
+
+first: (h: Pair): u32 = h ? | .Both(wide) => (wide.x ? | 1 => 1 | _ => 0)
+
+of_first: (): u32 = first(.Both(P { x: 1, y: 2 }))
+
+read: theorem () { of_first() == 1 }
+
+main: (): i32 = of_first() == 1 ? 42 | 7

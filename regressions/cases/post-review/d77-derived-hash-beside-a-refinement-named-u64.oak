@@ -1,0 +1,35 @@
+// `derive.hash` mixes each member into the hash as a 64-bit value, which it
+// writes as a call of the type, `u64(member)` (docs/spec/83-modules.md
+// section 3.4). The call is the builtin's conversion beside a refinement
+// that the program declares under `u64`: the record here writes no `u64`,
+// and the program constructs no value of the refinement. Found on
+// 2026-12-05: the checker read the generated calls as the refinement's
+// construction and refused the program in text no reader can open,
+// "refinement u64 checks a u8, got u16", placed at the derive's clause; with
+// the refinement under a name of its own the program gave 42. The decider
+// of the default `oak prove` read the callee's spelling against the names
+// of the program's refinements and left `steady` open, where
+// `oak prove --solver go` decided it, until that reader took the checker's
+// binding (asm/verify.go guardOf).
+// finding: library-language-requests-2026-11 D77
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/derived-hash.refinement-under-u64.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided steady
+u64: type = u8 where value > 5
+
+Point: type = struct { x: u32, y: u16, on: Bool }
+
+point_hash: (v: Point): u64 = derive.hash
+
+steady: theorem (n: u16) { point_hash(Point { x: 7, y: n, on: true }) == point_hash(Point { x: 7, y: n, on: true }) }
+
+main: (): i32 = {
+  a := Point { x: 7, y: 1, on: true }
+  b := Point { x: 7, y: 1, on: true }
+  c := Point { x: 7, y: 2, on: true }
+  d := Point { x: 7, y: 1, on: false }
+  point_hash(a) == point_hash(b) && point_hash(a) != point_hash(c) && point_hash(a) != point_hash(d) ? 42 | 7
+}

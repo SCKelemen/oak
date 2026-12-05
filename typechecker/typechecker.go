@@ -1199,6 +1199,19 @@ var constParameterKinds = map[string]bool{
 	"int": true, "uint": true, "ptr": true, "uptr": true, "byte": true, "rune": true,
 }
 
+// ConstParameterKind reports whether name, written after the colon of a
+// type parameter, is the integer kind of a value parameter
+// (docs/spec/20-types.md section 11.0). The checker asks these names before
+// the requirements a program declares (isConstParameter), so the name
+// there is the builtin kind whatever the program declares under it; any
+// other name after the colon is a requirement, an interface or a record
+// shape of the program. The pass that renames a package's names asks
+// here, so that a package reads `[N: u8]` as one file does
+// (compiler/unqualified.go).
+func ConstParameterKind(name string) bool {
+	return constParameterKinds[name]
+}
+
 // isConstParameter reports whether a type parameter declares an integer
 // kind and so ranges over integer constants.
 func isConstParameter(param *ast.TypeParameter) bool {
@@ -3225,6 +3238,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			// A literal's parameters and result are value positions as a
 			// declaration's are (docs/spec/20-types.md section 3.2).
 			tc.requireValueType(param.Type, "function literal: parameter "+param.Name.Value, paramType, false)
+			tc.refuseUnitParameter(param.Type, param.Name.Value, paramType)
 			paramTypes = append(paramTypes, paramType)
 			funcEnv.SetType(param.Name.Value, paramType)
 		}
@@ -3308,6 +3322,54 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	}
 }
 
+// writtenBindingName names a binding for the internal error of a call the
+// compiler wrote.
+func writtenBindingName(binding ast.CallBinding) string {
+	switch binding {
+	case ast.CallUnresolved:
+		return "nothing"
+	case ast.CallIntrinsic:
+		return "a builtin"
+	case ast.CallPackageBinding:
+		return "a function of the package"
+	case ast.CallValue:
+		return "a value in scope"
+	case ast.CallRefinement:
+		return "a refinement's construction"
+	case ast.CallSelf:
+		return "the function it stands in"
+	case ast.CallLibrary:
+		return "a member of a compiler-known library"
+	}
+	return fmt.Sprintf("binding %d", binding)
+}
+
+// recordDeclaredCallee writes on a call by name that its callee is a
+// declaration (ast.CallBinding), given the scheme the nearest binding of
+// the name holds: a declaration of the package, where that binding is the
+// package's, and the function's own call, where it is the signature bound
+// for recursion. Any other call by name keeps the record it has, a value
+// in scope or a form of a library; a call through a foreign function
+// pointer is one through a value whatever holds the pointer.
+//
+// The function's own call is known by the binding the callee resolved to,
+// never by the name: a parameter of a function literal or a pattern's
+// binder may carry the same name (docs/spec/85-discipline.md §2).
+func (tc *TypeChecker) recordDeclaredCallee(expr *ast.InvocationExpression, scheme *TypeScheme, foreign bool) {
+	id, named := expr.Function.(*ast.Identifier)
+	if !named || scheme == nil {
+		return
+	}
+	if tc.globalEnv != nil && !foreign {
+		if top, _ := tc.globalEnv.Get(id.Value); top == scheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
+	}
+	if scheme == tc.selfSignature {
+		expr.CheckedBinding = ast.CallSelf
+	}
+}
+
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
 	callChecks.Add(1)
 	expr.CheckedBinding = ast.CallUnresolved
@@ -3315,6 +3377,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// Named intrinsics are handled before ordinary value lookup below.
 		// Generic and uniform-call rewrites re-enter with the resolved callee.
 		expr.CheckedBinding = ast.CallIntrinsic
+	}
+	if expr.Written == ast.CallIntrinsic {
+		// A call the compiler wrote as a builtin's (ast.InvocationExpression
+		// .Written; docs/spec/83-modules.md section 3.4). It is checked as
+		// any call but for one question, which is not asked of it below;
+		// and what it was checked as is held to what it was written as. A
+		// difference is the compiler's mistake, in the generator or here,
+		// and the program it would build is not the one that was meant.
+		defer func() {
+			if result != nil && expr.CheckedBinding != ast.CallIntrinsic {
+				panic(fmt.Sprintf("the compiler wrote a call of the builtin %s and the checker bound it to %s", expr.Function.String(), writtenBindingName(expr.CheckedBinding)))
+			}
+		}()
 	}
 	beforeInvocation := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
@@ -3388,12 +3463,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		forms := len(tc.Diagnostics())
 		refused := func() bool { return tc.hasErrorsSince(forms) }
 		// A refinement's checked construction: Small(v)
-		// (typechecker/refinements.go).
-		if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
-			return refinedType
-		}
-		if refused() {
-			return nil
+		// (typechecker/refinements.go). It is asked of any spelling, before
+		// every builtin form below, so a refinement the program declares
+		// under a builtin's name answers for the builtin where the program
+		// writes the call (docs/spec/20-types.md section 12). A call the
+		// compiler wrote as the builtin's is not the program's to answer
+		// for: the question is not asked of it.
+		if expr.Written != ast.CallIntrinsic {
+			if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
+				return refinedType
+			}
+			if refused() {
+				return nil
+			}
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
 			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
@@ -3663,18 +3745,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		return nil
 	}
 
-	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
-		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
-			expr.CheckedBinding = ast.CallPackageBinding
-		}
-	}
-	// The function's own call is known by the binding the callee resolved
-	// to, the signature bound for recursion, never by the name: a parameter
-	// of a function literal or a pattern's binder may carry the same name
-	// (docs/spec/85-discipline.md §2).
-	if _, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && funcScheme == tc.selfSignature {
-		expr.CheckedBinding = ast.CallSelf
-	}
+	tc.recordDeclaredCallee(expr, funcScheme, foreignFn != nil)
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
 	// extern binding, c.span_of(v) / c.span_mut_of(s) stands for two
@@ -3902,6 +3973,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	for i, arg := range expr.Arguments {
 		if parameterTypes[i] != nil {
 			tc.noteNeverArgument(arg, argTypes[i], bindings.Apply(parameterTypes[i]))
+			tc.refuseUnitArgument(arg, bindings.Apply(parameterTypes[i]))
 		}
 	}
 
@@ -4888,6 +4960,7 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		// The argument was checked against nothing: one that does not
 		// return stands where the parameter's value would (never_flow.go).
 		tc.noteNeverArgument(arg, argType, expectedType)
+		tc.refuseUnitArgument(arg, expectedType)
 	}
 
 	if len(tc.globalIndexNames) > 0 {
@@ -5068,6 +5141,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	}
 	tc.requireDeterminedArguments(expr.Scrutinee, inspected, scrutineeType, nil)
 	tc.requireTypedAccessor(expr.Scrutinee, inspected, scrutineeType)
+	// A compiled lane has no storage for an inspected value of type `()`
+	// (value_types.go).
+	tc.refuseUnitScrutinee(expr.Scrutinee, scrutineeType)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5463,6 +5539,10 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expected, actual)
 			return nil
 		}
+		// A payload of type `()` is evaluated where it stands and not
+		// stored: one that only statements can make has no place there
+		// on a compiled lane (value_types.go).
+		tc.refuseUnitArgument(expr.Payload, expectedPayload)
 	} else if variant.Payload != "" {
 		tc.addCodedError(expr, CodeVariantPayload, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtTypeName, variant.Payload)
 		return nil
@@ -5673,8 +5753,20 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 	return &RecordType{Fields: fields}
 }
 
+// checkIndexExpression types `Type.Variant`, `p.x` and `text[i]`, which
+// are one node, and writes which of the three it read on the expression
+// where it types it as one (ast.IndexReading). The names of sum types, of
+// generic types and of types that are another type are not in the scope
+// of values, so a parameter, a local or the binder of a pattern may carry
+// the name of one, and only the reading made here says which of the two
+// the name before a dot or a bracket is. The interpreter asks the record
+// and no table of names (evaluator/index_reading.go).
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	expr.Left = tc.resolveReturnPlace(expr.Left)
+	// The expression is read again for each instance of a generic function
+	// and for each context an operand is tried in: the record is of the
+	// reading that types it.
+	expr.Read = ast.IndexUnread
 	if expr.TypeForm == ast.IndexGenericType {
 		tc.addError(expr, "type application %s cannot be used as a value", expr)
 		return nil
@@ -5696,6 +5788,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 				for _, v := range adtDef.Variants {
 					if v.Name == variantName {
 						// Valid variant - return the ADT type
+						expr.Read = ast.IndexVariant
 						return &ADTType{Name: adtTypeName}
 					}
 				}
@@ -5727,6 +5820,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		if fieldType, guaranteed := tc.constrainedFieldType(typeVar, ident.Value); guaranteed {
+			expr.Read = ast.IndexField
 			return fieldType
 		}
 		tc.addError(expr, "field %s is not guaranteed by constraints on type parameter %s", ident.Value, typeVar.Name)
@@ -5749,6 +5843,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
 			if fieldType, ok := recordType.Fields[fieldName]; ok {
+				expr.Read = ast.IndexField
 				return fieldType
 			}
 			tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", fieldName, recordType)
@@ -5775,6 +5870,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		tc.recordRefinedIndexProof(expr, arrayType, indexType)
 		// Index should ideally be unsigned, but we allow any numeric for now
 		// In the future, we could require u32 specifically for array indices
+		expr.Read = ast.IndexElement
 		return arrayType.ElementType
 	}
 
@@ -6558,6 +6654,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		}
 		// A parameter receives a value (docs/spec/20-types.md section 3.2).
 		tc.requireValueType(param.Type, fmt.Sprintf("parameter %s of %s", param.Name.Value, stmt.Name.Value), paramType, false)
+		// A compiled lane has no storage for one of type `()`
+		// (value_types.go).
+		tc.refuseUnitParameter(param.Type, writtenName(param.Name), paramType)
 		if param.Variadic {
 			// The body sees the trailing parameter as a read-only view of a
 			// caller-owned argument array (docs/spec/10-syntax.md).
@@ -7824,6 +7923,7 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if paramType == nil {
 				return nil
 			}
+			tc.refuseUnitParameterOfType(param, paramType)
 			params = append(params, paramType)
 		}
 		var returnType Type = &UnitType{}
@@ -8034,6 +8134,7 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if paramType == nil {
 				return nil
 			}
+			tc.refuseUnitParameterOfType(param, paramType)
 			params = append(params, paramType)
 		}
 		var returnType Type = &UnitType{}

@@ -78,6 +78,8 @@ func builtinCall(call *ast.InvocationExpression, names ...string) bool {
 // and for a callee that is no name. Which function of the program the
 // name stands for where the call is emitted is (*emitter).calledFunction's
 // to say; the walks that only ask what a body reaches read the name here.
+// A call without a binding has its name read here too, which errs on the
+// side of reaching more, and is refused where it would be emitted.
 func declaredCallee(call *ast.InvocationExpression) (string, bool) {
 	if call == nil {
 		return "", false
@@ -113,13 +115,14 @@ func namedCallee(call *ast.InvocationExpression) bool {
 //     has one, a function parameter of a helper, and the helper is emitted
 //     once for each named function bound to it, so the call is a call of
 //     the function bound at this instance. Any other value is refused;
-//   - no binding (ast.CallUnresolved): a call a pass wrote behind the
-//     checker. There is one in a kernel's reach: the rewrite of an
-//     operator the program binds to a function writes a call of that
-//     function of the package and does not mark it (compiler/operators.go;
-//     `a + b` over a record in a helper). It is read as the call of the
-//     function of the program under its name, and refused by name where
-//     the program has none: nothing else says what it would be;
+//   - no binding (ast.CallUnresolved): refused by name. Every call a
+//     kernel can reach is bound by the checker, the call that the rewrite
+//     of a bound operator writes among them (compiler/operators.go;
+//     `a + b` over a record in a helper is the call of the function the
+//     checker resolved the operator to). A call without a binding is one
+//     that a pass wrote behind the checker without saying what it calls.
+//     Until the operator's call was bound it was read as the call of the
+//     function of the program under its name, which nothing says it is;
 //   - the construction of a refinement and a member of a compiler-known
 //     library are outside the kernel subset.
 func (em *emitter) calledFunction(call *ast.InvocationExpression) (string, error) {
@@ -137,10 +140,7 @@ func (em *emitter) calledFunction(call *ast.InvocationExpression) (string, error
 		}
 		return "", em.fail("call through the function value %s is outside the kernel subset (a function parameter of a helper is bound to a function the call of the helper names)", name)
 	case ast.CallUnresolved:
-		if _, declared := em.functions[name]; declared {
-			return name, nil
-		}
-		return "", em.fail("call to %s is outside the kernel subset (the checker bound the call to nothing, and the program has no function of the name)", name)
+		return "", em.fail("call to %s is outside the kernel subset (the checker bound the call to nothing)", name)
 	case ast.CallRefinement:
 		// A program may declare a refinement under the name of a builtin
 		// type, `u8: type = u16 where value > 5`, and `u8(x)` is then the

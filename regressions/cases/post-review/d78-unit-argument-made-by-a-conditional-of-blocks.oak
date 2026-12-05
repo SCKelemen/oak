@@ -1,0 +1,36 @@
+// A payload of type `()` is evaluated where it stands and not stored. A
+// conditional whose arms are blocks of statements is no expression of the
+// C backend, so its value would need a temporary, which a value of type
+// `()` has not (docs/spec/90-backend.md section 5b): the argument is
+// refused where it is written. Found after the review: `oak vet` accepted
+// the program and every build stopped in the C compiler ("expected
+// expression").
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/payload-only.block.unit.oak
+// frontend: reject OAK-C0302
+// prove: decided gives
+// prove: refuted|open misses
+seen: u32 = 0
+mark: (k: u32) { seen = seen * 10 + k }
+note: (k: u32) { seen = seen * 10 + k }
+quiet: (k: u32) effects { } { }
+Way: type = Hi | Lo
+Opt: type = None | Some: ()
+f: (k: u32): u32 {
+  o: Opt = .Some((k > 0 ? { seen = seen * 10 + 4 } | { seen = seen * 10 + 5 }))
+  r: u32 = o ? .Some(w) => k | .None => 0
+  mark(2)
+  r
+}
+p: (k: u32): u32 {
+  o: Opt = .Some((k > 0 ? { z: u32 = k } | { z: u32 = k + 1 }))
+  r: u32 = o ? .Some(w) => k | .None => 0
+  r
+}
+gives: theorem () { p(42) == 42 }
+misses: theorem () { p(42) == 41 }
+main: (): i32 {
+  r: u32 = f(42)
+  i32(u8_trunc_u32(seen + r - 42))
+}
