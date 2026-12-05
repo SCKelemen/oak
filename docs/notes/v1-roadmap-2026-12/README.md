@@ -634,3 +634,51 @@ In the night of 2026-12-04:
   of single programs released at once after the chain slowed
   every run about three times: the host checks one new executable
   at a time.
+
+In the night of 2026-12-04 to 2026-12-05:
+
+- **Every inventory with a gate**: nine changes landed in the
+  morning, gated as one chain that passed every step, after two
+  chains were lost to tests of the `compiler` package that walk the
+  whole corpus. Fourteen classes more were found, each run on the
+  tip's code before it was written down. **59 of 75 classes are
+  closed.**
+- **`backends-c.md`**: the Metal realization of a kernel writes a
+  program's names under a prefix, reads the host's layout and reads a
+  call as the checker bound it (#1387: four classes). Open: a function
+  value named like a macro of the C library is replaced by the macro
+  in every C build (a first change is pushed, #1393); a name the
+  compiler declares for the host form of a kernel is one a program
+  can spell (1 for 42, or a program that does not end); a call the
+  compiler generates is captured by the program's refinement (a trap
+  for 42; a repair is made).
+- **`backends-native.md`**: a body that nothing types is left to the
+  C backend (#1382); a builtin type's name is read as the builtin
+  (#1384). Made and not gated: the lowering's reader of a
+  refinement's guard goes by the checker's binding where a call
+  carries one; a trap witness runs the input that a refuted trap
+  obligation names.
+- **`language-types.md`**: a `try` is judged by the checker and a
+  value of type `never` is built (#1385); a builtin's name is placed
+  as the checker read it (#1386). Open, each with a repair pushed or
+  in work: a derive, the TLA+ module of a protocol and the module
+  pass read a builtin type's name as the declaration; one text has
+  two verdicts by the package it stands in; a `try` over the
+  package's own `Result` is refused outside the root. Q79 is new:
+  whether `()` has a placement.
+- **`model-checking.md`** and the prover's inventories: the
+  interpreter reads `name[i]` as a variant of a type where a type
+  has the name of a parameter, and decides a library call by the
+  scope the call runs in; `oak prove` gives a wrong verdict in both
+  modes through each (repairs pushed, #1396 and #1394). Twelve
+  branches of the prover session wait on the owner's word.
+- **`tools-cli.md`**: every program a command starts goes through
+  the supervisor (#1380); a command does not write over what it read
+  (#1383); a signal ignored at the start stays ignored (#1388). Not
+  assigned: a quit signal ends a command with a stack dump and
+  leaves its scratch.
+- **`release.md`**: the quick run on a chain's merge is a script and
+  runs the tests of the `compiler` package that walk the corpus or
+  the tree; the chain starts when it has passed. Each layer's merge
+  of the tip is held to the chain's merge of that layer, and the
+  tip's tree after the ninth landing is the chain's last tree.
