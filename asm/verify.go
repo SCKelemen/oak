@@ -10197,7 +10197,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 							lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root, 32)))
 						}
 						elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-						calleeSpans[param.Name.Value] = spanContract{elemWidth: width, signed: strings.HasPrefix(elemType, "i")}
+						calleeSpans[param.Name.Value] = spanContract{elemWidth: width, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 						calleeAlias[param.Name.Value] = lo.spanRoot(root) + path
 						calleeOffset[param.Name.Value] = binaryTerm("mul", idx, constTerm(uint64(count), 32))
 						calleeLen[param.Name.Value] = constTerm(uint64(count), 32)

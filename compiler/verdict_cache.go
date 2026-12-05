@@ -177,6 +177,9 @@ const (
 	// shared prefix), so a unit's line counts them and a body that
 	// compares spans is refuted where it was witness-checked
 	// (docs/spec/94-assembler.md, The contents of a witness's spans).
+	// The summary of a call also reads the elements of a callee's float
+	// span as floats, so a caller of a float comparison through a call is
+	// proven where it was witness-checked.
 	//
 	// 47: a witness's edge inputs stand in each integer leaf of a record
 	// parameter, and a trap witness of a body without a loop also runs
