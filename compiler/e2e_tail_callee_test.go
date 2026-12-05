@@ -283,7 +283,7 @@ main: (): i32 {
 	if end := strings.Index(literal, "\n}\n"); end >= 0 {
 		literal = literal[:end]
 	}
-	if strings.Contains(literal, "continue;") || strings.Contains(literal, "__oak_tail_") || !strings.Contains(literal, "return walk( ") {
+	if strings.Contains(literal, "continue;") || strings.Contains(literal, "__oak_tail_") || !strings.Contains(literal, "return (walk)( ") {
 		t.Fatalf("the literal must end in a call through its parameter, not in the next turn of a loop it is not in:\n%s", literal)
 	}
 	if code, abnormal := buildAndRun(t, "literal_parameter", source); abnormal || code != 42 {

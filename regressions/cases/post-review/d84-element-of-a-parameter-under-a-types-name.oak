@@ -1,0 +1,42 @@
+// An element of a parameter is an element of the parameter, whatever type
+// of the program has the parameter's name. The names of sum types, of
+// generic types and of types that are another type are not in the scope
+// of values, so a parameter may carry one; the type checker, which has
+// the scope, reads `bytes[i]` as an element and writes that on the
+// expression, and the interpreter reads it there
+// (docs/spec/83-modules.md section 3.4). `main` returns 42 and both
+// theorems hold. Found after the review: the interpreter asked its own
+// table of declared types first, and made of `bytes[i]` a value of the
+// type `bytes` with the variant `i`. A comparison for equality and a
+// pattern with a wildcard do not stop on such a value: every build read
+// the element, `oak prove` refuted both theorems in both modes, and a
+// session printed 0 for each function.
+// finding: library-language-requests-2026-11 D84
+// roadmap: B4
+// probe: fixes/probes/batch10/interpreter-reads-a-type-under-a-values-name/implementer/beside/4-one-name-three-readings/brackets.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided compared
+// prove: decided matched
+bytes: type = i64
+
+same: (bytes: []u8, i: u32): u32 = (bytes[i] == u8(3) ? 1 | 0)
+
+pick: (bytes: []u8, i: u32): u32 = (bytes[i] ? | 3 => 1 | _ => 0)
+
+of_same: (): u32 {
+  text: [4]u8 = [1, 2, 3, 4]
+  same(view(&text), 2)
+}
+
+of_pick: (): u32 {
+  text: [4]u8 = [1, 2, 3, 4]
+  pick(view(&text), 2)
+}
+
+compared: theorem () { of_same() == 1 }
+
+matched: theorem () { of_pick() == 1 }
+
+main: (): i32 = of_same() + of_pick() == 2 ? 42 | 7

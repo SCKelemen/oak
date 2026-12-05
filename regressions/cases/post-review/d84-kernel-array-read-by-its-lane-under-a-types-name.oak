@@ -1,0 +1,47 @@
+// A kernel that uses lanes runs on the host in a form of its own
+// (docs/spec/56-kernels.md section 2a), in which `lane(G)` is the name of
+// the lane counter. An array of the kernel read by its lane is an element
+// of the array, whatever type of the program has the array's name: `main`
+// returns 42 and the theorem holds. The interpreter writes the host form
+// where it evaluates the kernel, after the type checker has run, and the
+// copy it makes of the program's index keeps what the checker read
+// (docs/spec/83-modules.md section 3.4). Found after the review: with the
+// counter's name in the brackets, the interpreter asked its table of
+// declared types first and made of `tile[oak_lane]` a value of the type
+// `tile`. Every build ran the kernel; `oak prove` left the theorem open in
+// both modes (`evaluation failed: type mismatch: ADT * FLOAT`) and a
+// session stopped on the same error. The program writes a call in the
+// brackets, and no name. The same held of the arrays the host form
+// declares itself, `oak_priv_<name>` for a local that lives across a
+// barrier and `oak_sh<n>` for the temporary of a shuffle, under a type of
+// that name.
+// finding: library-language-requests-2026-11 D84
+// roadmap: B4
+// probe: fixes/probes/batch10/interpreter-reads-a-type-under-a-values-name/implementer/readers/hostform-lane-one-phase-named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided scaled_by_eleven
+tile: type = i64
+
+scaled: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
+  tile: [4]f32 (threadgroup)
+  i: u32 = gid * 4 + lane(4)
+  i < len(x) ? { tile[lane(4)] = x[i] }
+  i < len(out) ? { out[i] = tile[lane(4)] * 11.0 }
+}
+
+run: (): u32 = {
+  xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+  ys: [8]f32 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  g: u32 = 0
+  while g < 2 {
+    scaled(g, view(&xs), span(&ys))
+    g = g + 1
+  }
+  ys[0] == 11.0 && ys[1] == 22.0 && ys[3] == 44.0 && ys[4] == 55.0 && ys[7] == 88.0 ? 1 | 0
+}
+
+scaled_by_eleven: theorem () { run() == 1 }
+
+main: (): i32 = run() == 1 ? 42 | 7
