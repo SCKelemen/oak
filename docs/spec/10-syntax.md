@@ -166,9 +166,15 @@ hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
 ```
 
 Which pair of variants is meant is read from the function's declared
-return type, `Result[…]` or `Option[…]`, as it is spelled. What the name
-spelled there is, and what the operand is, the type checker decides, where
-it resolves both and before it reads the arms of the match
+return type, `Result[…]` or `Option[…]`: from the name of the declaration
+that stands at its head. The name is the declaration's own, in the package
+that declares it, so a text means in every package what it means as one
+file: the library's `Result`, a `Result` of the file, of a package that is
+not the root, of a module nested in a file (`83-modules.md` §3.5), and one
+that the function's package imports, by name (`{ Result } := import(…)`),
+by opening the package or through its alias (`held.Result[u32, u32]`). What
+the name is, and what the operand is, the type checker decides, where it
+resolves both and before it reads the arms of the match
 (`typechecker/propagation.go`), by asking what the arms need:
 
 - the function's result is a sum type with the variant the `try` leaves
@@ -209,6 +215,33 @@ not exhaustive` for a `Result` with a third variant, `variant pattern
 used on non-ADT type` for a record under the name, `variant Err payload:
 expected u8, got u32` for the two error types.
 
+Found after that (requests note, D86). The lowering runs after the module
+pass, which gives every member of a package that is not the root an
+internal name (`83-modules.md` §7), and it compared the text of the
+identifier with `Result` and `Option`. That text is the name in the root
+and nowhere else, so one text had two verdicts by the package it stands
+in. A `try` over the package's own `Result` returned 42 as one file and
+was `OAK-M0401`, "try here does not return from the function", in a
+package that is not the root, in a nested module, and in a root that
+imports the type; where the root refuses a `try` with `OAK-M0402` the
+other packages refused it with `OAK-M0401`, in another phase; and given
+alone to a command (`oak vet m/`, `oak prove m/`) a package was told what
+the root is told, and through the root that imports it the other. The
+second face is the reverse: an identifier of a package that is spelled
+like a declaration of the root and that the package binds nothing under
+(or binds a type parameter under) takes a spelling of its own, so that it
+does not name the root's declaration (`83-modules.md` §3.4), and the
+lowering read that spelling as no `Result`. A package that writes
+`Result[u32, u32]` and declares none was told `the function's result is
+written Result[u32, u32], and a try propagates only from a function whose
+result is written Result[…]` beside a root that declares a `Result`, and
+that nothing declares the name (`OAK-T1002`) beside one that does not:
+what a package was told depended on the package that imports it. The
+lowering reads the name from the declaration the pass resolved the
+identifier to (`compiler/try.go`, `declaredName`), and the reading of a
+protocol's fallible transition, which takes the same name, asks the same
+function (`112-protocols.md` §5a).
+
 The form is legal only where the block's value is
 the function's result: the body, and a block that is the tail expression
 of such a block (the arms of a tail `?`; a bare nested `{ … }` is a
@@ -230,8 +263,10 @@ inside a body, generic or not (§3): a `try` in the tail block of its body
 propagates from it. The lowering used to visit the functions of the
 package and the literals, and a `try` in a function declared in a body
 was refused as one that does not return from the function (`OAK-M0401`),
-where the same function at package level builds. The return type is read as
-spelled — `Result[…]` or `Option[…]` — not through a nominal alias. The
+where the same function at package level builds. The return type is read
+by the name at its head — `Result[…]` or `Option[…]` — and not through a
+nominal alias: a type declared under another name as one of the two does
+not propagate. The
 generated binders are `oak_try_err_N` and `oak_try_ok_N`, numbered per
 declaration; a program that spells the same name is not captured, since
 the arm reads only the binder it declares. There is no `try` for a function
@@ -243,14 +278,26 @@ written Maybe`), or that the function declares none.
 
 **Not settled** (road map, question 65): whether a program may declare a
 type named `Result` or `Option` of its own. The implementation accepts
-the declaration in a program that does not import the library's, and a
-`try` in a function whose result is spelled with the name is judged as
-above, by what the type is: a program's `Result[A, E]: type = | Ok: A |
-Err: E` propagates, whatever the order of its variants and the order or
-the number of its parameters, and so does an operand of another sum type
-that has the two variants. One with other variants, a third variant, an
-`Err` that carries nothing, a record or an alias under the name is
-`OAK-M0402`.
+the declaration in the root of a program that does not import the
+library's, and a `try` in a function whose result is written with the
+name is judged as above, by what the type is: a program's `Result[A,
+E]: type = | Ok: A | Err: E` propagates, whatever the order of its
+variants and the order or the number of its parameters, and so does an
+operand of another sum type that has the two variants. One with other
+variants, a third variant, an `Err` that carries nothing, a record or an
+alias under the name is `OAK-M0402`. The question covers what this
+section now holds equal in every package: if a program may not declare
+the name, the refusal belongs at the declaration, in every package alike,
+and the pair is the library's alone; and it covers whether a type of
+another package under the name, written through that package's alias,
+selects the pair as the implementation has it. One difference by the
+package is left, and it is the declaration's and not the `try`'s: beside
+an import of the library the root's own `Result` is refused (`OAK-T1003`,
+`declaration "Result" conflicts with a standard library export`), and a
+package that is not the root is not held to that today, since the check
+reads the root's names: its own `Result` hides the library's there, which
+`83-modules.md` §9 says no declaration does, and a `try` over it
+propagates (requests note, D86).
 
 **Lean** (`Oak.Propagation`): the lowered match is bind on `Except` and
 on `Option` (`tryResult_eq_bind`, `tryOption_eq_bind`); the re-raise

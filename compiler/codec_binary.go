@@ -369,7 +369,7 @@ func binaryStores(s *synth, typ string, big bool, value func() ast.Expression, a
 	case width == 1:
 		v := value()
 		if typ == "i8" {
-			v = s.call("u8_bits_i8", v)
+			v = s.callOfBuiltin("u8_bits_i8", v)
 		}
 		return []ast.Statement{s.store(s.index(s.id("dst"), at.at(s, off)), v)}
 	}
@@ -377,7 +377,7 @@ func binaryStores(s *synth, typ string, big bool, value func() ast.Expression, a
 	raw := func() ast.Expression {
 		v := value()
 		if unsigned != typ {
-			return s.call(unsigned+"_bits_"+typ, v)
+			return s.callOfBuiltin(unsigned+"_bits_"+typ, v)
 		}
 		return v
 	}
@@ -391,7 +391,7 @@ func binaryStores(s *synth, typ string, big bool, value func() ast.Expression, a
 		if shift != 0 {
 			byteOf = s.infix(byteOf, ">>", s.conv(unsigned, s.intLit(8*shift)))
 		}
-		out = append(out, s.store(s.index(s.id("dst"), at.at(s, off+k)), s.call("u8_trunc_"+unsigned, byteOf)))
+		out = append(out, s.store(s.index(s.id("dst"), at.at(s, off+k)), s.callOfBuiltin("u8_trunc_"+unsigned, byteOf)))
 	}
 	return out
 }
@@ -405,7 +405,7 @@ func binaryLoad(s *synth, typ string, big bool, at binaryOffset, off int64) ast.
 		return s.ne(byteAt(0), s.u8(0))
 	case width == 1:
 		if typ == "i8" {
-			return s.call("i8_bits_u8", byteAt(0))
+			return s.callOfBuiltin("i8_bits_u8", byteAt(0))
 		}
 		return byteAt(0)
 	}
@@ -427,7 +427,7 @@ func binaryLoad(s *synth, typ string, big bool, at binaryOffset, off int64) ast.
 		}
 	}
 	if unsigned != typ {
-		return s.call(typ+"_bits_"+unsigned, value)
+		return s.callOfBuiltin(typ+"_bits_"+unsigned, value)
 	}
 	return value
 }
@@ -554,7 +554,7 @@ func (d *codecDeriver) binaryDecodeRecord(s *synth, typ string, path func() ast.
 		}
 		if field.typ == "view" {
 			// A subslice of the input: the layout's length test covers it.
-			out = append(out, put(field, s.call("subslice", s.id("src"), at.at(s, off), s.u32(field.viewBytes))))
+			out = append(out, put(field, s.callOfBuiltin("subslice", s.id("src"), at.at(s, off), s.u32(field.viewBytes))))
 			off += field.viewBytes
 			continue
 		}
@@ -730,7 +730,7 @@ func (d *codecDeriver) deriveBinary(typ string) error {
 	}
 	stores = append(stores, encode.expr(encode.variant("Ok", encode.u32(size))))
 	var encodeBody ast.Expression = encode.cond(
-		encode.ge(encode.call("len", encode.id("dst")), encode.u32(size)),
+		encode.ge(encode.callOfBuiltin("len", encode.id("dst")), encode.u32(size)),
 		encode.block(stores...),
 		encode.block(encode.expr(errVariant(encode, "DestinationTooSmall"))))
 	// Every view's length is the layout's count, checked before the
@@ -738,7 +738,7 @@ func (d *codecDeriver) deriveBinary(typ string) error {
 	var lengths []ast.Expression
 	for _, field := range fields {
 		if field.typ == "view" {
-			lengths = append(lengths, encode.eq(encode.call("len", encode.field(encode.id("value"), field.name)), encode.u32(field.viewBytes)))
+			lengths = append(lengths, encode.eq(encode.callOfBuiltin("len", encode.field(encode.id("value"), field.name)), encode.u32(field.viewBytes)))
 		}
 	}
 	if len(lengths) > 0 {
@@ -811,7 +811,7 @@ func (d *codecDeriver) deriveBinary(typ string) error {
 		[]*ast.FunctionParameter{decode.param("src", srcType(decode))},
 		decode.app("Result", valueType(decode), decode.id("BinaryDecodeError")),
 		decode.expr(decode.cond(
-			decode.ge(decode.call("len", decode.id("src")), decode.u32(size)),
+			decode.ge(decode.callOfBuiltin("len", decode.id("src")), decode.u32(size)),
 			decode.block(body...),
 			decode.block(decode.expr(errVariant(decode, "InputTooShort"))))))
 	d.output = append(d.output, sizeFn, encodeFn, decodeFn)
