@@ -3510,14 +3510,21 @@ func dependencySpelling(canonical, path string) string {
 // collectLinks resolves every located module's `link` and `framework`
 // lines into link order (docs/spec/83-modules.md section 4.6): the root
 // module first, in declaration order, then each dependency module that
-// contributes a loaded package, by module path. A `link` path is resolved
+// contributes a loaded package, by module path. Dependency modules may
+// contribute `link` or `framework` inputs only when explicitly opted in by
+// the root module's `allow-link <module-path>` directive; an unapproved
+// dependency directive is rejected with OAK-M0112. A `link` path is resolved
 // against the declaring module's root, must exist as a regular file, and
 // must stay inside that root through symlinks; anything else is a manifest
 // error (OAK-M0112) naming the directive.
 func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	var roots []*moduleRoot
+	allowedLinks := map[string]bool{}
 	if l.root != nil {
 		roots = append(roots, l.root)
+		for _, mod := range l.root.Manifest.AllowLinks {
+			allowedLinks[mod] = true
+		}
 	}
 	var dependencyPaths []string
 	seen := map[string]bool{}
@@ -3536,6 +3543,16 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	}
 	var links []LinkInput
 	for _, root := range roots {
+		isDependency := l.root == nil || root != l.root
+		if isDependency && (len(root.Manifest.Links) > 0 || len(root.Manifest.Frameworks) > 0) && !allowedLinks[root.Manifest.Path] {
+			for _, rel := range root.Manifest.Links {
+				l.reportDirective(CodeManifest, root, []string{"link", rel}, "dependency module %s declares native link %s, which is refused unless the root oak.mod explicitly allows it with `allow-link %s`", root.Manifest.Path, rel, root.Manifest.Path)
+			}
+			for _, name := range root.Manifest.Frameworks {
+				l.reportDirective(CodeManifest, root, []string{"framework", name}, "dependency module %s declares native framework %s, which is refused unless the root oak.mod explicitly allows it with `allow-link %s`", root.Manifest.Path, name, root.Manifest.Path)
+			}
+			continue
+		}
 		for _, rel := range root.Manifest.Links {
 			resolved, ok := l.resolveLinkInput(root, rel)
 			if !ok {
