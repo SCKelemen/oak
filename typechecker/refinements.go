@@ -100,7 +100,10 @@ func (tc *TypeChecker) refusesRefinementName(stmt *ast.FunctionStatement) bool {
 		return false
 	}
 	name := ast.SourceSpelling(stmt.Name.Value)
-	if applied := tc.SourceSpellingOfName(stmt.Name.Value); applied != stmt.Name.Value {
+	// The spelling as the checker holds it: a refinement the root declares
+	// under a name it gives up (ast.GivenUpName) is spelled as the program
+	// wrote it by SourceSpellingOfName, and is no instance.
+	if applied := tc.sourceSpellingOfName(stmt.Name.Value); applied != stmt.Name.Value {
 		// The name of an instance of a generic refinement, which the
 		// program writes as an application (section 12.1): the instance is
 		// a declaration of the package under that name, and the name is
