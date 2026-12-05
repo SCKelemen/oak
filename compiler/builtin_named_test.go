@@ -346,6 +346,38 @@ func TestATypeUnderABuiltinsNameIsReadOnceByEveryStage(t *testing.T) {
 	}
 }
 
+// TestADeclarationThatReachesItsOwnBuiltinNameStaysRefused holds the two
+// kinds of program that the search for a type that holds itself still
+// refuses beside the rule of section 11.0c of docs/spec/20-types.md. A
+// name of a builtin type written in a declaration under a name of its own
+// holds no declaration (the rows of a held record, internal/builtinnamed).
+// Inside a declaration under a builtin's name the search follows the name
+// as it did, so a declaration that writes its own builtin name, and a
+// cycle among declarations under builtin names, are OAK-T0902 although
+// each name is the builtin where it is written. They are held back, not
+// read otherwise: accepted, each builds and gives its value, and the
+// default mode of `oak prove` does not end on it, a stack overflow in its
+// walk for the witness pass (road map decision Q74; requests note, D70).
+// The test is here so that a change which accepts them meets that.
+func TestADeclarationThatReachesItsOwnBuiltinNameStaysRefused(t *testing.T) {
+	for _, c := range []struct{ name, source, cycle string }{
+		{"a refinement of a builtin under its own name", "u8: type = u8 where value > 5\nmain: (): i32 = 42\n", "(u8 -> u8)"},
+		{"two refinements under each other's names", "u8: type = u16 where value > 5\nu16: type = u8 where value > 5\nmain: (): i32 = 42\n", "(u8 -> u16 -> u8)"},
+		{"a struct under a builtin's name with a field of the name", "u32: type = struct { next: u32 }\nmain: (): i32 = 42\n", "(u32 -> u32)"},
+		{"two structs under builtin names through a generic record", "Box[T]: type = struct { v: T, n: u32 }\nu8: type = struct { c: u16 }\nu16: type = struct { b: Box[u8] }\nmain: (): i32 = 42\n", "(u8 -> u16 -> Box -> u8)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := New().WithSource("row.oak", c.source).WithCodegenChecks().SemanticModel().Get()
+			if err == nil {
+				t.Fatalf("accepted:\n%s", c.source)
+			}
+			if text := err.Error(); !strings.Contains(text, "OAK-T0902") || !strings.Contains(text, c.cycle) {
+				t.Fatalf("want OAK-T0902 with %s, got: %v", c.cycle, err)
+			}
+		})
+	}
+}
+
 // TestARefusalOfABuiltinsNameSaysWhichTypeItNames holds the words of the
 // refusal of a record whose field is annotated with a name of the
 // target's width in a program that declares a type under the name
