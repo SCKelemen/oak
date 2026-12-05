@@ -906,8 +906,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	// as a type specialization takes it (chooseName). A function the root
 	// declares under a builtin's name owns it too: it is declared under an
 	// internal name, and its C symbol is the one its spelling gives
-	// (compiler/builtin_shadow.go).
-	_, reserved := tc.specializationReserved[short]
+	// (compiler/builtin_shadow.go). So does a type or a value the root
+	// declares under a name the language means (spellingReserved).
+	reserved := tc.spellingReserved(short)
 	if !reserved {
 		_, reserved = tc.specializationReserved[ast.BuiltinShadowName(short)]
 	}

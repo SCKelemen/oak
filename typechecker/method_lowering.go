@@ -57,13 +57,17 @@ type methodLoweringState struct {
 }
 
 // plainTypeName reports whether a receiver's type is written as one name
-// that a compiled lane can spell: a declared type or a primitive one.
+// that a compiled lane can spell: a declared type or a primitive one. The
+// name is read as the program wrote it: a type the root declares under a
+// name the language means stands in the tree under an internal spelling
+// (ast.GivenUpName), which begins with a digit, and a method of a sum type
+// `len` of the root was refused as declared for no type.
 func plainTypeName(written ast.Expression) bool {
 	name, isName := written.(*ast.Identifier)
 	if !isName || name == nil || name.Value == "" {
 		return false
 	}
-	for i, r := range name.Value {
+	for i, r := range WrittenTypeName(name.Value) {
 		letter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 		if !letter && (i == 0 || r < '0' || r > '9') {
 			return false
