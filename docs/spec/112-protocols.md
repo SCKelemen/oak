@@ -88,7 +88,9 @@ sequence of entries separated by newlines or commas:
   element, the third is a `Bool` predicate over it and `data` (width
   conversions and operators, no payload, no nested form), so a quorum over
   an indexed path is declared once rather than unrolled by hand. Its helper
-  binds `p: Peer = data.peers[i]` and folds the predicate; the module
+  binds `p: Peer = data.peers[i]` and folds the predicate (the index and
+  the accumulator are the helper's own, under the compiler's spelling, so
+  an element may be called `i`, `n`, `ok` or `found`, `83-modules.md` §7); the module
   writes `Cardinality({k \\in 0..N-1 : pred[p := peers[k]]})` and the
   bounded quantifiers over the same substitution. A binder that is `data`,
   `state`, `step` or a data field, a predicate that reads anything else,
@@ -226,9 +228,13 @@ In the program each but `data` is a binder under the compiler's spelling
 program under one of the names is a declaration like any other, and a
 guard or an effect, which is the program's text, reads what the program
 declares and never a variable of a projection. An effect that names
-`oak_record` names nothing (`OAK-T1001`). `data` and the payload of a step
-are the names a guard and an effect are meant to read, and keep their
-spelling; the theorems of guard exclusivity (§1) quantify over the record
+`oak_record` names nothing (`OAK-T1001`). A name that a clause binds
+itself, in the arm of a match or as a local of an effect's block, is the
+clause's own, whatever the projections call theirs. `data` and the payload
+of a step are the names a guard and an effect are meant to read, and keep
+their spelling; `data` is the record where a clause reads it as a name,
+and a field `data` of a payload's record is that field (`cmd.data`). The
+theorems of guard exclusivity (§1) quantify over the record
 as `data` and over the payload under its name. The rule that a payload
 may not be spelled `state`, `step`, `data`, `handle`, `m` or with the
 `oak_` prefix (§1) stands as it was. Every projected name of every

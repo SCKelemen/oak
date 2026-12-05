@@ -1250,10 +1250,23 @@ as the program wrote it, among the names the program can see, which a
 binder under the compiler's spelling is not. (With every identifier that
 resolved to a binder respelled, a guard that reads a global `oak_done` was
 written to read the projection's local, and a program that the rule above
-accepts gave another value.) The names such text is meant to read keep
-their spelling, and the generator says which they are: the payload of a
-step, the element a quantifier form binds, and `data`
-(`112-protocols.md` §1). Nor does an identifier the compiler wrote follow
+accepts gave another value.) A binder is the compiler's when the compiler
+wrote the identifier that declares it. A clause may declare binders of
+its own, the arm of a match, a local of an effect's block or a function
+declared in one, and those are the program's: they keep their spelling
+like the identifiers that read them, under the rules the language has
+for a second declaration of a name. What an identifier of the compiler's
+means is found among the binders the compiler declared, so a local of an
+effect that is spelled like a local of the projection does not stand
+between the projection and its own. The names such text is meant to read
+keep their spelling, and the generator says which they are: the payload
+of a step, the element a quantifier form binds, and `data`
+(`112-protocols.md` §1). The element is named on its declaration after
+the locals of the form's helper have their spelling, so a program may
+call it `i` as the helper calls its index. `data` in a clause is the
+record where it is read as a name: a field `data` of another record,
+after a dot, is a label, and an arm of the clause may bind `data` for its
+own body. Nor does an identifier the compiler wrote follow
 a binder where it names a declaration of the program: the type before
 the dot of a variant the generated text constructs, a refinement it
 constructs, a function it calls. A program may call the type of its test
