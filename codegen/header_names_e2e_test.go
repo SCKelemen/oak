@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/compiler"
 )
 
@@ -308,8 +309,10 @@ var macroDefinition = regexp.MustCompile(`^#define ([A-Za-z_][A-Za-z0-9_]*)(\(([
 // unitMacros asks the host's preprocessor for the macros of an emitted
 // unit: for each, whether it is function-like, the number of its
 // parameters, and its definition. A compiler that does not answer gives
-// no macros.
-func unitMacros(t *testing.T, cc, dir, generated string) map[string]unitMacro {
+// no macros. flags are the C compiler's arguments beside the dialect: what
+// it predefines depends on them (`__OPTIMIZE__` at -O1, `__NO_INLINE__`
+// without it).
+func unitMacros(t *testing.T, cc, dir, generated string, flags ...string) map[string]unitMacro {
 	t.Helper()
 	input := filepath.Join(dir, "macros.c")
 	if err := os.WriteFile(input, []byte(generated), 0o600); err != nil {
@@ -317,7 +320,7 @@ func unitMacros(t *testing.T, cc, dir, generated string) map[string]unitMacro {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, cc, "-std=c99", "-dM", "-E", input).Output()
+	out, err := exec.CommandContext(ctx, cc, append(append([]string{"-std=c99"}, flags...), "-dM", "-E", input)...).Output()
 	if err != nil {
 		t.Logf("the C compiler does not list the macros of a unit (%v)", err)
 		return nil
@@ -686,5 +689,407 @@ main: (): i32 {
 		if err == nil || !strings.Contains(err.Error(), code) {
 			t.Errorf("a function with `%s` that writes through the library: got %v, want %s", clause, err, code)
 		}
+	}
+}
+
+// objectMacroSample are object-like macros of the headers a unit of
+// darwin/arm64 holds, by what each is defined as there at the commit
+// before the stop lines (30e22f3b7): another plain identifier
+// (`sv_onstack`, `ru_first`, `ru_last`: a variable of that name built, and
+// was one variable with a second of the program's), an identifier with a
+// leading underscore, a string, a number, an expression, and four the C
+// compiler or a header defines with the reserved `__`, which a variant may
+// be named with. `BUFSIZ` is one the emitter's own list holds: it is
+// written under the emitter's form and has no stop line. They are a
+// record of what was found, not the rule: on a host that does not define
+// one of them the cell is an ordinary name, and OAK_HEADER_NAMES=all asks
+// the host for every object-like macro it has.
+var objectMacroSample = []string{
+	"sv_onstack", "ru_first", "ru_last",
+	"CLOCK_MONOTONIC", "CLOCK_REALTIME",
+	"P_tmpdir",
+	"EPERM", "L_ctermid", "F_OK", "SIGINT", "STDIN_FILENO", "PROT_READ",
+	"MAP_FAILED", "SIG_DFL", "NSIG", "M_PI",
+	"BUFSIZ",
+	"__APPLE__", "__BEGIN_DECLS", "__USER_LABEL_PREFIX__", "__INT64_C_SUFFIX__",
+}
+
+// valueCell is a name in one position where the emitter writes a value's
+// name as the program spelled it, in one cell of a program.
+type valueCell struct {
+	name     string
+	index    int
+	position *valuePosition
+}
+
+// valuePosition is one such position. lines gives the top-level lines of
+// a cell; the last of them define zq_c<index>, whose value is value(c).
+// twin is a name no header has that the position takes.
+type valuePosition struct {
+	name  string
+	twin  func(i int) string
+	lines func(c valueCell) []string
+	value func(c valueCell) int
+	// declarations says that a name of the position also meets what the
+	// headers declare, which the stop lines do not ask about: a top-level
+	// binding is a file-scope C variable.
+	declarations bool
+}
+
+func smallTwin(i int) string   { return fmt.Sprintf("zq_t%d", i) }
+func capitalTwin(i int) string { return fmt.Sprintf("ZqT%d", i) }
+func plusOne(c valueCell) int  { return c.index + 1 }
+func itself(c valueCell) int   { return c.index }
+
+var valuePositions = []*valuePosition{
+	{name: "a local", twin: smallTwin, value: plusOne, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  %s: u32 = %d", c.name, c.index),
+			fmt.Sprintf("  %s + 1", c.name),
+			"}",
+		}
+	}},
+	{name: "a parameter", twin: smallTwin, value: plusOne, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("zq_d%d: (%s: u32, zq_s: u32): u32 { %s * zq_s + zq_s }", c.index, c.name, c.name),
+			fmt.Sprintf("zq_c%d: (): u32 { zq_d%d(%d, 1) }", c.index, c.index, c.index),
+		}
+	}},
+	{name: "a receiver", twin: smallTwin, value: itself, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("fn (%s: ZqSlot) zq_m%d() -> u32 = %s ? | .ZqFull(zq_w) => zq_w | .ZqEmpty => 0", c.name, c.index, c.name),
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  zq_s: ZqSlot = .ZqFull(%d)", c.index),
+			fmt.Sprintf("  zq_s.zq_m%d()", c.index),
+			"}",
+		}
+	}},
+	{name: "a binder", twin: smallTwin, value: itself, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  zq_s: ZqSlot = .ZqFull(%d)", c.index),
+			"  zq_b: u32 = zq_s ?",
+			fmt.Sprintf("    | .ZqFull(%s) => %s", c.name, c.name),
+			"    | .ZqEmpty => 0",
+			"  zq_b",
+			"}",
+		}
+	}},
+	{name: "a field", twin: smallTwin, value: plusOne, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("ZqR%d: type = struct {", c.index),
+			fmt.Sprintf("  %s: u32", c.name),
+			"  zq_other: u32",
+			"}",
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  zq_l: ZqR%d = ZqR%d { %s: %d, zq_other: 0 }", c.index, c.index, c.name, c.index),
+			fmt.Sprintf("  zq_l.%s = zq_l.%s + 1", c.name, c.name),
+			fmt.Sprintf("  zq_l.%s", c.name),
+			"}",
+		}
+	}},
+	{name: "a payload member", twin: capitalTwin, value: itself, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("ZqV%d: type = %s: u32 | ZqO%d", c.index, c.name, c.index),
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  zq_v: ZqV%d = .%s(%d)", c.index, c.name, c.index),
+			"  zq_m: u32 = zq_v ?",
+			fmt.Sprintf("    | .%s(zq_w) => zq_w", c.name),
+			fmt.Sprintf("    | .ZqO%d => 0", c.index),
+			"  zq_m",
+			"}",
+		}
+	}},
+	{name: "a top-level binding", twin: smallTwin, value: plusOne, declarations: true, lines: func(c valueCell) []string {
+		return []string{
+			fmt.Sprintf("%s: u32 = %d", c.name, c.index),
+			fmt.Sprintf("zq_c%d: (): u32 {", c.index),
+			fmt.Sprintf("  %s = %s + 1", c.name, c.name),
+			fmt.Sprintf("  %s", c.name),
+			"}",
+		}
+	}},
+}
+
+// valueProgram is the base program with cells, and a main that exits 0
+// when every cell has its value and 1 otherwise.
+func valueProgram(cells []valueCell) string {
+	lines := strings.Split(strings.TrimRight(headerNamesBase, "\n"), "\n")
+	lines = append(lines, "")
+	for _, c := range cells {
+		lines = append(lines, c.position.lines(c)...)
+		lines = append(lines, "")
+	}
+	lines = append(lines, "main: (): i32 {", "  zq_first: u32 = 0")
+	for i := len(cells) - 1; i >= 0; i-- {
+		lines = append(lines, fmt.Sprintf("  zq_first = zq_c%d() == %d ? zq_first | %d", cells[i].index, cells[i].position.value(cells[i]), cells[i].index))
+	}
+	lines = append(lines, "  zq_status: u32 = zq_first == 0 ? 0 | 1", "  i32_bits_u32(zq_status)", "}")
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// nameShape is a name no header defines that has the shape of name: what
+// the front end may refuse a name for in a position by its shape alone,
+// whatever the name. The shapes are how the name begins (a small letter, a
+// capital, which is a variant pattern where a binder stands, an
+// underscore, two of them) and whether it holds the reserved `__`
+// (docs/spec/83-modules.md section 7).
+func nameShape(name string) string {
+	lead := "zq"
+	switch {
+	case strings.HasPrefix(name, "__"):
+		return "__zqprobe"
+	case strings.HasPrefix(name, "_"):
+		lead = "_zq"
+	case name[0] >= 'A' && name[0] <= 'Z':
+		lead = "Zq"
+	}
+	if strings.Contains(name, "__") {
+		return lead + "__probe"
+	}
+	return lead + "probe"
+}
+
+var identifierName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// twinsOfAPosition is how many twins a position has beside its names.
+const twinsOfAPosition = 8
+
+// A value's name that a header of the unit defines as an object-like
+// macro is refused at its stop line, and a name that is refused nowhere
+// builds and runs at its value: in each position where the emitter writes
+// a name as the program spelled it, each object-like macro of the unit's
+// headers, and twins under names no header has. Nothing lies between
+// the two: no name is built into another variable, and none stops the C
+// compiler anywhere but at its own line. Before the lines, on
+// darwin/arm64, 542 names stopped the C compiler in each of a local, a
+// parameter, a receiver and a field, and 1,902 as a payload member, and a
+// local `sv_onstack` beside a local `sv_flags` built and read 22 for 21.
+//
+// A top-level binding is held to the first half only: it is a file-scope
+// C variable and also meets every declaration of a header, which no line
+// asks about (docs/spec/90-backend.md, "C identifier mangling", lists it
+// as open). What stops there is counted and logged.
+//
+// By default the names are a sample; with OAK_HEADER_NAMES=all they are
+// every object-like macro the host's preprocessor reports.
+func TestANameOfTheProgramIsNotAMacroOfAHeader(t *testing.T) {
+	cc := hostCompiler(t)
+	dir := t.TempDir()
+	if !compilerFolds(t, cc, dir) {
+		t.Skip("the host's C compiler is neither GCC nor Clang: the stop lines are left out")
+	}
+	baseC, err := emitProgram(dir, valueProgram(nil))
+	if err != nil {
+		t.Fatalf("the base program does not compile: %v", err)
+	}
+	if status, output, stopped := runC(t, cc, dir, "base", baseC); status != 0 || output != "" {
+		t.Fatalf("the base program: status %d, output %q\n%s", status, output, stopped)
+	}
+	// The macros are asked for under the flags the units are compiled
+	// with below.
+	macros := unitMacros(t, cc, dir, baseC, "-O1")
+	// A macro that is defined as its own name changes nothing, and a
+	// function-like macro is no macro of a name that no parenthesis follows.
+	replaces := func(name string) bool {
+		macro, defined := macros[name]
+		return defined && !macro.functionLike && macro.definition != name
+	}
+	names := append([]string(nil), objectMacroSample...)
+	whole := os.Getenv(envHeaderNames) == "all"
+	if whole {
+		sampled := map[string]bool{}
+		for _, name := range names {
+			sampled[name] = true
+		}
+		for name, macro := range macros {
+			if !macro.functionLike && identifierName.MatchString(name) && !sampled[name] {
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	hostHas := 0
+	for _, name := range names {
+		if replaces(name) {
+			hostHas++
+		}
+	}
+	t.Logf("%d names, %d of them object-like macros of this host's unit", len(names), hostHas)
+	// Clang stops after twenty errors unless it is told not to.
+	var limit []string
+	if _, isClang := macros["__clang__"]; isClang {
+		limit = []string{"-ferror-limit=0"}
+	}
+
+	next := 0
+	// check holds the cells of positions under names to the two rules.
+	check := func(t *testing.T, positions []*valuePosition, names []string) {
+		var cells []valueCell
+		shapes := map[string]bool{}
+		for _, name := range names {
+			shapes[nameShape(name)] = true
+		}
+		for _, position := range positions {
+			// What the position refuses by the shape of a name is asked
+			// once for each shape the names have, with a name no header
+			// has, and not again for each name of that shape.
+			refusedShape := map[string]bool{}
+			for shape := range shapes {
+				if _, err := emitProgram(dir, valueProgram([]valueCell{{name: shape, index: 1, position: position}})); err != nil {
+					refusedShape[shape] = true
+				}
+			}
+			for _, name := range names {
+				if refusedShape[nameShape(name)] {
+					continue
+				}
+				next++
+				cells = append(cells, valueCell{name: name, index: next, position: position})
+			}
+			// The twins: the same cell under names no header has. A cell's
+			// value is the generator's, so a few of them show that the
+			// cell is right where nothing replaces its name.
+			for i := 0; i < twinsOfAPosition; i++ {
+				next++
+				cells = append(cells, valueCell{name: position.twin(i), index: next, position: position})
+			}
+		}
+		// The names the front end accepts in their positions: one may be an
+		// Oak keyword or the name of a builtin. A twin is never refused.
+		var accepted []valueCell
+		var sift func(group []valueCell)
+		sift = func(group []valueCell) {
+			if len(group) == 0 {
+				return
+			}
+			if _, err := emitProgram(dir, valueProgram(group)); err == nil {
+				accepted = append(accepted, group...)
+				return
+			} else if len(group) == 1 {
+				if strings.HasPrefix(strings.ToLower(group[0].name), "zq") {
+					t.Fatalf("the twin %s is refused as %s: %v", group[0].name, group[0].position.name, err)
+				}
+				return
+			}
+			sift(group[:len(group)/2])
+			sift(group[len(group)/2:])
+		}
+		const groupSize = 64
+		for start := 0; start < len(cells); start += groupSize {
+			sift(cells[start:min(start+groupSize, len(cells))])
+		}
+		if len(accepted) < len(cells)/2 {
+			t.Fatalf("only %d of %d cells are accepted", len(accepted), len(cells))
+		}
+		const partSize = 512
+		refused, built, declared := 0, 0, 0
+		for start := 0; start < len(accepted); start += partSize {
+			part := accepted[start:min(start+partSize, len(accepted))]
+			generated, err := emitProgram(dir, valueProgram(part))
+			if err != nil {
+				t.Fatalf("the front end refuses the cells together: %v", err)
+			}
+			lined := map[string]bool{}
+			stops, _, _ := unitStops(t, generated)
+			for _, name := range stops {
+				lined[name] = true
+			}
+			// The first rule: the C compiler stops at the line of every
+			// name the unit writes as the program spelled it that the
+			// headers replace, and at no other line.
+			want := map[string]bool{}
+			for _, c := range part {
+				if lined[c.name] && replaces(c.name) {
+					want[c.name] = true
+				}
+			}
+			words, _ := checkC(t, cc, dir, generated, append([]string{"-O1", "-w"}, limit...)...)
+			got := map[string]bool{}
+			for _, name := range codegen.StoppedNames(words, "unit.c", generated) {
+				got[name] = true
+				if !want[name] {
+					t.Errorf("the C compiler stops at the line of %s, which the host's preprocessor does not list as an object-like macro", name)
+				}
+			}
+			for name := range want {
+				if !got[name] {
+					t.Errorf("%s is written as the program spelled it, the host defines it as %s, and the C compiler does not stop at its line", name, macros[name].definition)
+				}
+			}
+			refused += len(want)
+			// The second rule: what is left builds and runs at its values.
+			var rest []valueCell
+			for _, c := range part {
+				if !want[c.name] {
+					rest = append(rest, c)
+				}
+			}
+			runs := func(group []valueCell) (ok bool, stopped bool, what string) {
+				generated, err := emitProgram(dir, valueProgram(group))
+				if err != nil {
+					return false, false, fmt.Sprintf("the front end refuses the cells together: %v", err)
+				}
+				status, output, words := runC(t, cc, dir, "cells", generated)
+				if words != "" {
+					return false, true, "the C compiler stops:\n" + words
+				}
+				if status != 0 || output != "" {
+					return false, false, fmt.Sprintf("exit status %d, %d byte(s) written", status, len(output))
+				}
+				return true, false, ""
+			}
+			var narrow func(group []valueCell) int
+			narrow = func(group []valueCell) int {
+				ok, stopped, what := runs(group)
+				if ok {
+					return 0
+				}
+				if len(group) == 1 {
+					c := group[0]
+					if stopped && c.position.declarations {
+						declared++
+						return 1
+					}
+					definition := ""
+					if macro, isMacro := macros[c.name]; isMacro {
+						definition = "; the host defines it as " + macro.definition
+					}
+					t.Errorf("%s as %s: %s%s", c.name, c.position.name, what, definition)
+					return 1
+				}
+				return narrow(group[:len(group)/2]) + narrow(group[len(group)/2:])
+			}
+			if found := narrow(rest); found == 0 && len(rest) != 0 {
+				if ok, _, what := runs(rest); !ok {
+					t.Errorf("the %d cells from %s fail together and each half runs: %s", len(rest), rest[0].name, what)
+				}
+			}
+			built += len(rest)
+		}
+		t.Logf("%d cells: %d names refused at their stop lines, %d cells built and ran at their values", len(accepted), refused, built-declared)
+		if declared != 0 {
+			t.Logf("%d cells stop in the C compiler as a declaration of a header, which no stop line asks about", declared)
+		}
+	}
+
+	if !whole {
+		// The sample is small: the positions whose names stand in scopes
+		// of their own share a program.
+		var scoped, fileScope []*valuePosition
+		for _, position := range valuePositions {
+			if position.declarations {
+				fileScope = append(fileScope, position)
+			} else {
+				scoped = append(scoped, position)
+			}
+		}
+		t.Run("a local, a parameter, a receiver, a binder, a field, a payload member", func(t *testing.T) { check(t, scoped, names) })
+		t.Run("a top-level binding", func(t *testing.T) { check(t, fileScope, names) })
+		return
+	}
+	for _, position := range valuePositions {
+		t.Run(position.name, func(t *testing.T) { check(t, []*valuePosition{position}, names) })
 	}
 }
