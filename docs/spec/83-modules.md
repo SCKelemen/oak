@@ -1297,10 +1297,16 @@ what the scope of values holds under its name, a value and the name of a
 record, and for no other type (`20-types.md` §11.3.5). The callee of a
 layout query, the name before its type argument, is the query's beside
 every declaration of the package but a callable without a body of its
-own. Beside a parameter or a local of its own function under the name a
-callee is read the same way; where that binder holds a function, which
-the checker learns, the checker gives the binder and the calls in its
-scope one name. Before the two were one reading, `size_of[i16]()` beside
+own. A query is a call, `size_of[T]()`, and so is a reinterpreting cast,
+`view_as[U](v)`: the same spelling without a call is an index expression
+like any other and the declaration's, the application of a type
+declared under the name where a type stands (`b: size_of[u32]`) and the
+subscript of a value (`size_of[1]`), whose bracket is then no query's
+bracket either. Beside a parameter or a local of its own function under
+the name a callee is read the same way; where that binder holds a
+function, which the checker learns, the checker gives the binder and
+the calls in its scope one name. Before the two were one reading,
+`size_of[i16]()` beside
 a package's `i16: u32 = 7` gave the size of the binding's type, 4, in a
 package, and the builtin type's, 2, in one file (requests note, D103).
 
