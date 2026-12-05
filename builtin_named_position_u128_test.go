@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -21,12 +22,17 @@ import (
 // reviews/v1-2026-11/fixes/probes/batch10/prover-reads-a-fields-builtin-name-as-the-declaration/table,
 // where each program also has a member of u128, so the theorem goes to
 // that lowering. The other half of the class, asm's oakTypeOf, is the
-// native-validation session's.
+// native-validation session's (#1384).
 //
 // Each program runs first and exits 42, which shows that `low` (and
-// `nonneg`) is false at the value main holds. No mode may decide a claim
-// the program falsifies (low, nonneg, and the closed at) or refute the
-// true one (same).
+// `nonneg`) is false at the value main holds. The layout model reads a
+// field's annotation as the checker does, and places neither the builtin
+// int nor uint (#1386), so the two field programs may stop there instead
+// (OAK-R0305: the record has no layout, docs/spec/40-records.md
+// section 6). The closed `at`, which `--solver go` evaluates in the
+// interpreter, must then be refuted in the build's place. No mode may
+// decide a claim the program falsifies (low, nonneg, and the closed at)
+// or refute the true one (same).
 func TestU128PositionNamedLikeABuiltinIsTheBuiltin(t *testing.T) {
 	for _, test := range []struct{ name, src string }{
 		{"int_field", `int: type = u32 where value > 5
@@ -94,22 +100,28 @@ main: (): i32 = h(0, u128(1)) ? 7 | 42
 			if err := os.WriteFile(path, []byte(test.src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if code, out := oak(t, "run", path); code != 42 {
+			code, out := oak(t, "run", path)
+			built := code == 42
+			if !built && !(strings.HasSuffix(test.name, "_field") && strings.Contains(out, "OAK-R0305")) {
 				t.Fatalf("the program exits %d, not 42:\n%s", code, out)
 			}
 			row := regexp.MustCompile(`(?m)^(decided|proved|refuted|open|pending)\s+([A-Za-z0-9_]+):`)
 			for _, mode := range [][]string{nil, {"--solver", "go"}, {"--solver", "sat", "--cross", "none"}} {
 				_, text := oak(t, append(append([]string{"prove"}, mode...), path)...)
-				seen := 0
+				seen, atRefuted := 0, false
 				for _, m := range row.FindAllStringSubmatch(text, -1) {
 					verdict, theorem := m[1], m[2]
 					seen++
+					atRefuted = atRefuted || (theorem == "at" && verdict == "refuted")
 					switch {
 					case theorem == "same" && verdict == "refuted":
 						t.Errorf("%v: the true claim %s is refuted:\n%s", mode, theorem, text)
 					case theorem != "same" && (verdict == "decided" || verdict == "proved"):
 						t.Errorf("%v: %s, which the program falsifies, is %s:\n%s", mode, theorem, verdict, text)
 					}
+				}
+				if !built && strings.Join(mode, " ") == "--solver go" && !atRefuted {
+					t.Errorf("%v: the program does not build, and the closed at is not refuted in its place:\n%s", mode, text)
 				}
 				if seen == 0 {
 					t.Errorf("%v: no verdict rows:\n%s", mode, text)
