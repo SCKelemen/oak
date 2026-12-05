@@ -1196,7 +1196,15 @@ claim holds there the row is `open`, naming the Oak solver's reading (`the
 Go interpreter disagrees with the Oak enumeration: Oak gives …, and the
 interpreter finds the claim true there`); a trap at the input, a parameter
 that is not an integer or a `Bool`, or an evaluation that depends on which
-NaN an operation yields leaves the refutation as it stands. `--solver go`
+NaN an operation yields leaves the refutation as it stands. The Go
+deciders' refutations are held the same way, in every mode: the bit-level
+rung of `--solver go` and of the certificate modes, the u128 decider's
+refutation the default mode returns at the bit-level rung without the Oak
+side seeing it, the u128 witness pass, and the Go decider's row where the
+Oak solver does not take a term (`the Go interpreter disagrees with the Go
+decider: the Go lowering gives …, and the interpreter finds the claim true
+there`). The refutation of a theorem with a u128 parameter stands
+unheld: the input names the parameters of at most 64 bits. `--solver go`
 keeps the bit-level rung with the Go decider alone; `--cross none` skips
 proof-decision comparison, never source validation.
 Every mode first passes the Go compiler frontend’s syntax, type, borrowing,

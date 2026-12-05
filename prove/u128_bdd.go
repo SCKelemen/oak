@@ -880,9 +880,9 @@ func decideU128WithOrder(lowered, orig *u128Lowered, order string, budget int) (
 			return asm.Decision{}, false
 		}
 		if trapped {
-			return asm.Decision{Kind: asm.DecisionRefuted, Message: asm.TrapRefutation(orig.describeEnv(env))}, true
+			return asm.Decision{Kind: asm.DecisionRefuted, Message: asm.TrapRefutation(orig.describeEnv(env)), Witness: orig.witness(env)}, true
 		}
-		return asm.Decision{Kind: asm.DecisionRefuted, Message: "counterexample " + orig.describeEnv(env)}, true
+		return asm.Decision{Kind: asm.DecisionRefuted, Message: "counterexample " + orig.describeEnv(env), Witness: orig.witness(env)}, true
 	}
 
 	// First verify no trap obligation can fire.

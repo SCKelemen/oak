@@ -302,7 +302,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		// One setup of the Go checks for every theorem of the file
 		// (prove.CrossCheck): per theorem it cost the whole file each time.
 		checks := prove.NewCrossCheck(model)
-		results = prove.ResolvePending(results, byName, func(name string) (prove.Result, bool) { return checks.Decision(name, "") }, func(name string) (prove.Result, bool) { return checks.Witness(name) })
+		results = prove.ResolvePending(results, byName, func(name string) (prove.Result, bool) { return checks.HeldDecision(name) }, func(name string) (prove.Result, bool) { return checks.Witness(name) })
 		if *cross == "go" {
 			// What the Oak solver said of each row it settled, before the
 			// checks below add to it.

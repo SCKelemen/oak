@@ -403,7 +403,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 		return *p.settled
 	}
 	if p.open != nil {
-		return bitLevel(p.deferred, tc, decls, p.theorem, functions, *p.open)
+		return bitLevel(p.deferred, tc, decls, p.theorem, functions, *p.open, p.fn)
 	}
 	// Deferred to the Oak solver: it runs the exhaustive rung itself when
 	// the theorem is in its subset, and the Go interpreter's enumeration
@@ -416,7 +416,7 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 	// (a 64-step product evaluated 65536 times). Enumeration remains the
 	// answer when the bit level does not apply.
 	if p.heavy {
-		r := bitLevel(p.deferred, tc, decls, p.theorem, functions, Result{Name: p.name, Status: Open})
+		r := bitLevel(p.deferred, tc, decls, p.theorem, functions, Result{Name: p.name, Status: Open}, p.fn)
 		if r.Status == Pending {
 			// Enumeration stands when the solver cannot decide.
 			name, fn, domains, total := p.name, p.fn, p.domains, p.total
@@ -450,7 +450,7 @@ func (p prepared) exhaust(tc *typechecker.TypeChecker, decls asm.Declarations, f
 	if p.ctx != nil && p.ctx.Err() != nil {
 		return Result{Name: p.name, Status: Open, Detail: cancelDetail(p.ctx.Err())}
 	}
-	return blastOr(tc, decls, p.theorem, functions, r)
+	return blastOr(tc, decls, p.theorem, functions, r, p.fn)
 }
 
 // walkAST visits every node under root in depth-first order, by reflection
@@ -774,10 +774,12 @@ func loopHeavy(theorem *ast.FunctionStatement, functions map[string]*ast.Functio
 
 // bitLevel is the bit-level rung: the Go decider (blastOr), or, when
 // deferred, the witness pass now and the Oak solver later — a Pending
-// result carrying the problems and, as fallback, the open result.
-func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, open Result) Result {
+// result carrying the problems and, as fallback, the open result. fn is
+// the theorem in the interpreter, which a refutation is held to
+// (holdGoRefutation).
+func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, open Result, fn object.Object) Result {
 	if !deferred {
-		return blastOr(tc, decls, theorem, functions, open)
+		return blastOr(tc, decls, theorem, functions, open, fn)
 	}
 	stated, callees, guards, reason := forDecider(tc, theorem, functions, decls)
 	if reason != "" {
@@ -807,7 +809,11 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 			case asm.DecisionProven:
 				return Result{Name: open.Name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}
 			case asm.DecisionRefuted:
-				return Result{Name: open.Name, Status: Refuted, Detail: decision.Message}
+				// Returned here, not pending: neither the Oak side nor
+				// --cross go sees it, so the interpreter holds it.
+				return holdGoRefutation(Result{Name: open.Name, Status: Refuted, Detail: decision.Message}, decision, func(input map[string]uint64) (Result, bool) {
+					return heldAt(tc, decls, theorem, functions, fn, input)
+				})
 			}
 		}
 		problems = nil
@@ -1048,9 +1054,28 @@ func (c *CrossCheck) inputs(name string) (*ast.FunctionStatement, map[string]*as
 // the Oak solver, under one order when given (the node counts must match)
 // or under every order.
 func (c *CrossCheck) Decision(name, order string) (Result, bool) {
+	r, _, ok := c.decide(name, order)
+	return r, ok
+}
+
+// HeldDecision is Decision under every order with a refutation held to the
+// interpreter at its input (holdGoRefutation): the row the default mode
+// takes from the Go decider where the Oak solver does not take a term
+// (ResolvePending). The comparisons with the Oak solver's verdicts read
+// Decision itself.
+func (c *CrossCheck) HeldDecision(name string) (Result, bool) {
+	r, decision, ok := c.decide(name, "")
+	if !ok {
+		return r, false
+	}
+	return holdGoRefutation(r, decision, func(input map[string]uint64) (Result, bool) { return c.atInput(name, input) }), true
+}
+
+// decide is Decision with the decision its result reads.
+func (c *CrossCheck) decide(name, order string) (Result, asm.Decision, bool) {
 	stated, callees, guards, decls, reason, err := c.inputs(name)
 	if err != nil || reason != "" {
-		return Result{}, false
+		return Result{}, asm.Decision{}, false
 	}
 	var decision asm.Decision
 	if order != "" {
@@ -1060,19 +1085,19 @@ func (c *CrossCheck) Decision(name, order string) (Result, bool) {
 	}
 	switch decision.Kind {
 	case asm.DecisionProven:
-		return Result{Name: name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}, true
+		return Result{Name: name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}, decision, true
 	case asm.DecisionRefuted:
-		return Result{Name: name, Status: Refuted, Detail: decision.Message}, true
+		return Result{Name: name, Status: Refuted, Detail: decision.Message}, decision, true
 	}
 	if u128Decision, handled := decideU128Theorem(stated, callees, guards, decls); handled {
 		switch u128Decision.Kind {
 		case asm.DecisionProven:
-			return Result{Name: name, Status: Decided, Detail: u128Decision.Message, Order: u128Decision.Order, Nodes: u128Decision.Nodes}, true
+			return Result{Name: name, Status: Decided, Detail: u128Decision.Message, Order: u128Decision.Order, Nodes: u128Decision.Nodes}, u128Decision, true
 		case asm.DecisionRefuted:
-			return Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, true
+			return Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, u128Decision, true
 		}
 	}
-	return Result{Name: name, Status: Open, Detail: decision.Message}, true
+	return Result{Name: name, Status: Open, Detail: decision.Message}, decision, true
 }
 
 // Witness runs the Go decider's witness pass on the named theorem: the
@@ -1093,7 +1118,7 @@ func (c *CrossCheck) Witness(name string) (Result, bool) {
 	decision, settled := asm.WitnessRefutation(stated, callees, guards, decls)
 	if !settled || decision.Kind != asm.DecisionRefuted {
 		if u128Decision, u128Refuted := witnessU128Theorem(stated, callees, guards, decls); u128Refuted && u128Decision.Kind == asm.DecisionRefuted {
-			return Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, true
+			return holdGoRefutation(Result{Name: name, Status: Refuted, Detail: u128Decision.Message}, u128Decision, func(input map[string]uint64) (Result, bool) { return c.atInput(name, input) }), true
 		}
 		return Result{}, false
 	}
@@ -1128,23 +1153,58 @@ func (c *CrossCheck) atInput(name string, input map[string]uint64) (Result, bool
 	if !found {
 		return Result{}, false
 	}
+	return heldAt(c.model.TypeChecker, decls, theorem, functions, fn, input)
+}
+
+// heldAt is atInput's evaluation, for a caller that holds the theorem's
+// function in the interpreter (fn) and the checker: the theorem at the one
+// input, every NaN considered as the exhaustive rung considers it.
+func heldAt(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, fn object.Object, input map[string]uint64) (Result, bool) {
+	if fn == nil || input == nil {
+		return Result{}, false
+	}
 	domains := make([]domain, 0, len(theorem.Parameters))
 	for _, param := range theorem.Parameters {
 		bits, named := input[param.Name.Value]
 		if !named {
 			return Result{}, false
 		}
-		value, scalar := scalarObject(space.tc.ParseTypeExpression(param.Type), bits)
+		value, scalar := scalarObject(tc.ParseTypeExpression(param.Type), bits)
 		if !scalar {
 			return Result{}, false
 		}
 		domains = append(domains, domain{name: param.Name.Value, values: []object.Object{value}})
 	}
-	r, failed := enumerate(name, fn, domains, 1, nanRungFor(c.model.TypeChecker, decls, theorem, functions))
+	r, failed := enumerate(theorem.Name.Value, fn, domains, 1, nanRungFor(tc, decls, theorem, functions))
 	if failed {
 		return Result{}, false
 	}
 	return r, true
+}
+
+// holdGoRefutation holds a refutation of the Go deciders to the
+// interpreter at the input it names (asm.Decision.Witness), as the witness
+// pass's are held (CrossCheck.Witness): the decision reads the Go
+// lowering's terms, which read the source apart from the interpreter, and
+// a reading unlike the checker's refuted claims at inputs where they hold
+// (a callee's parameter restated under a builtin's name as the
+// refinement, `take(300)` refuted at u8). Where the claim holds there, the
+// theorem is open with the decider's reading; a decision with no input, or
+// one the interpreter cannot evaluate, stands.
+func holdGoRefutation(r Result, decision asm.Decision, eval func(map[string]uint64) (Result, bool)) Result {
+	if r.Status != Refuted || decision.Witness == nil || eval == nil {
+		return r
+	}
+	held, evaluated := eval(decision.Witness)
+	if !evaluated || held.Status != Decided {
+		return r
+	}
+	reading := strings.TrimSpace(decision.Message)
+	if reading == "counterexample" {
+		// The u128 decider's refutation of a closed theorem names no input.
+		reading = "counterexample (no parameters)"
+	}
+	return Result{Name: r.Name, Status: Open, Detail: fmt.Sprintf("the Go interpreter disagrees with the Go decider: the Go lowering gives %s, and the interpreter finds the claim true there", reading)}
 }
 
 // HoldsAtOakInput reports whether the interpreter finds the named
@@ -1324,25 +1384,29 @@ func decideAsmDeterministic(stated *ast.FunctionStatement, callees map[string]*a
 
 // blastOr runs the bit-level decider (asm.DecideTheorem) on a theorem the
 // exhaustive decider does not reach, and keeps the given open result when
-// the decider does not apply either.
-func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, open Result) Result {
+// the decider does not apply either. A refutation is held to the
+// interpreter at its input, through fn (holdGoRefutation).
+func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, open Result, fn object.Object) Result {
 	stated, callees, guards, reason := forDecider(tc, theorem, functions, decls)
 	if reason != "" {
 		return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + reason + ")"}
+	}
+	eval := func(input map[string]uint64) (Result, bool) {
+		return heldAt(tc, decls, theorem, functions, fn, input)
 	}
 	decision := decideAsmDeterministic(stated, callees, guards, decls)
 	switch decision.Kind {
 	case asm.DecisionProven:
 		return Result{Name: open.Name, Status: Decided, Detail: decision.Message, Order: decision.Order, Nodes: decision.Nodes}
 	case asm.DecisionRefuted:
-		return Result{Name: open.Name, Status: Refuted, Detail: decision.Message}
+		return holdGoRefutation(Result{Name: open.Name, Status: Refuted, Detail: decision.Message}, decision, eval)
 	}
 	if u128Decision, handled := decideU128Theorem(stated, callees, guards, decls); handled {
 		switch u128Decision.Kind {
 		case asm.DecisionProven:
 			return Result{Name: open.Name, Status: Decided, Detail: u128Decision.Message, Order: u128Decision.Order, Nodes: u128Decision.Nodes}
 		case asm.DecisionRefuted:
-			return Result{Name: open.Name, Status: Refuted, Detail: u128Decision.Message}
+			return holdGoRefutation(Result{Name: open.Name, Status: Refuted, Detail: u128Decision.Message}, u128Decision, eval)
 		}
 	}
 	return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + decision.Message + ")"}

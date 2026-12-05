@@ -967,7 +967,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 				if hasUninterpreted(trap) || lowered.dependent[trap] || termContainsSelect(trap) {
 					return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
 				}
-				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, false
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats())), Witness: maps.Clone(env)}, false
 			}
 			fires, known := lowered.settled(trap, env, val)
 			if !known {
@@ -976,7 +976,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 			if fires == 0 {
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under the abstraction of an uninterpreted operation; the body does not trap at the assignment they chose"}, false
 			}
-			return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, false
+			return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats())), Witness: maps.Clone(env)}, false
 		}
 	}
 	bits := bl.blast(t)
@@ -1001,7 +1001,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 		if hasUninterpreted(t) || lowered.dependent[t] || termContainsSelect(t) {
 			return Decision{Kind: DecisionUndecided, Message: "counterexample confirmation exceeded its quantifier step budget"}, false
 		}
-		return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, false
+		return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats()), Witness: maps.Clone(env)}, false
 	}
 	holds, known := lowered.settled(t, env, val)
 	if !known {
@@ -1010,7 +1010,7 @@ func decideBlasted(bl *blaster, lowered *loweredTheorem, traps []*term, t *term,
 	if holds == 1 {
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ only under the abstraction of an uninterpreted operation; the claim holds at the assignment they chose"}, false
 	}
-	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, false
+	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats()), Witness: maps.Clone(env)}, false
 }
 
 // tagsNameVariants is the 1-bit term stating that every union tag inside

@@ -2514,6 +2514,19 @@ func evalU128Term(t *u128Term, env map[string]u128Val, memo map[*u128Term]u128Va
 	return out
 }
 
+// witness is the input env names, by parameter name as atInput binds one
+// (asm.Decision.Witness): every parameter of at most 64 bits. A wider one
+// is left out, and with it the interpreter's evaluation of the input.
+func (l *u128Lowered) witness(env map[string]u128Val) map[string]uint64 {
+	input := make(map[string]uint64, len(l.names))
+	for _, name := range l.names {
+		if l.params[name].width <= 64 {
+			input[name] = env[name].Lo
+		}
+	}
+	return input
+}
+
 func (l *u128Lowered) describeEnv(env map[string]u128Val) string {
 	parts := make([]string, 0, len(l.names))
 	for _, name := range l.names {
@@ -2571,9 +2584,9 @@ func (l *u128Lowered) witnessRefutation() (asm.Decision, bool) {
 			return asm.Decision{}, false
 		}
 		if trapped {
-			return asm.Decision{Kind: asm.DecisionRefuted, Message: asm.TrapRefutation(l.describeEnv(env))}, true
+			return asm.Decision{Kind: asm.DecisionRefuted, Message: asm.TrapRefutation(l.describeEnv(env)), Witness: l.witness(env)}, true
 		}
-		return asm.Decision{Kind: asm.DecisionRefuted, Message: "counterexample " + l.describeEnv(env)}, true
+		return asm.Decision{Kind: asm.DecisionRefuted, Message: "counterexample " + l.describeEnv(env), Witness: l.witness(env)}, true
 	}
 
 	if len(l.names) == 0 {
