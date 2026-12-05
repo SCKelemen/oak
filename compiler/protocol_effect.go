@@ -224,7 +224,6 @@ const (
 	effectNoSaying  = "the effect gives a value that the line's guard cannot say: the value %s"
 	effectBranch    = "the effect assigns in a branch or a loop"
 	effectNoLocal   = "the effect assigns, and that is no local of the effect"
-	effectForgotten = "a statement before it may assign in a way the line's guard cannot follow"
 	effectReferred  = "a statement before it takes a reference to"
 	effectStoredIn  = "a statement before it stores into"
 	effectMayStore  = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
@@ -232,8 +231,9 @@ const (
 	effectPartOf    = "is a part of what a statement before it stores whole"
 	effectHasPart   = "a statement before it stores a part of"
 	// And of a path after a statement the reader does not follow.
-	effectUnfollowed = "a statement before it may store into in a way the line's guard cannot follow"
-	effectReference  = "a statement before it may store into through a reference to the record"
+	effectWhole     = "a statement before it stores into, by assigning the record whole"
+	effectThrough   = "a statement before it stores into, through something that is no path of the record"
+	effectReference = "a statement before it may store into through a reference to the record"
 	// And of what a function the effect declares reads, stores and
 	// assigns: its body runs when the function is called.
 	effectWhenCalled         = "the function it stands in reads when the function is called, and not where it is declared"
@@ -299,7 +299,7 @@ var effectStatements = map[reflect.Type]effectStatementKind{
 	reflect.TypeOf((*ast.UnsafeBlock)(nil)):              {effectReadKind, true, "an unsafe block: a block"},
 	reflect.TypeOf((*ast.WhileStatement)(nil)):           {effectReadKind, true, "a loop: read twice. What its condition and its body store and assign is unsaid in the condition, in the body and after the loop, and nothing else is"},
 	reflect.TypeOf((*ast.BreakStatement)(nil)):           {effectReadKind, true, "a break: it stores, assigns and indexes nothing"},
-	reflect.TypeOf((*ast.FunctionStatement)(nil)):        {effectReadKind, true, "a function the effect declares: its name and its parameters are no names of the guard, and its body is a branch, read where it is declared"},
+	reflect.TypeOf((*ast.FunctionStatement)(nil)):        {effectReadKind, true, "a function the effect declares: its name and its parameters are no names of the guard. Its body runs when the function is called: in it the record and the locals of the effect are not said, and what it stores into or assigns outside itself is unsaid from the declaration on, for good"},
 	reflect.TypeOf((*ast.ReturnStatement)(nil)):          {effectReadKind, false, "a return, in a function the effect declares: its value is read. The parser writes an early return as the value of its block, and leaves none"},
 	reflect.TypeOf((*ast.IfStatement)(nil)):              {effectReadKind, false, "the branch statement lowering makes of a conditional, after the projection: its condition is read, and its two sides are alternatives"},
 	reflect.TypeOf((*ast.DeferStatement)(nil)):           {effectUnreadKind, false, "a deferred statement: the parser moves the statement to where it runs and leaves none, and one that stands in an effect is not read"},
@@ -328,7 +328,7 @@ var effectExpressions = map[reflect.Type]string{
 	reflect.TypeOf((*ast.InfixExpression)(nil)):         "the left operand, then the right",
 	reflect.TypeOf((*ast.MatchExpression)(nil)):         "a match, and a conditional, which is one: the scrutinee, then the arms as alternatives, each a branch in which the names of its pattern are the arm's",
 	reflect.TypeOf((*ast.BlockExpression)(nil)):         "a block that is a value: a branch, as a block that is a statement",
-	reflect.TypeOf((*ast.FunctionLiteral)(nil)):         "a function written in an expression: its parameters are its own, and its body is a branch",
+	reflect.TypeOf((*ast.FunctionLiteral)(nil)):         "a function written in an expression: its parameters are its own, and its body runs when it is called, as that of a function the effect declares",
 	reflect.TypeOf((*ast.QuantifierExpression)(nil)):    "`forall` and `exists`: the binders are the quantifier's own, and the body is read twice, as a loop's is",
 	reflect.TypeOf((*ast.RecordLiteral)(nil)):           "the values of the fields in order; both places that hold a value hold what stands for it",
 	reflect.TypeOf((*ast.ArrayLiteral)(nil)):            "the elements in order",
@@ -570,7 +570,8 @@ func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 		r.visit(n.Target)
 		n.Value, _ = r.value(n.Value)
 		if root == "data" {
-			r.forget()
+			r.touch(0)
+			r.unfollow(effectThrough)
 		} else if root != "" {
 			r.lose(root, effectStoredIn)
 		}
@@ -683,7 +684,8 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	case name == "":
 	case name == "data":
 		r.notSayable(n)
-		r.forget()
+		r.touch(0)
+		r.unfollow(effectWhole)
 	case declared && r.whenCalled[name]:
 		r.notSayable(n)
 		r.lose(name, effectAssignedWhenCalled)
@@ -824,6 +826,13 @@ func (r *effectReader) block(n *ast.BlockStatement) {
 // evaluate, unless what the statement touches is the text's own: an
 // index that holds it is refused, and outside an index what holds it is
 // not said.
+//
+// The guard of a line is evaluated by name_legal on a copy of the
+// record, and by name_next on the record the effect then runs on. A bound
+// that held a store would make it there, before the effect makes it
+// again: `data.cells[c ? { data.n = data.n + 1; u32(2) } | { to }] = v`
+// added two to n, and an index whose block stored what its own condition
+// reads took the other arm in the effect and trapped.
 func (r *effectReader) touch(depth int) {
 	if r.kept != noDepth && depth <= r.kept {
 		r.cannotSay("holds a statement that stores or assigns, which the line's guard cannot follow")
@@ -892,18 +901,6 @@ func (r *effectReader) lose(name, why string) {
 	}
 	delete(r.locals, name)
 	r.unsaid[name] = why
-}
-
-// forget says that the reader cannot say, from here on, any path of the
-// record or any local it could say: a statement stores and assigns in a
-// way the reader does not follow.
-func (r *effectReader) forget() {
-	r.touch(0)
-	r.unfollow(effectUnfollowed)
-	for name := range r.locals {
-		delete(r.locals, name)
-		r.unsaid[name] = effectForgotten
-	}
 }
 
 // unfollow says that the reader cannot say any path of the record from
