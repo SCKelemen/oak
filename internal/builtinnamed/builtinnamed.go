@@ -173,6 +173,14 @@ var PositionDescriptions = map[string]string{
 	"size-of-a-record": "the annotation of a field of a record whose size is asked",
 	"size-limit":       "the element type of an array whose size is at the limit of the compiled lanes",
 
+	"field-before-the-declaration":       "the annotation of a field of a record that is declared before the type of the name",
+	"array-field-before-the-declaration": "the element type of an array field of such a record",
+	"payload-before-the-declaration":     "the payload of a variant of a sum type that is declared before the type of the name",
+
+	"field-of-a-held-record":                "the annotation of a field of a record that the type declared under the name holds by value",
+	"field-of-a-held-record-declared-later": "the same, with the record declared after the type that holds it",
+	"field-of-a-record-in-a-cycle":          "the annotation of a field of a record that holds itself by value through another record",
+
 	"global":      "the annotation of a global that has an initializer",
 	"zero-global": "the annotation of a global that has none, and is zeroed",
 
@@ -404,7 +412,90 @@ func Rows() []Row {
 	rows = append(rows, sameSizeRows()...)
 	rows = append(rows, limitRows()...)
 	rows = append(rows, globalRows()...)
+	rows = append(rows, beforeRows()...)
+	rows = append(rows, heldRows()...)
 	return append(rows, binderRows()...)
+}
+
+// heldRows lists the rows of a record that writes the name and is held,
+// by value, by the type the program declares under the name: a sum type
+// with the record as a payload, a struct with it as a field, a type that
+// is the record. The record's field is the builtin, so nothing holds
+// itself; a search that followed the field's name to the declaration found
+// a cycle that is not there (OAK-T0902). The record is declared before the
+// type and after it. A last family holds that a record which does hold
+// itself is still refused beside such a declaration. Each is written for
+// the builtin, and its twin and reading rename the declaration alone.
+func heldRows() []Row {
+	var rows []Row
+	add := func(kind string, s Spelling, position string, text func(declared string) string) {
+		twin := text(Own(s.Name))
+		rows = append(rows, Row{
+			Name: strings.Join([]string{kind + "-over-a-record", s.Name, position, AsBuiltin}, "."),
+			Kind: kind, Spelling: s.Name, Position: position, Form: AsBuiltin, Base: "Rec",
+			Named: text(s.Name), Twin: twin, Reading: twin,
+		})
+	}
+	for _, s := range Spellings() {
+		// The record's second field is of a type the row's spelling is not.
+		other := "u32"
+		if s.Name == "u32" {
+			other = "u16"
+		}
+		record := fmt.Sprintf("Rec: type = struct { n: %s, m: %s }\n", s.Name, other)
+		body := fmt.Sprintf("row: (): Bool {\n  r: Rec = Rec { n: %s, m: 1 }\n  %s\n}\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n", s.Small, s.Same("r.n"))
+		for _, kind := range []string{Alias, Struct, Sum} {
+			add(kind, s, "field-of-a-held-record", func(declared string) string {
+				return record + declaration(kind, declared, "Rec") + body
+			})
+			add(kind, s, "field-of-a-held-record-declared-later", func(declared string) string {
+				return declaration(kind, declared, "Rec") + record + body
+			})
+		}
+		add(Sum, s, "field-of-a-record-in-a-cycle", func(declared string) string {
+			return fmt.Sprintf("Rec: type = struct { n: %s, w: Wrap }\nWrap: type = struct { held: Rec }\n", s.Name) +
+				declaration(Sum, declared, "Rec") + "main: (): i32 = 42\n"
+		})
+	}
+	return rows
+}
+
+// beforeRows lists the rows of a record and of a sum type that write the
+// name before the program declares a type under it. Every other row
+// declares the type first. The backend emits a type's definition after
+// those of the types it holds by value, and finds what a field holds by
+// the name the field is annotated with: a builtin's name holds nothing,
+// whatever is declared under it later in the file. Each is written for the
+// builtin, and its twin and reading rename the declaration alone.
+func beforeRows() []Row {
+	var rows []Row
+	for _, kind := range []string{Alias, Refinement, Struct, Sum} {
+		for _, s := range Spellings() {
+			for _, position := range []string{"field", "array-field", "payload"} {
+				text := func(declared string) (string, bool) {
+					whole, _, ok := program(s.Name, "", position, s.Name, s.Small, s.Same)
+					if !ok {
+						return "", false
+					}
+					// The first line is the record or the sum type that
+					// writes the name: the declaration goes after it.
+					first, rest, _ := strings.Cut(whole, "\n")
+					return first + "\n" + declaration(kind, declared, s.Base) + rest, true
+				}
+				named, ok := text(s.Name)
+				if !ok {
+					continue
+				}
+				twin, _ := text(Own(s.Name))
+				rows = append(rows, Row{
+					Name: strings.Join([]string{kind, s.Name, position + "-before-the-declaration", AsBuiltin}, "."),
+					Kind: kind, Spelling: s.Name, Position: position + "-before-the-declaration", Form: AsBuiltin, Base: s.Base,
+					Named: named, Twin: twin, Reading: twin,
+				})
+			}
+		}
+	}
+	return rows
 }
 
 // GlobalPositions lists the two forms of a global's annotation.
