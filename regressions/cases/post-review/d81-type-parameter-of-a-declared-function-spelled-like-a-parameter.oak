@@ -1,0 +1,33 @@
+// A generic function is declared where it stands, and its type parameter
+// is its own name (docs/spec/20-types.md section 11.2): `f` declares
+// `g[n]`, whose type parameter is spelled like the parameter `n` of `f`,
+// and the program exits 42. Found after the review, in the table of the
+// names a function declared in a body may repeat: `oak vet` accepted the
+// program and every build stopped on an internal error (OAK-I0001, "cannot
+// infer type parameter argument 2 of an inlined call of g"). A build
+// copied the small function `f` into its caller with its declaration of
+// `g`, and bound the parameter `n` of `f` to the argument by its spelling,
+// in the type parameter of `g` as well. A helper that declares a function
+// keeps its call (docs/spec/90-backend.md section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/type-parameter-face/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_forty_three
+// prove: refuted|open counts_forty_four
+Has: type = struct { v: u32 }
+
+f: (x: u32, n: u32): u32 {
+  g[n]: (p: n): u32 = u32(40)
+  g(Has { v: 0 }) + x + n
+}
+
+check: (): u32 = f(u32(1), u32(2))
+
+counts_forty_three: theorem () { check() == u32(43) }
+
+counts_forty_four: theorem () { check() == u32(44) }
+
+main: (): i32 = f(u32(1), u32(1)) == u32(42) ? 42 | 1

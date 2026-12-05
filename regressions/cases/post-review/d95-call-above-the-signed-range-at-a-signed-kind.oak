@@ -1,0 +1,18 @@
+// An argument is the number the program wrote, and a signed kind holds no
+// number of 2^63 and above (docs/spec/20-types.md section 11.0). Found
+// after the review: the kind was asked of the literal's low 64 bits read
+// as signed, so 18446744073709551615 was -1 and `i64` took it. `oak vet`
+// accepted this program, `oak prove` decided `is_minus_one`, the build
+// linked by the Oak assembler gave 42, and every build through C stopped
+// in the C compiler on the instance's name, `oak_count_-1`.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/row/r4-call-at-a-wide-literal.oak
+// frontend: reject OAK-T1501
+count[N: i64]: (): i64 = N
+
+probe: (): i64 = count[18446744073709551615]()
+
+is_minus_one: theorem () { probe() == i64(-1) }
+
+main: (): i32 = probe() == i64(-1) ? 42 | 7
