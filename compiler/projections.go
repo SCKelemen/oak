@@ -167,16 +167,69 @@ func projectionPackage(tree *SyntaxTree, name *ast.Identifier) string {
 	return ""
 }
 
+// ownWords gives the states, the steps and the fact markers of a
+// protocol of a package the spelling the source gave them. They are the
+// declaration's own words, and name no member: but a state may be
+// spelled like something the protocol projects (a state `LampStep` of a
+// protocol `Lamp`), and the module pass, which reads every identifier of
+// a declaration as a name, gave such a word the member's internal name.
+func ownWords(decl *ast.ProtocolDeclaration, path string) {
+	own := func(words ...*ast.Identifier) {
+		for _, word := range words {
+			if word == nil {
+				continue
+			}
+			if owner, written, internal := modules.Demangle(word.Value); internal && owner == path {
+				word.Value = written
+			}
+		}
+	}
+	own(decl.Initial)
+	for _, transition := range decl.Transitions {
+		if transition != nil {
+			own(transition.Name, transition.From, transition.To)
+		}
+	}
+	for _, fairness := range decl.Fairness {
+		if fairness != nil {
+			own(fairness.Step)
+		}
+	}
+	for _, fact := range decl.Facts {
+		if fact != nil {
+			own(fact.Name)
+			own(fact.Markers...)
+		}
+	}
+	for _, liveness := range decl.Liveness {
+		if liveness == nil {
+			continue
+		}
+		for _, side := range []ast.Expression{liveness.From, liveness.Target} {
+			if state, isName := side.(*ast.Identifier); isName {
+				own(state)
+			}
+		}
+	}
+}
+
 // inPackage gives a projection the names of its package: every declaration
 // of it but the markers named by a state takes the package's internal
 // name for it, and so does every identifier of the projection, and every
 // name of the facts handed to the resource checker, that is spelled like
-// one. It returns the names, source spelling to internal.
-func inPackage(path string, projected []ast.Statement, keep map[ast.Statement]bool, facts *typechecker.ResourceProtocolDeclaration) map[string]string {
+// one. held is the package's member table. It returns the names, source
+// spelling to internal.
+func inPackage(path string, held modules.Exports, projected []ast.Statement, keep map[ast.Statement]bool, facts *typechecker.ResourceProtocolDeclaration) map[string]string {
 	names := map[string]string{}
 	for _, stmt := range projected {
+		// A name is the package's where the package holds it as a
+		// member: the module pass named the package's own text by its
+		// table, and a projection it was not given there keeps the name
+		// that text reads it by.
 		if name := declarationName(stmt); name != "" && !keep[stmt] {
-			names[name] = modules.Mangle(path, name)
+			if _, member := held[name]; member {
+				names[name] = modules.Mangle(path, name)
+			}
 		}
 	}
 	for _, stmt := range projected {
@@ -188,38 +241,26 @@ func inPackage(path string, projected []ast.Statement, keep map[ast.Statement]bo
 	return names
 }
 
-// renameIdentifiers gives every identifier of a subtree that is spelled
-// like a key of names the name it maps to.
+// renameIdentifiers gives every identifier of a projected declaration
+// that stands where a name is read, and is spelled like a key of names,
+// the name it maps to: the declaration's own name, a call of a projected
+// function, a projected type in a signature. It is the walk the module
+// pass names a package's source with (syntaxVisitor), and it leaves what
+// that walk leaves: a label, the name of a field, of a variant or of a
+// method, names nothing in scope, and a projection holds labels the
+// program wrote, a field of the protocol's data, a state and a step as
+// variants. A data field `meter_next` stays that field, which the
+// package's own text reads by that name.
 func renameIdentifiers(v reflect.Value, names map[string]string) {
-	switch v.Kind() {
-	case reflect.Interface, reflect.Pointer:
-		if v.IsNil() {
+	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+		if label {
 			return
 		}
-		if id, ok := v.Interface().(*ast.Identifier); ok {
-			if internal, renamed := names[id.Value]; renamed {
-				id.Value = internal
-				id.Token.Literal = internal
-			}
-			return
+		if internal, renamed := names[id.Value]; renamed {
+			id.Value = internal
+			id.Token.Literal = internal
 		}
-		renameIdentifiers(v.Elem(), names)
-	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
-				renameIdentifiers(v.Field(i), names)
-			}
-		}
-	case reflect.Slice:
-		for i := 0; i < v.Len(); i++ {
-			renameIdentifiers(v.Index(i), names)
-		}
-	case reflect.Map:
-		iter := v.MapRange()
-		for iter.Next() {
-			renameIdentifiers(iter.Value(), names)
-		}
-	}
+	}}).walk(v, false)
 }
 
 // renameStrings gives every string of a value that is a key of names the

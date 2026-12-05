@@ -87,11 +87,7 @@ func lowerLiterals(tree *SyntaxTree) error {
 		projected, ok := projectLiterals(decl, taken, report)
 		if ok {
 			if path != "" {
-				for written := range inPackage(path, projected, nil, nil) {
-					if _, held := tree.Modules.Exports[path][written]; !held {
-						report(CodeLiteralsShape, decl.Name, "literals %s projects %s, which the package %s does not hold as a member", decl.Name.Value, written, path)
-					}
-				}
+				inPackage(path, tree.Modules.Exports[path], projected, nil, nil)
 			}
 			out = append(out, projected...)
 		}

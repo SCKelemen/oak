@@ -1160,6 +1160,19 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 		if _, written := protocolPackage(decl); decl.Name != nil {
 			decl.Name.Value = written
 		}
+		// The package holds what the protocol projects where the module
+		// pass could read the declaration among the package's own text
+		// (projectedMembers). One it could not read there, a protocol
+		// whose step carries a refinement of another package, keeps the
+		// names of the whole build, as every protocol had.
+		if path != "" {
+			if _, held := tree.Modules.Exports[path][decl.Name.Value+"State"]; !held {
+				path = ""
+			}
+		}
+		if path != "" {
+			ownWords(decl, path)
+		}
 		machine, ok := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(program), report)
 		if !ok {
 			continue
@@ -1169,13 +1182,7 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 			// The projection takes the package's names, and each function
 			// of it a second name under which the readers that make a
 			// projection's name from the protocol's find it (projections.go).
-			names := inPackage(path, projected, byState, &staticFacts)
-			for written := range names {
-				if _, held := tree.Modules.Exports[path][written]; !held && !modules.Reserved(written) {
-					report(CodeProtocolShape, decl.Name, "protocol %s projects %s, which the package %s does not hold as a member", decl.Name.Value, written, path)
-					ok = false
-				}
-			}
+			names := inPackage(path, tree.Modules.Exports[path], projected, byState, &staticFacts)
 			// The record of the lowering names the protocol for the
 			// backends, which make the state type's name from it.
 			for _, stmt := range projected {
