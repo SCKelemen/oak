@@ -124,9 +124,8 @@ var typeTableReads = map[string]struct {
 	"quantifierDomain":      {1, "the values of the sum type a binder's type names: a type position"},
 	"zeroLeaves":            {6, "the zero of a declared type, by the type a declaration writes: a type position"},
 	"zeroValue":             {6, "the zero of a declared type, by the type a declaration writes: a type position"},
-	"evalArithmeticCall":    {2, "the library's types Result and Overflow, by their own names, for the value a checked operation gives"},
-	"evalCheckedConversion": {2, "the library's types Result and Overflow, by their own names, for the value a checked conversion gives"},
-	"checkedResult":         {2, "the library's types Result and Overflow, by their own names, for the value a checked float conversion gives"},
+	"checkedFormVariants": {2, "the library's types Result and Overflow, by their own names, for the variants of the value a checked " +
+		"operation, conversion or float conversion gives: Ok, Err and Overflow, each by its name (evalArithmeticCall, evalCheckedConversion, checkedResult)"},
 }
 
 // sourceCalls counts, for each function of the Go package in dir, its
