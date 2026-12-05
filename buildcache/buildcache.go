@@ -186,13 +186,14 @@ func Store(key, source string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(filepath.Dir(path), ".entry-")
+	// Recorded as scratch where it is made: a command that a signal ends
+	// while the copy below is under way does not return from here
+	// (internal/childproc).
+	work, removeWork, err := childproc.MkdirScratch(filepath.Dir(path), ".entry-")
 	if err != nil {
 		return err
 	}
-	// Recorded as scratch: a command that a signal ends while the copy
-	// below is under way does not return from here (internal/childproc).
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	staging := filepath.Join(work, "binary")
 	if err := Copy(source, staging); err != nil {
 		return err

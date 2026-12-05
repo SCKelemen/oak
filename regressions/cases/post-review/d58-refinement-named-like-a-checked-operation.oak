@@ -1,0 +1,32 @@
+// A refinement is constructed by a call of its name, which is read before
+// any builtin of that spelling (docs/spec/83-modules.md section 3.4,
+// docs/spec/20-types.md section 12), so a refinement may be named like a
+// builtin operation and its construction is no call of the operation. The
+// C backend reads what a call is from the checker
+// (docs/spec/90-backend.md section 5b) and emits nothing of the
+// operation. Found after the review: the backend looked for the
+// operation's calls by their spelling, asked for the helper of
+// `u32_checked_add`, and in a program that declares no `Result` and no
+// `Overflow` wrote the name it writes for what it cannot emit:
+// `oak vet` accepted the program and every build stopped in the C
+// compiler, where `oak prove` decided its theorem.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/rows/C2-refinement-named-like-a-checked-operation.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+u32_checked_add: type = u32 where value > 5
+
+seed: u32 = 42
+
+held: (): u32 {
+  y := u32_checked_add(seed)
+  u32(y)
+}
+
+is: theorem () { held() == 42 }
+
+main: (): i32 = i32(u8_trunc_u32(held()))

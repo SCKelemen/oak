@@ -452,11 +452,13 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 				// the callee carries a type in its bracket, so it is not a
 				// plain library access; visited under its member name.
 				visit("c", "msg_send")
-			} else if ident, isIdent := e.Function.(*ast.Identifier); isIdent {
-				// Plain callees are visited with an empty library, so
-				// helper collectors (conversions) can see them.
+			} else if ident, isBuiltin := builtinCallee(e); isBuiltin {
+				// A builtin's call is visited with an empty library, so
+				// helper collectors (conversions) can see it. A call of a
+				// declaration of the program asks for no helper, whatever
+				// it is spelled like.
 				visit("", ident.Value)
-			} else {
+			} else if !namedCallee(e) {
 				scanExpr(e.Function)
 			}
 			for _, arg := range e.Arguments {
@@ -990,7 +992,7 @@ func bufferElementSyntax(typ ast.Expression) (ast.Expression, bool) {
 // custodyTransitionOperand returns the Buffer argument of a call to a
 // custody transition extern (docs/spec/92-ffi.md section 2.8.5), or nil.
 func (cg *CodeGenerator) custodyTransitionOperand(call *ast.InvocationExpression) ast.Expression {
-	ident, ok := call.Function.(*ast.Identifier)
+	ident, ok := declaredCallee(call)
 	if !ok {
 		return nil
 	}
@@ -1012,8 +1014,8 @@ func (cg *CodeGenerator) custodyTransitionOperand(call *ast.InvocationExpression
 }
 
 // isExternCallee reports whether a call target names an extern binding.
-func (cg *CodeGenerator) isExternCallee(fn ast.Expression) bool {
-	ident, ok := fn.(*ast.Identifier)
+func (cg *CodeGenerator) isExternCallee(call *ast.InvocationExpression) bool {
+	ident, ok := declaredCallee(call)
 	if !ok {
 		return false
 	}

@@ -308,17 +308,17 @@ func saveArtifact(pkg Package, test Test, a Artifact) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, hex.EncodeToString(sum[:16])+".json")
-	f, err := os.CreateTemp(dir, ".pending-*")
-	if err != nil {
-		return "", err
-	}
-	temp := f.Name()
 	// The temporary file is scratch, and goes with the command however
 	// the command ends (internal/childproc). The artifact it is renamed to
 	// is not: it is written beside the sources on purpose, to be replayed
 	// and kept, and a command that a signal ends leaves every artifact it
 	// had recorded.
-	defer childproc.Scratch(temp)()
+	f, removeTemp, err := childproc.CreateScratch(dir, ".pending-*")
+	if err != nil {
+		return "", err
+	}
+	defer removeTemp()
+	temp := f.Name()
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return "", err

@@ -252,11 +252,11 @@ func compileCFlags(tgt target.Target, drv toolchain.Driver) []string {
 // when a valid cache entry backs binary. binary is compileC's staging file,
 // never a path a user named (cbuild_staging.go).
 func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, string, error) {
-	work, err := os.MkdirTemp("", "oak-build-")
+	work, removeWork, err := childproc.MkdirScratch("", "oak-build-")
 	if err != nil {
 		return false, "", err
 	}
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, linkNotes)
 	if err != nil {
 		return false, "", err

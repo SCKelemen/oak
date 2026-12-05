@@ -420,6 +420,34 @@ error naming the construct. Nothing is approximated. Assignment to a
 global is inside the subset: the global is package state, threaded
 through the functions that touch it (section 3).
 
+**What a call is, the checker says.** The extraction reads a call from
+the checker's binding (`ast.CallBinding`) before it reads the callee's
+name. A program may declare a refinement under the name of a builtin
+type, `u8: type = u16 where value > 5`, and `u8(x)` is then the
+construction of the refinement, stated as the value guarded by its
+predicate (`20-types.md` §12), and no widening constructor. The
+extraction read the name first, in three places:
+
+- The call. `u32(u8(x))` over a `u16` was stated `((x.toUInt8).toUInt32)`:
+  a well-typed definition of another function than the program's,
+  without the predicate. Under it `x <= 5 || g(x) < 256` holds, which is
+  false of the program: `g(300)` is 300 in every build, and the Go
+  decision procedure refutes the theorem at 256. Where the term around the
+  call has an ascribed type the same reading is ill typed and Lean stops
+  on it: a result, a binding, a literal beside it.
+- Totality. A helper whose body is such a call was taken for total, and
+  its bind was hoisted ahead of the Boolean operator that guards it.
+- A theorem's hypotheses. A parameter annotated with the name was given
+  the refinement's predicate as a hypothesis. The annotation is the
+  builtin, for the checker and here: the parameter ranges over every
+  value of the builtin, and a theorem has no hypothesis the program did
+  not write.
+
+`compiler/refinement_binding_emitters_test.go` holds the extraction of a
+program that declares its refinement under a builtin type's name to the
+extraction of the same program with the refinement under a name of its
+own.
+
 ### 4a. Names
 
 An Oak identifier is its own Lean identifier, with two exceptions. A Lean

@@ -734,6 +734,9 @@ func TestProveVerificationExample(t *testing.T) {
 // that has compiled nothing (stats_cli_test.go).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove" || os.Args[1] == "test" || os.Args[1] == "repl" || os.Args[1] == "env") {
+		// A test may hold the command where it makes a scratch path
+		// (scratch_hold_test.go).
+		installScratchHold()
 		main()
 		return
 	}
