@@ -54,11 +54,13 @@ func TestLiteralsKernelNameIsReportedAtItsDeclaration(t *testing.T) {
 // diagnostic gains what it lacks: the test fails for a case listed here
 // whose refusals are all in order.
 var corpusRefusalsWithoutAPlaceOrACode = map[string]string{
-	"post-review/d45-variant-label-does-not-name-a-private-sum":         "OAK-T0000, the checker's fallback: `cannot infer ADT type for variant` has no code of its own yet",
-	"post-review/d60-store-through-a-view-in-an-arm-earlier-arms-cover": "OAK-T0000, the checker's fallback: `cannot write through a read-only view` has no code of its own yet",
-	"type-system/f05-const-argument-of-sum-type":                        "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
-	"type-system/f05-generic-type-without-arguments":                    "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
-	"type-system/f05-type-argument-count":                               "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
+	"post-review/d45-variant-label-does-not-name-a-private-sum":             "OAK-T0000, the checker's fallback: `cannot infer ADT type for variant` has no code of its own yet",
+	"post-review/d60-store-through-a-view-in-an-arm-earlier-arms-cover":     "OAK-T0000, the checker's fallback: `cannot write through a read-only view` has no code of its own yet",
+	"post-review/d95-type-argument-above-the-signed-range-at-a-signed-kind": "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet, beside OAK-T1501 at the argument",
+	"post-review/d95-type-argument-handed-on-past-its-kind":                 "OAK-T0000, the checker's fallback: `cannot instantiate … with these arguments` has no code of its own yet, beside OAK-T1501 at the argument",
+	"type-system/f05-const-argument-of-sum-type":                            "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
+	"type-system/f05-generic-type-without-arguments":                        "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
+	"type-system/f05-type-argument-count":                                   "OAK-T0000, the checker's fallback: `invalid type annotation` has no code of its own yet",
 }
 
 // placedRefusal is how a command prints an error that names its place: the
