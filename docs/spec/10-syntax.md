@@ -194,6 +194,13 @@ program's, so the warnings for an arm that is ruled out (`OAK-T0202`,
 `try` whose operand cannot be the `Err` where it stands has no arm that
 the program could remove.
 
+A name that no declaration of a type has is no type, and nothing is
+judged of it. It is reported where it is written (`unknown type
+Option`), and the `try` says of it what every other use of the name
+says, `ADT type Option not found` (`OAK-T1002`): a file of a package
+that is checked without the file that declares its `Result` is told of
+the name, and not that a type which is not there "is not a sum type".
+
 Found after the review (requests note, D69). The arms were read as the
 program's own, and each of these was refused in words about a match the
 program does not hold: `variant None not found in ADT Option` for a

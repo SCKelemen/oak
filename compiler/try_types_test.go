@@ -209,6 +209,80 @@ main: (): i32 = 0
 	}
 }
 
+// TestATryOverANameNothingDeclaresSaysWhatEveryUseSays holds a `try` whose
+// operand, or whose function's result, is written with a name that no
+// declaration of a type has. Such a name is no type: it is reported where
+// it is written, and every use of it that needs the sum type says "ADT
+// type Option not found" (OAK-T1002). Nothing is judged of it at the
+// `try`, which says those words once, for the operand before the result,
+// and never that a type that is not there "is not a sum type". Found by
+// the sweep of the tree: a library file checked alone, without the file of
+// its package that declares Result, was told so at each `try`.
+func TestATryOverANameNothingDeclaresSaysWhatEveryUseSays(t *testing.T) {
+	for _, row := range []struct{ name, source, missing string }{
+		{"the operand and the result under one name", `half: (n: u32): Option[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+f: (n: u32): Option[u32] {
+  q: u32 = try half(n)
+  .Some(q + 1)
+}
+main: (): i32 = 42
+`, "Option"},
+		{"the operand", `Option[T]: type = | Some: T | None
+half: (n: u32): Missing[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+f: (n: u32): Option[u32] {
+  q: u32 = try half(n)
+  .Some(q + 1)
+}
+main: (): i32 = 42
+`, "Missing"},
+		{"the result", `Outcome[A, E]: type = | Ok: A | Err: E
+half: (n: u32): Outcome[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+f: (n: u32): Result[u32, u32] {
+  q: u32 = try half(n)
+  f(q)
+}
+main: (): i32 = 42
+`, "Result"},
+		{"the operand under one name and the result under another", `half: (n: u32): Missing[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+f: (n: u32): Option[u32] {
+  q: u32 = try half(n)
+  .Some(q + 1)
+}
+main: (): i32 = 42
+`, "Missing"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			line, column := positionOfTry(t, row.source)
+			for _, check := range []struct {
+				name string
+				comp Compilation
+			}{
+				{"oak vet", New().WithSource("undeclared.oak", row.source).WithCodegenChecks()},
+				{"a build", New().WithSource("undeclared.oak", row.source)},
+			} {
+				_, err := check.comp.Check().Get()
+				var refusal *DiagnosticError
+				if !errors.As(err, &refusal) {
+					t.Fatalf("%s: want a refusal with its diagnostics, got %v", check.name, err)
+				}
+				var here []*diagnostic.Diagnostic
+				for _, d := range refusal.Diagnostics {
+					if d.Code == "OAK-M0402" {
+						t.Errorf("%s: the try judges a type that is not there: %s", check.name, d.Message)
+					}
+					if atTheTry(d, line, column) {
+						here = append(here, d)
+					}
+				}
+				want := "ADT type " + row.missing + " not found"
+				if len(here) != 1 || here[0].Code != "OAK-T1002" || !strings.Contains(here[0].Message, want) {
+					t.Errorf("%s: want OAK-T1002 %q once at the try, got %v of %v", check.name, want, saidBy(here), saidBy(refusal.Diagnostics))
+				}
+			}
+		})
+	}
+}
+
 // TestAnArmTheLoweringWroteIsNotReported holds the warnings of the
 // pattern analysis off the arms of a lowered `try`, under each profile.
 // The arm for Err of an indexed sum that excludes Err was reported as an

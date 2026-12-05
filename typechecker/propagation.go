@@ -59,10 +59,21 @@ func (tc *TypeChecker) enterCallable(result Type) callable {
 // since nothing in them is the program's but the rest of the block, which
 // has no binding to stand on. operandFailed says that the operand did not
 // check and has said why: the try has nothing to add to that (failed.go).
+// A type that nothing declares is not judged: it returns true, and the arms
+// say of the name what every other use of it says.
 func (tc *TypeChecker) tryPropagates(expr *ast.MatchExpression, operand Type, analysis MatchAnalysis, operandFailed bool) bool {
 	if operandFailed {
 		tc.markFailed(expr)
 		return false
+	}
+	// A name that nothing declares is no type, and nothing is judged of
+	// it here. It is reported where it is written (unknown_types.go), and
+	// every use of it that needs the sum type says so in the same words
+	// (OAK-T1002, "ADT type Option not found"). The arms are read as they
+	// were, so that the `try` is one more use of the name and says what
+	// the others say.
+	if tc.namesNoDeclaredSum(operand) || tc.namesNoDeclaredSum(tc.callable.result) {
+		return true
 	}
 	pair := expr.Try
 	written := "Result[…]"
@@ -182,6 +193,13 @@ func (tc *TypeChecker) tryPropagates(expr *ast.MatchExpression, operand Type, an
 		}
 	}
 	return true
+}
+
+// namesNoDeclaredSum reports a type that is written as a sum type's, a
+// name or a name with arguments, and that no declaration of a type names.
+func (tc *TypeChecker) namesNoDeclaredSum(of Type) bool {
+	name, _, _, written := adtInstantiation(of)
+	return written && name != "" && tc.adtTypes[name] == nil && !tc.declaresTypeNamed(name)
 }
 
 // variantsOf names the variants a sum type declares, for a message that
