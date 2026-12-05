@@ -1,0 +1,39 @@
+// The other pair: a `try` in a function whose result is written
+// `Option[…]` binds the payload of `Some` and leaves the function with
+// `None` (docs/spec/10-syntax.md section 2d). The `Option` is the
+// module's own, with `None` declared first, and the `try` stands in a
+// function literal, which is a function of its own. Found after the
+// review: every site that reads the name (a function of the package, a
+// literal, a function declared in a body, an instance of a generic
+// function) refused the `try` in a package that is not the root
+// (OAK-M0401), where the same text as one file returns 42.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/placed7/own-option-none-first.literal.nested-module
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+module m {
+  pub Option[T]: type = | None | Some: T
+
+  half: (n: u32): Option[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+
+  pub f: (n: u32): Option[u32] {
+    inner := fn(k: u32): Option[u32] {
+      q: u32 = try half(k)
+      .Some(q + 1)
+    }
+    inner(n)
+  }
+
+  pub val: (r: Option[u32]): u32 = r ? | .Some(v) => v | .None => 100
+}
+
+gives: theorem () { m.val(m.f(82)) == 42 && m.val(m.f(7)) == 100 }
+
+misses: theorem () { m.val(m.f(82)) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(m.val(m.f(82)) + m.val(m.f(7)) - 100))

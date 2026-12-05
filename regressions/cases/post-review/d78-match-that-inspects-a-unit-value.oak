@@ -1,0 +1,31 @@
+// The value a match inspects is held while its arms are tried. One of type
+// `()` has no storage on a compiled lane (docs/spec/90-backend.md section
+// 5b), and the match is refused where the value is written. Found after
+// the review: `oak vet` accepted the program and every build stopped in
+// the C compiler ("variable has incomplete type 'void'").
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/scrutinee.call.unit.oak
+// frontend: reject OAK-C0302
+// prove: decided gives
+// prove: refuted|open misses
+seen: u32 = 0
+mark: (k: u32) { seen = seen * 10 + k }
+note: (k: u32) { seen = seen * 10 + k }
+quiet: (k: u32) effects { } { }
+Way: type = Hi | Lo
+f: (k: u32): u32 {
+  r: u32 = note(4) ? _ => k
+  mark(2)
+  r
+}
+p: (k: u32): u32 {
+  r: u32 = quiet(4) ? _ => k
+  r
+}
+gives: theorem () { p(42) == 42 }
+misses: theorem () { p(42) == 41 }
+main: (): i32 {
+  r: u32 = f(42)
+  i32(u8_trunc_u32(seen + r - 42))
+}

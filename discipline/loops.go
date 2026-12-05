@@ -138,15 +138,15 @@ func integerConstant(expr ast.Expression) (uint64, string, bool) {
 	case *ast.IntegerLiteral:
 		return e.Magnitude(), "", true
 	case *ast.InvocationExpression:
-		name, ok := e.Function.(*ast.Identifier)
-		if !ok || e.ResolvedMethod != "" || !integerTypeNames[name.Value] || len(e.Arguments) != 1 {
+		name, ok := builtinCallee(e)
+		if !ok || !integerTypeNames[name] || len(e.Arguments) != 1 {
 			return 0, "", false
 		}
 		literal, ok := e.Arguments[0].(*ast.IntegerLiteral)
 		if !ok {
 			return 0, "", false
 		}
-		return literal.Magnitude(), name.Value, true
+		return literal.Magnitude(), name, true
 	}
 	return 0, "", false
 }
@@ -420,19 +420,10 @@ func addressRootName(expr ast.Expression) string {
 // outCallTarget extracts the variable name passed to an FFI out-parameter
 // (`c.out(x)`), which hands the foreign callee a writable pointer to `x`.
 func outCallTarget(inv *ast.InvocationExpression) string {
-	if inv == nil || inv.ResolvedMethod != "" || len(inv.Arguments) != 1 {
+	if inv == nil || len(inv.Arguments) != 1 {
 		return ""
 	}
-	idx, ok := inv.Function.(*ast.IndexExpression)
-	if !ok || !idx.Dot {
-		return ""
-	}
-	base, ok := idx.Left.(*ast.Identifier)
-	if !ok || base.Value != "c" {
-		return ""
-	}
-	member, ok := idx.Index.(*ast.Identifier)
-	if !ok || member.Value != "out" {
+	if member, isLibrary := libraryMember(inv, "c"); !isLibrary || member != "out" {
 		return ""
 	}
 	return addressRootName(inv.Arguments[0])
@@ -693,17 +684,13 @@ func loopContainsNonIntrinsicCall(loop *ast.WhileStatement, ctx *loopContext) bo
 			if ctx.tc != nil && inv.CheckedBinding == ast.CallIntrinsic {
 				return true
 			}
-			if inv.ResolvedMethod == "" {
-				if id, isIdent := inv.Function.(*ast.Identifier); isIdent {
-					if !ctx.userFunctions[id.Value] && (builtinCallees[id.Value] || integerTypeNames[id.Value] || id.Value == "len") {
-						return true
-					}
-				}
-				if idx, isDot := inv.Function.(*ast.IndexExpression); isDot && idx.Dot {
-					if base, isIdent := idx.Left.(*ast.Identifier); isIdent && base.Value == "simd" {
-						return true
-					}
-				}
+			// A tree no checker typed is read by the names: a builtin is
+			// what no function of the program is.
+			if name, builtin := builtinCallee(inv); builtin && !ctx.userFunctions[name] && (builtinCallees[name] || integerTypeNames[name] || name == "len") {
+				return true
+			}
+			if library, isLibrary := libraryCallee(inv, nil); isLibrary && library == "simd" {
+				return true
 			}
 			found = true
 			return false

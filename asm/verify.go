@@ -11132,7 +11132,7 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			if extern, isExtern := lo.externs[ident.Value]; isExtern {
 				return lo.lowerExternCall(extern, e, width)
 			}
-			if guard, isGuard := lo.guards[ident.Value]; isGuard && len(e.Arguments) == 1 {
+			if guard, isGuard := lo.guardOf(e); isGuard && len(e.Arguments) == 1 {
 				return lo.lowerGuard(ident.Value, guard, e.Arguments[0], width)
 			}
 			if typechecker.FloatIntrinsicName(ident.Value) {
@@ -12011,7 +12011,7 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 			// bits wide where lower gave it the base's value. The checker
 			// marks the call; one it marks that has no guard here has no
 			// contract.
-			if guard, isGuard := lo.guards[ident.Value]; isGuard && len(e.Arguments) == 1 {
+			if guard, isGuard := lo.guardOf(e); isGuard && len(e.Arguments) == 1 {
 				return contractBits(guard.Base)
 			}
 			if lo.refinementCall(e) {
@@ -12066,15 +12066,31 @@ func (lo *oakLowering) refinementCall(call *ast.InvocationExpression) bool {
 	if call.CheckedBinding == ast.CallRefinement {
 		return true
 	}
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || lo == nil {
+	if lo == nil {
 		return false
+	}
+	_, isGuard := lo.guardOf(call)
+	return isGuard
+}
+
+// guardOf is the guard of the refinement a call constructs, where the
+// decider handed the program's refinements over. The checker's binding
+// decides where the call carries one: a call it bound to the builtin
+// (ast.CallIntrinsic) is the builtin's, whatever is declared under its
+// name, so `u8(0)` that the compiler wrote for a derived check beside
+// `u8: type = u16 where value > 5` is no construction and has no trap.
+// A call without a binding, in a body handed over as text, is read by
+// its name among the guards, after the program's functions.
+func (lo *oakLowering) guardOf(call *ast.InvocationExpression) (Guard, bool) {
+	ident, isIdent := call.Function.(*ast.Identifier)
+	if !isIdent || lo == nil || call.CheckedBinding == ast.CallIntrinsic {
+		return Guard{}, false
 	}
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
-		return false
+		return Guard{}, false
 	}
-	_, isGuard := lo.guards[ident.Value]
-	return isGuard
+	guard, isGuard := lo.guards[ident.Value]
+	return guard, isGuard
 }
 
 // boolConditional recognizes the two-armed Bool match the front end

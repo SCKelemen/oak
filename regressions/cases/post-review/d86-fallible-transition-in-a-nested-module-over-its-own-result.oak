@@ -1,0 +1,55 @@
+// A transition of a protocol may fail: its callable returns
+// `Result[Handle[To], Handle[From]]`, the handle in the target state on
+// success and in the source state on failure (docs/spec/112-protocols.md
+// section 5a), and a `try` over it re-raises the handle in the state the
+// transition left it in (docs/spec/10-syntax.md section 2d). The
+// `Result` is the module's own, and the protocol, its resource and the
+// callables stand in the module. Found after the review: the reading of
+// the transition's result took the name by the text of the identifier,
+// as the lowering of a `try` did, so in a package that is not the root
+// the transition was read as one that cannot fail, and the handle an arm
+// of its result binds had no provenance for the next transition
+// (OAK-B0112, "resource argument 1 to "main/m.evict" requires consuming
+// authority, but its resource provenance is not traceable"); the `try`
+// was refused before that (OAK-M0401). The same declarations in the file
+// itself return 42.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/readers/rows/protocol-fallible-transition-own-result
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+module m {
+  Result[A, E]: type = | Ok: A | Err: E
+
+  Segment[S]: type = struct { id: u32, generation: u32 }
+
+  Custody: protocol = {
+    resource Segment
+    initial Fresh
+    publish: Fresh -> Published via try_publish(consumed s)
+    evict: Published -> Evicted via evict(consumed s)
+  }
+
+  try_publish: (s: Segment[Fresh]): Result[Segment[Published], Segment[Fresh]] =
+    s.id == u32(0) ? { .Err(s) } | { .Ok(Segment { id: s.id, generation: s.generation + u32(1) }) }
+
+  evict: (s: Segment[Published]): Segment[Evicted] = Segment { id: s.id, generation: s.generation + u32(1) }
+
+  publish_then_evict: (s: Segment[Fresh]): Result[Segment[Evicted], Segment[Fresh]] {
+    p: Segment[Published] = try try_publish(s)
+    .Ok(evict(p))
+  }
+
+  pub run: (): i32 {
+    fresh: Segment[Fresh] = Segment { id: u32(7), generation: u32(0) }
+    r: Result[Segment[Published], Segment[Fresh]] = try_publish(fresh)
+    direct: i32 = r ? | .Ok(p) => { gone: Segment[Evicted] = evict(p); gone.generation == u32(2) ? 40 | 1 } | .Err(f) => { f.generation == u32(0) ? 50 | 2 }
+    again: Segment[Fresh] = Segment { id: u32(7), generation: u32(0) }
+    chained: i32 = publish_then_evict(again) ? | .Ok(g) => { g.generation == u32(2) ? 2 | 3 } | .Err(f) => { f.id == u32(0) ? 3 | 4 }
+    direct + chained
+  }
+}
+
+main: (): i32 = m.run()

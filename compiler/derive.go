@@ -218,7 +218,7 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 		}
 		typeName = ident
 	}
-	decl, declared := d.types[typeName.Value]
+	decl, declared := d.declaredType(typeName.Value)
 	if !declared {
 		d.report(CodeDeriveUnsupported, typeName, "derive.%s: %s is not a declared record or ADT", kind, typeName.Value)
 		return
@@ -243,14 +243,14 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 		// The formatter threads a text builder over the caller's span and
 		// finishes it: derived bodies use the library's flat spellings, which
 		// the library sugar resolves afterwards (compiler/stdlib.go).
-		fn.Body = s.call("finish_text", s.call(helper, s.call("text_builder"), s.id(fn.Parameters[1].Name.Value), s.id(fn.Parameters[0].Name.Value)))
+		fn.Body = s.callOfMember("finish_text", s.callOfHelper(helper, s.callOfMember("text_builder"), s.id(fn.Parameters[1].Name.Value), s.id(fn.Parameters[0].Name.Value)))
 		return
 	}
 	args := make([]ast.Expression, 0, len(fn.Parameters))
 	for _, param := range fn.Parameters {
 		args = append(args, s.id(param.Name.Value))
 	}
-	fn.Body = s.call(helper, args...)
+	fn.Body = s.callOfHelper(helper, args...)
 }
 
 // helperContext is the resolution context of generated syntax: the owning
@@ -288,7 +288,7 @@ func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
 		return name, true
 	}
 	d.generated[name] = true
-	decl := d.types[typeName]
+	decl, _ := d.declaredType(typeName)
 	if decl == nil {
 		d.report(CodeDeriveUnsupported, node, "derive.%s: %s is not a declared record or ADT", kind, typeName)
 		return "", false
@@ -373,6 +373,37 @@ func recordShape(decl *ast.ADTType) (*ast.RecordLiteral, bool) {
 	return shape, ok
 }
 
+// declaredType is the declaration that a name written alone where a type
+// stands names, to a derive: none for a name the checker reads as a
+// builtin type, whatever the program declares under it
+// (typechecker.BuiltinType; docs/spec/20-types.md section 11.0c). The
+// member of a record, the payload of a variant, the argument of an
+// instance and the request's own type are such names, and the checker has
+// typed the values a derived function is given as the builtin. A derive
+// that took the declaration wrote a function over the declaration's
+// shape for them: beside `f32: type = struct { }` the equality of a
+// record with an `f32` member compared nothing of the member, and two
+// records that differ in it were equal (requests note, D80). A builtin
+// that no derive has a rule for is refused as without the declaration
+// (OAK-M0203).
+func (d *deriver) declaredType(name string) (*ast.ADTType, bool) {
+	if typechecker.BuiltinType(name) {
+		return nil, false
+	}
+	return d.declaration(name)
+}
+
+// declaration is the program's declaration under name, whatever the name
+// is. Two readers ask it and no other does (TestADeriveLooksATypeUpInOnePlace):
+// declaredType, and instantiate for the base of an application and for
+// the name an instance is registered under. The base of an application
+// does not stand alone, and the checker reads it among the declarations:
+// beside `u8[T]: type = struct { v: T }`, `u8[u16]` is that record.
+func (d *deriver) declaration(name string) (*ast.ADTType, bool) {
+	decl, declared := d.types[name]
+	return decl, declared
+}
+
 // fieldKind classifies a field or payload type expression.
 func (d *deriver) fieldKind(expr ast.Expression) (primitive bool, declared string, ok bool) {
 	ident, isIdent := expr.(*ast.Identifier)
@@ -385,7 +416,7 @@ func (d *deriver) fieldKind(expr ast.Expression) (primitive bool, declared strin
 	if derivePrimitives[ident.Value] {
 		return true, "", true
 	}
-	if decl, isDeclared := d.types[ident.Value]; isDeclared && len(decl.TypeParams) == 0 {
+	if decl, isDeclared := d.declaredType(ident.Value); isDeclared && len(decl.TypeParams) == 0 {
 		return false, ident.Value, true
 	}
 	return false, "", false
@@ -443,7 +474,7 @@ func (d *deriver) equalTerm(s *synth, left, right ast.Expression, typeExpr ast.E
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, left, right), true
+	return s.callOfHelper(helper, left, right), true
 }
 
 func (d *deriver) hashHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
@@ -504,7 +535,7 @@ func (d *deriver) hashTerm(s *synth, value ast.Expression, typeExpr ast.Expressi
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, value), true
+	return s.callOfHelper(helper, value), true
 }
 
 func sameIdentifierType(a, b ast.Expression) bool {
@@ -665,7 +696,7 @@ func (d *deriver) compareTerm(s *synth, ordering string, left, right func() ast.
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, left(), right()), true
+	return s.callOfHelper(helper, left(), right()), true
 }
 
 // isSpanOfU8 recognizes the `[*]u8` destination parameter.
@@ -712,9 +743,9 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 			[]*ast.FunctionParameter{g.param("b", g.id("TextBuilder")), g.param("dst", g.span(g.id("u8"))), g.param("v", g.id("i64"))},
 			g.id("TextBuilder"),
 			g.cond(g.lt(g.id("v"), g.intLit(0)),
-				g.call("append_u64", g.call("append_rune", g.id("b"), g.id("dst"), g.u32(45)), g.id("dst"),
-					g.add(g.call("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
-				g.call("append_u64", g.id("b"), g.id("dst"), g.call("u64_bits_i64", g.id("v"))))))
+				g.callOfMember("append_u64", g.callOfMember("append_rune", g.id("b"), g.id("dst"), g.u32(45)), g.id("dst"),
+					g.add(g.callOfBuiltin("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
+				g.callOfMember("append_u64", g.id("b"), g.id("dst"), g.callOfBuiltin("u64_bits_i64", g.id("v"))))))
 	}
 	short := modules.DemangleText(d.spell(typeName))
 	if index := strings.LastIndexByte(short, '.'); index >= 0 && !strings.Contains(short[:index], "[") {
@@ -722,7 +753,7 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 	}
 	s := newSynth(d.helperContext(decl, name), d.generatedFor("format", typeName))
 	literal := func(builder func() ast.Expression, text string) ast.Expression {
-		return s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str(text)))
+		return s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str(text)))
 	}
 	var body ast.Expression
 	if shape, isRecord := recordShape(decl); isRecord {
@@ -770,7 +801,7 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 			if !ok {
 				return nil, false
 			}
-			arms = append(arms, s.arm(variant.Name.Value, "x", s.call("append_rune", term, s.id("dst"), s.u32(41))))
+			arms = append(arms, s.arm(variant.Name.Value, "x", s.callOfMember("append_rune", term, s.id("dst"), s.u32(41))))
 		}
 		body = s.match(s.id("v"), arms...)
 	}
@@ -794,19 +825,19 @@ func (d *deriver) formatTerm(s *synth, builder func() ast.Expression, value ast.
 		switch {
 		case ident.Value == "Bool":
 			return s.cond(value,
-				s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str("true"))),
-				s.call("append_text", builder(), s.id("dst"), s.call("text_literal", s.str("false")))), true
+				s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str("true"))),
+				s.callOfMember("append_text", builder(), s.id("dst"), s.callOfMember("text_literal", s.str("false")))), true
 		case signedFormatTypes[ident.Value]:
-			return s.call(signedFormatHelper, builder(), s.id("dst"), s.conv("i64", value)), true
+			return s.callOfHelper(signedFormatHelper, builder(), s.id("dst"), s.conv("i64", value)), true
 		default:
-			return s.call("append_u64", builder(), s.id("dst"), s.conv("u64", value)), true
+			return s.callOfMember("append_u64", builder(), s.id("dst"), s.conv("u64", value)), true
 		}
 	}
 	helper, ok := d.helper("format", declared, node)
 	if !ok {
 		return nil, false
 	}
-	return s.call(helper, builder(), s.id("dst"), value), true
+	return s.callOfHelper(helper, builder(), s.id("dst"), value), true
 }
 
 // spell returns the type text a generated signature uses for a type name:
@@ -827,7 +858,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	template, declared := d.types[base]
+	template, declared := d.declaration(base)
 	if !declared || len(template.TypeParams) != len(args) || len(args) == 0 {
 		return "", false
 	}
@@ -840,7 +871,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 		atoms = append(atoms, atom)
 	}
 	inst := typechecker.Instantiation{ADT: base, Args: atoms}
-	_, reserved := d.types[inst.MangledName()]
+	_, reserved := d.declaration(inst.MangledName())
 	mangled, cached := inst.ChooseName(d.instances, reserved)
 	if mangled == "" {
 		return "", false
@@ -920,7 +951,7 @@ func (d *deriver) argumentAtom(arg ast.Expression) (string, bool) {
 		if derivePrimitives[a.Value] || a.Value == "string" {
 			return a.Value, true
 		}
-		if decl, declared := d.types[a.Value]; declared && len(decl.TypeParams) == 0 {
+		if decl, declared := d.declaredType(a.Value); declared && len(decl.TypeParams) == 0 {
 			return a.Value, true
 		}
 		return "", false
@@ -1003,7 +1034,7 @@ func (d *deriver) hasReservedFields(typeName string, visiting map[string]bool) b
 		return false
 	}
 	visiting[typeName] = true
-	decl := d.types[typeName]
+	decl, _ := d.declaredType(typeName)
 	if decl == nil {
 		return false
 	}
@@ -1016,7 +1047,7 @@ func (d *deriver) hasReservedFields(typeName string, visiting map[string]bool) b
 			return true
 		}
 		if ident, isIdent := field.Value.(*ast.Identifier); isIdent {
-			if nested, declared := d.types[ident.Value]; declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, visiting) {
+			if nested, declared := d.declaredType(ident.Value); declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, visiting) {
 				return true
 			}
 		}
@@ -1045,13 +1076,13 @@ func (d *deriver) reservedZeroHelper(name, typeName string, decl *ast.ADTType, n
 			continue
 		}
 		if ident, isIdent := field.Value.(*ast.Identifier); isIdent {
-			if nested, declared := d.types[ident.Value]; declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, map[string]bool{}) {
+			if nested, declared := d.declaredType(ident.Value); declared && len(nested.TypeParams) == 0 && d.hasReservedFields(ident.Value, map[string]bool{}) {
 				found = true
 				helper, ok := d.helper("reserved_zero", ident.Value, node)
 				if !ok {
 					return nil, false
 				}
-				statements = append(statements, s.assign("ok", s.and(s.id("ok"), s.call(helper, value))))
+				statements = append(statements, s.assign("ok", s.and(s.id("ok"), s.callOfHelper(helper, value))))
 			}
 		}
 	}

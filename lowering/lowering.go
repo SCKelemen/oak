@@ -775,6 +775,14 @@ func lowerFunctionLiteral(literal *ast.FunctionLiteral, tc *typechecker.TypeChec
 
 // lowerIndexExpression lowers arr[i] to core_index(arr, i)
 func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker) ast.Expression {
+	return lowerIndex(expr, tc, false)
+}
+
+// lowerIndex lowers arr[i] to core_index(arr, i). libraryForm says the
+// expression is the callee of a call that is a form of a compiler-known
+// library, or may be one (libraryCallee): such a callee is written with
+// brackets and is no index.
+func lowerIndex(expr *ast.IndexExpression, tc *typechecker.TypeChecker, libraryForm bool) ast.Expression {
 	// Member access spelled with '.' (record fields, library members, ADT
 	// constructors) is not element indexing: only bracket indexing lowers
 	// to bounds-checked core_index. The receiver still lowers.
@@ -787,25 +795,33 @@ func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker
 			Dot:      true,
 		}
 	}
-	// Library member access (c.Int, arm64.clz64, simd.load_u8x16, ...) is
-	// not element indexing: preserve the shape for the backend
-	// (docs/spec/92-ffi.md, docs/spec/93-simd.md). (Defense in depth for
-	// accesses constructed without the Dot mark.)
-	if base, ok := expr.Left.(*ast.Identifier); ok && typechecker.CompilerKnownLibrary(base.Value) {
-		if member, ok := expr.Index.(*ast.Identifier); ok && typechecker.KnownLibraryMember(base.Value, member.Value) {
+	// The three forms below are forms of a compiler-known library, and
+	// are read as such only where the call they are the callee of is the
+	// library's (libraryCallee): an array named `arm64` indexed by a
+	// binding named `rev32`, and an element of a field named `borrow` of
+	// a binding named `c`, are indexed like any other.
+	if libraryForm {
+		// Library member access (c.Int, arm64.clz64, simd.load_u8x16,
+		// ...) is not element indexing: preserve the shape for the
+		// backend (docs/spec/92-ffi.md, docs/spec/93-simd.md). (Defense
+		// in depth for accesses constructed without the Dot mark.)
+		if base, ok := expr.Left.(*ast.Identifier); ok && typechecker.CompilerKnownLibrary(base.Value) {
+			if member, ok := expr.Index.(*ast.Identifier); ok && typechecker.KnownLibraryMember(base.Value, member.Value) {
+				return expr
+			}
+		}
+		// The callee of an inbound buffer borrow, c.borrow[T]
+		// (docs/spec/92-ffi.md section 2.7), names an element type, not
+		// an element.
+		if typechecker.ForeignBorrowCallee(expr) {
 			return expr
 		}
-	}
-	// The callee of an inbound buffer borrow, c.borrow[T] (docs/spec/92-ffi.md
-	// section 2.7), names an element type, not an element.
-	if typechecker.ForeignBorrowCallee(expr) {
-		return expr
-	}
-	// The callee of a message send, c.msg_send[(params) -> ret]
-	// (docs/spec/92-ffi.md section 2.12), carries a signature, not an
-	// element index.
-	if _, isSend := typechecker.MessageSendCallee(expr); isSend {
-		return expr
+		// The callee of a message send, c.msg_send[(params) -> ret]
+		// (docs/spec/92-ffi.md section 2.12), carries a signature, not
+		// an element index.
+		if _, isSend := typechecker.MessageSendCallee(expr); isSend {
+			return expr
+		}
 	}
 	// Create a call to core_index intrinsic
 	coreIndex := &ast.Identifier{
@@ -889,9 +905,30 @@ func lowerInvocationExpression(expr *ast.InvocationExpression, tc *typechecker.T
 		}
 	}
 	lowered := *expr
-	lowered.Function = lowerExpression(expr.Function, tc)
+	if access, bracketed := expr.Function.(*ast.IndexExpression); bracketed {
+		lowered.Function = lowerIndex(access, tc, libraryCallee(expr))
+	} else {
+		lowered.Function = lowerExpression(expr.Function, tc)
+	}
 	lowered.Arguments = loweredArgs
 	return &lowered
+}
+
+// libraryCallee reports whether the callee of a call may be a form of a
+// compiler-known library, `arm64.rev32`, `c.borrow[T]`, `c.msg_send[(c.Int)
+// -> c.Ptr]`: the type checker marked the call as the library's
+// (ast.CallLibrary; docs/spec/92-ffi.md section 2). A call that carries
+// nothing of the checker's is read by its spelling, as every such callee
+// was: one of a tree no checker typed, and one in the arm of a match that
+// an instance of a generic function excludes, which no checker types
+// (docs/spec/35-pattern-analysis.md section 7.1). A call the checker bound
+// to something of the program's is no form of a library, whatever its
+// callee is spelled like.
+//
+// This and the test of `subslice` above are the places the lowering reads
+// the callee of a call; callee_sites_test.go holds its source to that.
+func libraryCallee(call *ast.InvocationExpression) bool {
+	return call.CheckedBinding == ast.CallLibrary || call.CheckedBinding == ast.CallUnresolved && call.ResolvedMethod == ""
 }
 
 // NormalizeSliceBounds normalizes slice bounds for negative indices
