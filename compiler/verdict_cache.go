@@ -171,7 +171,13 @@ const (
 	// unit whose sides trap on different inputs off the grid is a
 	// mismatch where it was witness-checked (docs/spec/94-assembler.md,
 	// The inputs of a trap witness).
-	verdictCacheNamespace     = "verdict-cache-45-trap-witness-inputs"
+	//
+	// 46: a loop witness also runs inputs that name a memory other than
+	// the fixed one (every span the same contents, all zero, all ones, a
+	// shared prefix), so a unit's line counts them and a body that
+	// compares spans is refuted where it was witness-checked
+	// (docs/spec/94-assembler.md, The contents of a witness's spans).
+	verdictCacheNamespace     = "verdict-cache-46-witness-span-contents"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

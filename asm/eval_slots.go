@@ -134,7 +134,7 @@ func (ev *termEvaluator) evalDirect(t *term, env map[string]uint64) uint64 {
 			return value & m
 		}
 		if span, k, isElement := elementParam(t.name); isElement {
-			return elementValue(span, k, t.declaredWidth()) & m
+			return witnessElement(env, span, k, t.declaredWidth()) & m
 		}
 		return 0
 	case termSelect:
@@ -142,7 +142,7 @@ func (ev *termEvaluator) evalDirect(t *term, env map[string]uint64) uint64 {
 		if value, chosen := env[spanElemName(t.name, int64(k))]; chosen {
 			return value & m
 		}
-		return elementValue(t.name, k, t.width) & m
+		return witnessElement(env, t.name, k, t.width) & m
 	case termQuant:
 		saved, wasBound := env[t.name]
 		universal := t.op == "forall"

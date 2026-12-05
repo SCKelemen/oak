@@ -4395,14 +4395,127 @@ func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement, lowering *oa
 // the unrolling budget, or trapped on both sides): the unit's agreement
 // is then the grid's alone. A unit with no integer parameter of its own
 // has no such inputs and no note.
+//
+// A unit with a span says the same of the inputs that name another
+// memory (witnessContentInputs).
 func witnessEdgesNote(lowering *oakLowering) string {
-	switch {
-	case lowering == nil || lowering.edgeWitnesses == 0:
+	if lowering == nil {
 		return ""
-	case lowering.edgeWitnessesRan == 0:
-		return fmt.Sprintf(" (none of the %d at an edge or a constant of the body ran to an end)", lowering.edgeWitnesses)
 	}
-	return fmt.Sprintf(" (%d of them at an edge or a constant of the body)", lowering.edgeWitnessesRan)
+	note := ""
+	switch {
+	case lowering.edgeWitnesses == 0:
+	case lowering.edgeWitnessesRan == 0:
+		note = fmt.Sprintf(" (none of the %d at an edge or a constant of the body ran to an end)", lowering.edgeWitnesses)
+	default:
+		note = fmt.Sprintf(" (%d of them at an edge or a constant of the body)", lowering.edgeWitnessesRan)
+	}
+	switch {
+	case lowering.contentWitnesses == 0:
+	case lowering.contentWitnessesRan == 0:
+		note += fmt.Sprintf(" (none of the %d with other contents in the spans ran to an end)", lowering.contentWitnesses)
+	default:
+		note += fmt.Sprintf(" (%d of them with other contents in the spans)", lowering.contentWitnessesRan)
+	}
+	return note
+}
+
+// witnessContentInputs are witness inputs that name a memory other than
+// the fixed one (witnessElement): on the fixed memory every span has
+// contents of its own, so two spans are equal nowhere but by chance, and
+// a body that compares them, or looks for a zero or an all-ones element,
+// takes one side of that comparison on every input of the grid and of
+// the edges (docs/spec/94-assembler.md §9, "The contents of a witness's
+// spans"). Each memory stands in up to three inputs of the grid whose
+// spans are not all short; where the unit has two spans or more, the
+// shared memories also run with every span at the longest's length, so
+// that whole spans are equal. A unit without a span has none.
+func witnessContentInputs(grid []map[string]uint64) []map[string]uint64 {
+	if len(grid) == 0 {
+		return nil
+	}
+	var lens []string
+	for name := range grid[0] {
+		if strings.HasPrefix(name, "len(") {
+			lens = append(lens, name)
+		}
+	}
+	if len(lens) == 0 {
+		return nil
+	}
+	sort.Strings(lens)
+	// The stand-ins: inputs of the grid whose first span holds two
+	// elements or more, spread over the grid; any input where none does.
+	var long []map[string]uint64
+	for _, env := range grid {
+		if env[lens[0]] >= 2 {
+			long = append(long, env)
+		}
+	}
+	if len(long) == 0 {
+		long = grid
+	}
+	var templates []map[string]uint64
+	for _, at := range []int{0, len(long) / 3, 2 * len(long) / 3} {
+		if at < len(long) && (len(templates) == 0 || !sameInput(templates[len(templates)-1], long[at])) {
+			templates = append(templates, long[at])
+		}
+	}
+	var inputs []map[string]uint64
+	seen := map[string]bool{}
+	add := func(template map[string]uint64, memory uint64, level bool) {
+		env := make(map[string]uint64, len(template)+1)
+		for k, value := range template {
+			env[k] = value
+		}
+		if level {
+			longest := uint64(0)
+			for _, name := range lens {
+				longest = max(longest, env[name])
+			}
+			for _, name := range lens {
+				env[name] = longest
+			}
+		}
+		env[witnessMemoryKey] = memory
+		key := fmt.Sprint(memory, " ", describeEnv(sortedNames(env), env))
+		if !seen[key] {
+			seen[key] = true
+			inputs = append(inputs, env)
+		}
+	}
+	for _, template := range templates {
+		for memory := uint64(memoryShared); memory < memoryKinds; memory++ {
+			add(template, memory, false)
+			if len(lens) > 1 && (memory == memoryShared || memory == memoryPrefix) {
+				add(template, memory, true)
+			}
+		}
+	}
+	return inputs
+}
+
+// describeWitness is describeEnv with the memory the input's spans hold:
+// the fixed one, or the one the input names (witnessElement).
+func describeWitness(names []string, env map[string]uint64) string {
+	memory := "fixed element contents"
+	if kind := env[witnessMemoryKey]; kind > memoryFixed && kind < memoryKinds {
+		memory = memoryNames[kind]
+	}
+	return describeEnv(names, env) + " (" + memory + ")"
+}
+
+// sameInput reports two witness inputs with the same values.
+func sameInput(a, b map[string]uint64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, value := range a {
+		if other, bound := b[name]; !bound || other != value {
+			return false
+		}
+	}
+	return true
 }
 
 func witnessUndrawnNote(fn *Function, sig *ast.FunctionStatement) string {
@@ -4732,12 +4845,18 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	inputs := loopWitnessInputs(fn, sig)
 	edgesFrom := len(inputs)
 	inputs = append(inputs, loopWitnessEdgeInputs(fn, sig, inputs)...)
+	// Then the inputs that name a memory other than the fixed one
+	// (witnessContentInputs), under an allowance of their own again.
+	contentsFrom := len(inputs)
+	inputs = append(inputs, witnessContentInputs(inputs[:edgesFrom])...)
 	allowance := witnessWorkBudget
-	lowering.edgeWitnesses = len(inputs) - edgesFrom
+	lowering.edgeWitnesses = contentsFrom - edgesFrom
 	lowering.edgeWitnessesRan = 0
+	lowering.contentWitnesses = len(inputs) - contentsFrom
+	lowering.contentWitnessesRan = 0
 	for at := 0; at < len(inputs); at++ {
 		env := inputs[at]
-		if at == edgesFrom {
+		if at == edgesFrom || at == contentsFrom {
 			allowance = work + witnessWorkBudget
 		}
 		if !lowering.inDomain(env) {
@@ -4750,6 +4869,10 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		if work > allowance {
 			if at < edgesFrom {
 				at = edgesFrom - 1 // on to the edges
+				continue
+			}
+			if at < contentsFrom {
+				at = contentsFrom - 1 // on to the other memories
 				continue
 			}
 			break
@@ -4784,13 +4907,13 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// The machine traps on this input and the Oak body yields a
 			// value (its own traps are noted in a witness run): the
 			// trapping inputs are not the same on the two sides.
-			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}, true
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: the machine traps where Oak yields a value", fn.Name, describeWitness(names, env))}, true
 		}
 		if okA && asmValue != trapPath && concrete.witnessTrapped && machineRunDoesNotTrap(asmRun, env) {
 			// The other direction: the Oak body traps on this input (its
 			// witness run noted a trap of its own on a live path) and the
 			// machine ran to a value, trapping on no path the input takes.
-			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnv(names, env))}, true
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: Oak traps where the machine yields a value", fn.Name, describeWitness(names, env))}, true
 		}
 		if !okA || !okO || asmValue == trapPath || concrete.witnessTrapped {
 			// Beyond the unrolling budget on this input, or an input on
@@ -4807,9 +4930,9 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 				got, want := truncate(maskResult(fn, sig, asmValues[k], wordOf(k)), width).eval(env), oakValues[k].eval(env)
 				if got != want {
 					if len(asmTerms) > 1 {
-						return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in word %d of the result: asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), k, got, want)}, true
+						return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s in word %d of the result: asm yields %d, Oak yields %d", fn.Name, describeWitness(names, env), k, got, want)}, true
 					}
-					return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), got, want)}, true
+					return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d", fn.Name, describeWitness(names, env), got, want)}, true
 				}
 			}
 		}
@@ -4818,13 +4941,16 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		// every index either side stored (elsewhere both hold the fixed
 		// memory) — a wrong store in a loop body is refuted here.
 		if span, index, got, want, differ := concreteMemoriesDiffer(asmRun.writes, concrete.writes, lowering, env); differ {
-			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in the span %s at index %d: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), span, index, got, want)}, true
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s in the span %s at index %d: asm leaves %d, Oak leaves %d", fn.Name, describeWitness(names, env), span, index, got, want)}, true
 		}
 		if cell, got, want, differ := concreteCellsDiffer(asmRun, concrete, env); differ {
-			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), cell, got, want)}, true
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeWitness(names, env), cell, got, want)}, true
 		}
 		checked++
-		if at >= edgesFrom {
+		switch {
+		case at >= contentsFrom:
+			lowering.contentWitnessesRan++
+		case at >= edgesFrom:
 			lowering.edgeWitnessesRan++
 		}
 	}
@@ -6685,7 +6811,7 @@ func concreteMemoriesDiffer(asmLogs, oakLogs map[string][]*spanWrite, lowering *
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 		for _, k := range sorted {
 			at := constTerm(k, 32)
-			entry := constTerm(elementValue(name, k, elemWidth), elemWidth)
+			entry := constTerm(witnessElement(env, name, k, elemWidth), elemWidth)
 			a := memoryAt(asmLogs[name], at, entry).eval(env)
 			o := memoryAt(oakLogs[name], at, entry).eval(env)
 			if a != o {

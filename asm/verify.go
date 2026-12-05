@@ -147,6 +147,47 @@ func elementValue(span string, k uint64, width int) uint64 {
 	return h & mask(width)
 }
 
+// witnessMemoryKey is the name under which a witness input says which
+// memory its spans hold (witnessElement). No parameter is spelled so.
+const witnessMemoryKey = "\x00memory"
+
+// The memories a witness input may name. The fixed memory gives every
+// span contents of its own, so on it two spans are equal nowhere but by
+// chance and no element is zero or all ones but by chance; the others
+// are the contents a body's comparisons turn on
+// (docs/spec/94-assembler.md §9, "The contents of a witness's spans").
+const (
+	memoryFixed  = iota // elementValue: each span its own mix
+	memoryShared        // every span the same mix: equal spans
+	memoryZero          // every element zero
+	memoryOnes          // every element all ones
+	memoryPrefix        // the first three elements shared, then each span its own
+	memoryKinds
+)
+
+var memoryNames = [memoryKinds]string{"", "every span the same contents", "every element zero", "every element all ones", "the spans equal in their first three elements"}
+
+// witnessElement is element k of a span under a witness input: the fixed
+// memory, or the memory the input names. Every concrete read of an
+// element goes through it, on both sides, so the two runs of one input
+// read one memory; an input that names none (and a nil one) reads the
+// fixed memory, as every input did before.
+func witnessElement(env map[string]uint64, span string, k uint64, width int) uint64 {
+	switch env[witnessMemoryKey] {
+	case memoryShared:
+		return elementValue("", k, width)
+	case memoryZero:
+		return 0
+	case memoryOnes:
+		return mask(width)
+	case memoryPrefix:
+		if k < 3 {
+			return elementValue("", k, width)
+		}
+	}
+	return elementValue(span, k, width)
+}
+
 // elementParam decodes an element parameter name v[k].
 func elementParam(name string) (span string, k uint64, ok bool) {
 	open := strings.IndexByte(name, '[')
@@ -526,12 +567,12 @@ func (arg recordSpanArg) memoryWidth(name string) (int, bool) {
 // recordFieldTerm is a record span's leaf at an element index: the
 // parameter `v[k].f` for a constant index (its witness value the memory
 // `v.f` at k), else a select over that memory.
-func recordFieldTerm(span string, index *term, leafName string, width int, concrete bool) *term {
+func recordFieldTerm(span string, index *term, leafName string, width int, concrete map[string]uint64) *term {
 	memory := span + leafName
 	if index.kind == termConst {
 		k := index.value & mask(32)
-		if concrete {
-			return constTerm(elementValue(memory, k, width), width)
+		if concrete != nil {
+			return constTerm(witnessElement(concrete, memory, k, width), width)
 		}
 		return paramTerm(spanElemName(span, int64(k))+leafName, width)
 	}
@@ -874,7 +915,7 @@ func (x *pathExecutor) recordSpanWideValue(arg recordSpanArg, span string, place
 		if !okPlace {
 			return nil, 0, false
 		}
-		part := x.spanReader.memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.concrete))
+		part := x.spanReader.memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.env))
 		shifted := binaryTerm("shl", zeroExtend(part, width), constTerm(uint64(at[i]*8), width))
 		if value == nil {
 			value = shifted
@@ -935,7 +976,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 			return true, fmt.Sprintf("a %d-byte load at offset %d of a %s element, which is no field", size, at, nested), false
 		}
 		linear := binaryTerm("add", binaryTerm("mul", truncate(record, 32), constTerm(uint64(length), 32)), truncate(elem, 32))
-		value := x.spanReader.memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.concrete))
+		value := x.spanReader.memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.env))
 		if isSignExtendingLoad(instr.Mnemonic) && leaf.width == int(size)*8 {
 			state.write(dest, extendTerm(value, leaf.width, widthOf(dest.Class), true))
 		} else {
@@ -963,7 +1004,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		leaf, _ := arg.leafAt(offset, stride)
 		leafWidth, signed = leaf.width, leaf.signed
 		linear := binaryTerm("add", binaryTerm("mul", truncate(index, 32), constTerm(uint64(length), 32)), truncate(j, 32))
-		value = x.spanReader.memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.env))
 	} else {
 		leaf, isLeaf := arg.leafAt(offset, size)
 		if !isLeaf {
@@ -977,7 +1018,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		}
 		leafWidth, signed = leaf.width, leaf.signed
 		memory, leafName, at := arg.leafMemory(span, index, leaf)
-		value = x.spanReader.memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.env))
 	}
 	_ = signed
 	if isSignExtendingLoad(instr.Mnemonic) && leafWidth == int(size)*8 {
@@ -1466,7 +1507,7 @@ func (t *term) evalUncached(env map[string]uint64, memo termMemo) uint64 {
 		// An element parameter outside the witness environment reads the
 		// fixed memory, consistently with symbolic selects.
 		if span, k, isElement := elementParam(t.name); isElement {
-			return elementValue(span, k, t.declaredWidth()) & m
+			return witnessElement(env, span, k, t.declaredWidth()) & m
 		}
 		return 0
 	case termConst:
@@ -1478,7 +1519,7 @@ func (t *term) evalUncached(env map[string]uint64, memo termMemo) uint64 {
 		if value, chosen := env[spanElemName(t.name, int64(k))]; chosen {
 			return value & m
 		}
-		return elementValue(t.name, k, t.width) & m
+		return witnessElement(env, t.name, k, t.width) & m
 	case termQuant:
 		// The body under every value of the bound parameter, in a memo of
 		// its own per value (its subterms depend on the binding); the
@@ -5201,7 +5242,7 @@ func (x *pathExecutor) element(span string, index *term, width int) *term {
 		return constTerm(0, width) // a zero-filled owned array's entry contents
 	}
 	if x.concrete && index.kind == termConst {
-		return constTerm(elementValue(span, index.value&mask(32), width), width)
+		return constTerm(witnessElement(x.env, span, index.value&mask(32), width), width)
 	}
 	return selectTerm(span, index, width)
 }
@@ -5927,6 +5968,10 @@ type oakLowering struct {
 	// (loopWitnessEdgeInputs), and edgeWitnessesRan how many of them ran
 	// to an end and agreed: what the unit's line says of them.
 	edgeWitnesses, edgeWitnessesRan int
+	// contentWitnesses is how many witness inputs name a memory other
+	// than the fixed one (witnessContentInputs), and contentWitnessesRan
+	// how many of them ran to an end on both sides.
+	contentWitnesses, contentWitnessesRan int
 	// guards are the program's refinements (Guard); a construction lowers
 	// to its argument with the predicate as a trap obligation. Nil outside
 	// the theorem decider.
@@ -7204,7 +7249,7 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 				memory, leafName, at = arg.leafMemory(span, idx, recLeaf)
 			}
 		}
-		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete != nil)
+		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete)
 		return lo.noteRead(memory, len(lo.writes[memory]), at, lo.spanReader.memoryAt(lo.writes[memory], at, entry))
 	})
 	if !okAgg {
@@ -9690,7 +9735,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 		if lo.zeroSpans[span] {
 			entry = constTerm(0, contract.elemWidth)
 		} else if lo.concrete != nil {
-			entry = constTerm(elementValue(span, k, contract.elemWidth), contract.elemWidth)
+			entry = constTerm(witnessElement(lo.concrete, span, k, contract.elemWidth), contract.elemWidth)
 		}
 		if lo.concrete != nil || lo.trapDomainTracked {
 			// Bounds belong to the source, including zero-filled spans.
@@ -9725,7 +9770,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 	idx = lo.spanIndex(ident.Value, idx) // a derived span: start + i in the root
 	span := lo.spanRoot(ident.Value)
 	if lo.concrete != nil && idx.kind == termConst {
-		return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, constTerm(elementValue(span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
+		return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, constTerm(witnessElement(lo.concrete, span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
 	}
 	entry := selectTerm(span, idx, contract.elemWidth)
 	if lo.zeroSpans[span] {
@@ -12902,7 +12947,7 @@ func (lo *oakLowering) recordSpanField(e *ast.IndexExpression) (t *term, width i
 	if !handled || !okPlace {
 		return nil, 0, handled, reason, false
 	}
-	entry := recordFieldTerm(place.span, place.index, place.leafName, place.width, lo.concrete != nil)
+	entry := recordFieldTerm(place.span, place.index, place.leafName, place.width, lo.concrete)
 	return lo.noteRead(place.memory, len(lo.writes[place.memory]), place.index, lo.spanReader.memoryAt(lo.writes[place.memory], place.index, entry)), place.width, true, "", true
 }
 
@@ -14206,6 +14251,9 @@ func describeEnv(names []string, env map[string]uint64) string {
 		}
 		if freshNaNParam(name) {
 			continue // an operation's NaN: the claim fails for every one
+		}
+		if name == witnessMemoryKey {
+			continue // the memory the spans hold: describeWitness says it
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", name, env[name]))
 	}

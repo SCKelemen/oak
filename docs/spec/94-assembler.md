@@ -9091,6 +9091,31 @@ reached only if the grid or an edge holds it; a vector result has no
 witness run; a body with a summarized loop takes the loop witness's
 inputs. No verdict rises: the wider inputs can only refute.
 
+**The contents of a witness's spans (2026-12-05).** Every witness
+input read one memory, the fixed one (`elementValue`): element `k` of a
+span is a mix of the span's name and `k`. So on every input two spans
+had contents of their own and were equal nowhere but by chance, and no
+element was zero or all ones but by chance. A body that compares two
+spans, or looks for a zero, took one side of that comparison on all of
+the grid and the edges: a machine loop that answers "not the same" for
+every pair of non-empty spans agreed with a body that compares them on
+all 190 inputs that ran, and was witness-checked. A witness input may now
+name another memory (`witnessElement`, which every concrete read of an
+element goes through on both sides, so the two runs of one input read
+one memory): every span the same mix; every element zero; every element
+all ones; the spans equal in their first three elements and their own
+from there. After the grid and the edges a loop witness runs these
+(`witnessContentInputs`), each standing in up to three inputs of the
+grid whose first span holds two elements or more, and, for a unit with
+two spans or more, the shared memories again with every span at the
+longest's length, under an allowance of their own. A unit's line says
+how many of them ran. What stays open: the memories are four, chosen by
+hand, and say nothing of a body that turns on one particular element
+value other than zero and all ones; a record span's leaves share the
+memory's rule and are not varied apart; the trap witnesses of a body
+without a loop still read the fixed memory; a vector parameter's lanes
+are the grid's. No verdict rises: the inputs can only refute.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
