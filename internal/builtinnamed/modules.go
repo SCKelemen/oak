@@ -64,11 +64,31 @@ var ModulePlacementDescriptions = map[string]string{
 }
 
 // ModulePositions lists the positions of the module table: those of the
-// first table, the type of a field of a protocol's data, and the domain
-// of a bounded quantifier.
+// first table, the type of a field of a protocol's data, the domain of a
+// bounded quantifier, and the forms of a type that hold another type
+// inside them: a function type, the kind of a value parameter, a record
+// type written in place, and the signature an import is sealed to.
 func ModulePositions() []string {
-	return append(Positions(), "protocol-data", "quantifier")
+	return append(Positions(), "protocol-data", "quantifier", "function-type", "value-parameter", "record-in-place", "sealed-signature")
 }
+
+// valueParameterKinds are the spellings that are the integer kind of a
+// value parameter after the colon of a type parameter. The list is the
+// checker's (typechecker.ConstParameterKind), which the table's test
+// holds this one to.
+var valueParameterKinds = map[string]bool{
+	"u8": true, "u16": true, "u32": true, "u64": true,
+	"i8": true, "i16": true, "i32": true, "i64": true,
+	"int": true, "uint": true, "ptr": true, "uptr": true, "byte": true, "rune": true,
+}
+
+// ValueParameterKind reports whether the table has rows of the position
+// value-parameter under the spelling.
+func ValueParameterKind(spelling string) bool { return valueParameterKinds[spelling] }
+
+// SealedPath is the package a row of the position sealed-signature
+// imports under a signature. It declares nothing under the row's name.
+const SealedPath = ModulePath + "/lib"
 
 // ModuleKinds lists the kinds of declaration of the module table.
 func ModuleKinds() []string { return []string{Alias, Refinement, Struct, Sum} }
@@ -132,6 +152,49 @@ func moduleBody(kind string, s Spelling, position, form, declared string) (body 
 		}
 		return fmt.Sprintf("row: (): Bool = exists (x: %s) { %s } && !forall (x: %s) { %s }\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n", s.Name, some, s.Name, every), false, true
 	}
+	// The second type of a row that needs one is a type the row's
+	// spelling is not, in the row and in its twin.
+	other := "u32"
+	if s.Name == "u32" {
+		other = "u16"
+	}
+	closing := "kept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n"
+	switch position {
+	case "function-type":
+		// A function type holds the types of its parameters and its
+		// result: here as a parameter's type, a result and a local's.
+		var b strings.Builder
+		fmt.Fprintf(&b, "pub keep: (x: %s): %s = x\n", s.Name, s.Name)
+		fmt.Fprintf(&b, "pub apply: (g: (%s) -> %s, x: %s): %s = g(x)\n", s.Name, s.Name, s.Name, s.Name)
+		fmt.Fprintf(&b, "pick: (): (%s) -> %s = keep\n", s.Name, s.Name)
+		fmt.Fprintf(&b, "row: (): Bool {\n  h: (%s) -> %s = pick()\n  %s\n}\n", s.Name, s.Name, same("apply(h, "+low(s.Small)+")"))
+		return b.String() + closing, false, true
+	case "value-parameter":
+		// The kind of a value parameter (docs/spec/20-types.md section
+		// 11.0): a builtin's name after the colon of a type parameter.
+		// A name that is no integer kind is a requirement there, which
+		// the checker looks up among the program's declarations, in one
+		// file as in a package: the table has no row of it.
+		if !valueParameterKinds[s.Name] {
+			return "", false, false
+		}
+		return fmt.Sprintf("pub first[N: %s]: (a: [N]%s): %s = a[0]\nrow: (): Bool {\n  a: [3]%s = [3, 4, 5]\n  first(a) == 3\n}\n", s.Name, other, other, other) + closing, false, true
+	case "record-in-place":
+		// A record type written in place holds the types of its fields:
+		// here the extensible record a parameter takes
+		// (docs/spec/40-records.md section 9).
+		var b strings.Builder
+		fmt.Fprintf(&b, "Record: type = struct { held: %s, other: %s }\n", s.Name, other)
+		fmt.Fprintf(&b, "pub held_of: (r: { rest | held: %s }): %s = r.held\n", s.Name, s.Name)
+		fmt.Fprintf(&b, "row: (): Bool {\n  x: Record = Record { held: %s, other: 1 }\n  %s\n}\n", low(s.Small), same("held_of(x)"))
+		return b.String() + closing, false, true
+	case "sealed-signature":
+		// The signature an import is sealed to
+		// (docs/spec/83-modules.md section 6.3): a record type written in
+		// place whose member is a function type. The import is the
+		// row's lead (moduleLead).
+		return fmt.Sprintf("row: (): Bool = %s\n", same("h.keep("+low(s.Small)+")")) + closing, false, true
+	}
 	if position == "conversion" {
 		// Beside a refinement the call is the construction: the row of
 		// the form Called. Beside the other kinds it is the builtin's
@@ -142,6 +205,18 @@ func moduleBody(kind string, s Spelling, position, form, declared string) (body 
 		return conversion(s.Name, s.Name, low(s.Small), same), false, true
 	}
 	return program(s.Name, "", position, s.Name, low(s.Small), same)
+}
+
+// moduleLead is what a position writes before the declarations of the file
+// its text stands in, an import, and the files of the package it imports.
+// Only a sealed signature has one: imports precede declarations
+// (docs/spec/83-modules.md section 3).
+func moduleLead(s Spelling, position string) (lead string, files map[string]string) {
+	if position != "sealed-signature" {
+		return "", nil
+	}
+	lead = fmt.Sprintf("h: { keep: (%s) -> %s } = import(\"%s\")\n", s.Name, s.Name, SealedPath)
+	return lead, map[string]string{"lib/lib.oak": fmt.Sprintf("package lib\n\npub keep: (x: %s): %s = x\n", s.Name, s.Name)}
 }
 
 // moduleMain splits a row's text at its last line, `main: (): i32 = ...`.
@@ -155,22 +230,32 @@ func moduleMain(body string) (rest, result string) {
 }
 
 // module places a row's text. declared is the name the declaration stands
-// under and decl its line.
-func module(placement string, s Spelling, declared, decl, body string) map[string]string {
+// under and decl its line; lead is the import the text's file begins with,
+// where the position has one, and more the files of the package it names.
+func module(placement string, s Spelling, declared, decl, body, lead string, more map[string]string) map[string]string {
 	files := map[string]string{"oak.mod": "module " + ModulePath + "\noak 0.1.0\n"}
+	for name, text := range more {
+		files[name] = text
+	}
 	rest, result := moduleMain(body)
+	// first is the lead as the first lines of a file, and next as a line
+	// after the file's own import.
+	first, next := "", ""
+	if lead != "" {
+		first, next = lead+"\n", lead
+	}
 	switch placement {
 	case SingleFile:
-		files["main.oak"] = "package main\n\n" + decl + body
+		files["main.oak"] = "package main\n\n" + first + decl + body
 	case RootDeclares:
 		// The second package writes the builtin's name in a signature of
 		// its own, and the root sends a value of the builtin through it.
 		files["other/other.oak"] = fmt.Sprintf("package other\n\npub echo: (x: %s): %s = x\n", s.Name, s.Name)
-		files["main.oak"] = "package main\n\nimport(\"" + ModulePath + "/other\")\n\n" + decl + rest +
+		files["main.oak"] = "package main\n\nimport(\"" + ModulePath + "/other\")\n" + next + "\n" + decl + rest +
 			"inner: (): i32 = " + result + "\n" +
 			fmt.Sprintf("main: (): i32 {\n  v: %s = %s\n  w: %s = other.echo(v)\n  (%s) ? inner() | 9\n}\n", s.Name, low(s.Small), s.Name, low(s.Same("w")))
 	case InPackage:
-		files["m/m.oak"] = "package m\n\npub " + decl + rest + "pub run: (): i32 = " + result + "\n"
+		files["m/m.oak"] = "package m\n\n" + first + "pub " + decl + rest + "pub run: (): i32 = " + result + "\n"
 		files["main.oak"] = "package main\n\nimport(\"" + ModulePath + "/m\")\n\nmain: (): i32 = m.run()\n"
 	case Selective, Opened:
 		files["m/m.oak"] = "package m\n\npub " + decl + "pub one: (): i32 = 1\n"
@@ -178,7 +263,7 @@ func module(placement string, s Spelling, declared, decl, body string) map[strin
 		if placement == Opened {
 			imported = "open import(\"" + ModulePath + "/m\")"
 		}
-		files["main.oak"] = "package main\n\n" + imported + "\n\n" + rest +
+		files["main.oak"] = "package main\n\n" + imported + "\n" + next + "\n" + rest +
 			"inner: (): i32 = " + result + "\nmain: (): i32 = one() == 1 ? inner() | 9\n"
 	default:
 		panic("builtinnamed: no module placement " + placement)
@@ -202,11 +287,12 @@ func ModuleRows() []ModuleRow {
 							continue
 						}
 						twin, _, _ := moduleBody(kind, s, position, form, own)
+						lead, more := moduleLead(s, position)
 						rows = append(rows, ModuleRow{
 							Name: strings.Join([]string{placement, kind, s.Name, position, form}, "."),
 							Kind: kind, Spelling: s.Name, Position: position, Form: form, Placement: placement, Base: s.Base,
-							Named: module(placement, s, s.Name, declaration(kind, s.Name, s.Base), named),
-							Twin:  module(placement, s, own, declaration(kind, own, s.Base), twin),
+							Named: module(placement, s, s.Name, declaration(kind, s.Name, s.Base), named, lead, more),
+							Twin:  module(placement, s, own, declaration(kind, own, s.Base), twin, lead, more),
 							Value: value,
 						})
 					}
@@ -249,8 +335,8 @@ func ModuleCycleRows() []ModuleRow {
 				rows = append(rows, ModuleRow{
 					Name: strings.Join([]string{placement, Refinement, s.Name, position, AsDeclared}, "."),
 					Kind: Refinement, Spelling: s.Name, Position: position, Form: AsDeclared, Placement: placement, Base: s.Name,
-					Named: module(placement, s, s.Name, texts[position][0], body),
-					Twin:  module(placement, s, own, texts[position][1], body),
+					Named: module(placement, s, s.Name, texts[position][0], body, "", nil),
+					Twin:  module(placement, s, own, texts[position][1], body, "", nil),
 				})
 			}
 		}

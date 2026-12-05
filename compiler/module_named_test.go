@@ -14,6 +14,7 @@ import (
 
 	"github.com/SCKelemen/oak/internal/builtinnamed"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 const (
@@ -259,10 +260,24 @@ func checkModuleNamed(t *testing.T) []moduleNamedResult {
 // The rows of a protocol beside a refinement under `u32` in the root are
 // counted and not held (moduleNamedGeneratedCall).
 //
+// A type is read through the forms that hold another type inside them,
+// and the table has a position for each that a package can use: a
+// function type, a record type written in place, the signature an import
+// is sealed to, and the kind of a value parameter.
+//
 // Four spellings run by default. The whole table runs on request:
 //
 //	OAK_BUILTINNAMED=all go test ./compiler -run TestAModuleReadsABuiltinsNameAsOneFileDoes -count=1
 func TestAModuleReadsABuiltinsNameAsOneFileDoes(t *testing.T) {
+	// After the colon of a type parameter the checker asks its integer
+	// kinds by their spelling and takes any other name for a requirement
+	// the program declares, so the table has rows of that position under
+	// the kinds alone, and its list of them is the checker's.
+	for _, spelling := range builtinnamed.Spellings() {
+		if builtinnamed.ValueParameterKind(spelling.Name) != typechecker.ConstParameterKind(spelling.Name) {
+			t.Errorf("%s: the table says %v that it is the kind of a value parameter, and the checker %v", spelling.Name, builtinnamed.ValueParameterKind(spelling.Name), typechecker.ConstParameterKind(spelling.Name))
+		}
+	}
 	results := checkModuleNamed(t)
 	counts := map[string]int{}
 	classes := make([]string, len(results))
