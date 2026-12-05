@@ -84,7 +84,18 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 			}
 			switch e := expr.(type) {
 			case *ast.Identifier:
-				if params[e.Value] || byName[e.Value] == nil || (adt.Name != nil && e.Value == adt.Name.Value) {
+				if params[e.Value] {
+					return
+				}
+				// A declaration of the root under a builtin type's name
+				// stands under an internal spelling (ast.GivenUpName), and
+				// so does the declaration that a builtin's name written
+				// inside it is followed to.
+				name, under := e.Value, adt.Name != nil && builtinTypeNames[adt.Name.Value]
+				if adt.Name != nil && builtinTypeNames[name] && gaveUpABuiltinTypesName(adt.Name.Value) {
+					name, under = ast.GivenUpName(name), true
+				}
+				if byName[name] == nil || (adt.Name != nil && name == adt.Name.Value) {
 					return
 				}
 				// A name the resolver reads as a builtin type is that type
@@ -94,15 +105,15 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 				// for a cycle (findByValueCycle), the rule is applied where
 				// the name is written in a declaration under a name of its
 				// own.
-				if builtinTypeNames[e.Value] && adt.Name != nil && !builtinTypeNames[adt.Name.Value] {
+				if builtinTypeNames[e.Value] && adt.Name != nil && !under {
 					return
 				}
-				if !seen[e.Value] {
-					seen[e.Value] = true
-					refs.names = append(refs.names, e.Value)
+				if !seen[name] {
+					seen[name] = true
+					refs.names = append(refs.names, name)
 				}
 				if stored {
-					refs.stored[e.Value] = true
+					refs.stored[name] = true
 				}
 			case *ast.RecordLiteral:
 				for _, f := range e.FieldOrder {
@@ -454,12 +465,26 @@ func (tc *TypeChecker) builtinNameInside(within, written string) (string, bool) 
 	if builtinTypeNames[within] {
 		return written, true
 	}
+	// The root's declaration under a builtin type's name stands under an
+	// internal spelling, and so does its declaration of the spelling
+	// written (ast.GivenUpName, compiler/builtin_shadow.go): the search
+	// is what it was in one file.
+	if gaveUpABuiltinTypesName(within) {
+		return ast.GivenUpName(written), true
+	}
 	if path, name, mangled := modules.Demangle(within); mangled && builtinTypeNames[name] {
 		if internal, bound := tc.packageRenames[path][written]; bound {
 			return internal, true
 		}
 	}
 	return "", false
+}
+
+// gaveUpABuiltinTypesName reports the internal name of a declaration of
+// the root under a builtin type's name (ast.GivenUpName).
+func gaveUpABuiltinTypesName(internal string) bool {
+	name, givenUp := ast.GivenUp(internal)
+	return givenUp && builtinTypeNames[name]
 }
 
 func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool, builtinNameInside func(within, written string) (string, bool)) []string {

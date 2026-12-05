@@ -371,7 +371,7 @@ func (tc *TypeChecker) notConstantBecause(expr ast.Expression, binding string) s
 			return "the initializer makes a call, which runs when the program does"
 		}
 		if len(e.Arguments) == 1 {
-			switch callee.Value {
+			switch writtenCallee(callee.Value) {
 			case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
 				return tc.notConstantBecause(e.Arguments[0], binding)
 			}
@@ -552,7 +552,7 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 		if !isIdent || len(e.Arguments) != 1 {
 			return false
 		}
-		switch ident.Value {
+		switch writtenCallee(ident.Value) {
 		case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
 			return isConstantExpression(e.Arguments[0])
 		}
@@ -592,10 +592,11 @@ func IsFoldedConversion(call *ast.InvocationExpression) bool {
 	if !isIdent || len(call.Arguments) != 1 {
 		return false
 	}
-	if IsFloatName(ident.Value) {
+	name := writtenCallee(ident.Value)
+	if IsFloatName(name) {
 		return true
 	}
-	_, op, _, ok := ConversionParts(ident.Value)
+	_, op, _, ok := ConversionParts(name)
 	return ok && op != "checked"
 }
 

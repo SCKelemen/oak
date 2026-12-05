@@ -1124,10 +1124,28 @@ func (tc *TypeChecker) GetPtrSize() int {
 	return tc.ptrSize
 }
 
+// scopeAliases are the builtin type names the checker's first scope holds
+// as type names of its own, each with its carrier: `byte` is `u8`.
+var scopeAliases = map[string]string{"byte": "u8"}
+
+// ScopeAlias reports a builtin type's name that the checker's first scope
+// holds for itself (addBuiltinTypeAliases). A binding a program declares
+// under such a name is a second declaration of the name (OAK-T1003),
+// where a binding under any other builtin type's name is accepted
+// (docs/spec/83-modules.md section 3.4, "a value named like a primitive
+// type"). A pass that gives a declaration under a builtin's name another
+// spelling asks here first, so that it does not take the refusal away
+// (compiler/builtin_shadow.go).
+func ScopeAlias(name string) bool {
+	_, held := scopeAliases[name]
+	return held
+}
+
 // addBuiltinTypeAliases adds builtin type aliases to the type environment
 func (tc *TypeChecker) addBuiltinTypeAliases() {
-	// byte is an alias for u8
-	tc.env.SetTypeName("byte", &PrimitiveType{Name: "u8"})
+	for alias, carrier := range scopeAliases {
+		tc.env.SetTypeName(alias, &PrimitiveType{Name: carrier})
+	}
 }
 
 // Errors returns errors as strings for backward compatibility
@@ -3175,7 +3193,7 @@ func literalOffset(expr ast.Expression) (uint64, bool) {
 		return uint64(e.Value), true
 	case *ast.InvocationExpression:
 		if len(e.Arguments) == 1 {
-			if ident, isIdent := e.Function.(*ast.Identifier); isIdent && conversionPrimitives[ident.Value] != 0 {
+			if ident, isIdent := e.Function.(*ast.Identifier); isIdent && conversionPrimitives[writtenCallee(ident.Value)] != 0 {
 				return literalOffset(e.Arguments[0])
 			}
 		}
@@ -4761,7 +4779,19 @@ func (tc *TypeChecker) uniformCallee(recvType Type, member *ast.Identifier) (str
 		// compiler's own, written for the root.
 		site = tc.rootPackage
 	}
-	if callee := tc.labelSpelling(site, name, visible); visible(callee) && tc.namedIn(site, callee, name) {
+	callee := tc.labelSpelling(site, name, visible)
+	found := visible(callee)
+	if !found && callee == name {
+		// A record or a value the root declares under the label's name
+		// stands under an internal spelling where the name is a builtin's
+		// (ast.GivenUpName), and is what made the name visible here under
+		// the spelling the program wrote: the call is then the plain call
+		// the form stands for, which such a declaration does not take.
+		if internal, givenUp := tc.gaveUp(site, name); givenUp {
+			found = visible(internal)
+		}
+	}
+	if found && tc.namedIn(site, callee, name) {
 		return callee, true
 	}
 	typeName := ""
@@ -4814,6 +4844,15 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 	}
 	if renames, elaborated := tc.packageRenames[site]; elaborated {
 		if internal, renamed := renames[name]; renamed {
+			// A declaration that gave the name up is called by it only
+			// where it is a refinement, whose construction a call of
+			// the name is (ast.GivenUpName): beside any other the call is
+			// the builtin's, after a dot as before one.
+			if _, givenUp := ast.GivenUp(internal); givenUp {
+				if _, constructed := tc.refinements[internal]; !constructed {
+					return name
+				}
+			}
 			return internal
 		}
 		return name
@@ -4827,12 +4866,32 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 		if _, bound := tc.env.Get(shadow); bound {
 			return shadow
 		}
+		if _, constructed := tc.refinements[ast.GivenUpName(name)]; constructed {
+			return ast.GivenUpName(name)
+		}
 		return name
 	}
 	if internal := modules.Mangle(site, name); visible(internal) {
 		return internal
 	}
 	return name
+}
+
+// gaveUp is the internal name of the declaration that the package site
+// gave the name up for, where it did (ast.GivenUpName): the root's, in a
+// program of packages and in a bare source.
+func (tc *TypeChecker) gaveUp(site, name string) (string, bool) {
+	if renames, elaborated := tc.packageRenames[site]; elaborated {
+		internal, renamed := renames[name]
+		if _, givenUp := ast.GivenUp(internal); renamed && givenUp {
+			return internal, true
+		}
+		return "", false
+	}
+	if site == "" {
+		return ast.GivenUpName(name), true
+	}
+	return "", false
 }
 
 // namedIn reports whether callee, the spelling labelSpelling gave the label

@@ -406,7 +406,7 @@ func (tc *TypeChecker) layoutConstant(expr ast.Expression) bool {
 			return true
 		}
 		// Primitive constructors over constants: u32(16).
-		if _, isPrim := conversionPrimitives[ident.Value]; isPrim && len(e.Arguments) == 1 {
+		if _, isPrim := conversionPrimitives[writtenCallee(ident.Value)]; isPrim && len(e.Arguments) == 1 {
 			return tc.layoutConstant(e.Arguments[0])
 		}
 	}

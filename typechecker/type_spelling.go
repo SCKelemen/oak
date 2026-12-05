@@ -63,7 +63,11 @@ func (tc *TypeChecker) spellPair(first, second Type) (string, string) {
 func (tc *TypeChecker) spellTypes(types []Type) ([]string, bool) {
 	spellings := make([]string, len(types))
 	for i, typ := range types {
-		spellings[i] = fmt.Sprint(typ)
+		// As the program spells it: a type the root declares under a
+		// builtin's name stands under an internal spelling
+		// (ast.GivenUpName), and is one of the two types a diagnostic
+		// then prints alike.
+		spellings[i] = ast.SourceSpelling(fmt.Sprint(typ))
 	}
 	qualified := false
 	done := make([]bool, len(types))

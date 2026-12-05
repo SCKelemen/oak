@@ -445,7 +445,14 @@ func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresen
 		if rep, ok := semir.FieldRepresentations[name.Value]; ok {
 			return rep, nil
 		}
-		if declared := m.declared[name.Value]; declared != nil {
+		// The declaration under the name is the root's, which holds it
+		// under an internal spelling (ast.GivenUpName), or a source's
+		// that was read without one.
+		declared := m.declared[name.Value]
+		if declared == nil {
+			declared = m.declared[ast.GivenUpName(name.Value)]
+		}
+		if declared != nil {
 			return semir.RecordFieldRepresentation{}, &unplacedBuiltinError{spelled: m.typeSpelling(typeExpr), declared: declared}
 		}
 		return unplaced()
