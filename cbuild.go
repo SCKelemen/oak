@@ -23,7 +23,6 @@ import (
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/buildcache"
-	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/discipline"
@@ -400,16 +399,9 @@ func runCCompiler(command *exec.Cmd, stderr io.Writer, tgt target.Target, drv to
 // A preprocessor that does not answer leaves the names without their
 // definitions.
 func headerNames(tgt target.Target, drv toolchain.Driver, flags []string, cPath, code, words string) *compiler.HeaderNames {
-	names := codegen.StoppedNames(words, filepath.Base(cPath), code)
-	if len(names) == 0 {
-		return nil
-	}
-	macros := map[string]compiler.HeaderMacro{}
-	preprocess := exec.Command(drv.Path, append(append([]string{}, flags...), "-E", "-dD", cPath)...)
-	if listed, err := childproc.Output(preprocess); err == nil {
-		macros = compiler.ReadHeaderMacros(bytes.NewReader(listed), names)
-	}
-	return &compiler.HeaderNames{Target: tgt.String(), Macros: compiler.SortedHeaderMacros(macros, names)}
+	return compiler.StoppedAtHeaderNames(words, filepath.Base(cPath), code, tgt.String(), func() ([]byte, error) {
+		return childproc.Output(exec.Command(drv.Path, append(append([]string{}, flags...), "-E", "-dD", cPath)...))
+	})
 }
 
 // printCStageError prints the error of a C stage. A name of the program

@@ -444,6 +444,20 @@ int main(int argc, char **argv) {
 		cmd.Stdout, cmd.Stderr = &output, &output
 		cfg.processTrace.command("compile", pkg.Dir, cmd)
 		if err := childproc.Run(cmd); err != nil {
+			// A name of the program that a header of the file defines as
+			// a macro stops the C compiler at the name's stop line. The
+			// runner says so as the C stage of a build does, with
+			// OAK-C0601 at the name's declaration, and not in the C
+			// compiler's words about test.c (docs/spec/90-backend.md,
+			// "C identifier mangling").
+			if names := compiler.StoppedAtHeaderNames(output.text(), filepath.Base(cpath), source, linkTarget.String(), func() ([]byte, error) {
+				listing := exec.CommandContext(ctx, cc, append(append([]string{}, flags...), "-E", "-dD", cpath)...)
+				listing.Dir = dir
+				cfg.processTrace.command("preprocess", pkg.Dir, listing)
+				return childproc.Output(listing)
+			}); names != nil {
+				return nil, compilation.RefuseHeaderNames(names)
+			}
 			return nil, fmt.Errorf("C compilation: %w\n%s", err, output.text())
 		}
 		if cacheKey != "" {

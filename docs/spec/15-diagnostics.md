@@ -246,7 +246,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
-| `OAK-C0601` | `compiler.CodeHeaderName` | For the C lane and one target: a value name that the generated C writes as the program spelled it (a variable, a field, a payload member) is an object-like macro of a header the unit includes. The C stage of a build reports it, from the C compiler's own answer; `oak vet` runs no C compiler and accepts the program. | `90-backend.md`, "C identifier mangling" |
+| `OAK-C0601` | `compiler.CodeHeaderName` | For the C lane and one target: a value name that the generated C writes as the program spelled it (a variable, a field, a payload member) is an object-like macro of a header the unit includes. The C stage of a build reports it, from the C compiler's own answer, and so does the runner of `oak test`; `oak vet` runs no C compiler and accepts the program. | `90-backend.md`, "C identifier mangling" |
 | `OAK-C0602` | `compiler.CodeHostExport` | For the C lane: the symbol of an `export` is a function of the host that the generated C names. The unit's text binds it by an assembler label or calls it, an extern binding of the standard library names it, the harness of a test build calls it, or, in a hosted unit, it is one of the five functions a C compiler calls on its own (`memcpy`, `memmove`, `memset`, `memcmp`, `bzero`). The C stage reports it once the unit is emitted; `oak vet` generates no code and accepts the program. | `92-ffi.md` §2.9.3 |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
@@ -1350,8 +1350,10 @@ and the discipline to that corpus
 (`TestEveryDeclaredSemanticDiagnosticHasEvidence` reads the constants of
 those three packages). Its evidence is `header_names_cli_test.go`, which
 drives `oak build` and `oak run` on a macro of the test's own and on
-names the host's preprocessor reports, and the table of
-`codegen/header_names_e2e_test.go`.
+names the host's preprocessor reports, the table of
+`codegen/header_names_e2e_test.go`, and
+`TestANameAHeaderDefinesIsRefusedUnderTest` of `./testrunner`, which runs
+`oak test` on a package with such a name.
 
 ### 2026-12-05: a stage reads a call as the checker bound it
 

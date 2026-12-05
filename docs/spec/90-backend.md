@@ -2122,8 +2122,12 @@ error[OAK-C0601]: main.oak:15:5: the local sv_onstack of main is a macro of a he
 ```
 
 Any other failure of the C compiler passes its words through as it wrote
-them, and so do the warnings of a compile that succeeds. A unit written
-out with `--emit-c` carries the lines to whoever compiles it.
+them, and so do the warnings of a compile that succeeds. The runner of
+`oak test` compiles a file of its own, which holds the unit inside its
+harness, and reads the C compiler's words through the same function
+(`compiler.StoppedAtHeaderNames`): a package under test is refused with
+the same diagnostic. A unit written out with `--emit-c` carries the lines
+to whoever compiles it.
 
 Which names are refused is a fact of the target's headers. `sv_onstack`
 is refused for darwin/arm64 and is an ordinary name for linux/musl, which

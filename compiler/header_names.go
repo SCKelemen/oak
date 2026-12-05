@@ -21,6 +21,7 @@ package compiler
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"sort"
@@ -143,6 +144,47 @@ type HeaderNames struct {
 
 func (e *HeaderNames) Error() string {
 	return (&DiagnosticError{Phase: headerNamesPhase, Diagnostics: headerNameDiagnostics(nil, e)}).Error()
+}
+
+// StoppedAtHeaderNames reads the words of a C compiler that stopped at a
+// file which holds a unit, for the names of the program it stopped at
+// (codegen.StoppedNames), and asks the preprocessor, once, what each of
+// them is defined as and where. file is the C file's name as the compiler
+// prints it, text what the file holds, and preprocess runs the same
+// compiler over the file with `-E -dD`, which writes it with every
+// `#define` in its place under the line marker of the header that has it.
+// The result is nil when the compiler stopped at no name of the program:
+// the failure is then its own to explain. A preprocessor that does not
+// answer leaves the names without their definitions.
+//
+// Every command that compiles a unit by itself reads the C compiler's
+// words through this function: the C stage of `oak build`, `oak run` and
+// `oak install` (cbuild.go), and the runner of `oak test`, whose file holds
+// the unit inside its harness (testrunner/native.go).
+func StoppedAtHeaderNames(words, file, text, target string, preprocess func() ([]byte, error)) *HeaderNames {
+	names := codegen.StoppedNames(words, file, text)
+	if len(names) == 0 {
+		return nil
+	}
+	macros := map[string]HeaderMacro{}
+	if listed, err := preprocess(); err == nil {
+		macros = ReadHeaderMacros(bytes.NewReader(listed), names)
+	}
+	return &HeaderNames{Target: target, Macros: SortedHeaderMacros(macros, names)}
+}
+
+// RefuseHeaderNames places the names a C compiler stopped at in the
+// program of this compilation, for a command that compiled the unit
+// without the output of the stage that emitted it (the runner of
+// `oak test` takes the unit's text alone). The program is lowered again
+// for its declarations; where that fails the names are reported without a
+// place.
+func (comp Compilation) RefuseHeaderNames(names *HeaderNames) error {
+	var root *ast.Program
+	if lowered, err := comp.Lower().Get(); err == nil && lowered != nil {
+		root = lowered.Root
+	}
+	return &DiagnosticError{Phase: headerNamesPhase, Diagnostics: headerNameDiagnostics(root, names)}
 }
 
 // RefuseHeaderNames gives the error of a C stage its place in the
