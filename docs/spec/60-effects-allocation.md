@@ -154,6 +154,11 @@ analysis:
   that is named like a primitive type and holds a function, `u8(n)` is
   the conversion, and was charged as a call through the value, whose
   effects nothing knows (`OAK-E0103`).
+  The call of an instance of a generic function is a call of the
+  instance by name where the checker's record says a value: for a
+  constrained function declared inside a body the record is the one of
+  the name the body declares (`83-modules.md` §3.4), and the instance is
+  a function of the program, called under a name no program can write.
   The value's reachable effects — declared clauses, the operations it
   calls (§2), rows of the values it calls, transitively through its callees
   after specialization — must all lie in the row, and must be known: a
