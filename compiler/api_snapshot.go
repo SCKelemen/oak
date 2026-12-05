@@ -836,7 +836,7 @@ func canonicalTypeExpression(expression ast.Expression) (string, error) {
 		}
 		if value.TypeForm == ast.IndexGenericType {
 			if intLit, ok := value.Index.(*ast.IntegerLiteral); ok {
-				return appendGenericArgumentCanonical(base, strconv.FormatInt(intLit.Value, 10)), nil
+				return appendGenericArgumentCanonical(base, typechecker.ValueArgumentAtom(intLit)), nil
 			}
 			arg, err := canonicalTypeExpression(value.Index)
 			if err != nil {
@@ -1184,7 +1184,8 @@ func canonicalCheckedType(typ typechecker.Type) string {
 		}
 		return "#" + strconv.Itoa(value.ID)
 	case *typechecker.ConstIntType:
-		return strconv.FormatInt(value.Value, 10)
+		// The number the program wrote (docs/spec/20-types.md section 11.0).
+		return value.String()
 	case *typechecker.AtomicType:
 		return "Atomic[" + canonicalCheckedType(value.Element) + "]"
 	case *typechecker.CType, *typechecker.SimdType, *typechecker.MmioRegisterType:
