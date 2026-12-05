@@ -1350,6 +1350,27 @@ No code is new and none is renumbered.
 | `OAK-R0305`, for the record of the payload | `OAK-M0301`, as without the declaration | A record payload with a field of `int`, `uint`, `ptr` or `uptr` beside a refinement of `u8` declared under the name |
 | accepted; `oak protocol --tla` writes a module of another machine | accepted; the module is the one written without the declaration | A payload, a field of a record payload or a field of the data annotated with a builtin type's name, beside a refinement or a struct declared under it: the payload's domain was the refinement's set (`To == {value \in -128..127 : (value > 5)}` for `set(to: u8)` beside `u8: type = i8 where value > 5`), a field of the data was typed as the struct's record set |
 
+### 2026-12-05: a builtin type's name is read in a package as in one file
+
+Written alone where a type stands, a builtin type's name is the builtin,
+whatever the program declares under it (`20-types.md` §11.0c). The pass
+that elaborates a package took every identifier spelled like a declaration
+of the package, or like a name the file imports, for that declaration, so
+one text had two meanings by the package it stood in (requests note,
+D85). The pass leaves the name as written where a type stands, and where
+it is called beside a declaration that is no refinement (`83-modules.md`
+§7). The verdict of one file is the one kept. No code is new and none is
+renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| a type error of the declaration (`OAK-T1101`, `OAK-T0603` and others) | accepted, as in one file | A text that writes a builtin type's name alone where a type stands and stores a value of the builtin, in a package that is not the root and declares a type under the name, or in a file that imports the name or opens its package: `held: u8` with 3 beside `u8: type = u16 where value > 5` |
+| accepted, with the declaration's width | `OAK-T1501`, as in one file | The same text with a value only the declaration holds: `held: u8` with 300 |
+| `OAK-T1001` | accepted, as in one file | A call of the name beside a declaration that is no refinement (a struct, a sum type, a type that is another type), in such a package or file: the builtin's conversion |
+| accepted, or refused by the declaration's predicate | `OAK-M0107` | A file that imports the name and writes it only where a type stands: nothing of the import is used |
+| `OAK-T0602` | accepted | A refinement in such a package or file whose base is written with a builtin type's name that the file imports: the base is the builtin |
+| `OAK-T1101`, `OAK-T0102`, `OAK-T0000`, `OAK-M0113` | accepted, as in one file | The name inside a type written in such a package or file: a parameter or the result of a function type (`(u8) -> u8`), the integer kind of a value parameter (`[N: u8]`), a field of a record type written in place (`{ rest \| held: u8 }`), a member of the signature an import is sealed to |
+
 ### 2026-12-04: a command does not write over what it read
 
 A command wrote the path it was given over a file it had just read: `oak

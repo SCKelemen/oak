@@ -1,0 +1,29 @@
+// Written alone where a type stands, a builtin type's name is the builtin,
+// whatever the program declares under it (docs/spec/20-types.md section
+// 11.0c), in every package: the pass that gives a package's declarations
+// their internal names leaves the name as it is written there
+// (docs/spec/83-modules.md section 7). The field `held: u8` below is a
+// byte, and 3 is a value of it. Found after the review: in a package that
+// is not the root the pass rewrote every `u8` to the package's
+// declaration, so the field was the refinement, and the program was
+// refused (OAK-T0603, literal 3 is outside the refinement) where the same
+// declarations in one file give 42.
+// finding: library-language-requests-2026-11 D85
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+module m {
+  pub u8: type = u16 where value > 5
+  pub Rec: type = struct { x: i16, held: u8 }
+  pub holds: (v: u8): Bool {
+    r: Rec = Rec { x: 1, held: v }
+    r.held == v
+  }
+}
+
+kept: theorem (v: u8) { m.holds(v) }
+
+main: (): i32 = (m.holds(3) && m.holds(200)) ? 42 | 7

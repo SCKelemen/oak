@@ -600,6 +600,12 @@ cases/post-review/d84-element-of-a-parameter-under-a-types-name.oak	built	42	e3b
 cases/post-review/d84-field-of-a-pattern-binder-under-a-compositions-name.oak	built	42	e3b0c44298
 cases/post-review/d84-field-of-a-pattern-binder-under-a-record-types-name.oak	built	42	e3b0c44298
 cases/post-review/d84-kernel-array-read-by-its-lane-under-a-types-name.oak	built	42	e3b0c44298
+cases/post-review/d85-call-of-a-builtin-beside-a-struct-in-a-package.oak	built	42	e3b0c44298
+cases/post-review/d85-field-of-a-builtin-in-a-package-that-declares-the-name.oak	built	42	e3b0c44298
+cases/post-review/d85-refinement-over-its-own-builtin-name-in-a-package.oak	refused-oak	-	-
+cases/post-review/d85-size-of-a-builtin-in-a-package-that-declares-the-name.oak	built	42	e3b0c44298
+cases/post-review/d85-two-refinements-under-each-others-names-in-two-packages.oak	built	42	e3b0c44298
+cases/post-review/d85-value-over-a-builtin-in-a-package-that-declares-the-name.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
