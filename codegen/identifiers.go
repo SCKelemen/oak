@@ -239,15 +239,16 @@ var emitterSymbols = names(`
 // emitterFamilies are the prefixes under oak_ whose every name is the
 // emitter's: names it derives from a declaration (oak_layout_off_Point_x,
 // oak_tramp_ping_pong, oak_const_CLOCK_MONOTONIC, oak_extern_puts), from
-// a value name it writes as the program spelled it
+// the symbol of an export (oak_export_oak_ml_add, emitExportWrappers),
+// from a value name it writes as the program spelled it
 // (oak_name_is_free_total, codegen/name_stops.go), from
 // a C type name, which itself starts with oak_ (oak_eq_oak_Point,
 // oak_refine_oak_Small), or for the host boundary (oak_host_write).
 // A family is as narrow as its generator allows, so that a name the
 // emitter cannot produce (`eq_point`, `host` alone) stays the program's.
 var emitterFamilies = strings.Fields(`
-	atomic_lock_free_ byte_pack_le_ const_ eq_oak_ extern_ field_oak_ host_
-	layout_align_ layout_dense_ layout_models_disagree_ layout_off_
+	atomic_lock_free_ byte_pack_le_ const_ eq_oak_ export_ extern_ field_oak_
+	host_ layout_align_ layout_dense_ layout_models_disagree_ layout_off_
 	layout_size_ name_is_free_ record_oak_ refine_oak_ static_assert_
 	test_host_ time_native_ tramp_ union_layout_`)
 

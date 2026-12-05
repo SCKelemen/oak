@@ -135,6 +135,12 @@ type CodeGenerator struct {
 	// externLabelEmitted records that the label macro of the extern
 	// declarations is defined (emitExternPrototype).
 	externLabelEmitted bool
+	// exportedSymbols are the symbols the program's export markers name,
+	// and exportLabelEmitted records that the label macro of their
+	// wrappers is defined (emitExportLabel; docs/spec/92-ffi.md section
+	// 2.9.1).
+	exportedSymbols    map[string]bool
+	exportLabelEmitted bool
 	// globalErrors collects top-level initializers the backend could not
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
@@ -406,9 +412,17 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	// declaration of a function is written (linkage).
 	cg.assemblyLinked = cg.nativeAsm || len(cg.asmFunctions) > 0 || programCarriesAssembly(program)
 	cg.boundSymbols = make(map[string]bool)
+	cg.exportedSymbols = make(map[string]bool)
 	for _, stmt := range program.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.ExternSymbol != "" {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok {
+			continue
+		}
+		if fn.ExternSymbol != "" {
 			cg.boundSymbols[fn.ExternSymbol] = true
+		}
+		if exportsSymbol(fn) {
+			cg.exportedSymbols[fn.ExportSymbol] = true
 		}
 	}
 
@@ -417,6 +431,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.targetConstants = make(map[string]*typechecker.TargetConstant)
 	cg.foreignHeaders = nil
 	cg.externLabelEmitted = false
+	cg.exportLabelEmitted = false
 	if tc != nil {
 		seen := map[string]bool{}
 		for _, constant := range tc.TargetConstants() {
@@ -3592,9 +3607,12 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cg.emitVectorEntryPrototype(fn)
 		}
 		// An explicit C ABI export is a second entry point with the
-		// declared symbol (docs/spec/92-ffi.md section 2.9).
-		if fn.ExportSymbol != "" {
-			cg.write(fmt.Sprintf("%s %s( %s );\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
+		// declared symbol (docs/spec/92-ffi.md section 2.9): a wrapper
+		// under an identifier of the emitter's, bound to the symbol by a
+		// label (emitExportWrappers).
+		if exportsSymbol(fn) && typechecker.ValidCSymbol(fn.ExportSymbol) {
+			cg.emitExportLabel()
+			cg.write(fmt.Sprintf("%s %s( %s ) __asm__(OAK_EXPORT_LABEL(%q));\n", returnType, exportWrapperName(fn.ExportSymbol), cg.cParameterList(fn), fn.ExportSymbol))
 		}
 	}
 	if emitted {
@@ -3621,18 +3639,71 @@ func (cg *CodeGenerator) cParameterList(fn *ast.FunctionStatement) string {
 	return strings.Join(parts, ", ")
 }
 
+// exportsSymbol reports a function an export marker gives a C symbol of
+// its own: the ones emitExportWrappers defines a wrapper for.
+func exportsSymbol(fn *ast.FunctionStatement) bool {
+	return fn != nil && fn.Name != nil && fn.ExportSymbol != "" && fn.Receiver == nil && fn.ExternSymbol == "" && len(fn.TypeParams) == 0
+}
+
+// exportWrapperName is the C identifier of an export's wrapper: the
+// symbol in the emitter's export family (emitterFamilies), so no function
+// or type of a program is spelled like it. The symbol is a C identifier
+// the checker held to its grammar, and stands in the name as it is.
+func exportWrapperName(symbol string) string {
+	return "oak_export_" + symbol
+}
+
+// exportLabelPrelude precedes the first export of a unit, and the first
+// extern binding of a symbol the unit exports. The macro spells a symbol
+// as the assembler knows it: the target's user-label prefix ("_" on
+// Mach-O, nothing on ELF and Wasm), then the symbol, which is given as a
+// string. No macro of a header reaches a string, so the label is the
+// symbol the program wrote. The label of an extern binding
+// (OAK_EXTERN_LABEL) takes its symbol as a token for the opposite reason:
+// a host may redirect a binding with a definition of its own.
+const exportLabelPrelude = `/* C ABI exports (docs/spec/92-ffi.md section 2.9): each wrapper is defined
+   under Oak's own identifier and bound to its symbol by an assembler label
+   that holds the symbol as a string, so the object defines the symbol the
+   program asked for, whatever a header above makes of its spelling */
+#ifndef __USER_LABEL_PREFIX__
+#error "C ABI exports (export) need assembler labels: build the emitted C with GCC or Clang"
+#endif
+#define OAK_EXPORT_LABEL__(x) #x
+#define OAK_EXPORT_LABEL_(x) OAK_EXPORT_LABEL__(x)
+#define OAK_EXPORT_LABEL(symbol) OAK_EXPORT_LABEL_(__USER_LABEL_PREFIX__) symbol
+`
+
+// emitExportLabel defines the label macro of the exports, once for a
+// unit, before the first declaration that uses it.
+func (cg *CodeGenerator) emitExportLabel() {
+	if !cg.exportLabelEmitted {
+		cg.write(exportLabelPrelude)
+		cg.exportLabelEmitted = true
+	}
+}
+
 // emitExportWrappers defines every explicit C ABI export
-// (docs/spec/92-ffi.md section 2.9) as a forwarding function under its
+// (docs/spec/92-ffi.md section 2.9) as a forwarding function bound to its
 // declared symbol: the Oak-internal definition keeps the elaborator's name
 // for Oak callers, and the wrapper, one call the C compiler inlines, is the
 // stable symbol a C consumer links. The type checker has already rejected
 // symbols that are not C identifiers or that collide (OAK-F0108/F0109); the
 // backend re-checks the grammar before emitting.
+//
+// The wrapper is not spelled under the symbol. It stands under an
+// identifier of the emitter's (exportWrapperName), and its declaration
+// among the prototypes binds that identifier to the symbol by an assembler
+// label that holds the symbol as a string (emitFunctionPrototypes,
+// exportLabelPrelude). Spelled as an identifier, the symbol was the
+// headers' to change: `export("sv_onstack")` beside the <stdlib.h> of
+// macOS, which defines sv_onstack as sv_flags, defined the symbol
+// sv_flags, and a symbol that a header defines as a function-like macro
+// stopped the C compiler at the wrapper.
 func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 	emitted := false
 	for _, stmt := range program.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil || fn.ExportSymbol == "" || fn.Receiver != nil || fn.ExternSymbol != "" || len(fn.TypeParams) != 0 {
+		if !ok || !exportsSymbol(fn) {
 			continue
 		}
 		if !typechecker.ValidCSymbol(fn.ExportSymbol) {
@@ -3651,7 +3722,7 @@ func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 		for _, param := range fn.Parameters {
 			args = append(args, cg.cVariable(param.Name.Value))
 		}
-		cg.write(fmt.Sprintf("%s %s( %s ) {\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
+		cg.write(fmt.Sprintf("%s %s( %s ) {\n", returnType, exportWrapperName(fn.ExportSymbol), cg.cParameterList(fn)))
 		if returnType == "void" {
 			cg.write(fmt.Sprintf("  %s( %s );\n}\n", cg.cFunctionName(fn.Name.Value), strings.Join(args, ", ")))
 		} else {

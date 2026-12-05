@@ -908,13 +908,22 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 	if len(parameters) != 0 {
 		list = strings.Join(parameters, ", ")
 	}
+	// A binding of a symbol the program itself exports names that export:
+	// it takes the export's label, which holds the symbol as a string, so
+	// the two meet under the symbol the program wrote. Any other binding
+	// names a foreign symbol, after macro replacement (externLabelPrelude).
+	label := fmt.Sprintf("OAK_EXTERN_LABEL(%s)", symbol)
+	if cg.exportedSymbols[symbol] {
+		cg.emitExportLabel()
+		label = fmt.Sprintf("OAK_EXPORT_LABEL(%q)", symbol)
+	}
 	callee := cg.externCallee(fn)
 	if !variadic {
-		cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_EXTERN_LABEL(%s));\n", returnType, callee, list, symbol))
+		cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(%s);\n", returnType, callee, list, label))
 		return
 	}
 	declared := cg.externVariadicDeclaration(fn)
-	cg.write(fmt.Sprintf("extern %s %s( %s, ... ) __asm__(OAK_EXTERN_LABEL(%s));\n", returnType, declared, list, symbol))
+	cg.write(fmt.Sprintf("extern %s %s( %s, ... ) __asm__(%s);\n", returnType, declared, list, label))
 	result := "return "
 	if returnType == "void" {
 		result = ""
