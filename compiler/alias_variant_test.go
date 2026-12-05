@@ -32,17 +32,30 @@ type aliasVariantBase struct {
 	// it, and a Bool expression that the value read back as `w` is that
 	// value.
 	declarations, written, value, same string
+	// head is the left side of the declaration and use the type as a use
+	// writes it, where the type has a parameter: `Ow[T]` and `Ow[u16]`.
+	// Each is `Ow` where it is empty.
+	head, use string
+	// named reports that the value names a declaration of the row. A root
+	// that imports the package whole would write that name with the
+	// package before it, in a spelling of its own.
+	named bool
 }
 
 func aliasVariantBases() []aliasVariantBase {
 	return []aliasVariantBase{
-		{"integer", "", "u16", "300", "w == 300"},
-		{"float", "", "f32", "1.5", "w == 1.5"},
-		{"bool", "", "Bool", "true", "w"},
-		{"struct", "Pt: type = struct { a: u16 }\n", "Pt", "Pt { a: 300 }", "w.a == 300"},
-		{"sum", "Sh: type = | Dot | Line: u16\n", "Sh", ".Line(300)", "(w ? .Line(n) => (n == 300) | .Dot => false)"},
-		{"application", "Box[T]: type = struct { v: T }\n", "Box[u16]", "Box { v: 300 }", "w.v == 300"},
-		{"refinement", "Big: type = u16 where value > 5\n", "Big", "Big(300)", "w == 300"},
+		{name: "integer", written: "u16", value: "300", same: "w == 300"},
+		{name: "float", written: "f32", value: "1.5", same: "w == 1.5"},
+		{name: "bool", written: "Bool", value: "true", same: "w"},
+		{name: "struct", declarations: "Pt: type = struct { a: u16 }\n", written: "Pt", value: "Pt { a: 300 }", same: "w.a == 300", named: true},
+		{name: "sum", declarations: "Sh: type = | Dot | Line: u16\n", written: "Sh", value: ".Line(300)", same: "(w ? .Line(n) => (n == 300) | .Dot => false)"},
+		{name: "application", declarations: "Box[T]: type = struct { v: T }\n", written: "Box[u16]", value: "Box { v: 300 }", same: "w.v == 300", named: true},
+		{name: "refinement", declarations: "Big: type = u16 where value > 5\n", written: "Big", value: "Big(300)", same: "w == 300", named: true},
+		// A type that is another type that is another type.
+		{name: "alias", declarations: "A: type = u16\n", written: "A", value: "A.A(300)", same: "(w ? .A(n) => (n == 300))", named: true},
+		// A type with a parameter that is its parameter: every use is an
+		// instance, a copy of the declaration under a name of its own.
+		{name: "parameter", written: "T", value: "300", same: "w == 300", head: "Ow[T]", use: "Ow[u16]"},
 	}
 }
 
@@ -58,6 +71,10 @@ func aliasVariantForms() []string {
 func aliasVariantBody(base aliasVariantBase, form string) string {
 	var b strings.Builder
 	b.WriteString(base.declarations)
+	use := base.use
+	if use == "" {
+		use = "Ow"
+	}
 	read := "(v ? .Ow(w) => (" + base.same + "))"
 	switch form {
 	case "qualified":
@@ -65,11 +82,11 @@ func aliasVariantBody(base aliasVariantBase, form string) string {
 		fmt.Fprintf(&b, "row: (): Bool {\n  v := Ow.Ow(%s)\n  %s\n}\n", base.value, read)
 	case "expected":
 		// The variant alone, where the position gives its type.
-		fmt.Fprintf(&b, "row: (): Bool {\n  v: Ow = .Ow(%s)\n  %s\n}\n", base.value, read)
+		fmt.Fprintf(&b, "row: (): Bool {\n  v: %s = .Ow(%s)\n  %s\n}\n", use, base.value, read)
 	case "argument":
-		fmt.Fprintf(&b, "keep: (x: Ow): Bool = (x ? .Ow(w) => (%s))\nrow: (): Bool = keep(.Ow(%s))\n", base.same, base.value)
+		fmt.Fprintf(&b, "keep: (x: %s): Bool = (x ? .Ow(w) => (%s))\nrow: (): Bool = keep(.Ow(%s))\n", use, base.same, base.value)
 	case "result":
-		fmt.Fprintf(&b, "make: (): Ow = .Ow(%s)\nrow: (): Bool {\n  v := make()\n  %s\n}\n", base.value, read)
+		fmt.Fprintf(&b, "make: (): %s = .Ow(%s)\nrow: (): Bool {\n  v := make()\n  %s\n}\n", use, base.value, read)
 	case "qualified-pattern":
 		fmt.Fprintf(&b, "row: (): Bool {\n  v := Ow.Ow(%s)\n  (v ? Ow.Ow(w) => (%s))\n}\n", base.value, base.same)
 	default:
@@ -82,16 +99,27 @@ func aliasVariantBody(base aliasVariantBase, form string) string {
 // aliasVariantPlacements are the places of a row's text in a module: the
 // root as one file, which every other is held to; the root beside a
 // second package; a package that is not the root; a root that imports the
-// type by name; a root that opens the type's package; and a module
-// declared inside the root's one file.
+// type by name; a root that opens the type's package; a module declared
+// inside the root's one file; and a root that imports the type's package
+// whole and writes the type with the package before it (`m.Ow.Ow(300)`,
+// `v: m.Ow = .Ow(300)`).
 func aliasVariantPlacements() []string {
-	return []string{"single-file", "root-declares", "package", "selective", "open", "nested"}
+	return []string{"single-file", "root-declares", "package", "selective", "open", "nested", "qualified"}
 }
 
-// aliasVariantModule places a row's text.
+// aliasVariantUnqualified finds the type's name where a row writes it as
+// a type: not after a dot, where it is the label of the variant.
+var aliasVariantUnqualified = regexp.MustCompile(`(^|[^.A-Za-z0-9_])Ow\b`)
+
+// aliasVariantModule places a row's text. It answers nil for a row that
+// the placement has no spelling for.
 func aliasVariantModule(placement string, base aliasVariantBase, form string) map[string]string {
 	files := map[string]string{"oak.mod": "module " + aliasVariantPath + "\noak 0.1.0\n"}
-	declaration := "Ow: type = " + base.written + "\n"
+	head := base.head
+	if head == "" {
+		head = "Ow"
+	}
+	declaration := head + ": type = " + base.written + "\n"
 	body := aliasVariantBody(base, form)
 	exported := func(text string) string {
 		// Every declaration of the package is exported, so that the root
@@ -131,6 +159,18 @@ func aliasVariantModule(placement string, base aliasVariantBase, form string) ma
 			imported = "open import(\"" + aliasVariantPath + "/m\")"
 		}
 		files["main.oak"] = "package main\n\n" + imported + "\n\n" + strings.TrimPrefix(body, base.declarations) + "main: (): i32 = one() == 1 ? run() | 9\n"
+	case "qualified":
+		// A pattern is not written with a package before its type
+		// (`m.Sh.Line(n)` is OAK-P1001 for any sum type), and a value
+		// that names a declaration of the row would be written with the
+		// package before that name: the placement holds the rows whose
+		// one name of the package is the type's.
+		if base.named || form == "qualified-pattern" {
+			return nil
+		}
+		files["m/m.oak"] = "package m\n\n" + exported(declaration+base.declarations) + "pub one: (): i32 = 1\n"
+		text := aliasVariantUnqualified.ReplaceAllString(strings.TrimPrefix(body, base.declarations), "${1}m.Ow")
+		files["main.oak"] = "package main\n\nimport(\"" + aliasVariantPath + "/m\")\n\n" + text + "main: (): i32 = m.one() == 1 ? run() | 9\n"
 	case "nested":
 		var inner []string
 		for _, line := range strings.Split(strings.TrimSuffix(exported(declaration+body), "\n"), "\n") {
@@ -173,10 +213,11 @@ var aliasVariantCode = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
 // or by `.Ow(300)` where the position gives the type, and read by a match
 // on `.Ow(w)` (docs/spec/30-adts-patterns.md). The table declares such a
 // type over each kind of base, makes and reads a value in each form, and
-// places the text six ways: in the root as one file, in the root beside a
-// second package, in a package that is not the root, in a root that
-// imports the type by name, in a root that opens its package, and in a
-// module declared inside the root's file.
+// places the text seven ways: in the root as one file, in the root beside
+// a second package, in a package that is not the root, in a root that
+// imports the type by name, in a root that opens its package, in a module
+// declared inside the root's file, and in a root that imports the package
+// whole and writes the type with the package before it.
 //
 // One text means one thing in every package: the test holds each row to
 // the row of the same text in the root as one file, accepted where that
@@ -189,11 +230,15 @@ func TestATypeThatIsAnotherTypeIsMadeByItsNameInEveryPackage(t *testing.T) {
 	for _, base := range aliasVariantBases() {
 		for _, form := range aliasVariantForms() {
 			for _, placement := range aliasVariantPlacements() {
+				files := aliasVariantModule(placement, base, form)
+				if files == nil {
+					continue
+				}
 				dir := t.TempDir()
 				if keep := os.Getenv(envAliasVariantKeep); keep != "" {
 					dir = filepath.Join(keep, placement+"."+base.name+"."+form)
 				}
-				for name, text := range aliasVariantModule(placement, base, form) {
+				for name, text := range files {
 					path := filepath.Join(dir, filepath.FromSlash(name))
 					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 						t.Fatal(err)
