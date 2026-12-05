@@ -1302,7 +1302,21 @@ own. A query is a call, `size_of[T]()`, and so is a reinterpreting cast,
 like any other and the declaration's, the application of a type
 declared under the name where a type stands (`b: size_of[u32]`) and the
 subscript of a value (`size_of[1]`), whose bracket is then no query's
-bracket either. Beside a parameter or a local of its own function under
+bracket either. A generic refinement under the name of a query or of a
+cast (`size_of[N: u32]: type = u32 where value < N`) is constructed by a
+call of its application, `size_of[50](42)`, and only what the bracket
+holds tells that call from the query. The checker reads the bracket, in
+the pass that gives every application of a generic refinement its
+instance (`20-types.md` §12.1), and one file has three outcomes there:
+an integer literal for each parameter is the construction; a name is
+left without a word, and the call is the query's or the cast's
+(`size_of[T]()`); any other expression is refused in the pass's words
+(`OAK-T0602`), and the call is then read as the language's, which adds
+the cast's own refusal. The elaborator therefore leaves such a callee
+the spelling the program wrote, and the pass asks what that spelling
+means in the package the callee stands in, a declaration of the package
+or one it imports by name: the three outcomes are the checker's in a
+package as in one file. Beside a parameter or a local of its own function under
 the name a callee is read the same way; where that binder holds a
 function, which the checker learns, the checker gives the binder and
 the calls in its scope one name. Before the two were one reading,
