@@ -605,6 +605,17 @@ cases/post-review/d80-derived-equality-of-an-instance-over-f32-beside-a-struct-n
 cases/post-review/d80-derived-equality-of-u8-beside-a-struct-named-u8.oak	refused-oak	-	-
 cases/post-review/d80-derived-equality-over-a-float-member-beside-a-struct-named-f32.oak	refused-oak	-	-
 cases/post-review/d80-reserved-check-beside-a-struct-named-like-a-member.oak	built	42	e3b0c44298
+cases/post-review/d81-constrained-function-of-a-helper-calls-into-a-cycle-of-two.oak	built	42	e3b0c44298
+cases/post-review/d81-constrained-function-of-a-helper-reaches-the-caller-through-a-third.oak	built	42	e3b0c44298
+cases/post-review/d81-constrained-function-of-a-helper-tail-calls-a-constrained-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-constrained-function-of-a-helper-tail-calls-the-helpers-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-function-of-a-helper-under-a-constrained-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-generic-function-of-a-helper-reaches-a-constrained-caller-through-a-third.oak	built	42	e3b0c44298
+cases/post-review/d81-generic-function-of-a-helper-reaches-the-caller-through-a-third.oak	built	42	e3b0c44298
+cases/post-review/d81-generic-function-of-a-helper-tail-calls-a-constrained-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-generic-function-of-a-helper-tail-calls-the-helpers-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-generic-function-of-a-helper-under-a-constrained-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-type-parameter-of-a-declared-function-spelled-like-a-parameter.oak	built	42	e3b0c44298
 cases/post-review/d82-generic-function-of-a-body-with-names-of-its-own.oak	built	42	e3b0c44298
 cases/post-review/d82-generic-function-that-nothing-calls-repeats-a-parameter.oak	refused-oak	-	-
 cases/post-review/d82-local-of-a-generic-function-repeats-a-parameter.oak	refused-oak	-	-

@@ -27,9 +27,18 @@ import (
 // interpreter, built through C and built natively, and the report of the
 // build shows that the helper was expanded: a helper that is left as a
 // call shows nothing.
+//
+// Two of the programs read the name in a function the helper declares.
+// Such a helper keeps its call (inlinableBodyWithScalarLocals), so they
+// show the rule and not the renaming: the report holds no expansion of
+// the helper, and the program gives 42 all the same.
 func TestAnInlinedHelperKeepsTheNamesItDoesNotBind(t *testing.T) {
-	for _, program := range []struct{ name, helper, source string }{
-		{"an intrinsic called above a local of its name", "f", `
+	for _, program := range []struct {
+		name, helper, source string
+		// declares says the helper declares a function, and keeps its call.
+		declares bool
+	}{
+		{name: "an intrinsic called above a local of its name", helper: "f", source: `
 f: (): u32 {
   a: f64 = min(4.5, 2.0)
   min: f64 = 5.0
@@ -38,7 +47,7 @@ f: (): u32 {
 
 main: (): i32 = i32_bits_u32(f())
 `},
-		{"an intrinsic called by a function declared above the local", "f", `
+		{name: "an intrinsic called by a function declared above the local", helper: "f", declares: true, source: `
 f: (): u32 {
   use: (a: f64, b: f64): f64 = min(a, b)
   min: f64 = 5.0
@@ -47,7 +56,7 @@ f: (): u32 {
 
 main: (): i32 = i32_bits_u32(f())
 `},
-		{"an intrinsic called above a function whose parameter has its name", "f", `
+		{name: "an intrinsic called above a function whose parameter has its name", helper: "f", declares: true, source: `
 stand_in: (a: f64, b: f64): f64 = 1000.0
 
 f: (): u32 {
@@ -58,7 +67,7 @@ f: (): u32 {
 
 main: (): i32 = i32_bits_u32(f())
 `},
-		{"another intrinsic", "f", `
+		{name: "another intrinsic", helper: "f", source: `
 f: (): u32 {
   a: f64 = sqrt(4.0)
   sqrt: f64 = 5.0
@@ -67,7 +76,7 @@ f: (): u32 {
 
 main: (): i32 = i32_bits_u32(f())
 `},
-		{"a conversion called above a local of its name", "f", `
+		{name: "a conversion called above a local of its name", helper: "f", source: `
 f: (x: u32): u32 {
   a: u8 = u8_trunc_u32(x)
   u8_trunc_u32: u32 = 35
@@ -76,7 +85,7 @@ f: (x: u32): u32 {
 
 main: (): i32 = i32_bits_u32(f(u32(263)))
 `},
-		{"a library called above a local of its name", "f", `
+		{name: "a library called above a local of its name", helper: "f", source: `
 f: (x: u32): u32 {
   a: u32 = arm64.rev32(arm64.rev32(x))
   arm64: u32 = 1
@@ -93,7 +102,11 @@ main: (): i32 = i32_bits_u32(f(u32(41)))
 			if err != nil {
 				t.Fatalf("the build's check: %v", err)
 			}
-			if _, expanded := decision(report, OptimizationInlineLeaf, opt.Passed, "main", "inlined "+program.helper+" "); !expanded {
+			_, expanded := decision(report, OptimizationInlineLeaf, opt.Passed, "main", "inlined "+program.helper+" ")
+			if program.declares && expanded {
+				t.Fatalf("%s declares a function and is expanded into main: %v", program.helper, report.Remarks)
+			}
+			if !program.declares && !expanded {
 				t.Fatalf("%s is not expanded into main, so the program shows nothing: %v", program.helper, report.Remarks)
 			}
 			checkOnEveryLane(t, name, comp, 42, false)
