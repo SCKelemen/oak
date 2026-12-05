@@ -216,6 +216,124 @@ main: (): i32 {
 	}
 }
 
+// A binder that a clause of the program declares keeps its spelling. A
+// guard, an effect and an initial value of a protocol are spliced into the
+// projections, and a clause may bind a name of its own: the arm of a
+// match, a local of an effect's block. The compiler did not write the
+// identifier that declares such a binder, so the binder is the program's
+// (compiler/own_binders.go). Taken for one of the compiler's, because it
+// stands in a function the compiler made, it was respelled while the
+// identifiers that read it were not: each of these programs, accepted
+// before the binders had their spelling, was refused for an undefined
+// name.
+//
+// Each row is held under a name of its own and under every name that the
+// projections of the row have for a binder of theirs, so that the
+// clause's binder and the compiler's are apart whatever the clause calls
+// its own.
+//
+// And each is held beside a global of the program under the binder's
+// name. An arm may bind a name that a global has, as a function declared
+// in a body may take one, and the clause reads what it binds; a local of
+// an effect and a parameter may not be declared under one (OAK-T1003, at
+// the clause). Respelled, the binder met nothing and the identifiers of
+// the clause read the global: main gave 1 and 7 for 42, and the local
+// that the language refuses was accepted.
+func TestABinderOfAProgramsClauseKeepsItsSpelling(t *testing.T) {
+	program := func(initial, clause, rest string) string {
+		return `Pick: type = Got: u32 | Gone
+pick: (n: u32): Pick = n < 10 ? .Got(n) | .Gone
+Gate: protocol = {
+  data { held: u32 }
+  init { held: ` + initial + ` }
+  initial Idle
+  set(to: u32): Idle -> Idle ` + clause + `
+}
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  ` + rest + `
+}
+`
+	}
+	const (
+		place = ownBinderPlace
+		// The step is tried with 3, which the guard of the first row
+		// asks for, and the record then holds what the effect wrote.
+		step = `s: GateState = gate_initial()
+  w: u32 = 3
+  !gate_legal(s, data[0], .Set(w)) ? { return 1 }
+  s = gate_next(s, data, .Set(w))
+  data[0].held == 3 ? 42 | 7`
+		clauseLine = 7
+	)
+	for _, row := range []struct {
+		name, text string
+		// refused says that the language refuses the row beside a global
+		// under the binder's name.
+		refused bool
+		// shows is a binder of the clause that the functions generated
+		// for the row declare under the program's spelling: the binder of
+		// the row, or one beside it.
+		shows string
+	}{
+		{"the binder of an arm in a guard", program("7", "when (pick(to) ? | .Got("+place+") => "+place+" == 3 | .Gone => false) then { data.held = to }", step), false, ownBinderOwnName(0)},
+		{"the binder of an arm in an effect", program("7", "then { data.held = (pick(to) ? | .Got("+place+") => "+place+" | .Gone => 0) }", step), false, ownBinderOwnName(0)},
+		{"a local of an effect", program("7", "then { "+place+": u32 = to + 1; data.held = "+place+" - 1 }", step), true, ownBinderOwnName(0)},
+		{"the binder of an arm in an initial value", program("(pick(7) ? | .Got("+place+") => "+place+" | .Gone => 0)", "then { data.held = to }", "data[0].held == 7 ? 42 | 1"), false, ownBinderOwnName(0)},
+		{"a function declared in an effect", program("7", "then { "+place+": (x: u32): u32 = x + 1; data.held = "+place+"(to) - 1 }", step), false, "x"},
+		{"a parameter of a function declared in an effect", program("7", "then { f: ("+place+": u32): u32 = "+place+" + 1; data.held = f(to) - 1 }", step), true, ownBinderOwnName(0)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			twin := strings.ReplaceAll(row.text, place, ownBinderOwnName(0))
+			model, err := New().WithSource("row.oak", twin).Check().Get()
+			if err != nil {
+				t.Fatalf("a clause that binds a name of its own is refused:\n%s", firstLines(err.Error(), 6))
+			}
+			if got := mainWithin(model, 30*time.Second); got != "42" {
+				t.Fatalf("main gives %s, want 42", got)
+			}
+			// The row shows something only while the clause's binder stands
+			// in a function a generator made, beside binders of the
+			// compiler's.
+			own, plain := generatedBinders(model.Tree.Root, twin)
+			if _, spliced := plain[row.shows]; !spliced {
+				t.Errorf("no generated function of the row declares the clause's binder %s (the binders spelled as a program spells them: %v): the row no longer shows a clause that binds a name", row.shows, plain)
+			}
+			if len(own) == 0 {
+				t.Errorf("the projections of the row declare no binder of the compiler's")
+			}
+			for _, name := range own {
+				t.Run("under "+name, func(t *testing.T) { isTheTwins(t, row.text, name) })
+			}
+
+			t.Run("beside a global under its name", func(t *testing.T) {
+				beside := ownBinderOwnName(0) + ": u32 = 9\n" + twin
+				model, err := New().WithSource("row.oak", beside).Check().Get()
+				if !row.refused {
+					if err != nil {
+						t.Fatalf("refused, where the binder may take a name that a global has:\n%s", firstLines(err.Error(), 6))
+					}
+					if got := mainWithin(model, 30*time.Second); got != "42" {
+						t.Errorf("main gives %s, and 42 without the global: the clause does not read what it binds", got)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatalf("accepted (main gives %s), where the binder may not be declared under the name of a global", mainWithin(model, 30*time.Second))
+				}
+				if want := fmt.Sprintf("]: %d:", clauseLine+1); !strings.Contains(err.Error(), "OAK-T1003") || !strings.Contains(err.Error(), ownBinderOwnName(0)) || !strings.Contains(err.Error(), "already declared") || !strings.Contains(err.Error(), want) {
+					t.Errorf("refused, and not as a second declaration of the name at the clause (line %d):\n%s", clauseLine+1, firstLines(err.Error(), 4))
+				}
+				if strings.Contains(err.Error(), "0gen_") {
+					t.Errorf("the refusal shows the compiler's spelling:\n%s", firstLines(err.Error(), 4))
+				}
+			})
+		})
+	}
+}
+
 // A declaration of the program that generated text names, under the name
 // the generator has for a binder of that text. The table's declarations
 // are ones nothing reads; these are the type a derive is asked for and

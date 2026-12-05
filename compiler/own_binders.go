@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"reflect"
+
 	"github.com/SCKelemen/oak/ast"
 )
 
@@ -51,6 +53,19 @@ import (
 // accepted before the binders had their spelling was refused in generated
 // text.
 //
+// And a binder is the compiler's only when the compiler wrote the
+// identifier that declares it. A clause of the program that is spliced
+// into a generated function can declare binders of its own: the arm of a
+// match in a guard, a local of an effect. Those are the program's, like
+// the identifiers that read them, and they keep their spelling. Taken for
+// the compiler's because they stand in a function the compiler made, such
+// a binder got the compiler's spelling while the identifiers that read it
+// kept the program's: a guard `pick(to) ? | .Got(v) => v == 3 | .Gone =>
+// false` was refused for an undefined `v`, in a program that was accepted
+// before the binders had their spelling, and beside a global `v` of the
+// program the guard read the global, where the rule against a second
+// declaration of a name refuses the arm.
+//
 // The binders a program is meant to read keep their names, and a
 // generator says which they are where it makes them: the payload of a
 // step, the element a quantifier binds, and `data`, which is the
@@ -66,25 +81,46 @@ import (
 // ownBinders gives every parameter, local and arm binder that the
 // compiler declared in fn the spelling of ast.CompilerBinder.
 //
-// theirs reports a binder that is the program's or the language's and
-// keeps its name. written reports an identifier the compiler wrote to
-// mean a binder: only those follow a binder to its new spelling.
+// theirs reports a binder that the compiler made under a name of the
+// program or of the language, which keeps its name. written reports an
+// identifier the compiler wrote: a binder is the compiler's when its
+// declaring identifier is one, and only identifiers the compiler wrote
+// follow a binder to its new spelling.
+//
+// What an identifier of the compiler's means is found among the binders
+// the compiler declared, and a binder that a clause of the program
+// declares is not in its sight. The statements of an effect are spliced
+// into the block of the projection, so a local of an effect is in scope
+// for the statements the compiler wrote after it: an effect with a local
+// `oak_done` stood between the projection's own `oak_done` and the
+// assignment to it that the compiler wrote, and by the spelling alone the
+// assignment was to the program's local.
 func ownBinders(fn *ast.FunctionStatement, theirs func(binder any, name string) bool, written func(id *ast.Identifier) bool) {
 	if fn == nil {
 		return
 	}
+	// The binders of fn as they come into scope, and every identifier
+	// that is read as a name with the scope at its place.
+	type read struct {
+		id    *ast.Identifier
+		scope *nameScope
+	}
 	var binders []any
-	uses := map[any][]*ast.Identifier{}
+	var reads []read
 	walk := nameWalk{
-		use: func(id *ast.Identifier, scope *nameScope, _ bool) {
-			if binder := scope.find(id.Value); binder != nil {
-				uses[binder] = append(uses[binder], id)
-			}
-		},
+		use:   func(id *ast.Identifier, scope *nameScope, _ bool) { reads = append(reads, read{id, scope}) },
 		bound: func(binder any) { binders = append(binders, binder) },
 	}
 	walk.function(fn, nil)
-	prefix := ast.CompilerBinder(ast.BinderOfGeneratedText, "")
+
+	// A binder that a clause of the program declares, spliced into the
+	// function, is the program's: the compiler did not write the
+	// identifier that declares it.
+	compilers := func(binder any) bool {
+		name := binderName(binder)
+		return name != nil && written(name)
+	}
+	own := map[any]bool{}
 	for _, binder := range binders {
 		switch binder.(type) {
 		case *ast.FunctionParameter, *ast.VariableDeclaration, *ast.BindingPattern:
@@ -95,28 +131,68 @@ func ownBinders(fn *ast.FunctionStatement, theirs func(binder any, name string) 
 		if name == nil || name.Value == "" || name.Value == "_" {
 			continue
 		}
-		if _, made := ast.CompilerBinderNamed(name.Value); made || theirs(binder, name.Value) {
+		if _, made := ast.CompilerBinderNamed(name.Value); made || theirs(binder, name.Value) || !compilers(binder) {
 			continue
 		}
-		// What the program wrote is kept as it stands: its spelling, and
-		// the record of where the spelling came from.
-		type kept struct {
-			id      *ast.Identifier
-			value   string
-			literal string
-			origin  ast.IdentifierOrigin
+		own[binder] = true
+	}
+	uses := map[any][]*ast.Identifier{}
+	for _, r := range reads {
+		// What the program wrote is kept as it stands.
+		if !written(r.id) {
+			continue
 		}
-		var programs []kept
-		for _, id := range uses[binder] {
-			if !written(id) {
-				programs = append(programs, kept{id, id.Value, id.Token.Literal, id.Origin})
+		for scope := r.scope; scope != nil; scope = scope.parent {
+			if scope.name != r.id.Value || !compilers(scope.binder) {
+				continue
 			}
-		}
-		renameBinder(fn, binder, prefix)
-		for _, k := range programs {
-			k.id.Value, k.id.Token.Literal, k.id.Origin = k.value, k.literal, k.origin
+			if own[scope.binder] {
+				uses[scope.binder] = append(uses[scope.binder], r.id)
+			}
+			break
 		}
 	}
+	prefix := ast.CompilerBinder(ast.BinderOfGeneratedText, "")
+	for _, binder := range binders {
+		if own[binder] {
+			respellBinder(fn, binder, uses[binder], prefix)
+		}
+	}
+}
+
+// respellBinder gives a binder of fn, and the identifiers that were found
+// to mean it, the spelling prefix + its name. The identifiers keep the
+// generator's spelling for a diagnostic (ast.Identifier.SourceSpelling).
+func respellBinder(fn *ast.FunctionStatement, binder any, uses []*ast.Identifier, prefix string) {
+	declared := binderName(binder)
+	if declared == nil {
+		return
+	}
+	to := prefix + declared.Value
+	rename := func(id *ast.Identifier) {
+		if id.Origin == ast.OriginalIdentifier {
+			id.Token.Literal = id.Value
+			id.Origin = ast.RenamedSourceIdentifier
+		}
+		id.Value = to
+	}
+	for _, id := range uses {
+		rename(id)
+	}
+	if param, isParameter := binder.(*ast.FunctionParameter); isParameter {
+		// A literal names a typed parameter twice (ast.FunctionLiteral).
+		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
+			if literal, isLiteral := node.(*ast.FunctionLiteral); isLiteral {
+				for i, own := range literal.Parameters {
+					if own == param && i < len(literal.Arguments) && literal.Arguments[i] != nil && literal.Arguments[i] != declared {
+						rename(literal.Arguments[i])
+					}
+				}
+			}
+			return true
+		})
+	}
+	rename(declared)
 }
 
 // ownBindersOfText is ownBinders for the functions of generated text that
