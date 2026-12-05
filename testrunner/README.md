@@ -39,6 +39,13 @@ test` does not check it: `--list` shows it, a run ends by saying how many the
 test files declare, and `oak prove <directory>` discharges it over the same
 program (`docs/spec/125-verification.md` section 4.2).
 
+Only the top-level functions of the `*_test.oak` files register tests. A
+function with a test's name that stands in a nested module of a test file,
+inside a body, or in a file that is no test file is compiled and not run,
+and a run ends by naming it: `oak test: <path>:<line>:<column>: Name is not
+run: <reason>`. The line changes no status
+(`docs/spec/110-testing.md`, "What a run does not register").
+
 A failure prints an exact replay command and saves its minimized input under
 `testdata/oak/<TestName>/`. Keep useful failures in version control. Ordinary
 runs execute the corpus before exploring new inputs. `--replay` checks the exact

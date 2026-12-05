@@ -125,7 +125,10 @@ oak vet [--profile default|strict] [dir|file.oak|pattern]...
 
 Discover and run tests in `*_test.oak` files across files, package directories,
 or `./...` patterns. Theorems declared in test files are listed by `--list` and
-counted in the summary; use `oak prove` to discharge them.
+counted in the summary; use `oak prove` to discharge them. A function with a
+test's name that is not registered (in a nested module, inside a body, or in a
+file that is no test file) is named in a line at the end, `… is not run: …`,
+which changes no status.
 
 ```sh
 oak test [flags] [path ...]
