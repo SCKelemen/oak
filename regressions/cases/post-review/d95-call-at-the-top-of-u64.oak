@@ -1,0 +1,23 @@
+// A value parameter of kind `u64` takes every number the kind holds, up
+// to 18446744073709551615, and the parameter is that number
+// (docs/spec/20-types.md section 11.0). Found after the review: a call
+// read a literal of 2^63 and above by its low 64 bits as signed and
+// refused it, "count: literal -1 does not fit in type u64".
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd/wide-a-call-u64-the-high-bound.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_the_top
+// prove: refuted|open is_below_half
+count[N: u64]: (): u64 = N
+
+probe: (): u64 = count[18446744073709551615]()
+
+is_the_top: theorem () { probe() == u64(18446744073709551615) }
+
+is_below_half: theorem () { probe() < u64(9223372036854775808) }
+
+main: (): i32 = probe() == u64(18446744073709551615) ? 42 | 7
