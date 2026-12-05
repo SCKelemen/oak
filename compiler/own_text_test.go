@@ -19,6 +19,9 @@ type ownTextRow struct {
 	declarations string
 	names        []string
 	text         string
+	// refused is the code one file refuses the text with, "" where one
+	// file accepts it.
+	refused string
 }
 
 // ownTextArray is a local the rows that call `len` measure.
@@ -35,46 +38,56 @@ func ownTextRows() []ownTextRow {
 		// size, beside a binding. The size of the binding's type, 4, is
 		// a refusal of the assertion.
 		{"layout-query-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
-			"static_assert(size_of[i16]() == 2)\nrun: (): u32 = 42\n"},
+			"static_assert(size_of[i16]() == 2)\nrun: (): u32 = 42\n", ""},
 		// The bracket of a call of a generic function is a type too.
 		{"type-argument-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
-			"width[T]: (): u32 = size_of[T]()\nrun: (): u32 = width[i16]() == 2 ? 42 | 1\n"},
+			"width[T]: (): u32 = size_of[T]()\nrun: (): u32 = width[i16]() == 2 ? 42 | 1\n", ""},
 		// A subscript reads the binding.
 		{"subscript-by-a-binding", "i16: u32 = 1\n", []string{"i16"},
-			"run: (): u32 {\n  xs: [3]u32 = [40, 42, 1]\n  xs[i16]\n}\n"},
+			"run: (): u32 {\n  xs: [3]u32 = [40, 42, 1]\n  xs[i16]\n}\n", ""},
 		// A binding that holds no function is never called: the call is
 		// the builtin's conversion, and the builtin's `len`.
 		{"conversion-beside-a-binding", "u16: u32 = 7\n", []string{"u16"},
-			"run: (): u32 {\n  x := u16(7)\n  x == 7 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x := u16(7)\n  x == 7 ? 42 | 1\n}\n", ""},
 		{"called-builtin-beside-a-binding", "len: u32 = 7\n", []string{"len"},
-			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n", ""},
 		// Nor is a type that is no refinement called by a builtin's name.
 		{"called-builtin-beside-a-record", "len: type = struct { v: Bool }\n", []string{"len"},
-			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n", ""},
 		// After a dot the call is the plain call the form stands for.
 		{"uniform-call-beside-a-binding", "len: u32 = 7\n", []string{"len"},
-			"run: (): u32 {\n" + ownTextArray + "  xs.len() == 3 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n" + ownTextArray + "  xs.len() == 3 ? 42 | 1\n}\n", ""},
 		// A function takes the calls of its name.
 		{"called-builtin-beside-a-function", "len: (x: u32): u32 = x + 2\n", []string{"len"},
-			"run: (): u32 = len(40)\n"},
+			"run: (): u32 = len(40)\n", ""},
 		// The callee of a layout query is the query's, beside a function.
 		{"layout-query-beside-a-function", "size_of: (x: u32): u32 = x + 1\n", []string{"size_of"},
-			"run: (): u32 = size_of[u16]() == 2 ? 42 | 1\n"},
+			"run: (): u32 = size_of[u16]() == 2 ? 42 | 1\n", ""},
 		// A floating-point intrinsic steps aside for a record's name, and
 		// not for another type.
 		{"intrinsic-beside-another-type", "sqrt: type = u64\n", []string{"sqrt"},
-			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n", ""},
 		{"intrinsic-beside-a-record", "sqrt: type = struct { v: Bool }\n", []string{"sqrt"},
-			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n", "OAK-T1001"},
 		// `Bool` has no constructor: a call of the name is looked up and
 		// finds the declaration, which the refusal names.
 		{"no-constructor-beside-a-record", "Bool: type = struct { v: u8 }\n", []string{"Bool"},
-			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n", "OAK-T1001"},
 		{"no-constructor-beside-another-type", "Bool: type = u64\n", []string{"Bool"},
-			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n", "OAK-T1001"},
+		// A binder of a function under the name answers for itself: where
+		// it holds no function the call beside it is the builtin's, and
+		// where it holds one, which the checker learns, the call is the
+		// binder's.
+		{"builtin-beside-a-local-that-holds-no-function", "len: type = u64\n", []string{"len"},
+			"run: (): u32 {\n" + ownTextArray + "  len: u32 = 5\n  len(xs) == 3 && len == 5 ? 42 | 1\n}\n", ""},
+		{"builtin-beside-a-parameter-that-holds-no-function", "len: type = u64\n", []string{"len"},
+			"count: (len: u32): u32 {\n" + ownTextArray + "  len(xs) == 3 && len == 5 ? 42 | 1\n}\nrun: (): u32 = count(5)\n", ""},
+		{"call-of-a-local-that-holds-a-function", "len: type = u64\n", []string{"len"},
+			"twice: (x: u32): u32 = x + 2\nrun: (): u32 {\n  len := twice\n  len(40)\n}\n", ""},
 		// A refinement is constructed by a call of its name.
 		{"construction-of-a-refinement", "u16: type = u32 where value > 5\n", []string{"u16"},
-			"run: (): u32 {\n  x := u16(7)\n  u32(x) == 7 ? 42 | 1\n}\n"},
+			"run: (): u32 {\n  x := u16(7)\n  u32(x) == 7 ? 42 | 1\n}\n", ""},
 	}
 }
 
@@ -146,7 +159,10 @@ var (
 // Each row is placed five ways and held to the row of the same text as
 // one file: accepted where that is accepted, and refused in its words,
 // with the place and the package's path taken out, where that is
-// refused. The words are held and not the code alone: `Bool(true)` beside
+// refused. What one file says of each row is held as well: the first
+// form of this change gave a callee the spelling of a binder of its own
+// function, and `len(xs)` beside a local `len: u32` was refused in one
+// file too, where it is the builtin's. The words are held and not the code alone: `Bool(true)` beside
 // a record of the package under `Bool` was refused with one file's code
 // and as an undefined `Bool`, where one file names the declaration. The
 // rows of the table of internal/rootnames hold the same reading over
@@ -173,6 +189,15 @@ func TestAPackagesOwnTextIsReadAsOneFile(t *testing.T) {
 			verdicts[placement] = words(aliasVariantCheck(dir))
 		}
 		want := verdicts["one-file"]
+		// One file's own reading is held too: the rows are what the
+		// checker gives a file compiled alone, and a change that moved
+		// it would move every placement with it.
+		switch {
+		case row.refused == "" && want != "ok":
+			t.Errorf("%s as one file: %s, and one file accepts it", row.name, want)
+		case row.refused != "" && !strings.Contains(want, row.refused):
+			t.Errorf("%s as one file: %s, and one file refuses it with %s", row.name, want, row.refused)
+		}
 		if want == "ok" {
 			accepted++
 		} else {
