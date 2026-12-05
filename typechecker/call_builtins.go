@@ -7,6 +7,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/lsp"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -81,6 +82,71 @@ func writtenCallee(name string) string {
 		return written
 	}
 	return name
+}
+
+// writtenCalleeOf is writtenCallee for a call the tree holds, in every
+// package (docs/spec/83-modules.md section 7; library request D103). A
+// package that is not the root holds its declarations under internal
+// names always (modules.Mangle), so its own construction of a refinement
+// it declares under a builtin's name carries the internal name where the
+// root's carries the spelling the root gave up. The same text in one file
+// is read under the name the program wrote, and so it is read here: a
+// global `stored := u8(257)` beside `u8: type = u16 where value < 300` was
+// a constant in one file and a call in a package (OAK-T0501).
+//
+// Only the construction of a refinement is read so, and only where the
+// program wrote the name by itself: in the package's own text, or in a
+// file that imports the name. A member reached through its package
+// (`p.u8(x)`) is not spelled like anything the language means; the callee
+// the module pass writes for it has the internal name for its token
+// (compiler/modules.go, elaborate), where a name the program wrote keeps
+// its own.
+//
+// What is called is told by the checker. refinement reports a name of the
+// flat program that is a refinement, where a checker is at hand. Where
+// none is, the call is read by what the checker recorded on it
+// (ast.CallRefinement), and before the checker has typed it the name of a
+// builtin type that has a constructor is enough: a function may not take
+// it in any package (OAK-T1003), and a top-level binding that holds a
+// function is no constant on a compiled lane (OAK-T0501), so what is
+// called under it is a refinement's construction. Under any other name a
+// function of the package may stand, whose call runs the program.
+func writtenCalleeOf(call *ast.InvocationExpression, callee *ast.Identifier, refinement func(name string) bool) string {
+	written := writtenCallee(callee.Value)
+	if written != callee.Value {
+		return written
+	}
+	_, member, internal := modules.Demangle(callee.Value)
+	if !internal || callee.Token.Literal != member {
+		return written
+	}
+	if refinement != nil {
+		if refinement(callee.Value) {
+			return member
+		}
+		return written
+	}
+	if call != nil {
+		switch call.CheckedBinding {
+		case ast.CallRefinement:
+			return member
+		case ast.CallValue, ast.CallPackageBinding, ast.CallSelf:
+			// A binding that holds a function, on a lane that generates
+			// no code: the checker typed the call as the binding's.
+			return written
+		}
+	}
+	if ConstructorTypeName(member) {
+		return member
+	}
+	return written
+}
+
+// namesRefinement reports a name of the flat program that is a refinement:
+// what writtenCalleeOf asks where the checker makes the judgment.
+func (tc *TypeChecker) namesRefinement(name string) bool {
+	_, isRefinement := tc.refinements[name]
+	return isRefinement
 }
 
 // ReinterpretingCastName reports the name of a cast that is written with

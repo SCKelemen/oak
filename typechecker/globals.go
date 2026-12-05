@@ -371,11 +371,11 @@ func (tc *TypeChecker) notConstantBecause(expr ast.Expression, binding string) s
 			return "the initializer makes a call, which runs when the program does"
 		}
 		if len(e.Arguments) == 1 {
-			switch writtenCallee(callee.Value) {
+			switch writtenCalleeOf(e, callee, tc.namesRefinement) {
 			case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
 				return tc.notConstantBecause(e.Arguments[0], binding)
 			}
-			if IsFoldedConversion(e) {
+			if isFoldedConversion(e, tc.namesRefinement) {
 				return tc.notConstantBecause(e.Arguments[0], binding)
 			}
 		}
@@ -509,7 +509,7 @@ func (tc *TypeChecker) recordExtentIntegerGlobal(decl *ast.VariableDeclaration) 
 // same function it warns with (one authority). A read of an earlier
 // constant global is constant too, and is folded with it.
 func (tc *TypeChecker) IsConstantInitializer(expr ast.Expression) bool {
-	return IsConstantInitializerIn(expr, tc.constantGlobals)
+	return isConstantExpression(expr, tc.constantGlobals, "", tc.namesRefinement)
 }
 
 // IsConstantInitializer without a checker admits the literal forms only.
@@ -521,20 +521,22 @@ func IsConstantInitializer(expr ast.Expression) bool {
 // globals declared earlier: the backend, which emits globals in declaration
 // order, passes the set it has emitted so far.
 func IsConstantInitializerIn(expr ast.Expression, constants map[string]bool) bool {
-	return isConstantExpression(expr, constants, "")
+	return isConstantExpression(expr, constants, "", nil)
 }
 
 // IsConstantPredicate recognizes the same constant fragment with the
 // constructor's argument bound as value.
 func (tc *TypeChecker) IsConstantPredicate(expr ast.Expression) bool {
-	return isConstantExpression(expr, tc.constantGlobals, "value")
+	return isConstantExpression(expr, tc.constantGlobals, "value", tc.namesRefinement)
 }
 
 // isConstantExpression is the shared constant-initializer judgment: exactly
 // the forms the backend writes into static storage as a literal or as the
-// value it evaluates them to.
-func isConstantExpression(expr ast.Expression, constants map[string]bool, parameter string) bool {
-	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants, parameter) }
+// value it evaluates them to. refinement is the checker's word on which
+// names are refinements, nil where the judgment is made without a checker
+// (writtenCalleeOf).
+func isConstantExpression(expr ast.Expression, constants map[string]bool, parameter string, refinement func(name string) bool) bool {
+	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants, parameter, refinement) }
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
 		return true
@@ -552,11 +554,11 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 		if !isIdent || len(e.Arguments) != 1 {
 			return false
 		}
-		switch writtenCallee(ident.Value) {
+		switch writtenCalleeOf(e, ident, refinement) {
 		case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
 			return isConstantExpression(e.Arguments[0])
 		}
-		if IsFoldedConversion(e) {
+		if isFoldedConversion(e, refinement) {
 			return isConstantExpression(e.Arguments[0])
 		}
 		return false
@@ -588,11 +590,18 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 // constructor of a fixed-width integer type over a literal, is written as
 // it stands (codegen/global_folds.go).
 func IsFoldedConversion(call *ast.InvocationExpression) bool {
+	return isFoldedConversion(call, nil)
+}
+
+// isFoldedConversion is IsFoldedConversion with the checker's word on
+// which names are refinements, nil where none is at hand
+// (writtenCalleeOf).
+func isFoldedConversion(call *ast.InvocationExpression, refinement func(name string) bool) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent || len(call.Arguments) != 1 {
 		return false
 	}
-	name := writtenCallee(ident.Value)
+	name := writtenCalleeOf(call, ident, refinement)
 	if IsFloatName(name) {
 		return true
 	}

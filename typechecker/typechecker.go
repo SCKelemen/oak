@@ -3196,7 +3196,7 @@ func literalOffset(expr ast.Expression) (uint64, bool) {
 		return uint64(e.Value), true
 	case *ast.InvocationExpression:
 		if len(e.Arguments) == 1 {
-			if ident, isIdent := e.Function.(*ast.Identifier); isIdent && conversionPrimitives[writtenCallee(ident.Value)] != 0 {
+			if ident, isIdent := e.Function.(*ast.Identifier); isIdent && conversionPrimitives[writtenCalleeOf(e, ident, nil)] != 0 {
 				return literalOffset(e.Arguments[0])
 			}
 		}
