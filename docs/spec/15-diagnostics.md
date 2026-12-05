@@ -1283,6 +1283,33 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a stage reads a call as the checker bound it
+
+The stages between the checker and the backends, and the interpreter,
+read what a call is a call of from the checker's binding
+(`ast.CallBinding`), where they read the callee's spelling or asked a
+scope of their own (requests note, D76; `83-modules.md` §3.4). No code is
+new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-B0000` | accepted | The construction of a refinement declared under `view`, `span` or `subslice`, `view: type = u16 where value > 5` then `view(x)`: the borrow checker read the builtin ("view() argument x must be &owner of an owned array"). |
+| `OAK-B0109` | accepted | The same under `str_bytes` or `str_from_utf8`: "string view conversion requires a named, tracked read-only source". |
+| `OAK-B0103`, `OAK-B0102` | accepted | The construction of a refinement under a name of its own while a view or a span of a package array is live, where its predicate holds operators, literals, builtins that reach nothing and constructions of other such refinements: "owner table cannot be written while read-only views are active", for a statement that writes nothing (`50-borrowing.md` §2). |
+| accepted | `OAK-B0103`, `OAK-B0102` | The same construction of a refinement declared under the name of a builtin, where its predicate holds a member of a library, a function literal, a conditional or an index: it was read as the builtin of its name, which reaches nothing, and is what it is under a name of its own. |
+| `OAK-E0105` | accepted | A call through the binder of an arm that carries the name of a function of the package whose parameter has an effect row: the argument was held to that function's row (`60-effects-allocation.md` §2a). |
+| `OAK-E0103` | accepted | A conversion beside a value that is named like a primitive type and holds a function, `u8(n)` under `u8: (u32) -> u32`, in a function that forbids an effect: it was charged as a call through the value. |
+
+Two kinds of program keep their codes and change what a command says of
+them. A member of a compiler-known library called in a function of a
+body, in a function literal or in a method of a body, above a local of
+the library's name, is the library's in the interpreter as in every
+build: `oak prove` decided a theorem by the method of the local's type
+that the built program contradicts, and a session printed that value
+(`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
+a function stops the interpreter, where it called the value: a theorem
+that reaches the call is open, as it is without the value.
+
 ### 2026-12-04: a call means what the checker bound it to
 
 The checker writes on each call what its callee resolved to, a builtin, a

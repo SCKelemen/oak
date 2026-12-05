@@ -1668,7 +1668,14 @@ Every stage reads which of the two a call is from the checker
 its base, never as the builtin of its name: the interpreter, the C
 backend (`90-backend.md` §5b, §6a), the evaluation of top-level
 initializers (`60-effects-allocation.md` §10a), the Lean extraction
-(`95-extraction.md` §4). A kernel has no construction of a refinement
+(`95-extraction.md` §4), and the analyses between the checker and the
+backends, the borrow checker, the discipline analysis and the effect
+analysis (`83-modules.md` §3.4). The same holds under the name of any
+builtin, not only of a type: `view: type = u16 where value > 5` is
+accepted, `view(x)` constructs it, and the borrow checker, which read the
+callee's spelling, refused the construction by the builtin's rule
+(`OAK-B0000`; `OAK-B0109` under `str_bytes`). A kernel has no
+construction of a refinement
 under any name (`56-kernels.md` §2). Stages that read the name first had
 each a program of their own: the C backend declared an inferred local of
 `uint: type = u64 where value > 5` at the builtin's 32 bits, and the
@@ -1748,6 +1755,37 @@ in (`fill < 63 ? { fill = Fill(fill + 1) } | { compress; fill = Fill(0) }`).
 
 `oak vet` reports the count of constructions discharged statically and
 guarded at run time, so the checks a program still pays are never hidden.
+
+**What a predicate may hold** is **not settled**: the sentence at the head
+of this section says an expression over `value`, and not what else is in
+scope. The checker types a predicate with the candidate, the const
+parameters of a generic refinement (§12.1), the types of the package, the
+compiler-known libraries and the builtins in scope, and nothing else of
+the package. So it accepts operators, literals and conversions over the
+candidate, the construction of another refinement, a member of a library
+(`arm64.rev32(u32(value)) > 5`, and `u64(value) < arm64.read_cntvct_el0()`,
+which reads a register of the machine), a function literal called in
+place, an index into an array literal, and the length of a literal's
+text. It refuses, as an unbound name (`OAK-T1001`), a function of the
+package, an extern binding, a binding or an array of the package, a
+method of one of its types, and the refinement itself; an atomic load of
+a cell of the package has no cell to name (`OAK-T0000`), and a register
+is made only in an `unsafe` block, which a predicate cannot hold
+(`OAK-B0124`). A test holds these forms one by one
+(`compiler/refinement_reach_test.go`).
+
+The borrow checker reads a predicate, since a construction runs it and
+nothing else: a construction reaches the owners its predicate names and
+calls what the predicate calls (`50-borrowing.md` §2). With the forms
+above no owner can be named, so a construction whose predicate holds only
+operators, literals, builtins that reach nothing and the constructions of
+other such refinements may stand while a package array is lent; any other
+form leaves the construction a call of something unknown, which may reach
+every owner. Three of the accepted forms are not built by the C backend
+today, a member of a library, a function literal and an index into a
+literal in a predicate: `oak vet` accepts the program and a build stops
+in the C compiler at the guard of the refinement (`call to undeclared
+function`).
 
 ### 12.1 Generic refinements
 

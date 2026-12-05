@@ -269,7 +269,16 @@ integer-type constructor applied to one integer literal: `k = k + 1` and
 `while k < u32(10)` the same bound, exactly as `25-type-inference.md` §3a
 makes them the same expression. The discipline analysis runs before
 literal typing would fold the constructor, so it recognizes the constructor
-itself; a constructor over anything but a literal is not a constant.
+itself; a constructor over anything but a literal is not a constant. The
+constructor is the builtin's where the type checker bound the call to it
+(`83-modules.md` §3.4): the construction of a refinement declared under
+the name of an integer type, `u32: type = u16 where value > 5`, is a
+checked construction and no constant here, as it is none under a name of
+its own (`20-types.md` §12). The analysis read the callee's spelling
+there, as it did for the builtins that run no code of the program and for
+the members of a compiler-known library; it asks the binding
+(`discipline/callee.go`), and the spelling only for a tree no checker has
+typed.
 
 The `OAK-D0103` record names the enclosing function in its title, points its
 primary label at the `while` statement, and says which part of the canonical

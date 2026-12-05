@@ -144,7 +144,16 @@ analysis:
   package-level binding is a binding like a local one: its initializer, a
   record literal in it, and an assignment to it are checked. The callback
   argument is that of a function or method called by name, or of a function
-  literal called where it is written.
+  literal called where it is written. Called by name means bound to the
+  function by the type checker (`83-modules.md` §3.4): the binder of an
+  arm may carry the name of a function of the package, and a call through
+  the binder enters no parameter of that function. The check read the
+  callee's spelling, and held the argument of such a call to the row of
+  the package function's parameter, an `OAK-E0105` for a call that runs
+  another function. A builtin's call is read the same way: beside a value
+  that is named like a primitive type and holds a function, `u8(n)` is
+  the conversion, and was charged as a call through the value, whose
+  effects nothing knows (`OAK-E0103`).
   The value's reachable effects — declared clauses, the operations it
   calls (§2), rows of the values it calls, transitively through its callees
   after specialization — must all lie in the row, and must be known: a
