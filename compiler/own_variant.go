@@ -1,9 +1,6 @@
 package compiler
 
-import (
-	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/modules"
-)
+import "github.com/SCKelemen/oak/ast"
 
 // A type that is another type (`Ow: type = u16`) has one variant, named
 // like the type: a value is made by `Ow.Ow(300)`, or by `.Ow(300)` where
@@ -15,7 +12,9 @@ import (
 // name it renames, and the one node carried the internal name into the
 // variant. The program's labels `.Ow` and `Ow.Ow` stayed as written and
 // found no variant of that name: the same text was accepted in the root
-// and refused in every other package (requests note, D88).
+// and refused in every other package (requests note, D88). A stage that
+// tells such a declaration by its variant standing under the
+// declaration's name asks typechecker.VariantNamesDeclaration.
 
 // ownVariantLabels gives the variant of each type of the file that is
 // another type a node of its own for its name, so that the label stays as
@@ -37,21 +36,4 @@ func ownVariantLabels(program *ast.Program) {
 		label := *declaration.Name
 		variant.Name = &label
 	}
-}
-
-// variantNamesDeclaration reports whether a variant stands under the name
-// of its declaration: the one variant of a type that is another type, of
-// a record and of a record composition. declared is the declaration's
-// name as a stage reads it, the written name in the root and the internal
-// name in any other package, where the variant of a type that is another
-// type keeps the written name as its label (ownVariantLabels).
-func variantNamesDeclaration(variant *ast.ADTVariant, declared string) bool {
-	if variant == nil || variant.Name == nil {
-		return false
-	}
-	if variant.Name.Value == declared {
-		return true
-	}
-	_, written, internal := modules.Demangle(declared)
-	return internal && written == variant.Name.Value
 }

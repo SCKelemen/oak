@@ -6831,7 +6831,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 		}
 		// Check if this is a type alias: Name: type = TypeName
 		// If the variant has no name or the name matches the type name, it might be an alias
-		if variant.Name.Value == stmt.Name.Value && variant.Payload != nil && variant.Literal == nil {
+		if VariantNamesDeclaration(variant, stmt.Name.Value) && variant.Payload != nil && variant.Literal == nil {
 			// This might be a type alias, but we'll handle it as an ADT for now
 		}
 	}

@@ -1141,7 +1141,7 @@ type do, so the three forms mean in a package, in a module declared
 inside a file, and in a file that imports the type by name or opens its
 package what they mean in one file. A stage that tells such a type by
 the name of its one variant reads the declaration's written name for it
-(`compiler/own_variant.go`).
+(`typechecker.VariantNamesDeclaration`).
 
 The internal name of declaration `name` in package `path` is
 

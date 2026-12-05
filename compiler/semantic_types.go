@@ -8,6 +8,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/token"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // TypeModel projects the currently implemented Oak type declarations into the
@@ -73,7 +74,7 @@ func buildADTDefinition(declaration *ast.ADTType) (semir.Definition, error) {
 			return semir.Definition{}, fmt.Errorf("type %q has nil variant", declaration.Name.Value)
 		}
 
-		if record, ok := variant.Literal.(*ast.RecordLiteral); ok && variant.Name != nil && variant.Name.Value == declaration.Name.Value {
+		if record, ok := variant.Literal.(*ast.RecordLiteral); ok && typechecker.VariantNamesDeclaration(variant, declaration.Name.Value) {
 			fields, err := buildRecordFields(record)
 			if err != nil {
 				return semir.Definition{}, fmt.Errorf("record %q: %w", declaration.Name.Value, err)
@@ -94,7 +95,7 @@ func buildADTDefinition(declaration *ast.ADTType) (semir.Definition, error) {
 			return definition, nil
 		}
 
-		if variant.Literal == nil && variant.Payload != nil && variantNamesDeclaration(variant, declaration.Name.Value) {
+		if variant.Literal == nil && variant.Payload != nil && typechecker.VariantNamesDeclaration(variant, declaration.Name.Value) {
 			base, err := semanticTypeName(variant.Payload)
 			if err != nil {
 				return semir.Definition{}, fmt.Errorf("alias %q: %w", declaration.Name.Value, err)

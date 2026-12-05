@@ -61,7 +61,7 @@ func checkBodyTypes(root *ast.Program, tc *typechecker.TypeChecker) []*diagnosti
 		// A record is one variant under the declaration's own name,
 		// which is no use of it.
 		for _, variant := range decl.Variants {
-			if variantNamesDeclaration(variant, decl.Name.Value) {
+			if typechecker.VariantNamesDeclaration(variant, decl.Name.Value) {
 				declares[variant.Name] = true
 			}
 		}
