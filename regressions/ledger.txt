@@ -17,13 +17,3 @@
 #
 # Last full run: 2026-11-29, `specification` @ 7401ebad, darwin/arm64,
 # Apple clang 21.
-
-# D77, a call the compiler writes beside a refinement under a builtin's
-# name: the checker binds the call to the builtin, and the theorem decider
-# still takes it for the refinement's construction, by the callee's
-# spelling (asm/verify.go refinementCall, with the guards that
-# prove/prove.go forDecider hands over by each refinement's name). The
-# default mode of `oak prove` refutes a theorem that holds, or leaves it
-# open; `--solver go` decides it. The readers are in asm/ and prove/.
-post-review/d77-derived-hash-beside-a-refinement-named-u64             prove    library-language-requests-2026-11 D77
-post-review/d77-derived-zero-of-a-field-beside-a-refinement-named-u8   prove    library-language-requests-2026-11 D77
