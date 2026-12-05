@@ -404,8 +404,7 @@ func (m *movedNames) touchedFunctions() []*ast.FunctionStatement {
 // order nameWalk reads them: a walk of a copy of the body reads the copies
 // in the same order.
 type bodyNames struct {
-	uses    []*ast.Identifier
-	binders []any
+	uses []*ast.Identifier
 	// found is the binder of each use, nil for a name the body does not
 	// bind, and callee whether the use is the callee of a call.
 	found  []any
@@ -423,10 +422,7 @@ func namesOf(expr ast.Expression, scope *nameScope) *bodyNames {
 			names.found = append(names.found, scope.find(id.Value))
 			names.callee = append(names.callee, callee)
 		},
-		bound: func(binder any) {
-			names.binders = append(names.binders, binder)
-			names.inside[binder] = true
-		},
+		bound: func(binder any) { names.inside[binder] = true },
 	}
 	walk.expression(expr, scope)
 	return names
