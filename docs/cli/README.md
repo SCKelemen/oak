@@ -40,6 +40,19 @@ Flag conventions:
   `oak run hello.oak -- --verbose`).
 - A command-line flag always overrides the corresponding environment variable.
 
+Generic packages:
+
+- A package whose clause declares parameters (`package pair[T]`) is a
+  template: it is built where a package imports it with arguments, and not by
+  itself. The commands that go through every package of a module (`oak vet
+  ./...`, `oak doc`, and `oak mod api`, `diff`, `bump`, `pack`, `compat`,
+  `upgrade`, `try` and `why`) leave it out and name it in one line on standard
+  error; their exit code is what the other packages give. `oak list` lists it
+  from its source.
+- A command that names the package itself (`oak vet ./pair`, `oak build
+  ./pair`, `oak run ./pair`), and `oak build ./...`, refuse it with
+  `OAK-M0305`.
+
 ---
 
 ## Commands

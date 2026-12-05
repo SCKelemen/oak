@@ -1054,6 +1054,11 @@ body is checked as concrete code.
 This is Oak's functor: monomorphized at import, with the package as the unit
 of parameterization and no runtime object.
 
+A generic package is therefore checked only as an instance. The commands
+that build each package of a module as a root leave it out and say so
+(`115-tooling.md` section 1, "Generic packages"), and a module's API
+snapshot says nothing of it (`82-package-semver.md` section 6).
+
 
 ### 6.8 Tag schemas are package members
 

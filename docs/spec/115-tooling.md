@@ -51,7 +51,39 @@ argument names itself is a program, a pattern beside it or not: without
 `oak build` or `oak vet` is given several packages, each is built or
 checked whatever became of the others, and the status is 0 only when none
 failed. `oak run` and `oak install` take one package, and a pattern is a
-usage error. **A single file** stands for a package where a
+usage error. **Generic packages**: a package whose clause declares
+parameters (`83-modules.md` §6.7) is a template that an import
+instantiates, and it cannot be the root of a build (`OAK-M0305`). A
+command that builds each package of a module as a root leaves a generic
+package out of those roots and says so on standard error, one line a
+package, under its own name:
+
+```text
+oak mod api: example.com/hello/pair (pair) is a generic package and is left out: it is built where a package imports it with arguments (docs/spec/83-modules.md section 6.7)
+```
+
+The line names the package's import path and its directory, relative to
+the working directory when it lies in it. The commands are `oak mod api`,
+`diff`, `bump`, `pack`, `compat`, `upgrade`, `try` and `why`, `oak doc`,
+and `oak vet` for a package that only a pattern reaches. The status is
+what the other packages give: 0 when none of them fails. The package is
+checked where a package of the module imports it with arguments, as the
+instance that import makes, and by none of these commands when no package
+of the module does. `oak list` builds no such root either and lists the
+package from its source, as it lists a standard library package: its
+path, its directory, the module, and the imports its files write. An
+instance that a package of the module imports is listed beside it under
+its own path (`example.com/hello/pair@u8`, `83-modules.md` §7), without
+a directory. A generic package whose files import with arguments or
+declare a nested module is left out of the listing with the line, since a
+build makes those paths. What names the package itself asks for it as a
+root, and is refused: `oak vet ./pair`, `oak doc --package
+example.com/hello/pair`, `oak build ./pair` and `oak run ./pair`. `oak
+build` over a pattern refuses it too. A package with a file the parser
+refuses is not left out: it is refused with its syntax errors, whatever
+its clause declares. Outside a module no package can import a generic
+package, and nothing is left out there. **A single file** stands for a
+package where a
 command takes `file.oak`: it is the root package of that one file
 (`83-modules.md` §2), loaded as the directory that holds it is loaded,
 with the one file for its sources. Its imports resolve through the module
@@ -105,9 +137,9 @@ asks to keep stays).
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
 | `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`), those of a directory's `*_test.oak` files included (§4.2 there). |
-| `oak doc [--package P] [dir\|package] [name]` | `go doc` | The public declarations of the module's packages, of the packages under `dir`, or of one package (`--package` takes its import path), with their canonical types, from the API snapshot; a name filters, and a method answers to `Type::method` and to its own name. A standard library package is documented from any directory, in a module or not: `oak doc bytes`, `oak doc --package bytes`, either with a name (`oak doc bytes equal`), and `oak doc std` for the prelude. Its declarations are printed as the library's source spells them, with parameter names and effects clauses, each under the comment that precedes it. A qualified name is a declaration of a package, as source spells a use of it: `oak doc bytes.equal`, and in a module `oak doc geometry.make` for the one package of that name or `oak doc example.com/hello/geometry.make` by import path. Where a name could be either, a directory comes before a declaration of the module, and that before a standard library package. |
+| `oak doc [--package P] [dir\|package] [name]` | `go doc` | The public declarations of the module's packages, of the packages under `dir`, or of one package (`--package` takes its import path), with their canonical types, from the API snapshot; a name filters, and a method answers to `Type::method` and to its own name. A standard library package is documented from any directory, in a module or not: `oak doc bytes`, `oak doc --package bytes`, either with a name (`oak doc bytes equal`), and `oak doc std` for the prelude. Its declarations are printed as the library's source spells them, with parameter names and effects clauses, each under the comment that precedes it. A qualified name is a declaration of a package, as source spells a use of it: `oak doc bytes.equal`, and in a module `oak doc geometry.make` for the one package of that name or `oak doc example.com/hello/geometry.make` by import path. Where a name could be either, a directory comes before a declaration of the module, and that before a standard library package. Only what is asked for is built: `oak doc dir` builds the packages under `dir`, so a package elsewhere in the module that does not check does not stop it, and a generic package among those asked for is left out with a line (above, "Generic packages"). |
 | `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone, with exit status 1, whether or not formatting would change it. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
-| `oak list [--json] [--deps] [dir\|pattern\|std]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. `oak list std` lists the packages of the standard library with their imports, from any directory, in a module or not, and the name of one of them (`oak list bytes`) lists that one; their `module` is `std` and they have no `dir`. |
+| `oak list [--json] [--deps] [dir\|pattern\|std]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. `oak list std` lists the packages of the standard library with their imports, from any directory, in a module or not, and the name of one of them (`oak list bytes`) lists that one; their `module` is `std` and they have no `dir`. A generic package is listed from its source, and an instance of one under its own path without a `dir` (above, "Generic packages"). |
 | `oak mod <subcommand>` | `go mod` | Module maintenance, section 2; `oak mod` alone lists the subcommands. |
 | `oak clean [--cache] [--modcache]` | `go clean -cache/-modcache` | `--cache` removes the build cache and the proof caches (sections 3.1 and 3.2); `--modcache` empties the module cache; one of the two is required. Only an explicit `$OAKMODCACHE` that is a directory is touched; the tool never guesses a location to delete. |
 | `oak env [NAME...]` | `go env` | Print the environment oak reads (section 3) with the value each resolves to, and the derived `OAKROOT` (the module root of the working directory); `oak help environment` describes them. |
@@ -545,7 +577,7 @@ Found after the review, with section 1b: the help of `oak build` listed
 | `oak mod vendor [dir]` | `go mod vendor` | Copy the dependency modules a build would locate (replace directives, then the cache, at the versions minimal version selection picks) into `vendor/<module path>/` — regular `.oak` files, `oak.mod`, `api.json` only, every destination checked to lie under `vendor/` — and write `vendor/modules.txt`. A vendored module takes precedence over replace directives and the cache when the loader locates it (`83-modules.md` 4.3), so the tree builds with neither. |
 | `oak mod verify [dir]` | `go mod verify` | Every download writes a record beside the cached module (`.oakdigest`: the verified archive digest and a hash over the extracted files). `verify` recomputes the tree hash of each cached requirement and reports `modified`, `missing`, or `unrecorded` entries. |
 | `oak mod graph [dir]` | `go mod graph` | The requirement graph reachable from the module, one `module requirement@version` line per edge, root first, following `replace` directives and the cache. |
-| `oak mod why <import-path> [dir]` | `go mod why` | For each package of the module that reaches the path, a shortest import chain. |
+| `oak mod why <import-path> [dir]` | `go mod why` | For each package of the module that reaches the path, a shortest import chain. An import of a generic package with arguments is an import of that package: the chain ends at the instance, `path@arguments` (`83-modules.md` §7). |
 | `oak mod api`, `diff`, `bump`, `compat`, `pack`, `upgrade`, `try` | — | API snapshots and semver (`82-package-semver.md` sections 6–8). |
 
 **Not settled: a new version of a pinned requirement.**

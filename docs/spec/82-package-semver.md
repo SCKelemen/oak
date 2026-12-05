@@ -163,6 +163,23 @@ declarations, with every name spelled as a directory package would spell it
 API changes classify exactly like a directory's. Only the single-package
 form `oak mod api --package` refuses a package that declares nested modules. The compiler snapshot boundary is `compiler.ModuleAPISnapshot`.
 
+A generic package (`83-modules.md` section 6.7) has no entry in a module
+snapshot, and the snapshot says nothing of its API. A snapshot is made by
+building each package as a root, and a generic package is a template, which
+cannot be one (`OAK-M0305`): the types of what it exports are written in its
+parameters, and they are checked once an import supplies the arguments. The
+instances a module itself makes are not snapshotted either. They would
+record the package at the module's own arguments, which are not an
+importer's: an entry for `pair@u8` promises nothing to a module that
+imports `pair` with `[u32]`. The tooling names each generic package it
+leaves out, one line on standard error (`115-tooling.md` section 1,
+"Generic packages"), and `oak mod pack` still carries the package's files
+in the archive. So a change to a generic package is not classified: its
+exports and its parameters may change and move no level, a package that
+becomes generic counts as removed (major), and one that stops being
+generic as added (minor). What the API of a template is, and how a change
+to it is to be classified, is not settled.
+
 ## 7. Archive-carried snapshots
 
 A module archive fetched by `oak mod download` (`83-modules.md` section 4.4)
@@ -223,6 +240,16 @@ freely — which is the point of sealing. Unsealed imports (`geo := import(...)`
 are not covered; they depend on whatever they reference, and only a build
 against the new version decides them. The compiler entry point is
 `compiler.CheckSealedCompatibility`.
+
+An import of a generic package, one that takes arguments, is not decided
+by a snapshot either, since a snapshot says nothing of a generic package
+(section 6) and its silence is not the package's absence. Sealed, such an
+import is listed with the reason "import of a generic package cannot be
+verified from a snapshot, which says nothing of one; use `oak mod try`";
+unsealed, it is one more unsealed import. A client that seals an import of
+a generic package is therefore decided by neither `oak mod compat` nor
+`oak mod upgrade`, at any version of the dependency: `oak mod try` decides
+it, by a build.
 
 Unsealed imports (`geo := import(...)`) depend on whatever they reference,
 so no snapshot decides them; a build does. `oak mod try path candidate-dir
