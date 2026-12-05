@@ -7553,8 +7553,16 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			return nil
 		}
 
-		// Check that the number of elements matches the array size
-		if !expectedArray.IsSlice && int64(len(expr.Elements)) != expectedArray.Length {
+		// Check that the number of elements matches the array size. A
+		// view has none, and neither has a span. The type of a span on a
+		// list literal is one a check wrote there (below): the syntax has
+		// no form `[*]T{ ... }`, and a span over a list literal is the
+		// literal read where a span is expected (docs/spec/10-syntax.md
+		// section 2c). A check of the tree that check left reads the
+		// literal as it was read, under the span. Held to a count, the
+		// literal of `t: [*]u8 = [1, 2, 3]` was refused there for having
+		// three elements and not -1 (checked_program.go).
+		if !expectedArray.IsSlice && !expectedArray.IsSpan && int64(len(expr.Elements)) != expectedArray.Length {
 			tc.addCodedError(expr, CodeArrayLength, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
 			return nil
 		}

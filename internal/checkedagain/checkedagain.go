@@ -286,6 +286,22 @@ var kinds = []kind{
 		swaps: [][2]string{{"twice[T]: (x: T): T = x", "twice: (x: u64): u64 = x"}, {"twice[u64]", "twice"}},
 		use:   "call", statements: []string{"twice[T]: (x: T): T = x", "t: u64 = twice[u64](16)"}, value: "u32_trunc_u64(t)",
 	},
+	// A list literal where a span is expected: the first check stamps the
+	// span's type on the literal, which no program can write.
+	{
+		library: true,
+		name:    "list-under-a-span",
+		swaps:   [][2]string{{"t: [*]u8 = [7, 9, 0]", "a: [3]u8 = [7, 9, 0]\n  t: [*]u8 = span(&a)"}},
+		use:     "binding", statements: []string{"t: [*]u8 = [7, 9, 0]", "t[2] = t[0] + t[1]"}, value: "u32(t[2])",
+	},
+	{
+		library:   true,
+		name:      "list-under-a-span",
+		decls:     "put: (s: [*]u8): u8 {\n  s[1] = s[0] + s[2]\n  s[1]\n}\n",
+		twinDecls: "put: (s: [*]u8): u8 {\n  s[1] = s[0] + s[2]\n  s[1]\n}\n",
+		swaps:     [][2]string{{"x := put([7, 0, 9])", "a: [3]u8 = [7, 0, 9]\n  x := put(span(&a))"}},
+		use:       "argument", statements: []string{"x := put([7, 0, 9])"}, value: "u32(x)",
+	},
 	// A constructor written without its type, of a sum whose variants
 	// state the instance: the copy a build checks again holds the
 	// instances written out as declarations, and the constructor names a
@@ -568,7 +584,8 @@ func Rows() []Row {
 }
 
 // onlyAChecksWrites states, as programs, the forms the first check leaves
-// in the tree. No program may write them: a reinterpreted view takes its
+// in the tree. No program may write them: a list literal under the type
+// of a span is no form of the syntax, and a reinterpreted view takes its
 // target type.
 func onlyAChecksWrites() []Row {
 	form := func(name, code, text string) Row {
@@ -578,6 +595,8 @@ func onlyAChecksWrites() []Row {
 		}
 	}
 	return []Row{
+		form("span-type-on-a-list", "OAK-P1002", fmt.Sprintf(
+			"row: (cap: u32): u32 {\n  t: [*]u8 = [*]u8{ 7, 9, 0 }\n  u32(t[0]) + u32(t[1]) + cap\n}\n\nmain: (): i32 = i32_bits_u32(row(%d))\n", Gives-16)),
 		form("view-without-its-type", "OAK-T0000", fmt.Sprintf(
 			"%s\nrow: (cap: u32): u32 {\n  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 7 }]\n  words: []u32 = view_as(view(&pairs))\n  words[0] + words[1] + words[2] + words[3] + cap\n}\n\nmain: (): i32 = i32_bits_u32(row(%d))\n", pairs, Gives-16)),
 	}
