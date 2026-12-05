@@ -3646,6 +3646,63 @@ over two `u8` names, rewritten to `q := c ? a | b`, is accepted, with
 the compiler's own, an internal error of the optimization phase
 (`15-diagnostics.md` §13.2), and no backend runs.
 
+**What the check reads.** The check reads a copy of the tree as the
+first check left it, and that tree is no program of the language. The
+first check takes declarations out of the tree and respells nodes of it,
+so that every stage behind it reads a program without templates, and it
+keeps what the tree no longer says in tables of its own. The second
+check is another checker. It is told what the first took out, in one
+place (`typechecker.AdoptCheckedProgram`,
+`typechecker/checked_program.go`), and it reads what the first wrote
+into the tree as the first read the program:
+
+| The first check | The tree afterwards | The second check |
+| --- | --- | --- |
+| replaces a generic refinement by its instances (`20-types.md` §12.1); an application to a parameter of a generic record stays in the record's field, `slot: Under[M]`, and the instance made for it is declared at the end of the tree | declares no `Under`, and declares `Under_41` below the types that name it | is handed the generic refinements and which instances were made of them, checks the declaration of an instance where a type first names it, and instantiates the record itself |
+| respells `size_of[T]()`, `align_of[T]()` and `offset_of[T](f)` without the type | `size_of()` | is handed the type by the position of the call |
+| respells `view_as[T](v)` and `span_as[T](s)` without the type (`50-borrowing.md` §8d) | `view_as(v)`, which is refused where a program writes it | is handed the type as the program wrote it, by the position of the call, and types the call under it |
+| names each instance of a generic type by a symbol | the symbol where a literal of a generic record stood and where the check declared a temporary | is handed the symbols. The copy holds each instance of a generic type written out as a declaration under its symbol; such a declaration is no sum of its own for a constructor written without its type, which names a variant of the declaration it is an instance of |
+| gives an untyped list literal the type its position expects (`10-syntax.md` §2c) and writes it on the literal | for a span, `[*]T{ ... }`, which the syntax does not have | reads the type of a span on a list literal as one a check wrote: the literal is read under the span, and held to no count of elements |
+
+A check that takes something more out of the program, or respells one
+more node so that it no longer says what it said, keeps what it took in
+a table and hands the table on in that function. The rest of what the
+first check writes is in the tree for the second to read: the plain call
+a uniform call becomes, the instances of a generic function and the
+calls of them, the internal name of a binder that is called like a
+builtin, the reordered statements of a block with a `defer`.
+
+Until 2026-12-05 the second check was handed the layout queries and the
+symbols alone, read a list literal with the type of a span as a literal
+of -1 elements, and took an instance written out for a sum of its own.
+Four forms of the language therefore stopped every build of a program
+that `oak vet` accepts, with the internal error of §13.2 of
+`15-diagnostics.md`, as soon as one identity stood anywhere in the
+program: an instance of a generic record whose field hands its
+parameter to a generic refinement; a list literal where a span is
+expected; a constructor of an indexed sum written without its type; a
+view or a span of records as their scalars. The standard library holds
+identities of its own, so importing it was enough.
+
+The table of these forms is `internal/checkedagain`: each kind of
+handing-on (a value or a type parameter handed to a refinement, a
+record, a length, a sum, a function; the refinement constructed
+somewhere in the program, and constructed nowhere) at each place an
+instance stands (a local, a parameter, a result, a global, a field, an
+element, a payload, a layout query, a named type, a module of the
+file), a list under a span, a constructor without its type and the
+scalar views, with no rewrite, with an identity of integers and of
+Bools in the same function and in another, and with the standard
+library as the only rewrite; each program beside its twin, the same
+program with the form written out. `TestABuildChecksEveryRowAgainAsItWasChecked` holds that a
+build's front end accepts and emits every program as it does the twin,
+and that the forms only a check writes are refused where a program
+writes them. `TestEveryCorpusProgramIsCheckedAgainAsItWasChecked` makes
+the second check for every program of the regression corpus and of the
+result differential that builds, rewritten or not: the check accepts
+each, and gives every expression of a machine type the type the first
+check gave it.
+
 The table of these rewrites is `internal/keptoperands`: for each
 identity and each way the inliner binds a parameter or seats a tail, an
 operator over an operand that its position types, that has a type of its

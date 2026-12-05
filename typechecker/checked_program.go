@@ -39,6 +39,16 @@ package typechecker
 // it concluded: the second check instantiates the record, holds the
 // application to the refinement's parameters and types the reinterpreted
 // view itself, under the type the program wrote.
+//
+// The first check also writes into the tree what no program can write, and
+// a check of that tree reads each as the first read the program. An
+// untyped list literal carries the type its position gave it, for a span
+// a form the syntax does not have (checkArrayLiteral). An instance is
+// named by its symbol where a literal of a generic record stood, and the
+// copy a build checks holds each instance written out as a declaration
+// under that symbol (writtenOutInstance). An instance of a generic
+// refinement that was made for a record's field is declared at the end
+// of the tree, below the types that name it (declareWhereNamed).
 
 import (
 	"maps"
