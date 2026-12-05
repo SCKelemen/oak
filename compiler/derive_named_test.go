@@ -111,39 +111,6 @@ func checkDeriveNamedRow(row builtinnamed.DeriveRow) deriveNamedResult {
 	return result
 }
 
-// deriveNamedWritesACallOf reports a row whose derived function holds a
-// call of the row's own spelling, written by the derive. A derive writes
-// its typed constants and its widenings as calls of a type's name: the
-// word a member is hashed as and the salt of a variant are `u64(...)`,
-// the zero a reserved field is compared with is a call of the field's
-// type (`u8(0)`), and a formatter widens a member to `u64(...)` or
-// `i64(...)` and writes its punctuation as `u32(...)`. A call of a
-// refinement's name is the refinement's construction
-// (docs/spec/20-types.md section 12), so beside a refinement under that
-// spelling the generated call is the construction, in a program that
-// never wrote it: the hash and the formatter are refused in the generated
-// text, and the check of a reserved field traps on the zero it is
-// compared with, which `where value > 5` leaves out.
-//
-// That is generated text that a declaration of the program captures and
-// no look-up of a written type, and this change does not repair it (road
-// map decision Q74). The test counts these rows by what they are and
-// does not hold them to their reading.
-func deriveNamedWritesACallOf(row builtinnamed.DeriveRow) bool {
-	if row.Kind != builtinnamed.Refinement {
-		return false
-	}
-	switch row.Derive {
-	case "hash":
-		return row.Spelling == "u64" && row.Position != "request"
-	case "format":
-		return row.Spelling == "u64" || row.Spelling == "i64" || row.Spelling == "u32"
-	case "reserved_zero":
-		return row.Position == "reserved-member" && row.Spelling != "Bool"
-	}
-	return false
-}
-
 // deriveNamedInTheLibrary reports a formatter beside a refinement that is
 // not its reading in the text of the library. A formatter is written over
 // the standard library's text builder, so the row imports the library,
@@ -240,11 +207,20 @@ func checkDeriveNamed(t *testing.T) []deriveNamedResult {
 // orders or renders is compared, hashed, ordered and rendered as the
 // builtin.
 //
-// Two kinds of row are counted where they are not their reading, and not
-// held to it, each for text that the derive's look-ups do not own: a
-// derived function that holds a call of the row's spelling beside a
-// refinement under it (deriveNamedWritesACallOf), and a formatter beside
+// One kind of row is counted where it is not its reading, and not held to
+// it, for text that the derive's look-ups do not own: a formatter beside
 // a refinement, which imports the library (deriveNamedInTheLibrary).
+//
+// A derived function that holds a call of the row's own spelling, beside
+// a refinement under it, was counted too: a derive writes its typed
+// constants and its widenings as calls of a type's name (`u64(...)` for a
+// hashed word, `u8(0)` for the zero of a reserved field), and the
+// refinement took the generated call for its construction. A generator
+// says on a call what it wrote now, and the checker reads such a call as
+// the builtin's (compiler/generated_calls.go; library request D77). Those
+// rows are their reading, and the test holds them to it like any other:
+// one that is refused, or emitted another way, beside the declaration
+// fails here.
 //
 // Four spellings run by default. The whole table runs on request:
 //
@@ -279,8 +255,6 @@ func TestADeriveReadsABuiltinsNameAsChecked(t *testing.T) {
 			note("emitted as its reading", "")
 		case deriveNamedInTheLibrary(result):
 			note("a formatter beside a refinement, not its reading in the library's text", "")
-		case deriveNamedWritesACallOf(result.row):
-			note("a generated call of the name, which the declaration captures", "")
 		case result.named != "ok" && result.reading != "ok":
 			note("refused otherwise than its reading", name+": refused with "+code(result.named)+", and its reading with "+code(result.reading))
 		case result.named != "ok":
