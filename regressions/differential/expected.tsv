@@ -538,6 +538,7 @@ cases/post-review/d70-array-over-the-limit-beside-a-refinement-named-like-its-el
 cases/post-review/d70-array-under-the-limit-beside-a-refinement-named-like-its-element.oak	built	42	e3b0c44298
 cases/post-review/d70-name-bound-by-a-match-beside-a-refinement-named-like-its-type.oak	built	42	e3b0c44298
 cases/post-review/d70-name-bound-by-a-match-beside-a-struct-named-like-its-type.oak	built	42	e3b0c44298
+cases/post-review/d70-record-held-by-a-type-named-like-its-field.oak	built	42	e3b0c44298
 cases/post-review/d70-refinement-named-f32-in-a-payload.oak	built	42	e3b0c44298
 cases/post-review/d70-refinement-named-u16-in-an-array-field.oak	built	42	e3b0c44298
 cases/post-review/d70-refinement-named-u32-in-a-field.oak	built	42	e3b0c44298
