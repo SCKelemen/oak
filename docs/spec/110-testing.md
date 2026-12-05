@@ -108,7 +108,8 @@ theorem named `TestX` or `PropertyX` rejects for its signature.
 A concurrent test runs thread bodies under every execution within two
 bounds, on preemptions and on stale reads, and checks each execution against
 the memory model (`66-memory-model.md`). It is declared in a `*_test.oak`
-file:
+file, and is a declaration of its package: a package declares a test's name
+once (`OAK-M0103`), and two packages may each declare one of a name:
 
 ```oak
 SpscHandoff: concurrent {

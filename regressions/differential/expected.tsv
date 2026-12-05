@@ -628,6 +628,12 @@ cases/post-review/d86-try-in-a-nested-module-over-its-own-result.oak	built	42	e3
 cases/post-review/d86-try-in-a-nested-module-that-binds-no-result.oak	refused-oak	-	-
 cases/post-review/d86-try-in-the-root-over-the-result-of-a-nested-module.oak	built	42	e3b0c44298
 cases/post-review/d86-try-under-a-type-parameter-named-like-the-roots-result.oak	refused-oak	-	-
+cases/post-review/d89-concurrent-test-declared-twice.oak	refused-oak	-	-
+cases/post-review/d89-module-names-what-the-file-projects.oak	refused-oak	-	-
+cases/post-review/d89-one-name-declared-in-the-file-and-in-a-module.oak	built	42	e3b0c44298
+cases/post-review/d89-projection-of-a-module-that-is-not-exported.oak	refused-oak	-	-
+cases/post-review/d89-projection-of-a-module-with-no-qualifier.oak	refused-oak	-	-
+cases/post-review/d89-projections-of-a-module-through-its-name.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

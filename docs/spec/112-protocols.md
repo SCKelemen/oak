@@ -214,7 +214,20 @@ With `data`, the record joins the signatures:
 | `name_legal` | `(state: NameState, data: NameData, step: NameStep): Bool`: some line of the step leaves `state` and its guard holds on `data` |
 | `name_next` | `(state: NameState, data: [*]NameData, step: NameStep): NameState`: asserts legality on `data[0]`, copies the record out, applies the first matching line's effects to the copy, writes it back through the span, returns its target |
 
-`pub` on the declaration exports every projection. The projections are the
+`pub` on the declaration exports every projection. The projections are
+members of the declaring package (`83-modules.md` §6.1): private to it
+without `pub`; named by an importer through the import's alias
+(`m.name_legal`, `m.NameState`) or bound by a selective or an open import;
+and two packages may each declare a protocol of one name. In a package that
+is not the root they stand in the program under the package's internal names
+(§7 there). One function says where a projection stands in the elaborated
+program, `compiler.ProtocolProjection`: a tool asks it and does not make the
+name from the protocol's. For the tools that still do, each function that a
+package's protocol projects has a second name the program cannot write,
+`__oak_protocol__<path>__<name>`, that calls it, and the declaration of a
+package's protocol carries the package's name for it. `oak protocol --tla
+m.Name` projects a protocol of the module `m` nested in the file. The
+projections are the
 executable state-machine scaffolding: a scenario keeps a `NameState` (and a
 one-element `NameData` array it spans), asks `name_legal` before acting, and
 moves with `name_next`; an illegal step is a bug in the caller and traps like
