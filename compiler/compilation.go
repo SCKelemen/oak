@@ -1287,6 +1287,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 type CBuildOutput struct {
 	NativeOutput
 	Inputs BuildInputs
+	// root is the program the C was emitted from. The C stage places a
+	// name the C compiler stopped at in it (RefuseHeaderNames).
+	root *ast.Program
 }
 
 // EmitCBuild generates C and records the source inputs used for that emission.
@@ -1354,7 +1357,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return CBuildOutput{}, err
 		}
-		out := CBuildOutput{NativeOutput: NativeOutput{C: code}}
+		out := CBuildOutput{NativeOutput: NativeOutput{C: code}, root: lowered.Root}
 		if comp.buildSnapshot != nil {
 			out.Inputs = comp.inputsForTree(lowered.Model.Tree)
 		}

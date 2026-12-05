@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/buildcache"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/discipline"
@@ -142,7 +143,9 @@ func compileBinaryChecked(stdout, stderr io.Writer, comp compiler.Compilation, b
 	resume := phaseMark()
 	_, err = compileC(stdout, stderr, tgt, drv, out.C, out.Object, out.Inputs.Links, binary)
 	resume()
-	return err
+	// A name of the program the C compiler stopped at is reported where
+	// the program declares it (compiler/header_names.go).
+	return out.RefuseHeaderNames(err)
 }
 
 // ccFlags are the fixed C compiler flags for executables: the C lane's one
@@ -318,9 +321,9 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 			cObject := filepath.Join(work, "program_c.o")
 			compileArgs := append(append([]string{}, flags...), "-o", cObject, cPath)
 			compile := exec.Command(drv.Path, compileArgs...)
-			compile.Stdout, compile.Stderr = stdout, stderr
-			if err := childproc.Run(compile); err != nil {
-				return false, "", fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
+			compile.Stdout = stdout
+			if _, err := runCCompiler(compile, stderr, tgt, drv, flags, cPath, code); err != nil {
+				return false, "", err
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
@@ -345,17 +348,12 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 		}
 	}
 	build := exec.Command(drv.Path, ccArgs...)
-	var wasiStderr bytes.Buffer
 	build.Stdout = stdout
-	if tgt.WASI() && !drv.Object {
-		build.Stderr = io.MultiWriter(stderr, &wasiStderr)
-	} else {
-		build.Stderr = stderr
+	words, err := runCCompiler(build, stderr, tgt, drv, flags, cPath, code)
+	if err != nil {
+		return false, "", err
 	}
-	if err := childproc.Run(build); err != nil {
-		return false, "", fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
-	}
-	if tgt.WASI() && !drv.Object && strings.Contains(wasiStderr.String(), "function signature mismatch") {
+	if tgt.WASI() && !drv.Object && strings.Contains(words, "function signature mismatch") {
 		return false, "", fmt.Errorf("WASI link for %s reported a function signature mismatch; update the c.extern signature to match wasi-libc", tgt)
 	}
 	if key != "" {
@@ -365,6 +363,66 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 		}
 	}
 	return false, key, nil
+}
+
+// runCCompiler runs the C compiler over the unit at cPath, whose text is
+// code, and returns what it wrote to standard error. The words are held
+// until the compiler ends. Where it stopped at a name of the program that
+// a header of the unit defines as a macro (codegen.StoppedNames), the
+// result is that finding, compiler.HeaderNames, and the words are not
+// printed: they are about a file the program's author never saw, and the
+// caller reports the names as diagnostics of the program
+// (docs/spec/90-backend.md, "C identifier mangling"). Any other failure is
+// the C compiler's own to explain: its words go to stderr as it wrote
+// them, as do the warnings of a compile that succeeds.
+func runCCompiler(command *exec.Cmd, stderr io.Writer, tgt target.Target, drv toolchain.Driver, flags []string, cPath, code string) (string, error) {
+	var words bytes.Buffer
+	command.Stderr = &words
+	err := childproc.Run(command)
+	if err != nil {
+		if names := headerNames(tgt, drv, flags, cPath, code, words.String()); names != nil {
+			return words.String(), names
+		}
+	}
+	if _, writeErr := stderr.Write(words.Bytes()); writeErr != nil && err == nil {
+		err = writeErr
+	}
+	if err != nil {
+		return words.String(), fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
+	}
+	return words.String(), nil
+}
+
+// headerNames reads the C compiler's words about a unit for the names of
+// the program it stopped at, and asks the preprocessor, once, what each of
+// them is defined as and where: `-E -dD` writes the unit with every
+// `#define` in its place, under the line marker of the header that has it.
+// A preprocessor that does not answer leaves the names without their
+// definitions.
+func headerNames(tgt target.Target, drv toolchain.Driver, flags []string, cPath, code, words string) *compiler.HeaderNames {
+	names := codegen.StoppedNames(words, filepath.Base(cPath), code)
+	if len(names) == 0 {
+		return nil
+	}
+	macros := map[string]compiler.HeaderMacro{}
+	preprocess := exec.Command(drv.Path, append(append([]string{}, flags...), "-E", "-dD", cPath)...)
+	if listed, err := childproc.Output(preprocess); err == nil {
+		macros = compiler.ReadHeaderMacros(bytes.NewReader(listed), names)
+	}
+	return &compiler.HeaderNames{Target: tgt.String(), Macros: compiler.SortedHeaderMacros(macros, names)}
+}
+
+// printCStageError prints the error of a C stage. A name of the program
+// that the C compiler stopped at is a refusal of the program and is
+// printed as one, its diagnostics placed in the program out was emitted
+// from (compiler.CBuildOutput.RefuseHeaderNames); any other error is the
+// command's.
+func printCStageError(stderr io.Writer, command string, out compiler.CBuildOutput, err error) {
+	if refusal := out.RefuseHeaderNames(err); refusal != err {
+		fmt.Fprintf(stderr, "%v\n", refusal)
+		return
+	}
+	fmt.Fprintf(stderr, "%s: %v\n", command, err)
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments

@@ -246,6 +246,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
+| `OAK-C0601` | `compiler.CodeHeaderName` | For the C lane and one target: a value name that the generated C writes as the program spelled it (a variable, a field, a payload member) is an object-like macro of a header the unit includes. The C stage of a build reports it, from the C compiler's own answer; `oak vet` runs no C compiler and accepts the program. | `90-backend.md`, "C identifier mangling" |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
 | `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
@@ -1287,6 +1288,36 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-05: a name of the program that a header defines
+
+A value name that the C backend writes as the program spelled it and
+that a header of the unit defines as an object-like macro is refused by
+the C stage of a build (`90-backend.md`, "C identifier mangling";
+requests note, D73). One code is new, `OAK-C0601`, and none is
+renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| lines of the C compiler about `program.c`, and `C compilation for … failed` | `OAK-C0601` | A local, a parameter, a receiver, a binder, a top-level binding, a field or a payload member under the name of an object-like macro of a header of the unit: a local `P_tmpdir` beside the `<stdio.h>` of macOS. 542 names in each of a local, a parameter, a receiver and a field, and 1,902 payload members, for the headers the emitter writes on darwin/arm64. |
+| accepted, and built with another value | `OAK-C0601` | The same where the macro is another plain identifier and a second variable of the program is spelled like it: a local `sv_onstack` in a block of a function whose local is `sv_flags`, beside the `<stdlib.h>` of macOS, read the outer local. |
+| accepted, and built | `OAK-C0601` | The same name without the second variable. The built program was right; the name is refused because the unit cannot tell the two apart. |
+
+The diagnostic is made after the C is emitted, by the C stage, from what
+the C compiler and the preprocessor of the target say. So `oak vet`
+accepts a program that a build for one target refuses with it, which no
+other code does (`90-backend.md` §5b holds every restriction of the
+compiled lanes to `oak vet`): which names a header defines is known to
+the C compiler of the target and to nothing before it. For the same
+reason the code has no case in `compiler/testdata/diagnostics`, whose
+programs are rejected before any C is written, and it is outside the
+inventory that holds the codes of the type checker, the borrow checker
+and the discipline to that corpus
+(`TestEveryDeclaredSemanticDiagnosticHasEvidence` reads the constants of
+those three packages). Its evidence is `header_names_cli_test.go`, which
+drives `oak build` and `oak run` on a macro of the test's own and on
+names the host's preprocessor reports, and the table of
+`codegen/header_names_e2e_test.go`.
 
 ### 2026-12-05: a stage reads a call as the checker bound it
 
