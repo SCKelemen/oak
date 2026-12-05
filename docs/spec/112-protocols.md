@@ -594,7 +594,10 @@ theorems, found by the same function in the program of the document's own
 package: at the document's top and in a module nested in it. **The lens's
 reach is that package**, as `oak prove` of the package: an invariant that
 the package's importer states is no part of that program, and is said
-where it is stated, at the theorem in the importer's file.
+where it is stated, at the theorem in the importer's file. A property
+that has no verdict yet, after a call that proved one theorem alone, is
+not counted with the decided: the lens then says how many of the
+protocol's properties are decided, and not that the protocol is.
 
 ## 4a. Conformance of a hand-written module
 

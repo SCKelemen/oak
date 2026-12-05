@@ -190,6 +190,9 @@ external solver binary:
   for a protocol at the top of the file and for one of a module nested in it.
   Its reach is the file's own package: an invariant that an importer of the
   package states is reported at that theorem, in the importer's file.
+  While one of its properties has no verdict yet (a single theorem was proved
+  alone), the lens says how many are decided,
+  `▶ Prove protocol (1 of 2 properties decided)`, and not that the protocol is.
 - **Per-theorem caching**: verdicts are cached by a SHA-256 digest of non-theorem
   package declarations plus each standalone theorem's body, so editing one theorem
   re-proves only that theorem while sibling badges stay instant cache hits.
