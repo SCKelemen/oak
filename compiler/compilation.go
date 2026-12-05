@@ -1357,6 +1357,12 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return CBuildOutput{}, err
 		}
+		// An export may not define a function the unit names as the
+		// host's, and which those are is known now that the unit is
+		// written (export_host.go).
+		if err := checkHostExports(lowered.Root, code, comp.options.Target); err != nil {
+			return CBuildOutput{}, err
+		}
 		out := CBuildOutput{NativeOutput: NativeOutput{C: code}, root: lowered.Root}
 		if comp.buildSnapshot != nil {
 			out.Inputs = comp.inputsForTree(lowered.Model.Tree)

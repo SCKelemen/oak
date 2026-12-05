@@ -247,6 +247,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
 | `OAK-C0601` | `compiler.CodeHeaderName` | For the C lane and one target: a value name that the generated C writes as the program spelled it (a variable, a field, a payload member) is an object-like macro of a header the unit includes. The C stage of a build reports it, from the C compiler's own answer; `oak vet` runs no C compiler and accepts the program. | `90-backend.md`, "C identifier mangling" |
+| `OAK-C0602` | `compiler.CodeHostExport` | For the C lane: the symbol of an `export` is a function of the host that the generated C names. The unit's text binds it by an assembler label or calls it, an extern binding of the standard library names it, or, in a hosted unit, it is one of the five functions a C compiler calls on its own (`memcpy`, `memmove`, `memset`, `memcmp`, `bzero`). The C stage reports it once the unit is emitted; `oak vet` generates no code and accepts the program. | `92-ffi.md` §2.9.3 |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
 | `OAK-D0102` | `discipline.CodeTailRecursionObligation` | The recorded obligation of a tail-only cycle that the backend does not lower to a loop yet. | `85-discipline.md` §2 |
 | `OAK-D0103` | `discipline.CodeUnboundedLoop` | The recorded obligation of a loop without a statically evident bound. | `85-discipline.md` §3 |
@@ -1289,6 +1290,32 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: an export under a function of the host
+
+An `export` whose symbol the generated C names as a function of the host
+is refused by the C stage, once the unit is emitted (`92-ffi.md` §2.9.3;
+requests note, D73). One code is new, `OAK-C0602`, and none is
+renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built with another value | `OAK-C0602` | An export under a symbol the unit's text binds by an assembler label: `export("write")`, in a program that writes through the host boundary, wrote nothing and exited 7 where its twin under another symbol exits 42. |
+| accepted, and built with another value | `OAK-C0602` | An export, with the types the library declares, under a function the unit's text calls (`getentropy`: the buffer the entropy shim fills stayed as it was), and in a hosted unit under one of the five a C compiler calls on its own (`bzero`, `memset`: an array of 8,192 bytes was not cleared). |
+| lines of the C compiler about `program.c`, and `C compilation for … failed` | `OAK-C0602` | An export with other types under a function that the unit's text calls and a header of the unit declares: `conflicting types for 'write'` in a unit that includes `<unistd.h>`. So stopped an export from `u32` to `u32` under each of the 16 functions that the object of a unit with every host section imports on darwin/arm64, two of them (`memcpy`, `memset`) at the macro `<string.h>` defines there. |
+| accepted, and built | `OAK-C0602` | An export, with the types the library declares, under a name the unit's text follows with a parenthesis where the target's object makes no call of that function: one called in a branch the target's preprocessor drops (`free` on macOS), or a macro of a header or a builtin of the C compiler (`offsetof`, `__builtin_trap`). The built program made no call the export took; the name is refused because the text is read, and the text is one for every target. |
+
+Like `OAK-C0601` below, the code is the C stage's: `oak vet` generates no
+code and accepts the program, the code has no case in
+`compiler/testdata/diagnostics`, and it is outside the inventory that
+holds the codes of the type checker, the borrow checker and the discipline
+to that corpus. Its evidence is `export_host_cli_test.go`, which drives
+`oak build` (plain, `--native` and `--emit-c`) and `oak run`;
+`compiler/export_host_test.go`, whose table exports under every name read
+off a unit with every host section; `compiler/e2e_c_export_host_test.go`,
+which builds and runs the three programs under a symbol nobody names; and
+`codegen/host_references_e2e_test.go`, which holds the reading to the
+symbol tables of the objects.
+
 ### 2026-12-05: a name of the program that a header defines
 
 A value name that the C backend writes as the program spelled it and
@@ -1305,9 +1332,11 @@ renumbered.
 
 The diagnostic is made after the C is emitted, by the C stage, from what
 the C compiler and the preprocessor of the target say. So `oak vet`
-accepts a program that a build for one target refuses with it, which no
-other code does (`90-backend.md` §5b holds every restriction of the
-compiled lanes to `oak vet`): which names a header defines is known to
+accepts a program that a build for one target refuses with it. Beside it
+that holds only of what the C stage reads of an export's symbol
+(`OAK-C0602` above and the second kind of `OAK-F0108`, `92-ffi.md`
+§2.9.3); `90-backend.md` §5b holds every restriction of the compiled
+lanes to `oak vet`. Which names a header defines is known to
 the C compiler of the target and to nothing before it. For the same
 reason the code has no case in `compiler/testdata/diagnostics`, whose
 programs are rejected before any C is written, and it is outside the
