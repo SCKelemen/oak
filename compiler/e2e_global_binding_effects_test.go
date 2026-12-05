@@ -437,12 +437,17 @@ main: (): i32 {
 }
 
 // Inside one package the no-shadowing rule keeps a parameter from being
-// spelled like a global or a function of the package, with two exceptions
-// it does not cover: the binder of a match arm, and the parameter of a
-// generic function, whose body is checked only where it is instantiated.
-// Both are bindings, and the global is itself again where they are not in
-// scope. A callee that is a binding is no function of the package, and a
-// function that calls itself is.
+// spelled like a global or a function of the package, with one exception
+// it does not cover: the binder of a match arm. It is a binding, and the
+// global is itself again where it is not in scope. The parameter of a
+// generic function was a second exception while a template's body was
+// checked only where it was instantiated; a template is held to the scope
+// it is declared in now, as a function that is not generic is
+// (docs/notes/library-language-requests-2026-11.md, D82), so the two rows
+// that spelled such a parameter like a global are refusals, and the row
+// beside each spells the parameter apart and holds what the row held. A
+// callee that is a binding is no function of the package, and a function
+// that calls itself is.
 func TestGlobalNamedLikeBindingInOnePackage(t *testing.T) {
 	const decl = `Found: type = Missing | At: u8
 store: [4]u8
@@ -480,7 +485,7 @@ main: (): i32 {
   fill[u8](span(&store), u8(42))
   i32(store[0])
 }
-`, ""},
+`, "OAK-T1003"},
 		{"a generic function that names the global it is lent", `store: [4]u8
 
 fill[T]: (dst: [*]T, value: T): () {
@@ -493,8 +498,8 @@ main: (): i32 {
   i32(store[0])
 }
 `, "OAK-B0102"},
-		// The parameter f is called, not the package's function f: clobber
-		// arrives and writes the array the caller is viewing.
+		// A parameter spelled like the package's function f is refused in a
+		// generic function as in any other.
 		{"a generic function's function parameter", `store: [4]u32
 
 f: (x: u32): u32 = x + u32(1)
@@ -506,6 +511,28 @@ clobber: (x: u32): u32 {
 
 apply[T]: (f: (T) -> T, x: T): T {
   f(x)
+}
+
+main: (): i32 {
+  store[0] = u32(42)
+  v: []u32 = view(&store)
+  wrote: u32 = apply[u32](clobber, u32(7))
+  i32_bits_u32(v[0])
+}
+`, "OAK-T1003"},
+		// The parameter is called, not a function of the package: clobber
+		// arrives and writes the array the caller is viewing.
+		{"a generic function's function parameter, spelled apart", `store: [4]u32
+
+f: (x: u32): u32 = x + u32(1)
+
+clobber: (x: u32): u32 {
+  store[0] = x
+  x
+}
+
+apply[T]: (call: (T) -> T, x: T): T {
+  call(x)
 }
 
 main: (): i32 {
