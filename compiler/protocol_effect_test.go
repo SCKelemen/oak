@@ -5,9 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/token"
 )
 
 // An effect is read in order by every reader of its line (library request
@@ -283,6 +287,10 @@ func effectRows() []effectRow {
 		{name: "a value that its store widens is read as wide", data: "a: u64, cells: [4]u32", init: "a: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines: []string{"set(to: u32): Idle -> Idle then { data.a = to; data.cells[(data.a * data.a) / 4000000000 == 2 ? u32(0) | u32(5)] = 5 }"},
 			main:  effectStep("data[0].cells[0] == 5", ".Set(100000)")},
+		{name: "a value is read back at a width the module writes no conversion of", data: "a: byte, b: byte", init: "a: 0, b: 0",
+			lines:  []string{both},
+			main:   effectStep("data[0].b == data[0].a", ".Step"),
+			module: bothTLA, invariant: "b = a", kept: true},
 		{name: "a field of the target's width is read through arithmetic over it", data: "n: uint, cells: [4]u32", init: "n: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines: []string{"put(v: u8): Idle -> Idle when data.n < 3 then { data.n = data.n + 1; data.cells[data.n] = u32(v) + 1 }"},
 			main:  effectStep("data[0].cells[1] == 7 && data[0].cells[0] == 0", ".Put(6)")},
@@ -525,6 +533,104 @@ Spec == Init /\ [][Next]_vars
 	}
 	if !bad.Ran || bad.Refines {
 		t.Fatalf("a second store that reads the record before the step is a behavior the projection does not admit: ran=%v refines=%v\n%s", bad.Ran, bad.Refines, bad.Output)
+	}
+}
+
+// The guard of a line is written with the tokens of the function it is
+// written into, and with no others (lineGuard, synth.adopt). The reading
+// of an effect writes more than a line uses, the value of every store for
+// the module: what is not used mints nothing, so the text of a line whose
+// right-hand side reads its own store carries the tokens it had before
+// the reading; and what is used twice has tokens of its own each time.
+func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
+	guardOf := func(lines string) (*synth, ast.Expression) {
+		t.Helper()
+		source := "Gate: protocol = {\n  data { pos: u32, bits: u8, copy: u8, cells: [4]u32, more: [4]u32 }\n  init { pos: 0, bits: 1, copy: 1, cells: [4]u32{ 0, 0, 0, 0 }, more: [4]u32{ 0, 0, 0, 0 } }\n  initial Idle\n  " + lines + "\n}\n"
+		tree, err := New().WithSource("p.oak", source).Parse().Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		decl := Protocols(tree)[0]
+		m, ok := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(tree.Root), func(code string, node ast.Node, format string, args ...interface{}) {
+			t.Errorf("the protocol is refused: "+format, args...)
+		})
+		if !ok {
+			t.Fatal("the protocol is refused")
+		}
+		s := newSynth("function", nil)
+		return s, m.lineGuard(s, decl.Transitions[0])
+	}
+
+	// A right-hand side reads the store before it, and no index does: the
+	// guard is the declared one, and the builder has minted nothing.
+	s, guard := guardOf("select(k: u8): Idle -> Idle when k < u8(8) then { data.bits = u8(1) << k; data.copy = data.bits }")
+	if guard == nil || guard.String() != "(k < u8(8))" || s.next != 0 {
+		t.Errorf("the guard is %v and the builder has minted %d tokens, want the declared guard and none", guard, s.next)
+	}
+
+	// Two indexes read one stored field: each bound holds the stored
+	// expression, with tokens of this builder, no two alike.
+	s, guard = guardOf("put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = 1; data.more[data.pos + 0] = 2 }")
+	if guard == nil {
+		t.Fatal("the line has no guard")
+	}
+	if got, want := guard.String(), "((u32(((data.pos) + 1)) < u32(4)) && ((u32(((data.pos) + 1)) + 0) < u32(4)))"; got != want {
+		t.Errorf("the guard is\n    %s\nwant\n    %s", got, want)
+	}
+	seen := map[int]bool{}
+	tokenType := reflect.TypeOf(token.Token{})
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Struct:
+			if v.Type() == tokenType {
+				tok := v.Interface().(token.Token)
+				if !tok.Synthetic {
+					return
+				}
+				if tok.SemanticContext != "function" {
+					t.Errorf("a token %q of the guard is of the builder %q, want the function's", tok.Literal, tok.SemanticContext)
+				}
+				if seen[tok.ByteStart] {
+					t.Errorf("two nodes of the guard share the token %q at %d", tok.Literal, tok.ByteStart)
+				}
+				seen[tok.ByteStart] = true
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(guard))
+	if len(seen) == 0 {
+		t.Error("the guard holds no token of the builder")
+	}
+	for _, id := range []string{"u32"} {
+		named := false
+		var names func(e ast.Expression)
+		names = func(e ast.Expression) {
+			if call, isCall := e.(*ast.InvocationExpression); isCall {
+				if callee, isName := call.Function.(*ast.Identifier); isName && callee.Value == id && s.names(callee) {
+					named = true
+				}
+			}
+			visitChildExpressions(e, names)
+		}
+		names(guard)
+		if !named {
+			t.Errorf("the construction %s of the guard does not name the builtin for this builder (synth.name)", id)
+		}
 	}
 }
 
