@@ -15,16 +15,19 @@ package typechecker
 //   - `size_of[T]()`, `align_of[T]()` and `offset_of[T](f)` are respelled
 //     without the type, which is kept by the position of the call
 //     (layout_builtins.go);
+//   - `view_as[T](x)` and `span_as[T](x)` are respelled without the type,
+//     which is kept by the position of the call (checkReinterpretCast);
 //   - an instance is named by a symbol the checker chose (mono.go), and
 //     the tree names instances by those symbols.
 //
 // The tree it leaves is therefore no program of the language: nothing in
-// it declares `Under`. A build checks that tree again, with another
+// it declares `Under`, and `view_as(x)` without its type is refused where
+// a program writes it. A build checks that tree again, with another
 // checker, after a rewrite (compiler/compilation.go). That checker read
-// the tree with the second and the third of these tables and without the
-// first: it had no declaration for the `Under[41]` of an instance of the
-// record, and refused, as the compiler's own failure, a program `oak vet`
-// accepts.
+// the tree with the layout queries and the symbols and without the other
+// two: it had no declaration for the `Under[41]` of an instance of the
+// record and no type for `view_as(x)`, and refused, as the compiler's own
+// failure, a program `oak vet` accepts.
 //
 // AdoptCheckedProgram is the one place that says what such a check is
 // told, and every check of a tree another check has changed calls it. A
@@ -33,8 +36,9 @@ package typechecker
 // table and hands the table on here.
 //
 // What is handed on is what the first check read in the program, not what
-// it concluded: the second check instantiates the record and holds the
-// application to the refinement's parameters itself.
+// it concluded: the second check instantiates the record, holds the
+// application to the refinement's parameters and types the reinterpreted
+// view itself, under the type the program wrote.
 
 import (
 	"maps"
@@ -44,8 +48,8 @@ import (
 
 // AdoptCheckedProgram tells tc, which is about to check a copy of the
 // program that first has checked and changed, what first took out of that
-// program: the types of its layout queries, the symbols of its instances
-// and its generic refinements.
+// program: the types of its layout queries, the symbols of its instances,
+// its generic refinements, and the types of its reinterpreted views.
 func (tc *TypeChecker) AdoptCheckedProgram(first *TypeChecker) {
 	if first == nil {
 		return
@@ -53,6 +57,7 @@ func (tc *TypeChecker) AdoptCheckedProgram(first *TypeChecker) {
 	tc.AdoptLayoutQueries(first)
 	tc.AdoptSpecializationNames(first)
 	tc.adoptRefinementTemplates(first)
+	tc.adoptReinterpretations(first)
 }
 
 // adoptRefinementTemplates hands on the generic refinements another check
@@ -75,4 +80,16 @@ func (tc *TypeChecker) adoptRefinementTemplates(first *TypeChecker) {
 		// where it is met (refinementTemplateApplication).
 		live: true,
 	}
+}
+
+// adoptReinterpretations hands on the types of the reinterpreted views
+// another check respelled, by the position of each call.
+func (tc *TypeChecker) adoptReinterpretations(first *TypeChecker) {
+	if len(first.reinterpretFactors) == 0 {
+		return
+	}
+	if tc.reinterpretFactors == nil {
+		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation, len(first.reinterpretFactors))
+	}
+	maps.Copy(tc.reinterpretFactors, first.reinterpretFactors)
 }

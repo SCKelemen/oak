@@ -21,10 +21,15 @@
 // handed to a refinement, a record, a length, a sum, a function), at one
 // place an instance stands, with one rewrite. The program and its twin
 // are accepted by `oak vet` and by the check a build makes, and main
-// returns 42 in both.
+// returns 42 in both. The last rows state, as programs, the forms the
+// first check leaves in the tree: no program may write them, and each is
+// refused where it is written.
 package checkedagain
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Gives is what main returns in every row but those of a layout place,
 // which return the sum of the layout answers.
@@ -90,6 +95,7 @@ const (
 	under41 = "Under41: type = u64 where value != 41\n"
 	table   = under + "Table[M: u8]: type = struct { slot: Under[M], n: u8 }\n"
 	table41 = under41 + "Table41: type = struct { slot: Under41, n: u8 }\n"
+	pairs   = "Pair: type = struct { lo: u32, hi: u32 }\n"
 )
 
 var tableSwaps = [][2]string{{"Table[41]", "Table41"}, {"Under[41]", "Under41"}}
@@ -278,6 +284,37 @@ var kinds = []kind{
 		name:  "function-declared-in-a-body",
 		swaps: [][2]string{{"twice[T]: (x: T): T = x", "twice: (x: u64): u64 = x"}, {"twice[u64]", "twice"}},
 		use:   "call", statements: []string{"twice[T]: (x: T): T = x", "t: u64 = twice[u64](16)"}, value: "u32_trunc_u64(t)",
+	},
+	// A view of records as their scalars: the first check respells the
+	// call without its type.
+	{
+		library: true,
+		name:    "scalar-view-of-records", decls: pairs,
+		swaps: [][2]string{
+			{"pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 7 }]", "flat: [4]u32 = [1, 2, 6, 7]"},
+			{"words: []u32 = view_as[u32](view(&pairs))", "words: []u32 = view(&flat)"},
+		},
+		use: "view",
+		statements: []string{
+			"pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 7 }]",
+			"words: []u32 = view_as[u32](view(&pairs))",
+		},
+		value: "words[0] + words[1] + words[2] + words[3]",
+	},
+	{
+		library: true,
+		name:    "scalar-view-of-records", decls: pairs,
+		swaps: [][2]string{
+			{"pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 0 }]", "flat: [4]u32 = [1, 2, 6, 0]"},
+			{"words: [*]u32 = span_as[u32](span(&pairs))", "words: [*]u32 = span(&flat)"},
+		},
+		use: "span",
+		statements: []string{
+			"pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 0 }]",
+			"words: [*]u32 = span_as[u32](span(&pairs))",
+			"words[3] = 7",
+		},
+		value: "words[0] + words[1] + words[2] + words[3]",
 	},
 }
 
@@ -504,5 +541,21 @@ func Rows() []Row {
 			}
 		}
 	}
-	return rows
+	return append(rows, onlyAChecksWrites()...)
+}
+
+// onlyAChecksWrites states, as programs, the forms the first check leaves
+// in the tree. No program may write them: a reinterpreted view takes its
+// target type.
+func onlyAChecksWrites() []Row {
+	form := func(name, code, text string) Row {
+		return Row{
+			Name: name + ".written.none", Kind: name, Place: "written", Rewrite: "none",
+			Source: text, Refused: code,
+		}
+	}
+	return []Row{
+		form("view-without-its-type", "OAK-T0000", fmt.Sprintf(
+			"%s\nrow: (cap: u32): u32 {\n  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 6, hi: 7 }]\n  words: []u32 = view_as(view(&pairs))\n  words[0] + words[1] + words[2] + words[3] + cap\n}\n\nmain: (): i32 = i32_bits_u32(row(%d))\n", pairs, Gives-16)),
+	}
 }

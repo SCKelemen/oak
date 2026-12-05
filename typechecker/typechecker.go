@@ -3520,6 +3520,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 
 	if ident, ok := expr.Function.(*ast.Identifier); ok {
 		if ident.Value == "view_as" || ident.Value == "span_as" {
+			// The plain spelling a check left behind, with the target
+			// type kept at this position: a check of that tree reads the
+			// call under the type the program wrote (checked_program.go).
+			if cast, recorded := tc.reinterpretFactors[positionKey(expr.Token)]; recorded && cast.target != nil {
+				return tc.checkReinterpretCast(ident, cast.target, expr)
+			}
 			tc.addError(expr, "%s takes its target type: %s[f32](rows) views a view of records as their scalar storage (docs/spec/50-borrowing.md section 8d)", ident.Value, ident.Value)
 			return nil
 		}
@@ -4099,7 +4105,7 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name, target: targetSyntax}
 	// The call is the builtin's under its plain name too: the callee was
 	// the name applied to a type when the binding was reset, and every
 	// stage behind the checker reads the binding and not the spelling.
@@ -4114,6 +4120,10 @@ type Reinterpretation struct {
 	Factor  int64
 	Element string // underlying Oak scalar name
 	Record  string
+	// target is the target type as the program wrote it. The call is
+	// respelled without it, so a check of the tree this check leaves is
+	// handed it here (checked_program.go).
+	target ast.Expression
 }
 
 // ReinterpretationAt reports the reinterpretation recorded for the
