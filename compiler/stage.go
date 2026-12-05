@@ -1,11 +1,6 @@
 package compiler
 
-import (
-	"errors"
-
-	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/internal/ice"
-)
+import "github.com/SCKelemen/oak/internal/ice"
 
 // Stage is a typed compiler pipeline result. Go 1.27 generic methods let a
 // stage transform into a different result type without package-level helper
@@ -67,40 +62,4 @@ func (stage Stage[T]) Get() (T, error) {
 // Err returns the first pipeline error, if any.
 func (stage Stage[T]) Err() error {
 	return asWritten(stage.err)
-}
-
-// writtenError is an error of a stage whose text names a declaration by a
-// spelling of the compiler's own, said with the name the program wrote.
-type writtenError struct {
-	err  error
-	text string
-}
-
-func (e *writtenError) Error() string { return e.text }
-func (e *writtenError) Unwrap() error { return e.err }
-
-// asWritten is what a stage's error says at the boundary: a declaration
-// the compiler holds under an internal spelling (ast.BuiltinShadowName,
-// ast.GivenUpName, ast.InstanceName, ast.LocalTemplateName) is named as
-// the program wrote it. A diagnostic spells its own text when it is made
-// (diagnostic.newDiagnostic); a stage may also fail with a plain error
-// that no diagnostic carries, a refusal of the codecs or of the Wasm
-// lane, and such a text was printed as it stood: `codec: 0own_len is not
-// a closed record`. The error itself is kept, so a caller that asks what
-// kind of error it holds is answered as before.
-func asWritten(err error) error {
-	if err == nil {
-		return nil
-	}
-	// Diagnostics are rendered by the command that reads them, each in
-	// its own words.
-	var diagnosed *DiagnosticError
-	if errors.As(err, &diagnosed) {
-		return err
-	}
-	text := err.Error()
-	if spelled := ast.SourceSpelling(text); spelled != text {
-		return &writtenError{err: err, text: spelled}
-	}
-	return err
 }
