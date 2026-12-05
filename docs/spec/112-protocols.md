@@ -211,6 +211,16 @@ take (§1), so a guard that names its payload always reads the argument and
 never a generated binder. Every projected name of every protocol in the
 program is collected before any is appended (§1).
 
+The projections call builtins of their own: `u32(n)` for a typed constant
+and an index, `assert` for the legality of a step in `name_next`, `len`
+in `name_run`, and `u8(0)` for the handle of a static projection without
+data (§2b). Each is the builtin's call whatever the program declares under
+the name (`83-modules.md` §3.4): a protocol beside
+`u32: type = u8 where value > 5` or beside a refinement under `assert` is
+the protocol it is without them. A guard, an effect and an initial value
+are the program's text, carried into the projections as written, and a
+call in them means what it means where the program wrote it.
+
 ### 2c. The conformance monitor
 
 The declaration also projects its machine as something an implementation
