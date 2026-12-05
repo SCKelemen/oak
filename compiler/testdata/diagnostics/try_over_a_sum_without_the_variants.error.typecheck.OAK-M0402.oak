@@ -1,0 +1,17 @@
+// A `try` leaves the function with the variant its result's spelling
+// names, `None` for a result written `Option[…]`
+// (docs/spec/10-syntax.md section 2d). This program's own Option has the
+// variants Present and Absent, so the `try` cannot propagate through it,
+// and the type checker says so once, at the `try`, in the program's
+// types: "try: the function's result Option[u32] has no variant None: its
+// variants are Present and Absent".
+Option[T]: type = | Present: T | Absent
+
+half: (n: u32): Option[u32] = n % 2 == 0 ? .Present(n / 2) | .Absent
+
+next: (n: u32): Option[u32] {
+  q: u32 = try half(n)
+  .Present(q + 1)
+}
+
+main: (): i32 = next(82) ? | .Present(v) => i32(u8_trunc_u32(v)) | .Absent => 1
