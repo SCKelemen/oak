@@ -1300,8 +1300,9 @@ package (requests note, D88). The variant keeps its written name
 
 | Was | Is | Condition |
 | --- | --- | --- |
-| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package |
+| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package; `m.Ow.Ow(300)` in a file that imports the package `m` |
 | `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
+| `OAK-T1001` (`undefined variable`) | `OAK-T1101` (`variant Ow payload: expected T, got int`), as in one file | `Ow.Ow(300)` of a type with a parameter (`Ow[T]: type = T`), a form that does not give the parameter, in the same places |
 
 ### 2026-12-05: a stage reads a call as the checker bound it
 

@@ -1138,10 +1138,11 @@ one variant, named like the type, by which a value is made and read:
 `.Ow(w)` (`30-adts-patterns.md`). Its declaration takes the internal
 name and that variant keeps the name `Ow`, as the variants of every sum
 type do, so the three forms mean in a package, in a module declared
-inside a file, and in a file that imports the type by name or opens its
-package what they mean in one file. A stage that tells such a type by
-the name of its one variant reads the declaration's written name for it
-(`typechecker.VariantNamesDeclaration`).
+inside a file, and in a file that imports the type by name, opens its
+package or writes the type with its package (`m.Ow.Ow(300)`,
+`v: m.Ow = .Ow(300)`) what they mean in one file. A stage that tells
+such a type by the name of its one variant reads the declaration's
+written name for it (`typechecker.VariantNamesDeclaration`).
 
 The internal name of declaration `name` in package `path` is
 
