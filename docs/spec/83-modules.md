@@ -245,6 +245,16 @@ imports it. Consequently:
 - adding an export to a package cannot change the meaning of, or break, a
   program that imports it qualified.
 
+The rule is asked where a declaration stands, and of every function in
+the same way. A parameter or a local that repeats a name in scope is
+`OAK-T1003` in a function, in a generic function with a constraint or
+without one and in a function with an extensible-record parameter, at
+package level and in a body, whether or not anything calls the function
+(`20-types.md` §11.2). A generic function without a constraint is checked
+as its instances and was held to the rule by none of them: its parameter
+could repeat a parameter or a local of the function around it, a function
+of that body, or a binding or a function of its package.
+
 **A builtin's name is not reserved.** A compiler builtin is named in call
 position: `len(v)`, `assert(ok)`, `u8_trunc_u32(x)`,
 `atomic_load_relaxed(p)`. The order above makes a declaration of that name

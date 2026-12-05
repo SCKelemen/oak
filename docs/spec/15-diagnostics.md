@@ -1334,6 +1334,30 @@ is new and none is renumbered.
 | a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
 | `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
 
+### 2026-12-05: a generic function is held to the scope it is declared in
+
+The rule against shadowing is asked of a generic function without a
+constraint, and of a function with an extensible-record parameter, where
+it is declared, as it is of every other function (`83-modules.md` §3.4,
+`20-types.md` §11.2; requests note, D82). Such a function is checked as
+its instances, and none of them held it to the rule. The change only
+refuses. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built | `OAK-T1003` at the parameter | A parameter of such a function that repeats a name in scope where the function is declared: a parameter or a local of the function around it, a function of that body, the function around it, a binding or a function of the package, or the function's own name. In a body and at package level, called or not. |
+| accepted, and built | `OAK-T1003` at the local | A local of such a function that repeats a parameter or a local of the function around it, a function of that body, or the function's own name. A local under a name of the package, or under a parameter of the function, was refused where an instance was checked, and is. |
+| accepted | `OAK-T1003` at the local or the parameter | In such a function that nothing calls: a local under a name of the package or under one of its own parameters, and a parameter of a function declared in its body that repeats a name in scope. |
+| `OAK-T1007` | `OAK-T1007` and `OAK-T1003` | A function declared in the body of a generic function that is called, whose parameter repeats a name in scope: the specialization is refused for the declaration, and the declaration for its parameter. |
+
+Not changed: the binder of an arm, the parameter of a function literal,
+the name of a function declared in a body and a type parameter may be
+spelled like a name in scope in every form of function, as before
+(`90-backend.md` §17; `10-syntax.md` §3 and `20-types.md` §11 say what is
+not settled). A parameter of a function that is not generic which is
+spelled like the function itself is not `OAK-T1003` either: the name is
+the function in its body.
+
 ### 2026-12-05: a protocol reads a builtin type's name as the checker does
 
 A protocol declaration is read in several forms, and where it writes a

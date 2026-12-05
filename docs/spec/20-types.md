@@ -881,6 +881,25 @@ types — instantiation-time checking, the record-template precedent: an
 operation illegal for the concrete type fails at that instantiation
 (`maskLow[T]` using `&` fails for `T = i32`, works for `u32`).
 
+One rule is asked of a template where it is declared, since it is a rule
+of the scope the declaration stands in and of no type: the rule against
+shadowing (`83-modules.md` §3.4). A parameter of a template, and a local
+its body declares, repeats no name that is in scope there, nor the
+template's own name, and a local repeats no parameter of the template:
+as in a function that is not generic and in one with a constraint, and
+whether or not anything calls the template. An instance is checked where
+its call stands, in a scope that holds the package and what the template
+reads of the body around it, and the rule is not asked of its parameters
+there, since what the program declares between the template and the call
+is no part of the template's scope. So `g[T]: (p: T, n: u32)` beside a
+parameter or a binding `n` was accepted, a local of a template could
+repeat a parameter or a local of the function around it, and a template
+that nothing calls was held to no name. A function with an
+extensible-record parameter (`40-records.md` §15) is registered the same
+way and held the same way. What the body of a template declares is in
+scope for what follows it there, and that is read where an instance is
+checked.
+
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
