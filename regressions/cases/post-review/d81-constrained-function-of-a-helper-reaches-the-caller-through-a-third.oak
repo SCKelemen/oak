@@ -1,0 +1,37 @@
+// A cycle of tail calls through an instance of a generic function with a
+// constraint is a cycle of functions of the program
+// (docs/spec/85-discipline.md section 2, docs/spec/20-types.md section
+// 11.2): `g[Has]` calls `k`, `k` calls `h`, `h` calls `f` and `f` calls
+// `g[Has]`, and the program exits 42 after five million turns. Found after
+// the review: every build refused the program (OAK-D0101, a recursion
+// through `k` and a function `g[Has]` of its body), where `oak vet`
+// accepted it. A build copied `f` into `h` with its declaration of `g`,
+// then `h` into `k`, where `g` names the function around it. A helper that
+// declares a function keeps its call (docs/spec/90-backend.md section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/table/programs/constrained.third.package-function.body/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_three
+// prove: refuted|open counts_four
+Shape: type = { v: u32 }
+Has: type = struct { v: u32 }
+
+h: (p: Has, n: u32, acc: u32): u32 = f(p, n, acc + 1)
+
+k: (p: Has, n: u32, acc: u32): u32 = h(p, n, acc)
+
+f: (p: Has, n: u32, acc: u32): u32 {
+  g[T: Shape]: (q: T, m: u32, total: u32): u32 = m == 0 ? total | k(Has { v: 0 }, m - 1, total)
+  g(p, n, acc)
+}
+
+check: (): u32 = f(Has { v: 0 }, u32(3), u32(0))
+
+counts_three: theorem () { check() == u32(3) }
+
+counts_four: theorem () { check() == u32(4) }
+
+main: (): i32 = f(Has { v: 0 }, u32(5000000), u32(0)) == u32(5000000) ? 42 | 1
