@@ -600,10 +600,14 @@ the emitter's spellings do and that each is a name in every place.
 (Specification §2.1, §5.1.10). The runner of section 9, `--metal-check`
 and the Launch targets compile with the framework's default options,
 which is the newest language the system has, and nothing in the tree
-sets an older one. A system whose framework reports a language older
-than 2.2 is refused with that message before anything is compiled
-(`gpu.Available`); a host that compiles the file itself at an older
-version is stopped by the device's compiler, which names the attribute.
+sets an older one. The runner says at its probe which language its
+framework compiles. A system whose framework reports a language older
+than 2.2 is refused with that message before anything is compiled, and
+so is a runner that says no language at all (`gpu.Available`): the
+runner's directory is named by the runner's source, so a program there
+that says none is not the runner of this compiler, and nothing says what
+it compiles. A host that compiles the file itself at an older version is
+stopped by the device's compiler, which names the attribute.
 
 **What crosses.** The host hands the device its own memory: a view or a
 span as a buffer of its elements, a scalar as a buffer of one value, a
@@ -929,9 +933,12 @@ on the device, binds buffers by the launch descriptor (§5), dispatches, and
 writes the spans and the fault word back:
 
 - `gpu.Available()` says why kernels cannot run here (not macOS, no C
-  compiler, the runner does not build, no device, a Metal framework whose
+  compiler, the runner does not build, no device, a runner that does not
+  say which language its framework compiles, a Metal framework whose
   language is older than the emitted text needs, section 5), or `""`;
-  tests skip on a reason, tools report it.
+  tests skip on a reason, tools report it. The runner's own test does
+  not skip on a runner that says no language: it fails, because the
+  runner of the tree says one at every probe.
 - `gpu.Check(ctx, source)` compiles the source on the device and returns
   the driver's errors. `oak build --metal out.metal --metal-check` runs it
   after writing the file: exit 0 and the device's name on success, exit 1
