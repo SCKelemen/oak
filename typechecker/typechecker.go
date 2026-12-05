@@ -6485,6 +6485,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// concrete call-site specialization through the ordinary safety gates.
 	if stmt.Receiver == nil && hasOpenRowParameters(stmt) {
 		tc.registerRowFunctionTemplate(stmt)
+		// A template is held to the scope it is declared in, as the
+		// function it is at a type is (typechecker/genericfn.go).
+		tc.holdTemplateToItsScope(stmt)
 		// A template declared inside a body may not read a binding of the
 		// function around it, where code is generated: as the function it
 		// is at a type (typechecker/closures.go).
@@ -6518,6 +6521,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// monomorphization is the recorded next step.
 	if len(stmt.TypeParams) > 0 && stmt.Receiver == nil && !typeParamsConstrained(stmt.TypeParams) {
 		tc.registerFunctionTemplate(stmt)
+		// Its binders are held to the scope it stands in, here, where
+		// that scope is (holdTemplateToItsScope).
+		tc.holdTemplateToItsScope(stmt)
 		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
