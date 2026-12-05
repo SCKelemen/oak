@@ -288,6 +288,20 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle when data.cells[to != 9 ? { t: u32 = 0; t = 2; t } | { u32(1) }] == 0 then { data.pos = to }"},
 			main:  effectStep("data[0].pos == 1", ".Set(1)")},
 
+		// An index of a line is written twice, in its bound and where it
+		// stands, so a call in it is made twice. The reader refuses the
+		// forms it can see; what a function of the program stores when it
+		// is called it does not see. Open, as before the reader: the
+		// repair is an index evaluated once, in the effect's order.
+		{name: "an index calls a function that counts its calls", before: "g: u32 = 0\ntally: (): u32 { g = g + 1; 2 }\n", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.cells[tally()] = 5 }"},
+			main:  []string{"gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }", "g == 1 && data[0].cells[2] == 5 ? 42 | (g == 2 ? 2 | (g == 3 ? 3 | (g == 4 ? 4 | 9)))"},
+			open:  "the call is made four times for one step: in the bound that name_legal evaluates, in the bounds that name_next evaluates where it holds the guard, and in the effect", gives: "4"},
+		{name: "an index calls a function that assigns a global the index is", before: "g: u32 = 2\nbump: (): u32 { g = g + 1; g }\n", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.cells[bump()] = 5 }"},
+			main:  []string{"gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }", "42"},
+			open:  "the bound is the call before the one the index makes: name_legal says yes, and name_next, which holds the guard again, stops", gives: "stopped: assertion failed"},
+
 		// A record literal holds the value of a field in two places, and
 		// the bound at the head of an arm is in both.
 		{name: "an arm of the guard in a field of a record literal has its bound", before: effectPick + effectFlag, lines: []string{flagArm},
