@@ -63,10 +63,13 @@ type refusalPlace struct {
 
 // openRefusalPlaces is the number of sites recorded as open, over the
 // names, the messages and the checks of the C stage. It only falls, but
-// for a check that reads what `oak vet` does not have: the fourth is the
-// C stage's reading of the emitted unit for an export's symbol
-// (OAK-C0602, library request D73), which no command that generates no
-// code can make.
+// for one kind of check: a rule of the target or of the emitted unit,
+// which `oak vet` is given neither of. The four checks of the C stage
+// (cStageChecks) are that kind, and the fourth, the reading of the
+// emitted unit for an export's symbol (OAK-C0602, library request D73),
+// raised the number from three. They fall together the day `oak vet`
+// takes a target and reads the unit. Of every other kind the number only
+// falls.
 const openRefusalPlaces = 4
 
 // failClosedNames records every name the emitter writes for what it cannot
