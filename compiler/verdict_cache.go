@@ -182,7 +182,17 @@ const (
 	// parameter, and a trap witness of a body without a loop also runs
 	// the inputs that name another memory (docs/spec/94-assembler.md,
 	// The leaves of a record on a witness).
-	verdictCacheNamespace     = "verdict-cache-47-witness-record-leaves"
+	//
+	// 49: the unit verifier reads a refinement's construction (its
+	// argument at the base's width, and a trap where the predicate
+	// fails), and a trap witness gives the register bits above a narrow
+	// argument a value, so a unit over a construction is proven or
+	// refused where it was trusted, and a unit over a narrow argument
+	// that traps where its Oak body yields is a mismatch where it was
+	// witness-checked (docs/spec/94-assembler.md, A refinement's
+	// construction in a unit). Numbered past the instance-name layer
+	// in the same chains (48).
+	verdictCacheNamespace     = "verdict-cache-49-unit-refinement-construction"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -5980,6 +5980,10 @@ type oakLowering struct {
 	// to its argument with the predicate as a trap obligation. Nil outside
 	// the theorem decider.
 	guards map[string]Guard
+	// unitConstructions lets the unit verifier read a construction of a
+	// refinement the unit's program declares (unitGuard); set by
+	// prepareLowering alone.
+	unitConstructions bool
 	// trapsTracked lets a body contain a construct that traps on some
 	// inputs — a variable shift count reaching the width — by recording
 	// the trap condition in traps instead of refusing the body; the
@@ -10464,7 +10468,7 @@ func addressOfOperand(arg ast.Expression) string {
 // construction traps when the predicate fails; the decider proves every
 // recorded trap impossible, or reports the input that reaches it).
 func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, width int) (*term, string, bool) {
-	if !lo.trapsTracked {
+	if !lo.trapsTracked && !lo.unitConstructions {
 		return nil, fmt.Sprintf("a construction of %s", name), false
 	}
 	baseWidth, signed, ok := contractBits(guard.Base)
@@ -10479,7 +10483,18 @@ func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, 
 	if !ok {
 		return nil, fmt.Sprintf("a construction of %s whose predicate contains %s", name, reason), false
 	}
-	lo.addTrap(binaryTerm("xor", truncate(holds, 1), constTerm(1, 1)))
+	if lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked {
+		// The theorem decider proves the trap impossible. The unit
+		// verifier compares the inputs both sides trap on: in its
+		// trap-domain lowering the failed predicate is a source trap, and
+		// on a witness's input the run stops there, as at any other trap
+		// of the body. Its value lowering carries no trap, as for an index
+		// or a shift count: no proof stands without the trap domain's.
+		lo.addTrap(binaryTerm("xor", truncate(holds, 1), constTerm(1, 1)))
+		if lo.witnessTrapped {
+			return nil, fmt.Sprintf("a construction of %s whose predicate fails on this input", name), false
+		}
+	}
 	if baseWidth < width {
 		return extendTerm(value, baseWidth, width, signed), "", true
 	}
@@ -12089,8 +12104,26 @@ func (lo *oakLowering) guardOf(call *ast.InvocationExpression) (Guard, bool) {
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
 		return Guard{}, false
 	}
-	guard, isGuard := lo.guards[ident.Value]
-	return guard, isGuard
+	if guard, isGuard := lo.guards[ident.Value]; isGuard {
+		return guard, true
+	}
+	return lo.unitGuard(ident.Value)
+}
+
+// unitGuard is the guard of a refinement the unit's program declares, for
+// the unit verifier (docs/spec/94-assembler.md §9, "A refinement's
+// construction in a unit"): a declaration `Name: type = Base where pred`
+// without type parameters, whose one variant's payload is the base. The
+// theorem decider is handed its guards and does not read this.
+func (lo *oakLowering) unitGuard(name string) (Guard, bool) {
+	if !lo.unitConstructions {
+		return Guard{}, false
+	}
+	decl := lo.adts[name]
+	if decl == nil || decl.Refinement == nil || len(decl.TypeParams) != 0 || len(decl.Variants) != 1 || decl.Variants[0].Payload == nil {
+		return Guard{}, false
+	}
+	return Guard{Base: decl.Variants[0].Payload, Predicate: decl.Refinement}, true
 }
 
 // boolConditional recognizes the two-armed Bool match the front end
@@ -12404,6 +12437,11 @@ func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[strin
 			}
 			env[name] = value
 		}
+		for _, upper := range narrowUpperBits(fn, sig) {
+			if _, isNamed := named[upper]; isNamed {
+				carried = true // the bits alone may be what the obligation chose
+			}
+		}
 		if carried {
 			inputs = append(inputs, env)
 		}
@@ -12431,7 +12469,48 @@ func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[strin
 	// element, is taken one way on the fixed memory.
 	contentsFrom = len(inputs)
 	inputs = append(inputs, witnessContentInputs(grid)...)
+	// The register bits above a narrow argument (upperBitsName) are an
+	// input of the machine's side: left out, the machine's run is not
+	// concrete, its compare of the whole register does not decide, and a
+	// trap behind it is not seen. They are zero on every input but the
+	// named one, which carries the bits the refuted obligation chose.
+	for _, upper := range narrowUpperBits(fn, sig) {
+		for at, env := range inputs {
+			if _, bound := env[upper]; bound {
+				continue
+			}
+			env[upper] = 0
+			if chosen, isNamed := named[upper]; isNamed && at < gridFrom {
+				env[upper] = chosen
+			}
+		}
+	}
 	return inputs, gridFrom, edgesFrom, contentsFrom
+}
+
+// narrowUpperBits names the unspecified register bits of each narrow
+// scalar parameter, as executeBodyChunk declares them: AArch64 alone, an
+// integer below 32 bits that is not a Bool.
+func narrowUpperBits(fn *Function, sig *ast.FunctionStatement) []string {
+	if fn.Arch == ArchRV64 {
+		return nil
+	}
+	var names []string
+	for _, param := range sig.Parameters {
+		if param == nil || param.Name == nil || typeText(param.Type) == "Bool" {
+			continue
+		}
+		if comp, isComposite := fn.Composites[typeText(param.Type)]; isComposite && len(comp.Fields) > 0 {
+			continue
+		}
+		if _, _, isSpan := spanShape(param.Type); isSpan {
+			continue
+		}
+		if bits, _, ok := contractBits(param.Type); ok && bits < 32 {
+			names = append(names, upperBitsName(param.Name.Value))
+		}
+	}
+	return names
 }
 
 // trapWitnessBudget bounds the witness inputs the machine runs on,
@@ -12737,6 +12816,7 @@ func prepareLowering(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 	lowering := newLowering(sig)
 	lowering.arch = fn.Arch
 	lowering.records, lowering.adts = fn.Records, fn.ADTs
+	lowering.unitConstructions = true
 	lowering.checkedTypes = fn.CheckedTypes
 	lowering.constants = fn.Constants
 	lowering.globals = fn.Globals
