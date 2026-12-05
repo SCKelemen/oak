@@ -552,6 +552,7 @@ cases/post-review/d70-struct-of-the-stored-size-named-uint-in-a-generic-record.o
 cases/post-review/d70-type-named-int-in-a-field.oak	refused-oak	-	-
 cases/post-review/d70-type-named-int-in-a-payload.oak	built	42	e3b0c44298
 cases/post-review/d70-value-of-a-refinement-named-u128-in-a-field.oak	built	42	e3b0c44298
+cases/post-review/d80-derived-equality-of-an-instance-of-a-generic-named-u8.oak	built	42	e3b0c44298
 cases/post-review/d80-derived-equality-of-an-instance-over-f32-beside-a-struct-named-f32.oak	refused-oak	-	-
 cases/post-review/d80-derived-equality-of-u8-beside-a-struct-named-u8.oak	refused-oak	-	-
 cases/post-review/d80-derived-equality-over-a-float-member-beside-a-struct-named-f32.oak	refused-oak	-	-
