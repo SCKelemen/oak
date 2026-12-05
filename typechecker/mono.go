@@ -112,17 +112,41 @@ func (tc *TypeChecker) AdoptSpecializationNames(from *TypeChecker) {
 // ConstIntType is a compile-time integer used as a type argument — a const
 // parameter (Ring[u8, 16] — docs/spec/20-types.md). It is not a value type:
 // it exists only inside generic applications.
+//
+// It is the number the program wrote. A literal of 2^63 and above has no
+// signed 64-bit value, and ast.IntegerLiteral says so (Wide: Value holds
+// the unsigned magnitude's bit pattern). The constant keeps that mark.
+// Without it 18446744073709551615 was -1 from here on: a signed kind took
+// it, `u64` refused it in words about -1, and the instance was named with
+// a minus sign, which stopped the C compiler (value_arguments.go).
 type ConstIntType struct {
 	Value int64
+	// Wide marks a constant above the signed 64-bit range (2^63 ..
+	// 2^64-1): Value then holds the unsigned magnitude's bit pattern, as
+	// in ast.IntegerLiteral.
+	Wide bool
 }
 
-func (t *ConstIntType) String() string { return fmt.Sprintf("%d", t.Value) }
+// String spells the constant as the number it is, in decimal: the atom of
+// an instance's name and the number a diagnostic names.
+func (t *ConstIntType) String() string {
+	if t.Wide {
+		return strconv.FormatUint(uint64(t.Value), 10)
+	}
+	return strconv.FormatInt(t.Value, 10)
+}
 
 func (t *ConstIntType) Equals(other Type) bool {
 	if otherConst, ok := other.(*ConstIntType); ok {
-		return t.Value == otherConst.Value
+		return t.Value == otherConst.Value && t.Wide == otherConst.Wide
 	}
 	return false
+}
+
+// Literal is the constant as the literal a program writes for it: what an
+// instance holds where its declaration names the parameter.
+func (t *ConstIntType) Literal() *ast.IntegerLiteral {
+	return &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: t.String()}, Value: t.Value, Wide: t.Wide}
 }
 
 // SubstituteTypeAST rewrites type-parameter identifiers inside a type
@@ -265,8 +289,7 @@ func spellArgument(arg Type, instances map[string]RecordInstantiation) (ast.Expr
 		}
 	}
 	if constInt, isConst := arg.(*ConstIntType); isConst {
-		digits := strconv.FormatInt(constInt.Value, 10)
-		return &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: constInt.Value}, true
+		return constInt.Literal(), true
 	}
 	// An array, a view, a span and a function type are spelled as the
 	// parser writes them, over the spellings of their components
@@ -306,7 +329,7 @@ func typeAtom(argType Type) (string, bool) {
 			return t.Name, true
 		}
 	case *ConstIntType:
-		return fmt.Sprintf("%d", t.Value), true
+		return t.String(), true
 	case *GenericType:
 		inner := make([]string, 0, len(t.TypeArgs))
 		for _, arg := range t.TypeArgs {
@@ -396,7 +419,7 @@ func (tc *TypeChecker) ADTApplicationName(expr ast.Expression) (string, bool) {
 	for _, arg := range args {
 		var atom string
 		if literal, isConst := arg.(*ast.IntegerLiteral); isConst {
-			atom = strconv.FormatInt(literal.Value, 10)
+			atom = ValueArgumentAtom(literal)
 		} else if atom, ok = tc.applicationArgumentAtom(arg); !ok {
 			return "", false
 		}
