@@ -326,8 +326,10 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	// enforced at C compile time: a mismatch makes the array type negative
 	// and cc fails. Declared layout also pins the record's alignment.
 	// The assertions are named after the record, a part of their names
-	// (cSpelling).
-	recordPart := cSpelling(typeName)
+	// (cSpelling), by the name the program gave it: a record the root
+	// declares under a builtin's name is compiled under an internal
+	// spelling (programName).
+	recordPart := cSpelling(programName(typeName))
 	cg.write(fmt.Sprintf("typedef char oak_layout_size_%s[ (sizeof(%s) == %du) ? 1 : -1 ];\n",
 		recordPart, cName, layout.Size))
 	if recordLit.Layout != nil {

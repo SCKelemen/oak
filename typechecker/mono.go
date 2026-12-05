@@ -75,6 +75,11 @@ func (inst Instantiation) chooseName(short string, known map[string]Instantiatio
 	if user, shadowed := ast.BuiltinShadowed(declaration); shadowed {
 		declaration = user
 	}
+	// So of a generic type the root declares under a name the language
+	// means (ast.GivenUpName).
+	if user, givenUp := ast.GivenUp(declaration); givenUp {
+		declaration = user
+	}
 	name = modules.Specialization(declaration, inst.Args)
 	previous, found = known[name]
 	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {

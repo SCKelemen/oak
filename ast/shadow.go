@@ -30,6 +30,31 @@ func BuiltinShadowed(internal string) (name string, shadowed bool) {
 	return name, shadowed && name != ""
 }
 
+// A type or a value the root package declares under a name the language
+// means (docs/spec/83-modules.md section 3.4): the name of a builtin type,
+// or of a builtin that is called by its name. Every other text of the
+// program writes such a name for the language's, and the checker reads
+// some of what is written with it by the spelling alone, so the root's
+// declaration gives the name up: it stands in the flat program, and
+// wherever the root's own text means it, under a spelling no program can
+// write (compiler/builtin_shadow.go). The spelling begins with a digit and
+// has no `__`, like the one above, and is not that one: a binder of
+// function type under a called builtin's name takes BuiltinShadowName in
+// any package, by the elaborator and by the checker, and a declaration of
+// the root is no binder of another package.
+const givenUpPrefix = "0own_"
+
+// GivenUpName is the internal spelling of a type or a value the root
+// declares under a name the language means.
+func GivenUpName(name string) string { return givenUpPrefix + name }
+
+// GivenUp returns the name a program gave a declaration that carries the
+// spelling of GivenUpName, and whether it carries one.
+func GivenUp(internal string) (name string, givenUp bool) {
+	name, givenUp = strings.CutPrefix(internal, givenUpPrefix)
+	return name, givenUp && name != ""
+}
+
 // An instance of a generic function (docs/spec/20-types.md section 11.2).
 // The checker rewrites a call of the generic function to a call of the
 // instance by name, and every stage looks that name up where the call
@@ -87,9 +112,9 @@ func localTemplateSpelled(text string) int {
 // SourceSpelling writes text the way the program spelled it: each internal
 // spelling of BuiltinShadowName is replaced by the function's own name, so
 // a diagnostic about `assert` says assert, and so is each spelling of
-// LocalTemplateName and of InstanceName.
+// GivenUpName, of LocalTemplateName and of InstanceName.
 func SourceSpelling(text string) string {
-	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, localTemplatePrefix) && !strings.Contains(text, instancePrefix) {
+	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, givenUpPrefix) && !strings.Contains(text, localTemplatePrefix) && !strings.Contains(text, instancePrefix) {
 		return text
 	}
 	var out strings.Builder
@@ -101,6 +126,10 @@ func SourceSpelling(text string) string {
 		if start {
 			if strings.HasPrefix(text[at:], builtinShadowPrefix) {
 				at += len(builtinShadowPrefix)
+				continue
+			}
+			if strings.HasPrefix(text[at:], givenUpPrefix) {
+				at += len(givenUpPrefix)
 				continue
 			}
 			if strings.HasPrefix(text[at:], instancePrefix) {
