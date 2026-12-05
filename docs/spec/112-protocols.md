@@ -105,15 +105,66 @@ sequence of entries separated by newlines or commas:
   fields are 8- or 16-bit. A field outside the command scalars is a shape
   error naming it. An index into an `[N]T` path is **bounded by its
   line**: for every non-constant index `i` the line's guard or effects
-  use, `i < u32(N)` is conjoined to the line's guard before it, inner
-  indexes before the paths that use them, and every reading takes its
-  guard from there — `name_legal` and `name_next`, the static projection
+  use, `i < u32(N)` is conjoined to the line's guard, inner indexes
+  before the paths that use them: the bound of an index of the guard in
+  front of the guard, and the bound of an index of the effect behind
+  it. Every reading takes its guard from there — `name_legal` and
+  `name_next`, the static projection
   (§2b), the exclusivity theorems, the model-checker module (§4), the
   monitor (§2c) — so a step whose index is out of range is illegal
   everywhere, never a trap in one reading and an evaluation error in
   another. A guard may still spell the bound (`u32(who) < u32(2) &&
   data.parked[u32(who)]`); it is then stated twice. A constant index out
   of range is a shape error.
+
+  A bound says what the line will index, and the guard is evaluated
+  before the effect, so the bound of an index is written for where the
+  index is read:
+
+  - **An index of the effect is evaluated under the guard, and so is
+    its bound.** The bounds of the effect's indexes stand behind the
+    guard, in the order of the statements, so a guard that keeps a
+    statement from trapping keeps its bound from it: with `when data.d
+    != 0 then { data.cells[n / data.d] = v }`, `name_legal` says no at
+    `d == 0` and divides nothing. Where nothing traps the conjunction
+    is the same either way. A bound that an index of the guard already
+    states, in front, is not stated again.
+  - An index of the guard that reads a name an arm of the guard binds,
+    `pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false`, has
+    its bound at the head of that arm, where `k` is the arm's. An arm
+    whose body is no Bool by its form (a call, a nested match) cannot
+    take the bound: `OAK-M0301`, write the comparison inside the arm.
+  - **An effect is read in order.** The projection runs the statements
+    of an effect one after the other, and a statement reads what the
+    earlier ones stored; a bound reads the same. After `data.pos =
+    data.pos + 1`, the bound of `data.cells[data.pos]` is `data.pos + 1 <
+    u32(N)` over the record before the step. A read of an element after
+    a store of one is the stored value where the two indexes are equal
+    and the element otherwise; a field stored twice is read as its last
+    value; a local of the effect is its value. The value is written
+    with the type its place gave it, as the construction of that type
+    (`u32(1)` for a literal stored in a `u32` field). A constant that
+    the reading makes of an index is held to the range as a written one
+    is.
+  - What no bound can say is refused at the clause (`OAK-M0301`), with
+    what to write instead, the index over the payload and data, or a
+    line of its own for the case with the case's condition as its
+    guard: an index that names what an arm of the effect binds, or
+    calls a function the effect declares; an index that reads a path a
+    branch of the effect may have stored, or one stored as a whole and
+    read in part; and an index that reads a value whose type is given
+    by the place it was stored at and that has no construction to say
+    it, unless the index is that constant (a variant in a field of a
+    declared type; a literal in a field of `int`, `uint`, `ptr` or
+    `uptr`, whose constructions the compiled lanes do not lower,
+    `90-backend.md` §5b; a literal in a local declared with no type).
+
+  The projection reads an effect in order because the program does:
+  `name_next` runs the statements as written, the exploration and the
+  scalar induction of `oak prove` follow it, and two protocols of the
+  prover's tests hold theorems that are true in order and false at once.
+  Whether the statements of an effect mean in order or at once is not
+  decided by that (requests note, D102).
 
 - `fair step` and `strongly fair step` — a fairness assumption on one step
   name: every line of the step, its payload quantified. The model-checker
@@ -491,7 +542,18 @@ forms (`Cardinality({k \in 0..N-1 : f[k]})` with `EXTENDS FiniteSets`,
 `\A k \in 0..N-1 : f[k]`, `\E`, and `~f[k]` under `\A` for `none`),
 `data.field = expr`, `data.field[i] = expr` and `data.field[i].sub = expr`
 (element and element-field stores on one array fold into one
-`[field EXCEPT ![i] = v, ![j].sub = w, ...]`); an `[N]T` field is a
+`[field EXCEPT ![i] = v, ![j].sub = w, ...]`), a local of the effect
+that such a store reads, and the conditional `c ? a | b` (`IF c THEN a
+ELSE b`). The step is what the statements leave, read in order as the
+projection into Oak reads them (§1): every right-hand side and every
+index is written over the record before the step, with what the
+statements before it stored, so after `data.pos = data.pos + 1` the
+store `data.cells[data.pos] = v` is `cells' = [cells EXCEPT ![(pos + 1)]
+= v]`, and `data.a = data.a + 1; data.b = data.a` is `a' = (a + 1) /\
+b' = (a + 1)`; a field stored twice takes its last value, and the
+stores below a field fold in order onto what the field holds before
+them. A statement that reads a path stored both as a whole and in part
+stops the export; an `[N]T` field is a
 function `[0..N-1 -> T]`, initialized as one arrow when every element
 agrees and as a `CASE` otherwise, and an element record `R` is the record
 set `[f1: D1, f2: D2]` from the program's declaration (`oak protocol --tla`
