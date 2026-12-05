@@ -178,11 +178,25 @@ func replayLaunches(ctx context.Context, kernels *metal.Result, launches []launc
 			}
 			got := result.Spans[a.Name]
 			if !bytes.Equal(got, a.Out) {
-				return device, describeDivergence(i+1, launch.Kernel, a, got), nil
+				return device, describeDivergence(i+1, launch.Kernel, describedAs(*desc, a), got), nil
 			}
 		}
 	}
 	return device, "", nil
+}
+
+// describedAs is a recorded argument under the element its kernel's
+// descriptor has for it. The harness records the element as the program
+// wrote it, and the descriptor names the type itself: a span of `rune` is
+// recorded as rune and described as u32, so that a divergence is counted
+// and spelled in elements and not in bytes.
+func describedAs(k metal.Kernel, a launchArg) launchArg {
+	for _, p := range k.Params {
+		if p.Name == a.Name && p.Element != "" {
+			a.Element = p.Element
+		}
+	}
+	return a
 }
 
 // describeDivergence names the first differing element of a span, spelled
@@ -207,8 +221,17 @@ func spellElement(element string, b []byte) string {
 	switch element {
 	case "f32":
 		return strconv.FormatFloat(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), 'g', -1, 32)
-	case "u8", "Bool":
+	case "u8":
 		return strconv.FormatUint(uint64(b[0]), 10)
+	case "Bool":
+		// A Bool has the size the host gives it (gpu.ElementSize), and
+		// every byte of it is spelled: a device that left another bit
+		// than the lowest differs in the text as it does in the bytes.
+		var value uint64
+		for i := len(b) - 1; i >= 0 && len(b) <= 8; i-- {
+			value = value<<8 | uint64(b[i])
+		}
+		return strconv.FormatUint(value, 10)
 	case "i8":
 		return strconv.FormatInt(int64(int8(b[0])), 10)
 	case "u16":

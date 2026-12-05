@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -14,11 +15,20 @@ import (
 // run (views, spans, scalars; a record parameter's fields as name.field,
 // as the launch descriptor spells them), and every span's bytes after. The
 // runner replays the record on the GPU and compares.
+//
+// The bytes recorded are the host's memory as it stands, and the device
+// reads each element at the size the layout model gives it
+// (semir.FieldRepresentations; codegen/metal/boundary.go). So the size of
+// every element a launch records is asserted against the model here, as
+// the answers of the layout builtins are (codegen/layout_agreement.go): a
+// C compiler that lays an element out otherwise stops the build of the
+// test, and the two realizations are not handed two layouts.
 
 // launchArg is one recorded buffer: the descriptor's name and kind, the
-// element type, and the C expression of the value.
+// element type, the C expression of the value, and the C expression of
+// the size of one element.
 type launchArg struct {
-	name, kind, element, expr string
+	name, kind, element, expr, one string
 }
 
 func (cg *CodeGenerator) emitTestLaunch(call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
@@ -60,7 +70,25 @@ func (cg *CodeGenerator) emitTestLaunch(call *ast.InvocationExpression, tc *type
 		callArgs = append(callArgs, temp)
 		args = append(args, cg.launchArgs(param.Name.Value, param.Type, temp)...)
 	}
-	cg.write(fmt.Sprintf("    oak_test_host_launch_begin(%q, %sgrid);\n", kernelName.Value, prefix))
+	for i, a := range args {
+		placed, known := semir.FieldRepresentations[a.element]
+		if !known {
+			continue // no element of a kernel: the device runner refuses the launch
+		}
+		// The typedef's name says which argument of which launch disagrees.
+		agreement := fmt.Sprintf("oak_layout_models_disagree_%sarg%d", prefix, i)
+		cg.write(fmt.Sprintf("    typedef char %s[ (%s == %du) ? 1 : -1 ];\n", agreement, a.one, placed.Size))
+		cg.write(fmt.Sprintf("    (void)sizeof(%s);\n", agreement))
+	}
+	// The launch is recorded under the name the program gave the kernel,
+	// which is the name its descriptor has (codegen/metal): a kernel
+	// declared under a builtin's name is compiled under an internal
+	// spelling.
+	recorded := kernelName.Value
+	if declared, shadowed := ast.BuiltinShadowed(recorded); shadowed {
+		recorded = declared
+	}
+	cg.write(fmt.Sprintf("    oak_test_host_launch_begin(%q, %sgrid);\n", recorded, prefix))
 	for _, a := range args {
 		cg.write(fmt.Sprintf("    oak_test_host_launch_arg(%q, %q, %q, %s);\n", a.name, a.kind, a.element, a.expr))
 	}
@@ -93,7 +121,7 @@ func (cg *CodeGenerator) launchArgs(name string, typeExpr ast.Expression, expr s
 					kind = "span"
 				}
 				bytes := fmt.Sprintf("(const void *)( %s ).base, (u32)(( %s ).len * (u32)sizeof(*( %s ).base))", expr, expr, expr)
-				return []launchArg{{name: name, kind: kind, element: element.Value, expr: bytes}}
+				return []launchArg{{name: name, kind: kind, element: element.Value, expr: bytes, one: fmt.Sprintf("sizeof(*( %s ).base)", expr)}}
 			}
 		}
 	case *ast.Identifier:
@@ -113,7 +141,7 @@ func (cg *CodeGenerator) launchArgs(name string, typeExpr ast.Expression, expr s
 				return out
 			}
 		}
-		return []launchArg{{name: name, kind: "scalar", element: t.Value, expr: fmt.Sprintf("(const void *)&%s, (u32)sizeof(%s)", expr, expr)}}
+		return []launchArg{{name: name, kind: "scalar", element: t.Value, expr: fmt.Sprintf("(const void *)&%s, (u32)sizeof(%s)", expr, expr), one: fmt.Sprintf("sizeof(%s)", expr)}}
 	}
 	return nil
 }
