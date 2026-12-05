@@ -193,7 +193,14 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 		if kind, isName := node.FieldByName("Constraint").Interface().(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
 			return
 		}
-		if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil {
+		// Under a builtin type's name the parameter's uses stand where a
+		// type stands and keep their spelling, so its declaration keeps
+		// it. Under any other name the root gave up, the name of a
+		// builtin that is called, the uses are renamed with the root's
+		// declaration, and so is the parameter, like any binder of the
+		// name: `first[len]: (v: len): len` beside a type `len` of the
+		// root stays a function of its own parameter.
+		if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil && typechecker.BuiltinType(name.Value) {
 			r.parameters[name] = true
 		}
 	})
@@ -253,7 +260,12 @@ func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 	}
 	switch {
 	case r.types[name]:
-		if r.alone[id] || r.queried[id] {
+		// The bracket of a layout query or of a reinterpreting cast holds
+		// a type, and there a builtin type's name is the builtin type.
+		// The name of a builtin that is called is no type of the
+		// language: `size_of[len]()` beside a type `len` of the root asks
+		// the size of that type.
+		if r.alone[id] || (r.queried[id] && typechecker.BuiltinType(name)) {
 			return true
 		}
 		if r.called[id] || r.calledByName[id] {
