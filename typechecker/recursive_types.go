@@ -408,9 +408,10 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 // of its declaration: the one variant of a type that is another type
 // (`Ow: type = u16`), of a declaration that names itself, of a record and
 // of a record composition. declared is the declaration's name as a stage
-// reads it: the written name in the root, and the internal name in any
-// other package, where the variant of a type that is another type keeps
-// the written name as its label, as every variant does
+// reads it: the written name in the root, the internal name in any other
+// package, and the spelling a declaration of the root takes under a name
+// the language means, where the variant of a type that is another type
+// keeps the written name as its label, as every variant does
 // (docs/spec/83-modules.md section 7; compiler/own_variant.go). Every
 // stage that tells such a declaration by its variant's name asks here: a
 // comparison of the two names alone takes the declaration for a sum type
@@ -421,6 +422,11 @@ func VariantNamesDeclaration(variant *ast.ADTVariant, declared string) bool {
 	}
 	if variant.Name.Value == declared {
 		return true
+	}
+	// So does the variant of a type of the root that gave its name up
+	// (ast.GivenUpName, compiler/builtin_shadow.go).
+	if written, givenUp := ast.GivenUp(declared); givenUp {
+		return written == variant.Name.Value
 	}
 	_, written, internal := modules.Demangle(declared)
 	return internal && written == variant.Name.Value

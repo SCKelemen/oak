@@ -638,6 +638,10 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 		return diags
 	}
 	if reading.types != nil {
+		// The one variant of a type that is another type keeps its
+		// label where the declaration takes another spelling
+		// (compiler/own_variant.go).
+		ownVariantLabels(root)
 		alone, bracketed, called := builtinTypesWrittenAlone(root)
 		reading.read(root, alone, bracketed, called)
 	}
