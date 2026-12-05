@@ -1336,6 +1336,35 @@ is a program `oak vet` accepted and no lane built, which is built.
 | accepted by `oak vet`; the code generator stopped in every build, with no code (`this match on a sum type is the value of an expression the C backend has no statement position for`) | accepted, built | A match on a sum type whose value is `never`, in an argument, a field, an element, a payload or a store: a match whose arms are all ruled out, or whose arms each call a function that does not return. |
 | accepted by `oak vet`; the C compiler stopped in every build on `oak_never` | accepted, built | A binding of type `never` in a program none of whose functions is declared to return `never`: the binding of a match whose arms are all ruled out and that no position types. |
 
+### 2026-12-04: a builtin type's name is placed as it is checked
+
+Where a type is written, a name of a builtin type is read as the builtin,
+whatever the program declares under it (`20-types.md` §11.0c, which states
+what the stages do today and decides nothing about the name). The layout
+model, the count of the size limit and the C backend's placement of a
+field and of a payload asked the program's declarations first: a
+refinement of the name, and for the four names of the target's width a
+record or a sum type of the name. The
+member the backend emitted was the builtin's and the numbers of the
+layout agreement were the declaration's, so the C compiler stopped on
+programs `oak vet` accepts (requests note, D70). No code is new and none
+is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; every build stops in the C compiler (`'oak_layout_size_Record' declared as an array with a negative size`, or `'oak_union_layout_...'`) | accepted | A field, an array field, a payload or an argument of a generic record annotated with a builtin type's name, beside a refinement declared under the name whose base has another size: `held: u32` beside `u32: type = u64 where value > 5`. And a payload annotated `int`, `uint`, `ptr` or `uptr` beside any type declared under the name |
+| `static_assert` fails | accepted | `static_assert(size_of[Record]() == 8)` for the record above: the model answered 16 |
+| accepted by `oak vet`; every build stops in the C compiler | `OAK-R0305` for the record and `OAK-R0303` for its size, from `oak vet` and every build | A record, or an instance of a generic record, with a field annotated `int`, `uint`, `ptr` or `uptr`, beside a type declared under the name: `int: type = i64`. The record has these codes without the declaration |
+| accepted, and built | `OAK-R0305`, `OAK-R0303` | The same record beside a declaration of the size the name is stored at: `int: type = i32 where value > 5`, `uint: type = struct { a: u32 }`. The field was the builtin's, placed by the declaration's numbers, and the declaration was a way past the refusal the record has without it |
+| `OAK-R0305` or `OAK-R0303` with nothing about the declaration | the same code and line, with a note that two types are spelled so in the program, where the other is declared, and which of the two the position is read as | Such a record in a program that declares a type under the name |
+| `OAK-R0306`, for a type under the limit | accepted | An array whose element is annotated with a builtin type's name, beside a refinement declared under the name over a wider base: `[576460752303423488]u8`, 2^59 bytes, beside `u8: type = u64 where value > 5` was counted as 2^62 |
+| accepted, and built with a type over the limit that nothing lays out, or stopped in the C compiler (`array is too large`) | `OAK-R0306` | The same beside a refinement over a narrower base: `[144115188075855872]u64`, 2^60 bytes, beside `u64: type = u8 where value > 5` was counted as 2^57 |
+| accepted, and built with another value than both provers decide | builds with that value | The name a match binds to a value whose type is a builtin type's name, beside a refinement declared under the name that cannot hold the value: `k ? n => n` over `k: u64 = 300` beside `u64: type = u8 where value > 5` gave 44 on every lane, since the C backend declared `n` with the refinement's type. The value a local, a parameter, the result of a call, an element, a field or a global |
+| accepted by `oak vet`; every build stops in the C compiler (`initializing 'oak_u64' ... with an expression of incompatible type`) | accepted | The same match beside a struct, a sum type or a type that is another type under the name |
+| `OAK-T0902`, for a type that does not hold itself | accepted | A record with a field annotated with a builtin type's name, held by value by a type the program declares under the name: `Rec: type = struct { n: u32, m: u16 }` beside `u32: type = First \| Second: Rec`. The search followed the field's name to the declaration, where the field is the builtin. A declaration under a builtin's name that reaches its own name (`u8: type = u8 where value > 5`), and declarations under each other's builtin names, are `OAK-T0902` as before (`20-types.md` §11.0c) |
+| accepted by `oak vet`; `oak test` stops in the C compiler (`member reference base type 'u32' ... is not a structure or union`) | accepted | `test_launch` of a kernel with a scalar parameter annotated with a builtin type's name, beside a struct declared under the name: the launch's record wrote the struct's fields of the scalar |
+| accepted by `oak vet`; every build stops in the C compiler (`use of undeclared identifier 'uint'`) | accepted, and the built program returns the number the layout model answers | `size_of` or `align_of` of `uint`, `ptr` or `uptr` where the call runs, with or without a declaration under the name: the C backend wrote the query by its Oak spelling, and C has no type of those names (`40-records.md` §6b). `size_of[int]()` built, since C has one of that name |
+
 ### 2026-12-04: a call means what the checker bound it to
 
 The checker writes on each call what its callee resolved to, a builtin, a

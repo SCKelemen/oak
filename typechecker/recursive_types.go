@@ -86,6 +86,16 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 				if params[e.Value] || byName[e.Value] == nil || (adt.Name != nil && e.Value == adt.Name.Value) {
 					return
 				}
+				// A name the resolver reads as a builtin type is that type
+				// where a type is written, whatever the program declares
+				// under it (section 11.0c of docs/spec/20-types.md): it
+				// names no declaration to check first. As in the search
+				// for a cycle (findByValueCycle), the rule is applied where
+				// the name is written in a declaration under a name of its
+				// own.
+				if builtinTypeNames[e.Value] && adt.Name != nil && !builtinTypeNames[adt.Name.Value] {
+					return
+				}
 				if !seen[e.Value] {
 					seen[e.Value] = true
 					refs.names = append(refs.names, e.Value)
@@ -426,6 +436,9 @@ func fixedArrayElementSyntax(e *ast.IndexExpression, decls map[string]*ast.ADTTy
 func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool) []string {
 	var dfs func(cur string, path []string, active map[string]bool, depth int) []string
 	var walkExpr func(expr ast.Expression, params map[string]bool, path []string, active map[string]bool, depth int) []string
+	// walking is the declarations whose definitions are being read, the
+	// innermost last: the declaration a name under the search is written in.
+	var walking []string
 
 	walkExpr = func(expr ast.Expression, params map[string]bool, path []string, active map[string]bool, depth int) []string {
 		if expr == nil || depth > maxRecursiveTypeCheckDepth {
@@ -434,6 +447,26 @@ func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams m
 		switch e := expr.(type) {
 		case *ast.Identifier:
 			if params[e.Value] {
+				return nil
+			}
+			// A name the resolver reads as a builtin type holds no
+			// declaration, whatever the program declares under it
+			// (section 11.0c of docs/spec/20-types.md): a field annotated
+			// `u32` is four bytes beside a sum type named `u32`. Followed
+			// to the declaration, `Rec: type = struct { n: u32 }` beside
+			// `u32: type = First | Second: Rec` was refused as a type that
+			// holds itself (OAK-T0902) where the same program with the sum
+			// type under another name is accepted.
+			//
+			// The rule is applied where the name is written in a
+			// declaration under a name of its own. Inside a declaration
+			// under a builtin's name the search is what it was, so a
+			// declaration that writes its own builtin name (`u8: type = u8
+			// where value > 5`) and a cycle among declarations under
+			// builtin names (`u8` over `u16` beside `u16` over `u8`) stay
+			// refused: accepted, each builds, and the default mode of
+			// `oak prove` does not end on it (road map decision Q74).
+			if builtinTypeNames[e.Value] && len(walking) > 0 && !builtinTypeNames[walking[len(walking)-1]] {
 				return nil
 			}
 			if e.Value == start {
@@ -499,6 +532,8 @@ func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams m
 		}
 		active[cur] = true
 		defer delete(active, cur)
+		walking = append(walking, cur)
+		defer func() { walking = walking[:len(walking)-1] }()
 		nextPath := append(path, cur)
 		params := make(map[string]bool, len(decl.TypeParams))
 		for _, tp := range decl.TypeParams {

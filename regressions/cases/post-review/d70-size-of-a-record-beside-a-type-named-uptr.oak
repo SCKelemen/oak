@@ -1,0 +1,14 @@
+// `size_of` of a record with a field of the builtin `uptr` has no value in
+// the layout model (docs/spec/40-records.md section 6b), beside a type
+// declared under the name as without it (docs/spec/20-types.md section
+// 11.0c). Found after the review: with `uptr: type = u128` above the record
+// the model answered with the declared type's size, and every build stopped
+// in the C compiler on the layout agreement.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: reject OAK-R0303
+uptr: type = u128
+
+Record: type = struct { held: uptr, other: u32 }
+
+main: (): i32 = i32_bits_u32(size_of[Record]())
