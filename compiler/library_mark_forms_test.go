@@ -106,7 +106,7 @@ main: (): i32 {
 			t.Errorf("%s.own[i()](a()): %v", name, err)
 			continue
 		}
-		if element := "(*oak__seq_0)(u32) = " + name + ".own.v["; !strings.Contains(emitted, element) || !strings.Contains(emitted, "oak__seq_0( oak__seq_1 )") {
+		if element := "(*oak__seq_0)(u32) = " + name + ".own.v["; !strings.Contains(emitted, element) || !strings.Contains(emitted, "(oak__seq_0)( oak__seq_1 )") {
 			t.Errorf("%s.own[i()](a()): the element is not held in a temporary before the argument is evaluated; the lines of the emitted C that name the field:\n%s", name, emittedLinesWith(emitted, name+".own"))
 		}
 		if code, abnormal := buildAndRun(t, "order_"+name, source); abnormal || code != 42 {
