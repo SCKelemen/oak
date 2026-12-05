@@ -1,0 +1,32 @@
+// The checked construction of a refinement runs its predicate and nothing
+// else (docs/spec/20-types.md section 12), so it reaches what the
+// predicate reaches: here no owner of the package, and it may stand while
+// a view of a package array is live (docs/spec/50-borrowing.md). Found
+// after the review: the borrow checker looked the callee's name up among
+// the functions and a table of builtins, took the construction for a call
+// of something unknown that may write every owner, and refused the
+// program ("owner table cannot be written while read-only views are
+// active", OAK-B0103) for a statement that writes nothing. The same
+// refinement declared under the name of a builtin, `u8: type = u16 where
+// value > 5`, was accepted: the table took its construction for the
+// builtin.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/borrow/g1-twin.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided is
+Above: type = u16 where value > 5
+
+table: [4]u16 = [1, 2, 3, 4]
+
+f: (x: u16): u32 {
+  w: []u16 = view(&table)
+  y: u16 = u16(Above(x))
+  u32(w[0]) + u32(y)
+}
+
+is: theorem () { f(41) == 42 }
+
+main: (): i32 = f(41) == 42 ? 42 | 7

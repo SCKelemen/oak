@@ -1,0 +1,34 @@
+// A call reaches what the body of the function it calls does, and a call
+// that only reads an array of the package may stand while a view of the
+// array is live (docs/spec/50-borrowing.md section 2). An instance of a
+// generic function is that function wherever its template is declared
+// (docs/spec/20-types.md section 11.2). Found after the review: the
+// checker recorded the call of an instance of a constrained function
+// declared inside a body as a call through a value in scope, which may
+// write every owner, and the borrow checker refused the call ("owner
+// table cannot be written while read-only views are active", OAK-B0103)
+// for a function that only reads. The same function without the
+// constraint, or at the package, is accepted.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/instances/table/rows/b2-reads-a-package-array-that-is-lent-for-reading__body-constrained.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided is
+Shape: type = { v: u32 }
+
+Has: type = struct { v: u32 }
+
+table: [4]u32 = [1, 2, 3, 4]
+
+f: (x: u32): u32 {
+  second[T: Shape]: (p: T, n: u32): u32 = n + table[1] - 2
+  w: []u32 = view(&table)
+  y: u32 = second(Has { v: x }, x)
+  y + w[1] - 2
+}
+
+is: theorem () { f(42) == 42 }
+
+main: (): i32 = f(42) == 42 ? 42 | 7
