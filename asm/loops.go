@@ -4183,6 +4183,28 @@ func loopWitnessInputs(fn *Function, sig *ast.FunctionStatement) []map[string]ui
 // A loop the value drives past the unrolling budget ends its run without
 // a verdict, as on the grid.
 func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[string]uint64) []map[string]uint64 {
+	edges := witnessEdges(fn, sig, grid)
+	if len(edges) == 0 {
+		return nil
+	}
+	inputs := make([]map[string]uint64, len(edges))
+	for i, edge := range edges {
+		inputs[i] = edge.env
+	}
+	return inputs
+}
+
+// witnessEdge is one edge input and where it comes from: the parameter
+// that left the grid, which of its values it took (the type's edges
+// first, then the constants), and the input of the grid it stands in.
+type witnessEdge struct {
+	env                    map[string]uint64
+	param, value, template int
+}
+
+// witnessEdges are the edge inputs in the loop witness's order:
+// parameter by parameter, value by value, each on every stand-in.
+func witnessEdges(fn *Function, sig *ast.FunctionStatement, grid []map[string]uint64) []witnessEdge {
 	if len(grid) == 0 {
 		return nil
 	}
@@ -4194,9 +4216,9 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 		}
 	}
 	constants, _, _ := witnessConstants(fn, sig)
-	var inputs []map[string]uint64
+	var inputs []witnessEdge
 	seen := map[string]bool{}
-	for _, param := range sig.Parameters {
+	for paramAt, param := range sig.Parameters {
 		if param == nil || param.Name == nil {
 			continue
 		}
@@ -4214,8 +4236,8 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 		for _, c := range constants {
 			values = append(values, uint64(c)&m, uint64(c-1)&m, uint64(c+1)&m)
 		}
-		for _, v := range values {
-			for _, template := range templates {
+		for valueAt, v := range values {
+			for templateAt, template := range templates {
 				if template[name] == v {
 					continue
 				}
@@ -4227,7 +4249,7 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 				key := describeEnv(sortedNames(env), env)
 				if !seen[key] {
 					seen[key] = true
-					inputs = append(inputs, env)
+					inputs = append(inputs, witnessEdge{env: env, param: paramAt, value: valueAt, template: templateAt})
 				}
 			}
 		}

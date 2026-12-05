@@ -77,7 +77,11 @@ func lifeOfStandIns(t *testing.T) (time.Duration, bool) {
 // standInScript is a program that a command starts, whatever the command
 // takes it for. It answers every question but the one a row holds it at:
 // there it leaves its process id and becomes a sleep. A probe of the Metal
-// runner is answered with a device's name.
+// runner is answered as the runner answers one: with a device's name and,
+// on standard error, with the language version it compiles at, here one
+// that is enough for any kernel. A runner that says none is refused, and
+// the command would not come to the calls after its first probe
+// (codegen/metal/gpu, TestARunnerIsHeldToTheLanguageItSays).
 const standInScript = `#!/bin/sh
 # A program that a command starts, in a test (outside_supervisor_cli_test.go).
 case "$*" in
@@ -91,7 +95,7 @@ case "$*" in
   ;;
 esac
 case "$*" in
-*--probe*) echo "stand-in device" ;;
+*--probe*) echo "stand-in device"; echo "oak_metal_run: language 99.0" >&2 ;;
 esac
 exit 0
 `
