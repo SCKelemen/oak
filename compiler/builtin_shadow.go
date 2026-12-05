@@ -148,6 +148,9 @@ type rootReading struct {
 	// query or of a reinterpreting cast, which holds a type, and
 	// calledByName the callees that spell a builtin called by its name.
 	queried, calledByName map[*ast.Identifier]bool
+	// queries are the callees of a layout query and of a reinterpreting
+	// cast: the name before the bracket of the call.
+	queries map[*ast.Identifier]bool
 	// parameters are the identifiers that declare a type parameter.
 	parameters map[*ast.Identifier]bool
 }
@@ -164,7 +167,12 @@ func (r *rootReading) noteGivenUp(stmt ast.Statement) {
 	}
 	if decl, isType := stmt.(*ast.ADTType); isType {
 		r.types[name] = true
-		if decl.Refinement != nil {
+		// A call of a refinement's name constructs it. A generic
+		// refinement has no instance without its arguments
+		// (docs/spec/20-types.md section 12.1): a call of its name
+		// without a bracket constructs nothing and is the builtin's,
+		// `u8(7)` beside `u8[K: u32]: type = u32 where value < K`.
+		if decl.Refinement != nil && len(decl.TypeParams) == 0 {
 			r.refinements[name] = true
 		}
 		return
@@ -183,6 +191,7 @@ func (r *rootReading) gaveUp(name string) bool {
 func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.Identifier]bool) {
 	r.alone, r.bracketed, r.called = alone, bracketed, called
 	r.queried, r.calledByName = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
+	r.queries = map[*ast.Identifier]bool{}
 	r.parameters = map[*ast.Identifier]bool{}
 	syntaxStructs(reflect.ValueOf(file), func(node reflect.Value) {
 		if node.Type() != typeParameterType {
@@ -213,14 +222,34 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 			if callee, isName := node.Function.(*ast.Identifier); isName && callee != nil && typechecker.CallBuiltinName(callee.Value) {
 				r.calledByName[callee] = true
 			}
-		case *ast.IndexExpression:
-			if node == nil || node.Dot {
+			// A layout query and a reinterpreting cast are calls,
+			// `size_of[T]()` and `view_as[U](v)`: the name before the
+			// bracket of a call is the query's, and that bracket holds
+			// a type. The same spelling without a call is an index
+			// expression like any other, which one file reads as the
+			// declaration's: the application of a type declared under
+			// the name where a type stands (`b: size_of[u32]`), and the
+			// subscript of a value (`size_of[1]`). Read as a query's
+			// bracket, the bracket of such a subscript kept a builtin
+			// type's spelling beside a binding of the root under it,
+			// `size_of[u8]`, and one file was refused.
+			query, applied := calleeHead(node)
+			if !applied || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
 				return
 			}
-			query, isName := node.Left.(*ast.Identifier)
-			argument, isArgument := node.Index.(*ast.Identifier)
-			if isName && isArgument && query != nil && argument != nil && (typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
-				r.queried[argument] = true
+			r.queries[query] = true
+			// The bracket that stands next to the name.
+			for head := node.Function; ; {
+				application, isApplication := head.(*ast.IndexExpression)
+				if !isApplication || application == nil || application.Dot {
+					break
+				}
+				if application.Left == ast.Expression(query) {
+					if argument, isArgument := application.Index.(*ast.Identifier); isArgument && argument != nil {
+						r.queried[argument] = true
+					}
+				}
+				head = application.Left
 			}
 		}
 	}}).walk(reflect.ValueOf(file), false)
@@ -240,6 +269,11 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 //     checker, which tells a generic function from a value that has
 //     elements, gives the builtin's back where the bracket holds a type
 //     argument (typechecker, writtenWhereATypeStands);
+//   - the callee of a layout query and of a reinterpreting cast, the name
+//     before the bracket of the call, is the query's and the cast's. A
+//     query and a cast are calls: the same spelling without a call is an
+//     index expression like any other, whose bracket is any other
+//     bracket and whose base is the declaration;
 //   - called, it is the declaration's where that is a refinement, whose
 //     construction a call is, and the builtin's beside any other type and
 //     beside a value. A builtin type without a constructor (`Bool`,
@@ -256,6 +290,14 @@ func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 	// where a type stands and where the name is called: its declaration
 	// keeps the spelling those keep.
 	if r.parameters[id] {
+		return true
+	}
+	// The callee of a layout query and of a reinterpreting cast, the
+	// name before the bracket of the call, is the query's and the cast's
+	// beside a type of the root under the name: a call of the name with
+	// a type argument before it constructs nothing, so `view_as[U](v)`
+	// beside a refinement `view_as` is the cast too.
+	if r.queries[id] {
 		return true
 	}
 	switch {

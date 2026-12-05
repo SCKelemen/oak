@@ -471,3 +471,105 @@ func TestANameMadeOfAGivenUpNameIsTheProgramsOwn(t *testing.T) {
 		t.Fatalf("%d faces: the list lost some", len(rootNamesMade))
 	}
 }
+
+// An index expression spelled like a layout query or a reinterpreting
+// cast, in the root's own text (docs/spec/83-modules.md section 3.4). A
+// query and a cast are calls: the name before the bracket of the call is
+// the language's whatever the root declares under it, and without a call
+// the same spelling is the subscript of a value or the application of a
+// type. Beside a generic refinement of the root under a cast's name, the
+// checker reads the bracket of a called `view_as[...]` as it reads every
+// application of a generic refinement (typechecker/refinement_templates.go):
+// integer literals are the refinement's instance, a name is left to the
+// cast, and any other expression is refused as an argument of the
+// refinement and then read as the cast, two lines. The accepted faces
+// are written with `view_as`: the interpreter, which gives a face its
+// value, does not run `span_as`.
+var rootNamesBeforeABracket = []struct {
+	name, source string
+	// refused are parts of the lines the program is refused with, in
+	// their order; none where it is accepted and gives 42. was is what
+	// the first form of the root's reading made of it.
+	refused []string
+	was     string
+}{
+	{"a value under a query's name subscripted by a binding under a builtin type's name",
+		"size_of: [3]u32 = [40, 42, 1]\nu8: u32 = 1\n\npub run: (): u32 = size_of[u8]\n", nil,
+		"OAK-T1001, undefined variable: u8"},
+	{"the same beside the query of the builtin type",
+		"size_of: [3]u32 = [40, 42, 1]\nu8: u32 = 1\n\npub run: (): u32 = size_of[u8]() == 1 ? size_of[u8] | 7\n", nil,
+		"OAK-T1001, undefined variable: u8"},
+	{"a value under a cast's name subscripted by a binding under a builtin type's name",
+		"view_as: [3]u32 = [40, 42, 1]\nu16: u32 = 1\n\npub run: (): u32 = view_as[u16]\n", nil,
+		"OAK-T1001, undefined variable: u16"},
+	{"a value under a query's name subscripted by a record under a builtin type's name",
+		"size_of: [3]u32 = [40, 42, 1]\nu8: type = struct { v: Bool }\n\npub run: (): u32 = size_of[u8]\n",
+		[]string{"OAK-T1001", "u8 is a type, and its name stands where a value is evaluated"},
+		"OAK-T1001 in other words, undefined variable: u8"},
+	{"the cast beside a record under its name",
+		"Pt: type = struct { a: u16, b: u16 }\nview_as: type = struct { v: Bool }\n\npub run: (): u32 {\n  cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]\n  flat: []u16 = view_as[u16](view(&cache))\n  p := view_as { v: true }\n  (flat[3] == 7 && p.v) ? 42 | 1\n}\n", nil,
+		"OAK-T1001, view_as is a type, and its name stands where a value is evaluated"},
+	{"the cast beside a refinement under its name and the refinement's construction",
+		"Pt: type = struct { a: u16, b: u16 }\nview_as: type = u32 where value < 50\n\npub run: (): u32 {\n  cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]\n  flat: []u16 = view_as[u16](view(&cache))\n  x := view_as(42)\n  flat[3] == 7 ? u32(x) | 1\n}\n", nil,
+		"OAK-T1001, view_as is a type, and its name stands where a value is evaluated"},
+	{"the cast beside a generic sum type under its name",
+		"Pt: type = struct { a: u16, b: u16 }\nview_as[T]: type = Some: T | None\n\npick: (x: u32): view_as[u32] = x > 5 ? .Some(x) | .None\n\npub run: (): u32 {\n  cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]\n  flat: []u16 = view_as[u16](view(&cache))\n  flat[3] == 7 ? (pick(42) ? .Some(n) => n | .None => 1) | 1\n}\n", nil,
+		"OAK-T1001, undefined variable: view_as"},
+	{"a generic refinement under a cast's name constructed by its application",
+		"view_as[K: u32]: type = u32 where value < K\n\npub run: (): u32 {\n  x: view_as[50] = view_as[50](42)\n  u32(x)\n}\n", nil,
+		"accepted, 42; refused as a cast (OAK-T0000) where the callee was kept for the cast by the reader alone"},
+	{"the cast beside a generic refinement under its name that is constructed",
+		"Pt: type = struct { a: u16, b: u16 }\nview_as[K: u32]: type = u32 where value < K\n\npub run: (): u32 {\n  cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]\n  flat: []u16 = view_as[u16](view(&cache))\n  x := view_as[50](42)\n  flat[3] == 7 ? u32(x) | 1\n}\n", nil,
+		"OAK-T1001, undefined variable: view_as"},
+	{"a generic refinement under a cast's name applied to a constant expression",
+		"view_as[K: u32]: type = u32 where value < K\n\npub run: (): u32 {\n  x := view_as[25 + 25](42)\n  u32(x)\n}\n",
+		[]string{"OAK-T0602", "refinement view_as: argument (25 + 25) for K must be an integer literal", "OAK-T0000", "view_as: the target is a fixed-width integer or floating-point type, got (25 + 25)"},
+		"OAK-T0602, and then OAK-T1001 undefined variable: view_as, where the tip reads the cast"},
+	{"a generic refinement under a cast's name applied to a named constant",
+		"LIMIT: u32 = 50\nspan_as[K: u32]: type = u32 where value < K\n\npub run: (): u32 {\n  x := span_as[LIMIT](42)\n  u32(x)\n}\n",
+		[]string{"OAK-T1002", "LIMIT is no type", "OAK-T0000", "span_as requires a view or span of records"},
+		"OAK-T1001, undefined variable: span_as, where the tip reads the cast"},
+}
+
+// TestTheNameBeforeACallsBracketIsReadAsOneFileReadsIt holds each of them,
+// as a module and as a source compiled without the loader, to its value
+// and its theorem, or to the lines of its refusal in their order.
+func TestTheNameBeforeACallsBracketIsReadAsOneFileReadsIt(t *testing.T) {
+	for _, face := range rootNamesBeforeABracket {
+		face := face
+		t.Run(strings.ReplaceAll(face.name, " ", "_"), func(t *testing.T) {
+			source := face.source + "\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"
+			_, alone := compiler.New().WithSource("main.oak", source).WithCodegenChecks().SemanticModel().Get()
+			if len(face.refused) == 0 {
+				checkRootNamesModule(t, map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source}, false, "", face.was)
+				if alone != nil {
+					t.Fatalf("the source alone is refused (before: %s)\n%v", face.was, alone)
+				}
+				return
+			}
+			dir := t.TempDir()
+			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, module := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get()
+			for what, err := range map[string]error{"the module": module, "the source alone": alone} {
+				if err == nil {
+					t.Fatalf("%s is accepted, and one file refuses it with %s (before: %s)", what, face.refused[0], face.was)
+				}
+				rest := err.Error()
+				for _, part := range face.refused {
+					at := strings.Index(rest, part)
+					if at < 0 {
+						t.Fatalf("%s is refused without %q, or with it out of its order (before: %s)\n%v", what, part, face.was, err)
+					}
+					rest = rest[at+len(part):]
+				}
+			}
+		})
+	}
+	if len(rootNamesBeforeABracket) < 11 {
+		t.Fatalf("%d faces: the list lost some", len(rootNamesBeforeABracket))
+	}
+}

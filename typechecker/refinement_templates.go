@@ -45,6 +45,59 @@ type refinementTemplateSet struct {
 	late []ast.Statement
 }
 
+// refinementTemplateOf is the generic refinement that an application
+// spelled with name is an application of, under the name the set holds
+// it by, and whether there is one: the declaration under the spelling of
+// the application, or, where there is none and the name is a
+// reinterpreting cast's, the declaration that the package the application
+// stands in gave that name up for (gaveUp).
+//
+// The root holds a type it declares under `view_as` or `span_as` under
+// an internal spelling (ast.GivenUpName), and its own text keeps the
+// language's spelling for the callee of the cast, `view_as[U](v)`
+// (compiler/builtin_shadow.go). Which of the two a called `view_as[...]`
+// is depends on its bracket, and this pass is what reads the bracket:
+// with integer literals it is the refinement's and is given its
+// instance, with a name it is left to the checker, which reads the cast,
+// and with any other expression it is diagnosed and left
+// (refinementApplication). So the pass finds the template under the name
+// the program wrote, as it did when the declaration stood under it, and
+// the three outcomes stay this pass's own.
+//
+// The second look-up is made only where the first misses, and the two
+// cannot both hit: a package declares one thing under a name, which
+// stands under the name or under the spelling it was given up for.
+// ast.GivenUpName spells any name, so the look-up asks what the package
+// of the application's head gave up, and for a name its package did not
+// give up it finds nothing. It is asked for a cast's name and no other:
+// the pass reads the whole program by spelling and takes `[4]u8` for an
+// application of `u8`, so a look-up for every name would hand the array
+// types of the library and of every package to a generic refinement the
+// root declares under `u8`. Under any other name it gave up, the root's
+// own text names the declaration by the internal spelling wherever it
+// applies it, and the first look-up hits.
+func (tc *TypeChecker) refinementTemplateOf(set *refinementTemplateSet, node *ast.IndexExpression, name string) (string, *ast.ADTType, bool) {
+	if template, isTemplate := set.templates[name]; isTemplate {
+		return name, template, true
+	}
+	head := typeApplicationHead(node)
+	if head == nil || !ReinterpretingCastName(name) {
+		return name, nil, false
+	}
+	site := tc.packageOf(head.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// root's (uniformCallee).
+		site = tc.rootPackage
+	}
+	internal, givenUp := tc.gaveUp(site, name)
+	if !givenUp {
+		return name, nil, false
+	}
+	template, isTemplate := set.templates[internal]
+	return internal, template, isTemplate
+}
+
 // specializeRefinementTemplates rewrites every application of a generic
 // refinement in the program and replaces the templates by their
 // instantiations.
@@ -147,7 +200,7 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 	if !ok || len(args) == 0 {
 		return "", false
 	}
-	template, isTemplate := set.templates[name]
+	name, template, isTemplate := tc.refinementTemplateOf(set, index, name)
 	if !isTemplate || template == nil || len(args) != len(template.TypeParams) {
 		return "", false
 	}
@@ -226,7 +279,7 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 	if !ok || len(args) == 0 {
 		return nil
 	}
-	template, isTemplate := set.templates[name]
+	name, template, isTemplate := tc.refinementTemplateOf(set, node, name)
 	if !isTemplate {
 		return nil
 	}
