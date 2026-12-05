@@ -360,7 +360,7 @@ ap_counterexample: (le: Lem, ew: [*]u32, ser: Ser, sw: [*]u32, bits: []u32, list
       first ? { } | { ap_sep(le, ew) }
       first = false
       n: u32 = serialized_leaf_len(ser, sw, li)
-      i: u32 = 0
+      i: u32 = shown_from(ser, sw, li, n)
       while i < n {
         sb_byte(le, ew, serialized_leaf_byte(ser, sw, li, i))
         i = i + u32(1)
@@ -376,6 +376,21 @@ ap_counterexample: (le: Lem, ew: [*]u32, ser: Ser, sw: [*]u32, bits: []u32, list
     } | { }
     li = li + u32(1)
   }
+}
+
+// shown_from: where a leaf's name begins as a reader sees it, past the
+// `0gen_` of a binder the compiler declares (ast.SourceSpelling,
+// prove.ShownText): a law's operand is shown `a`, as the Go rows show it.
+// The driver's own report keeps the internal spelling (driver.oak
+// write_names_of), which the Go side reads back by parameter name.
+shown_from: (ser: Ser, sw: [*]u32, li: u32, n: u32): u32 {
+  binder: Bool = n > u32(5)
+  k: u32 = 0
+  while k < u32(5) && binder {
+    binder = serialized_leaf_byte(ser, sw, li, k) == u32_trunc_u64((u64(0x5F6E656730) >> u64(k * u32(8))) & u64(255))
+    k = k + u32(1)
+  }
+  binder ? { u32(5) } | { u32(0) }
 }
 
 // ap_float appends the IEEE pattern v of a width-bit float as Go's

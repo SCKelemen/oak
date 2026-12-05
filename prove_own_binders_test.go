@@ -122,3 +122,57 @@ func writeOwnBinderProgram(t *testing.T, path, source string) {
 		t.Fatal(err)
 	}
 }
+
+// turnstileBesideAGlobal is a protocol the shell lowers (the Go tests'
+// turnstile) with an invariant over its data, whose obligations bind s, d,
+// step and buf, beside a global NAME.
+const turnstileBesideAGlobal = `Turnstile: protocol = {
+  data { coins: u8 }
+  init { coins: u8(0) }
+  initial Locked
+  coin: Locked -> Unlocked then { data.coins = data.coins < u8(255) ? { data.coins + u8(1) } | { data.coins } }
+  coin: Unlocked -> Unlocked then { data.coins = data.coins < u8(255) ? { data.coins + u8(1) } | { data.coins } }
+  push: Unlocked -> Locked
+  push: Locked -> Locked
+}
+paid: theorem (st: TurnstileState, dd: TurnstileData) { st == .Locked || dd.coins > u8(0) }
+NAME: u32 = 1
+`
+
+// The prover written in Oak writes the same text under the same binders:
+// its law and obligation text puts each binder under the placeholder that
+// its parser reads as the compiler's spelling (prove/solver/tree.oak
+// px_intern_token), its rows show a binder as the chapter names it, and its
+// witness driver counts under the placeholder. Beside a program's global
+// `s`, `d` or `a` its rows are the twin's, the Go ladder agrees with them, and
+// its Lean projection is the Go extractor's, byte for byte. With the plain
+// names in the shell's text, the extractor's projection named an operand
+// `oak_name__0gen_ua` where the shell's named it `a`.
+func TestOakShellWritesBindersNoProgramMeets(t *testing.T) {
+	t.Setenv("OAK_SAT_SOLVER", "")
+	dir := t.TempDir()
+	internal := ast.CompilerBinder(ast.BinderOfGeneratedText, "")
+	for _, p := range []struct{ source, name string }{
+		{turnstileBesideAGlobal, "s"},
+		{turnstileBesideAGlobal, "d"},
+		{ownBinderPrograms[2].source, "a"},
+	} {
+		run := func(name string) (int, string) {
+			path := filepath.Join(dir, name+".oak")
+			writeOwnBinderProgram(t, path, strings.ReplaceAll(p.source, "NAME", name))
+			code, out := oak(t, "prove", "--solver", "self", "--cross", "go", "--witness", "--lean", filepath.Join(dir, name+".lean"), path)
+			return code, strings.ReplaceAll(out, dir, "DIR")
+		}
+		twinCode, twin := run("zqown")
+		code, out := run(p.name)
+		if want := strings.ReplaceAll(twin, "zqown", p.name); code != twinCode || out != want {
+			t.Errorf("%s: exit %d, the twin %d:\n%s\nthe twin:\n%s", p.name, code, twinCode, out, want)
+		}
+		if code > 1 || strings.Contains(out, "disagrees") || strings.Contains(out, "differs") || !strings.Contains(out, "the Lean projection agrees with the Go extractor") || strings.Contains(out, internal) {
+			t.Errorf("%s: exit %d:\n%s", p.name, code, out)
+		}
+		if p.name == "a" && !strings.Contains(out, "refuted   law_minus_associative: counterexample a=") {
+			t.Errorf("the refuted law does not name its operands as the chapter does:\n%s", out)
+		}
+	}
+}

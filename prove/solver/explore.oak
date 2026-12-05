@@ -137,6 +137,20 @@ tb_rs: (out: [*]u8, at: u32, rx: []u32, raw: Raw, sid: u32): u32 {
   m
 }
 
+// tb_text appends a string's bytes.
+tb_text: (out: [*]u8, at: u32, text: []u8): u32 {
+  m: u32 = at
+  k: u32 = 0
+  while k < len(text) && m != NONE {
+    m < len(out) ? {
+      out[m] = text[k]
+      m = m + u32(1)
+    } | { m = NONE }
+    k = k + u32(1)
+  }
+  m
+}
+
 tb_dec: (out: [*]u8, at: u32, v: u32): u32 {
   digits: [10]u32
   count: u32 = 0
@@ -161,7 +175,12 @@ tb_dec: (out: [*]u8, at: u32, v: u32): u32 {
 }
 
 // obligation_text writes an invariant candidate's two obligations
-// (prove/protocols.go obligationSource).
+// (prove/protocols.go obligationSource). Their binders s, d, step and buf
+// are written under the placeholder of a binder of generated text, which
+// the parser interns under the compiler's spelling (tree.oak
+// px_intern_token), as the Go side writes and reads them
+// (prove/binders.go): a global, an invariant or a protocol of the program
+// named like one of them is not met by it.
 obligation_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, fi: u32, pi: u32): u32 {
   at: u32 = at0
   name: u32 = rf_word(rx, raw, fi, u32(0))
@@ -172,62 +191,53 @@ obligation_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, fi: u32, pi: u32): 
   with_data: Bool = data_t != NONE
   // NAME__base: theorem () { NAME(prefix_initial()[, prefix_initial_data()]) }
   at = tb_rs(out, at, rx, raw, name)
-  at = tb_lit(out, at, u64(0x203A657361625F5F), u64(0x206D65726F656874), u32(16))
-  at = tb_lit(out, at, u64(0x207B202928), u64(0x0), u32(5))
+  at = tb_text(out, at, str_bytes("__base: theorem () { "))
   at = tb_rs(out, at, rx, raw, name)
-  at = tb_lit(out, at, u64(0x28), u64(0x0), u32(1))
+  at = tb_text(out, at, str_bytes("("))
   at = tb_rs(out, at, rx, raw, prefix)
-  at = tb_lit(out, at, u64(0x6C616974696E695F), u64(0x2928), u32(10))
+  at = tb_text(out, at, str_bytes("_initial()"))
   with_data ? {
-    at = tb_lit(out, at, u64(0x202C), u64(0x0), u32(2))
+    at = tb_text(out, at, str_bytes(", "))
     at = tb_rs(out, at, rx, raw, prefix)
-    at = tb_lit(out, at, u64(0x6C616974696E695F), u64(0x2928617461645F), u32(15))
+    at = tb_text(out, at, str_bytes("_initial_data()"))
   } | { }
-  at = tb_lit(out, at, u64(0xA7D2029), u64(0x0), u32(4))
+  at = tb_text(out, at, str_bytes(") }\n"))
   // NAME__step: theorem (s: XState[, d: XData], step: XStep) { ... }
   at = tb_rs(out, at, rx, raw, name)
-  at = tb_lit(out, at, u64(0x203A706574735F5F), u64(0x206D65726F656874), u32(16))
-  at = tb_lit(out, at, u64(0x203A7328), u64(0x0), u32(4))
+  at = tb_text(out, at, str_bytes("__step: theorem (__oak_prove_s: "))
   at = tb_rs(out, at, rx, raw, state_t)
   with_data ? {
-    at = tb_lit(out, at, u64(0x203A64202C), u64(0x0), u32(5))
+    at = tb_text(out, at, str_bytes(", __oak_prove_d: "))
     at = tb_rs(out, at, rx, raw, data_t)
   } | { }
-  at = tb_lit(out, at, u64(0x203A70657473202C), u64(0x0), u32(8))
+  at = tb_text(out, at, str_bytes(", __oak_prove_step: "))
   at = tb_rs(out, at, rx, raw, step_t)
-  at = tb_lit(out, at, u64(0xA7B2029), u64(0x0), u32(4))
+  at = tb_text(out, at, str_bytes(") {\n"))
   with_data ? {
     // Keep the writable successor buffer inside the legal transition branch.
-    at = tb_lit(out, at, u64(0x282020), u64(0x0), u32(3))
+    at = tb_text(out, at, str_bytes("  ("))
     at = tb_rs(out, at, rx, raw, name)
-    at = tb_lit(out, at, u64(0x26202964202C7328), u64(0x2026), u32(10))
+    at = tb_text(out, at, str_bytes("(__oak_prove_s, __oak_prove_d) && "))
     at = tb_rs(out, at, rx, raw, prefix)
-    at = tb_lit(out, at, u64(0x73286C6167656C5F), u64(0x657473202C64202C), u32(16))
-    at = tb_lit(out, at, u64(0xA7B203F20292970), u64(0x3A66756220202020), u32(16))
-    at = tb_lit(out, at, u64(0x5D315B20), u64(0x0), u32(4))
+    at = tb_text(out, at, str_bytes("_legal(__oak_prove_s, __oak_prove_d, __oak_prove_step)) ? {\n    __oak_prove_buf: [1]"))
     at = tb_rs(out, at, rx, raw, data_t)
-    at = tb_lit(out, at, u64(0x5D315B203D20), u64(0x0), u32(6))
+    at = tb_text(out, at, str_bytes(" = [1]"))
     at = tb_rs(out, at, rx, raw, data_t)
-    at = tb_lit(out, at, u64(0x20200A7D2064207B), u64(0x2020), u32(10))
+    at = tb_text(out, at, str_bytes("{ __oak_prove_d }\n    "))
     at = tb_rs(out, at, rx, raw, name)
-    at = tb_lit(out, at, u64(0x28), u64(0x0), u32(1))
+    at = tb_text(out, at, str_bytes("("))
     at = tb_rs(out, at, rx, raw, prefix)
-    at = tb_lit(out, at, u64(0x2C73287478656E5F), u64(0x6226286E61707320), u32(16))
-    at = tb_lit(out, at, u64(0x657473202C296675), u64(0x5B667562202C2970), u32(16))
-    at = tb_lit(out, at, u64(0x207D20200A295D30), u64(0x7D0A65757274207C), u32(16))
-    at = tb_lit(out, at, u64(0xA), u64(0x0), u32(1))
+    at = tb_text(out, at, str_bytes("_next(__oak_prove_s, span(&__oak_prove_buf), __oak_prove_step), __oak_prove_buf[0])\n  } | true\n}\n"))
   } | {
-    at = tb_lit(out, at, u64(0x28212020), u64(0x0), u32(4))
+    at = tb_text(out, at, str_bytes("  !("))
     at = tb_rs(out, at, rx, raw, name)
-    at = tb_lit(out, at, u64(0x20262620297328), u64(0x0), u32(7))
+    at = tb_text(out, at, str_bytes("(__oak_prove_s) && "))
     at = tb_rs(out, at, rx, raw, prefix)
-    at = tb_lit(out, at, u64(0x73286C6167656C5F), u64(0x292970657473202C), u32(16))
-    at = tb_lit(out, at, u64(0x207C7C20), u64(0x0), u32(4))
+    at = tb_text(out, at, str_bytes("_legal(__oak_prove_s, __oak_prove_step)) || "))
     at = tb_rs(out, at, rx, raw, name)
-    at = tb_lit(out, at, u64(0x28), u64(0x0), u32(1))
+    at = tb_text(out, at, str_bytes("("))
     at = tb_rs(out, at, rx, raw, prefix)
-    at = tb_lit(out, at, u64(0x2C73287478656E5F), u64(0xA29297065747320), u32(16))
-    at = tb_lit(out, at, u64(0xA7D), u64(0x0), u32(2))
+    at = tb_text(out, at, str_bytes("_next(__oak_prove_s, __oak_prove_step))\n}\n"))
   }
   at
 }

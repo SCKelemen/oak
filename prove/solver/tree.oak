@@ -1018,7 +1018,47 @@ px_intern: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
   found
 }
 
-px_intern_token: (p: Par, w: [*]u32, src: []u32, i: u32): u32 = px_intern(p, w, src, tok_start(p, w, i), tok_len(p, w, i))
+// px_intern_token interns a token's text. The placeholder of a binder in
+// text the shell writes (law_head, explore.oak obligation_text), followed
+// by the binder's name, is interned under the compiler's spelling of that
+// binder: `0gen_` and the name (ast.CompilerBinder,
+// docs/spec/83-modules.md section 7), as prove/binders.go generatedText
+// reads the Go side's text. No program holds the placeholder: it begins
+// with two underscores, which no identifier of a program contains
+// (modules.Reserved), and the shell reads a file the Go front end checked.
+px_intern_token: (p: Par, w: [*]u32, src: []u32, i: u32): u32 {
+  start: u32 = tok_start(p, w, i)
+  n: u32 = tok_len(p, w, i)
+  generated_binder(src, start, n) ? { px_intern_binder(p, w, src, start, n) } | { px_intern(p, w, src, start, n) }
+}
+
+// generated_binder: whether the text is `__oak_prove_` and a name
+// (prove/binders.go binderPlaceholder), short enough to respell.
+generated_binder: (src: []u32, start: u32, n: u32): Bool {
+  lo: u64 = u64(0x72705F6B616F5F5F)
+  hi: u64 = u64(0x5F65766F)
+  placeholder: Bool = n > u32(12) && n <= u32(64)
+  k: u32 = 0
+  while k < u32(12) && placeholder {
+    want: u32 = k < u32(8) ? { u32_trunc_u64((lo >> u64(k * u32(8))) & u64(255)) } | { u32_trunc_u64((hi >> u64((k - u32(8)) * u32(8))) & u64(255)) }
+    placeholder = src_byte(src, start + k) == want
+    k = k + u32(1)
+  }
+  placeholder
+}
+
+// px_intern_binder interns the placeholder of a binder as `0gen_` and the
+// binder's name.
+px_intern_binder: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
+  buf: [32]u32
+  m: u32 = nb_lit(span(&buf), u32(0), u64(0x5F6E656730), u64(0), u32(5))
+  k: u32 = 12
+  while k < n {
+    m = nb_byte(span(&buf), m, src_byte(src, start + k))
+    k = k + u32(1)
+  }
+  px_intern(p, w, view(&buf), u32(0), m)
+}
 
 px_node: (p: Par, w: [*]u32, kind: u32, a: u32, b: u32, c: u32, vlo: u32, vhi: u32): u32 {
   n: u32 = pst(p, w, PS_NNODES)
@@ -2284,7 +2324,10 @@ law_put_tokens: (p: Par, w: [*]u32, src: []u32, out: [*]u8, at0: u32, cap: u32, 
 }
 
 // law_head writes `law_<name>_<suffix>: theorem (a: T` and as many more
-// parameters as count, then `) = `.
+// parameters as count, then `) = `. Each operand is written under the
+// placeholder of a binder (`__oak_prove_a`), which px_intern_token reads
+// as the compiler's spelling: an operand meets no name of the program, as
+// on the Go side (prove/laws.go lawSource).
 law_head: (p: Par, w: [*]u32, out: [*]u8, at0: u32, cap: u32, name: u32, suffix: []u8, typ: u32, count: u32): u32 {
   at: u32 = law_put_text(out, at0, cap, str_bytes("law_"))
   at = law_put_str(p, w, out, at, cap, name)
@@ -2294,6 +2337,7 @@ law_head: (p: Par, w: [*]u32, out: [*]u8, at0: u32, cap: u32, name: u32, suffix:
   k: u32 = 0
   while k < count {
     k > u32(0) ? { at = law_put_text(out, at, cap, str_bytes(", ")) } | { }
+    at = law_put_text(out, at, cap, str_bytes("__oak_prove_"))
     at = law_put(out, at, cap, u32(97) + k)
     at = law_put_text(out, at, cap, str_bytes(": "))
     at = law_put_str(p, w, out, at, cap, typ)
@@ -2335,37 +2379,37 @@ parse_law_source: (p: Par, w: [*]u32, src: []u32, out: [*]u8, at0: u32, cap: u32
         at = law_head(p, w, out, at, cap, name, str_bytes("associative"), typ, u32(3))
         at = law_call(p, w, out, at, cap, name)
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("a, b), c) == "))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_a, __oak_prove_b), __oak_prove_c) == "))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("a, "))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_a, "))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("b, c))"))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_b, __oak_prove_c))"))
       } | {
       law == LAW_COMMUTATIVE ? {
         // F(a, b) == F(b, a)
         at = law_head(p, w, out, at, cap, name, str_bytes("commutative"), typ, u32(2))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("a, b) == "))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_a, __oak_prove_b) == "))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("b, a)"))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_b, __oak_prove_a)"))
       } | {
       law == LAW_IDEMPOTENT ? {
         // F(a, a) == a
         at = law_head(p, w, out, at, cap, name, str_bytes("idempotent"), typ, u32(1))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("a, a) == a"))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_a, __oak_prove_a) == __oak_prove_a"))
       } | {
         // F(E, a) == a, and F(a, E) == a.
         at = law_head(p, w, out, at, cap, name, str_bytes("identity_left"), typ, u32(1))
         at = law_call(p, w, out, at, cap, name)
         at = law_put_tokens(p, w, src, out, at, cap, w[lat + u32(2)], w[lat + u32(3)])
-        at = law_put_text(out, at, cap, str_bytes(", a) == a"))
+        at = law_put_text(out, at, cap, str_bytes(", __oak_prove_a) == __oak_prove_a"))
         at = law_put(out, at, cap, u32(10))
         at = law_head(p, w, out, at, cap, name, str_bytes("identity_right"), typ, u32(1))
         at = law_call(p, w, out, at, cap, name)
-        at = law_put_text(out, at, cap, str_bytes("a, "))
+        at = law_put_text(out, at, cap, str_bytes("__oak_prove_a, "))
         at = law_put_tokens(p, w, src, out, at, cap, w[lat + u32(2)], w[lat + u32(3)])
-        at = law_put_text(out, at, cap, str_bytes(") == a"))
+        at = law_put_text(out, at, cap, str_bytes(") == __oak_prove_a"))
       } } }
       at = law_put(out, at, cap, u32(10))
     } | { }

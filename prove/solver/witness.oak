@@ -172,6 +172,51 @@ witness_text: (out: [*]u8, at: u32, text: string): u32 {
   }
 }
 
+// sb_shown appends a name as a reader sees it: a binder the compiler
+// declares without its `0gen_` (prove.ShownText), a law's operand `a`.
+sb_shown: (le: Lem, ew: [*]u32, s: u32): () {
+  n: u32 = s_len(le, ew, s)
+  binder: Bool = n > u32(5)
+  k: u32 = 0
+  while k < u32(5) && binder {
+    binder = s_byte(le, ew, s, k) == u32_trunc_u64((u64(0x5F6E656730) >> u64(k * u32(8))) & u64(255))
+    k = k + u32(1)
+  }
+  k = binder ? { u32(5) } | { u32(0) }
+  while k < n {
+    sb_byte(le, ew, s_byte(le, ew, s, k))
+    k = k + u32(1)
+  }
+}
+
+// tb_counter writes a parameter's name as a name of the driver's text. A
+// binder the compiler declares, a law's operand `0gen_a` (tree.oak
+// px_intern_token), is written under its placeholder `__oak_prove_a`,
+// which `oak build --generated` reads as a plain name that no identifier of
+// the program holds (prove/witness.go driverCounter); any other name as it
+// is.
+tb_counter: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, pname: u32): u32 {
+  n: u32 = rs_len(rx, raw, pname)
+  binder: Bool = n > u32(5)
+  k: u32 = 0
+  while k < u32(5) && binder {
+    binder = rs_byte(rx, raw, pname, k) == u32_trunc_u64((u64(0x5F6E656730) >> u64(k * u32(8))) & u64(255))
+    k = k + u32(1)
+  }
+  binder ? {
+    at: u32 = witness_text(out, at0, "__oak_prove_")
+    k = u32(5)
+    while k < n && at != NONE {
+      at < len(out) ? {
+        out[at] = u8_trunc_u32(rs_byte(rx, raw, pname, k))
+        at = at + u32(1)
+      } | { at = NONE }
+      k = k + u32(1)
+    }
+    at
+  } | { tb_rs(out, at0, rx, raw, pname) }
+}
+
 // Convert the source parameter's rank to the value the theorem receives.
 witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
   pname: u32 = rp_word(rx, raw, param, u32(0))
@@ -179,7 +224,7 @@ witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
   nm: Name16 = rs_name(rx, raw, tname)
   at: u32 = at0
   is_name(nm, u64(0x6C6F6F42), u64(0), u32(4)) ? {
-    at = tb_rs(out, at, rx, raw, pname)
+    at = tb_counter(out, at, rx, raw, pname)
     at = witness_text(out, at, " == u32(1)")
   } | {
     small: Bool = is_name(nm, u64(0x3875), u64(0), u32(2)) || is_name(nm, u64(0x3869), u64(0), u32(2))
@@ -190,7 +235,7 @@ witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
         at = small ? witness_text(out, at, "i8_bits_u8(") | witness_text(out, at, "i16_bits_u16(")
       } | { }
       at = small ? witness_text(out, at, "u8_trunc_u32(") | witness_text(out, at, "u16_trunc_u32(")
-      at = tb_rs(out, at, rx, raw, pname)
+      at = tb_counter(out, at, rx, raw, pname)
       at = signed_value ? witness_text(out, at, "))") | witness_text(out, at, ")")
     } | {
       adt: u32 = raw_find_adt(rx, raw, tname)
@@ -199,7 +244,7 @@ witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
       v: u32 = 0
       while v < n && at != NONE {
         v + u32(1) < n ? {
-          at = tb_rs(out, at, rx, raw, pname)
+          at = tb_counter(out, at, rx, raw, pname)
           at = witness_text(out, at, " == u32(")
           at = tb_dec(out, at, v)
           at = witness_text(out, at, ") ? ")
@@ -236,11 +281,11 @@ driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, st
           pname: u32 = rp_word(rx, raw, pstart + i, u32(0))
           count: u32 = enum_count(rx, raw, rp_word(rx, raw, pstart + i, u32(1)))
           at = tb_spaces(out, at, d)
-          at = tb_rs(out, at, rx, raw, pname)
+          at = tb_counter(out, at, rx, raw, pname)
           at = witness_text(out, at, ": u32 = 0\n")
           at = tb_spaces(out, at, d)
           at = witness_text(out, at, "while ")
-          at = tb_rs(out, at, rx, raw, pname)
+          at = tb_counter(out, at, rx, raw, pname)
           at = witness_text(out, at, " < u32(")
           at = tb_dec(out, at, count)
           at = witness_text(out, at, ") {\n")
@@ -264,9 +309,9 @@ driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, st
           i = i - u32(1)
           pname: u32 = rp_word(rx, raw, pstart + i, u32(0))
           at = tb_spaces(out, at, d)
-          at = tb_rs(out, at, rx, raw, pname)
+          at = tb_counter(out, at, rx, raw, pname)
           at = witness_text(out, at, " = ")
-          at = tb_rs(out, at, rx, raw, pname)
+          at = tb_counter(out, at, rx, raw, pname)
           at = witness_text(out, at, " + u32(1)\n")
           d = d - u32(1)
           at = tb_spaces(out, at, d)
@@ -492,7 +537,7 @@ witness_skips: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32): () {
         }
         sb_begin(le, ew)
         ap_lits(le, ew, u64(0x6574656D61726170), u64(0x2072), u32(10))  // parameter 
-        sb_str(le, ew, pname)
+        sb_shown(le, ew, pname)
         ap_lits(le, ew, u64(0x203A), u64(0x0), u32(2))  // : 
         sb_str(le, ew, tname)
         ap_lits(le, ew, u64(0x20746F6E20736920), u64(0x626172656D756E65), u32(16))  //  is not enumerable by the driver
