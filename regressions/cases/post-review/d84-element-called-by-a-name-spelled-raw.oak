@@ -1,0 +1,42 @@
+// A name in brackets is an expression, the index of an element, whatever
+// it is spelled like: a parameter named `raw` indexes the view before the
+// brackets, where the element is read and where it is called
+// (docs/spec/10-syntax.md section 13, docs/spec/83-modules.md section
+// 3.4). `main` returns 42 and the theorem holds. Found after the review:
+// `raw` is the accessor of a sum value with literal tags in a tree the
+// type checker did not read, and the interpreter took every name of that
+// spelling in brackets for it, whatever stood before the brackets. Every
+// build read the element; a session stopped (`raw() only works on ADT
+// values, got VIEW`), and `oak prove` left the theorem about the call
+// open in both modes.
+// finding: library-language-requests-2026-11 D84
+// roadmap: B4
+// probe: fixes/probes/batch10/interpreter-reads-a-type-under-a-values-name/implementer/table/callee-parameter-raw.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided called
+// prove: decided read
+one: (b: u8): u32 = u32(b) + 1
+
+two: (b: u8): u32 = u32(b) + 2
+
+call: (fs: [](u8) -> u32, raw: u32): u32 = fs[raw](u8(7))
+
+at: (v: []u8, raw: u32): u32 = u32(v[raw])
+
+of_call: (): u32 {
+  fs: [2](u8) -> u32 = [one, two]
+  call(view(&fs), 1)
+}
+
+of_at: (): u32 {
+  text: [4]u8 = [10, 20, 30, 40]
+  at(view(&text), 1)
+}
+
+called: theorem () { of_call() == 9 }
+
+read: theorem () { of_at() == 20 }
+
+main: (): i32 = of_call() + of_at() == 29 ? 42 | 7

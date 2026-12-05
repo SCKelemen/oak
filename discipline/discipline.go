@@ -395,17 +395,15 @@ func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 				found = true
 				return false
 			}
-			switch callee := n.Function.(type) {
+			switch n.Function.(type) {
 			case *ast.Identifier:
-				if isLocal(callee.Value) || n.CheckedBinding == ast.CallValue {
+				if valueCallee(n, isLocal) {
 					found = true
 					return false
 				}
 			case *ast.IndexExpression:
-				if callee.Dot {
-					if base, ok := callee.Left.(*ast.Identifier); ok && !isLocal(base.Value) && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
-						return true
-					}
+				if _, isLibrary := libraryCallee(n, isLocal); isLibrary {
+					return true
 				}
 				found = true
 				return false
@@ -537,23 +535,6 @@ func typeSyntax(expr ast.Expression) string {
 		return "()"
 	}
 	return expr.String()
-}
-
-// resultInvocationOfAny returns the invocation of any member sitting in the
-// body's result position, if any.
-func resultInvocationOfAny(body ast.Expression, members map[string]bool) *ast.InvocationExpression {
-	expr := body
-	if block, ok := body.(*ast.BlockExpression); ok {
-		expr = block.Result()
-	}
-	inv, ok := expr.(*ast.InvocationExpression)
-	if !ok || inv.ResolvedMethod != "" {
-		return nil
-	}
-	if ident, ok := inv.Function.(*ast.Identifier); ok && members[ident.Value] {
-		return inv
-	}
-	return nil
 }
 
 func selfTailLoop(fn *ast.FunctionStatement) bool {
@@ -758,8 +739,8 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 		case *ast.ArrayLiteral:
 			return isCallerBorrowedType(e.Type)
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
-				switch id.Value {
+			if builtin, ok := builtinCallee(e); ok {
+				switch builtin {
 				case "address_of":
 					if len(e.Arguments) > 0 {
 						if root, ok := rootIdentOf(e.Arguments[0]); ok && frameVars[root] {
@@ -820,11 +801,8 @@ func tailCallBorrowsFrame(fn *ast.FunctionStatement, tailCalls []*ast.Invocation
 		case *ast.Identifier:
 			return viewLocals[e.Value]
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok {
-				switch id.Value {
-				case "subslice", "view_as", "span_as", "core_slice":
-					return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
-				}
+			if builtinCall(e, "subslice", "view_as", "span_as", "core_slice") {
+				return len(e.Arguments) > 0 && exprIsView(e.Arguments[0])
 			}
 		case *ast.SliceExpression:
 			return exprIsView(e.Seq)
@@ -1013,7 +991,7 @@ func rootIdentOf(expr ast.Expression) (string, bool) {
 		case *ast.SliceExpression:
 			expr = e.Seq
 		case *ast.InvocationExpression:
-			if id, ok := e.Function.(*ast.Identifier); ok && (id.Value == "core_index" || id.Value == "core_slice") && len(e.Arguments) > 0 {
+			if builtinCall(e, "core_index", "core_slice") && len(e.Arguments) > 0 {
 				expr = e.Arguments[0]
 				continue
 			}
@@ -1039,13 +1017,8 @@ func containsArrayLiteral(expr ast.Expression) bool {
 			}
 		}
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok {
-			switch id.Value {
-			case "view", "span", "subslice", "view_as", "span_as", "core_slice":
-				if len(e.Arguments) > 0 {
-					return containsArrayLiteral(e.Arguments[0])
-				}
-			}
+		if builtinCall(e, "view", "span", "subslice", "view_as", "span_as", "core_slice") && len(e.Arguments) > 0 {
+			return containsArrayLiteral(e.Arguments[0])
 		}
 	}
 	return false
@@ -1737,10 +1710,8 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 	// Dotted call without ResolvedMethod: foreign/intrinsic namespace, untyped
 	// method call (when tc == nil), or indirect call through a record field.
 	if idx, isDot := inv.Function.(*ast.IndexExpression); isDot && idx.Dot {
-		if base, isIdent := idx.Left.(*ast.Identifier); isIdent {
-			if _, shadowed := scope.lookup(base.Value); !shadowed && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
-				return
-			}
+		if _, isLibrary := libraryCallee(inv, func(name string) bool { _, bound := scope.lookup(name); return bound }); isLibrary {
+			return
 		}
 		if g.tc == nil {
 			if member, ok := idx.Index.(*ast.Identifier); ok {
@@ -1759,7 +1730,10 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 	// Plain identifier callee: intrinsic, local/parameter/nested binding,
 	// top-level function, or package-level function variable.
 	if ident, isIdent := inv.Function.(*ast.Identifier); isIdent {
-		if g.tc != nil && inv.CheckedBinding == ast.CallIntrinsic {
+		// A builtin's call and the construction of a refinement reach no
+		// function, whatever the body or the package declares under the
+		// name (callee.go).
+		if inv.CheckedBinding == ast.CallIntrinsic || inv.CheckedBinding == ast.CallRefinement {
 			return
 		}
 		if binding, shadowed := scope.lookup(ident.Value); shadowed {
@@ -1770,7 +1744,7 @@ func (g *callGraph) recordInvocation(inv *ast.InvocationExpression, tail bool, s
 			g.recordIndirectCall(inv, skipIndirect, edges)
 			return
 		}
-		if g.functions[ident.Value] != nil && !builtinCallees[ident.Value] {
+		if g.functions[ident.Value] != nil && !untypedBuiltin(inv) {
 			*edges = append(*edges, callEdge{callee: ident.Value, tail: tail, site: inv})
 			return
 		}

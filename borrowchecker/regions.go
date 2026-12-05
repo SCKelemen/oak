@@ -888,11 +888,12 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 		}
 		return bc.provenanceOwners(e.Payload, env)
 	case *ast.InvocationExpression:
-		callee, isIdent := e.Function.(*ast.Identifier)
-		if !isIdent {
+		if !namedCallee(e) {
 			return nil, false
 		}
-		switch callee.Value {
+		// The borrow builtin the checker bound the call to, or "".
+		builtin, _ := builtinCallee(e)
+		switch builtin {
 		case "view", "span":
 			if len(e.Arguments) == 1 {
 				if id := ast.ViewedSpan(e); id != nil {
@@ -1031,11 +1032,12 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 		}
 		return bc.sourceBorrows(e.Seq, env)
 	case *ast.InvocationExpression:
-		callee, isIdent := e.Function.(*ast.Identifier)
-		if !isIdent {
+		if !namedCallee(e) {
 			return nil, false
 		}
-		switch callee.Value {
+		// The borrow builtin the checker bound the call to, or "".
+		builtin, _ := builtinCallee(e)
+		switch builtin {
 		case "view", "span":
 			if len(e.Arguments) != 1 {
 				return nil, false
@@ -1053,7 +1055,7 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 				return bc.sourceBorrows(id, env)
 			}
 			kind := BorrowView
-			if callee.Value == "span" {
+			if builtin == "span" {
 				kind = BorrowSpan
 			}
 			if owner := bc.extractOwnerName(e.Arguments[0]); owner != "" {
