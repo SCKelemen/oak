@@ -1,0 +1,188 @@
+package compiler
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// ownTextPath is the module every row of the table below is written in.
+const ownTextPath = "example.com/d103"
+
+// ownTextRow is a declaration under a name the language means, and a text
+// that writes the name once. names are what the declarations declare, so
+// that a root can import them by name.
+type ownTextRow struct {
+	name         string
+	declarations string
+	names        []string
+	text         string
+}
+
+// ownTextArray is a local the rows that call `len` measure.
+const ownTextArray = "  xs: [3]u32 = [40, 1, 1]\n"
+
+// ownTextRows are one row for each place where the reading of a package's
+// own text decides between the declaration and the language's
+// (compiler/builtin_shadow.go, ownReading), and beside each a row where
+// the declaration is meant, so that the reading is not the builtin's
+// everywhere.
+func ownTextRows() []ownTextRow {
+	return []ownTextRow{
+		// The bracket of a layout query is a type: the builtin type's
+		// size, beside a binding. The size of the binding's type, 4, is
+		// a refusal of the assertion.
+		{"layout-query-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
+			"static_assert(size_of[i16]() == 2)\nrun: (): u32 = 42\n"},
+		// The bracket of a call of a generic function is a type too.
+		{"type-argument-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
+			"width[T]: (): u32 = size_of[T]()\nrun: (): u32 = width[i16]() == 2 ? 42 | 1\n"},
+		// A subscript reads the binding.
+		{"subscript-by-a-binding", "i16: u32 = 1\n", []string{"i16"},
+			"run: (): u32 {\n  xs: [3]u32 = [40, 42, 1]\n  xs[i16]\n}\n"},
+		// A binding that holds no function is never called: the call is
+		// the builtin's conversion, and the builtin's `len`.
+		{"conversion-beside-a-binding", "u16: u32 = 7\n", []string{"u16"},
+			"run: (): u32 {\n  x := u16(7)\n  x == 7 ? 42 | 1\n}\n"},
+		{"called-builtin-beside-a-binding", "len: u32 = 7\n", []string{"len"},
+			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n"},
+		// Nor is a type that is no refinement called by a builtin's name.
+		{"called-builtin-beside-a-record", "len: type = struct { v: Bool }\n", []string{"len"},
+			"run: (): u32 {\n" + ownTextArray + "  len(xs) == 3 ? 42 | 1\n}\n"},
+		// After a dot the call is the plain call the form stands for.
+		{"uniform-call-beside-a-binding", "len: u32 = 7\n", []string{"len"},
+			"run: (): u32 {\n" + ownTextArray + "  xs.len() == 3 ? 42 | 1\n}\n"},
+		// A function takes the calls of its name.
+		{"called-builtin-beside-a-function", "len: (x: u32): u32 = x + 2\n", []string{"len"},
+			"run: (): u32 = len(40)\n"},
+		// The callee of a layout query is the query's, beside a function.
+		{"layout-query-beside-a-function", "size_of: (x: u32): u32 = x + 1\n", []string{"size_of"},
+			"run: (): u32 = size_of[u16]() == 2 ? 42 | 1\n"},
+		// A floating-point intrinsic steps aside for a record's name, and
+		// not for another type.
+		{"intrinsic-beside-another-type", "sqrt: type = u64\n", []string{"sqrt"},
+			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n"},
+		{"intrinsic-beside-a-record", "sqrt: type = struct { v: Bool }\n", []string{"sqrt"},
+			"run: (): u32 {\n  x: f64 = 4.0\n  sqrt(x) == 2.0 ? 42 | 1\n}\n"},
+		// `Bool` has no constructor: a call of the name is looked up and
+		// finds the declaration, which the refusal names.
+		{"no-constructor-beside-a-record", "Bool: type = struct { v: u8 }\n", []string{"Bool"},
+			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n"},
+		{"no-constructor-beside-another-type", "Bool: type = u64\n", []string{"Bool"},
+			"run: (): u32 {\n  x := Bool(true)\n  x == true ? 42 | 1\n}\n"},
+		// A refinement is constructed by a call of its name.
+		{"construction-of-a-refinement", "u16: type = u32 where value > 5\n", []string{"u16"},
+			"run: (): u32 {\n  x := u16(7)\n  u32(x) == 7 ? 42 | 1\n}\n"},
+	}
+}
+
+// ownTextPlacements are the places of a row: one file, which every other
+// is held to; a package that is not the root; a module declared inside
+// the root's file; a root that imports the declaration by name; and a
+// root that opens its package.
+func ownTextPlacements() []string {
+	return []string{"one-file", "package", "nested", "imported", "opened"}
+}
+
+// ownTextModule places a row.
+func ownTextModule(placement string, row ownTextRow) map[string]string {
+	files := map[string]string{"oak.mod": "module " + ownTextPath + "\noak 0.1.0\n"}
+	exported := func(text string) string {
+		var out []string
+		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			if line != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "}") && !strings.HasPrefix(line, "static_assert") {
+				line = "pub " + line
+			}
+			out = append(out, line)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	switch placement {
+	case "one-file":
+		files["main.oak"] = "package main\n\n" + row.declarations + row.text + "main: (): i32 = i32_bits_u32(run())\n"
+	case "package":
+		files["p/p.oak"] = "package p\n\n" + exported(row.declarations+row.text)
+		files["main.oak"] = "package main\n\nimport(\"" + ownTextPath + "/p\")\n\nmain: (): i32 = i32_bits_u32(p.run())\n"
+	case "nested":
+		var inner []string
+		for _, line := range strings.Split(strings.TrimSuffix(exported(row.declarations+row.text), "\n"), "\n") {
+			inner = append(inner, "  "+line)
+		}
+		files["main.oak"] = "package main\n\nmodule p {\n" + strings.Join(inner, "\n") + "\n}\n\nmain: (): i32 = i32_bits_u32(p.run())\n"
+	case "imported", "opened":
+		files["p/p.oak"] = "package p\n\n" + exported(row.declarations) + "pub one: (): u32 = 1\n"
+		imported := "{ " + strings.Join(append(append([]string{}, row.names...), "one"), ", ") + " } := import(\"" + ownTextPath + "/p\")"
+		if placement == "opened" {
+			imported = "open import(\"" + ownTextPath + "/p\")"
+		}
+		files["main.oak"] = "package main\n\n" + imported + "\n\n" + row.text + "main: (): i32 = i32_bits_u32(run() + one() - 1)\n"
+	default:
+		panic("no placement " + placement)
+	}
+	return files
+}
+
+var (
+	// ownTextPlace is where a diagnostic stands, and ownTextPackage the
+	// package a declaration is named with outside the root.
+	ownTextPlace   = regexp.MustCompile(`[A-Za-z0-9_/]+\.oak:[0-9]+:[0-9]+: `)
+	ownTextPackage = regexp.MustCompile(regexp.QuoteMeta(ownTextPath) + `/p\.`)
+)
+
+// TestAPackagesOwnTextIsReadAsOneFile holds the reading of a package's own
+// text (library request D103). A package that declares something under a
+// name the language means writes that name in its own text, and what the
+// name means where it stands is what one file reads: the bracket of a
+// layout query and of a generic call is a type, a subscript reads the
+// declaration, a call is the builtin's beside a declaration that is not
+// called, the callee of a query is the query's, and a builtin type
+// without a constructor is looked up. The walk that gives a package's
+// declarations their internal names read some of these another way than
+// the checker reads one file, so that `size_of[i16]()` beside
+// `i16: u32 = 7` was 4 in a package and 2 in one file.
+//
+// Each row is placed five ways and held to the row of the same text as
+// one file: accepted where that is accepted, and refused in its words,
+// with the place and the package's path taken out, where that is
+// refused. The words are held and not the code alone: `Bool(true)` beside
+// a record of the package under `Bool` was refused with one file's code
+// and as an undefined `Bool`, where one file names the declaration. The
+// rows of the table of internal/rootnames hold the same reading over
+// every builtin's name in a package that is not the root.
+func TestAPackagesOwnTextIsReadAsOneFile(t *testing.T) {
+	words := func(verdict string) string {
+		verdict = ownTextPlace.ReplaceAllString(verdict, "")
+		return ownTextPackage.ReplaceAllString(verdict, "")
+	}
+	accepted, refused := 0, 0
+	for _, row := range ownTextRows() {
+		verdicts := map[string]string{}
+		for _, placement := range ownTextPlacements() {
+			dir := t.TempDir()
+			for name, text := range ownTextModule(placement, row) {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verdicts[placement] = words(aliasVariantCheck(dir))
+		}
+		want := verdicts["one-file"]
+		if want == "ok" {
+			accepted++
+		} else {
+			refused++
+		}
+		for _, placement := range ownTextPlacements() {
+			if got := verdicts[placement]; got != want {
+				t.Errorf("%s, %s: %s\n\tand the same text as one file: %s", row.name, placement, got, want)
+			}
+		}
+	}
+	t.Logf("%d rows in %d placements: %d accepted as one file and %d refused in its words", accepted+refused, len(ownTextPlacements()), accepted, refused)
+}

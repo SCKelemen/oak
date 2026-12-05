@@ -129,10 +129,10 @@ const (
 	// what one file means by the name there. A package's files are read
 	// by the module pass before the checker reads them, and one file by
 	// the checker alone: a row of this part that is not its twin's is a
-	// place where the two read a package's own text differently
-	// (library request D103). The table counts those rows and does not
-	// hold them: keeping the root's declarations to the root does not
-	// move what a package means by its own.
+	// place where the two read a package's own text differently. The
+	// pass asks one reading for the root and for every other package
+	// (compiler/builtin_shadow.go, ownReading; library request D103),
+	// and the table holds these rows as it holds the root's.
 	PackageOwnText = "package-own-text"
 )
 

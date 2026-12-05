@@ -552,60 +552,6 @@ var left = []struct {
 		regexp.MustCompile(`^(root|package)-own-text/u128/refinement-below/the-(root|package)-itself/(calls-it|converts-with-it)$`),
 		"the decider written in Go says another thing of a theorem whose body stops at a refinement under `u128` than at one under any other name: prove/ reads the name's spelling. Not this package's to change",
 	},
-	// A package's own text, where the module pass and the checker do not
-	// read it as the checker reads one file (library request D103). The
-	// pass renames what it takes for a use of a member of the package
-	// before the checker runs, and the root's text is not renamed so.
-	// Each kind is as it was before the root's declarations were kept to
-	// the root: that change is the root's, and these are a package's.
-	{
-		regexp.MustCompile(`^package-own-text/(align_of|assert|assert_eq|f32|f64|i16|i32|i64|i8|int|len|rune|size_of|u128|u16|u32|u32_saturating_add|u64|u8|u8_trunc_u32|uint|uptr)/binding/the-package-itself/calls-it$`),
-		"a binding of a package that holds no function, under a builtin's name: one file reads a call of the name as the builtin's (docs/spec/83-modules.md section 3.4, \"a binding that holds no function is never called\"); in a package the callee is renamed to the binding, and the call is refused as a call of a value that is no function",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(bf16|f16|f32|f64|f8e4m3|f8e5m2|i16|i32|i64|i8|int|rune|u128|u16|u32|u64|u8|uint|uptr)/binding/the-package-itself/converts-with-it$`),
-		"the same binding, and a conversion written with the builtin type's name",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(any|bf16|f16|f64|f8e4m3|f8e5m2|i16|i64|i8|never|ptr|string|u128|u16|u64|u8|uptr)/binding/the-package-itself/size-of$`),
-		"a binding of a package under a builtin type's name, and a layout query of that name: one file asks the builtin type's size (docs/spec/20-types.md section 11.0c); in a package the bracket is renamed to the binding, and the query gives the size of the binding's type: another value in an accepted program, at every name whose size is not that",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(abs|align_of|assert|assert_eq|len|size_of|u32_saturating_add|u8_trunc_u32)/(another-type|sum)/the-package-itself/calls-it$`),
-		"a type of a package that is no refinement, under the name of a builtin that is called by its name: one file reads the call as the builtin's, since such a type is not called by its name; in a package the callee is renamed to the type, and the call is refused",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(align_of|assert|assert_eq|len|size_of|u32_saturating_add|u8_trunc_u32)/struct/the-package-itself/calls-it$`),
-		"the same for a record. Under a floating-point intrinsic's name one file refuses the call beside a record too, so that row is its twin's",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(align_of|size_of)/(function|refinement-[a-z-]+)/the-package-itself/calls-it$`),
-		"a function or a refinement of a package under a layout query's name: one file keeps the callee of a query, the name before a type argument, for the query; in a package it is renamed to the declaration",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/Bool/(another-type|struct|sum)/the-package-itself/calls-it$`),
-		"`Bool` has no constructor, and a call of the name is looked up: one file finds its own type under the name and says so; in a package the callee keeps the builtin's spelling and is an undefined name. Refused in both, in other words",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/(Bool|f32|f64|i16|i32|i64|i8|int|rune|u128|u16|u32|u64|u8|uint|uptr)/binding/the-package-itself/(a-type-argument|a-scalar-view)$`),
-		"a binding of a package under a builtin type's name, and the name as the type argument of a generic function or of a reinterpreting cast: one file reads the builtin type; in a package the bracket is renamed to the binding, which is no type",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/[A-Za-z0-9]+/(another-type|refinement-above|struct|sum)/the-package-itself/a-subscript$`),
-		"a type of a package under a builtin type's name, and the name as a subscript: one file reads the declaration, which is no value; in a package the bracket keeps the builtin's spelling and is an undefined name. Refused in both, in other words",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/len/(binding|struct)/the-package-itself/calls-it-after-a-dot$`),
-		"the call after a dot beside a binding or a record of the package under the builtin's name: in one file the declaration makes the name visible and the call is the builtin's; in a package the label is given the declaration's name, which is not called",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/u8/(another-type|binding|refinement-above|struct|sum)/the-package-itself/a-type-parameter$`),
-		"a type parameter of a function of a package under the name of a declaration of the package under a builtin type's name: in one file the parameter is what the function's annotations name; in a package the parameter is renamed to the declaration and the annotations keep the builtin's name, so that an instance takes the builtin type whatever its argument is",
-	},
-	{
-		regexp.MustCompile(`^package-own-text/len/function/the-package-itself/a-parameter-that-holds-a-function$`),
-		"a function of a package under a builtin's name, and a parameter of function type under the same name in another function: one file holds both under one internal name and refuses the parameter as a second declaration; in a package the function has the package's name and the parameter is accepted",
-	},
 }
 
 // leftWhy is why a row is counted and not held, "" for a row the table
@@ -626,8 +572,8 @@ func leftWhy(label string) string {
 // what it gives. The rows of the root's own text are held the same way to
 // a twin that says what the root means by the name, so that the root's
 // own reading of its own text is what it was; and the same text written
-// in a package is counted against the same twin, which says where a
-// package's own text is not read as one file is (left).
+// in a package is held to the same twin: a package's own text is read as
+// one file reads it (library request D103).
 func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 	rows := rootnames.Rows()
 	if only := os.Getenv(envOnly); only != "" {
