@@ -80,12 +80,17 @@ var kindVariants = []kindVariant{
 
 // kindOfDeclaration is a way a program declares a name that is called:
 // the eight of the list of library request D76, the field in the two
-// forms a call reaches it by.
+// forms a call reaches it by, and the function an operator is bound to,
+// which the operator calls.
 type kindOfDeclaration struct {
 	name, what string
 	// dotted says the call names the declaration after a dot, where no
-	// builtin is named: such a row is the declaration's.
+	// builtin is named: such a row is the declaration's. The call an
+	// operator stands for names no builtin either.
 	dotted bool
+	// integers says the declared function takes and gives integers only:
+	// the variant whose parameter is a span is not written for it.
+	integers bool
 	// render writes the declarations of the package, the statements
 	// before the call in the function that makes it, and the call, for
 	// the declared name, the called name and a variant.
@@ -140,6 +145,17 @@ var kindsOfDeclaration = []kindOfDeclaration{
 		render: func(declared, called string, v kindVariant) ([]string, []string, string, bool) {
 			inside := append(append([]string{}, v.prelude...), "pub "+kindFunction(declared, v))
 			return []string{"module pkg {\n" + indentLines(inside) + "}"}, nil, "pkg." + called + "(" + v.argument + ")", false
+		}},
+	// The function an operator is bound to is called where the operator
+	// stands (docs/spec/10-syntax.md section 14). The compiler writes that
+	// call behind the checker, under the function's name: a name the
+	// program keeps where the checker lets a declaration take a builtin's
+	// (`operator(+) min`), and the internal spelling elsewhere.
+	{name: "operator", what: "a function an operator is bound to, called by the operator", dotted: true, integers: true,
+		render: func(declared, called string, v kindVariant) ([]string, []string, string, bool) {
+			return []string{kindFunction("other", v), "Vec: type = struct { x: u32 }",
+					"operator(+) " + declared + ": (l: Vec, r: Vec): Vec = Vec { x: other(r.x) }"},
+				nil, "(Vec { x: 0 } + Vec { x: " + v.argument + " }).x", false
 		}},
 }
 
@@ -230,6 +246,9 @@ func TestADeclarationUnderABuiltinsNameIsReadAsItsTwin(t *testing.T) {
 						continue variants
 					}
 				}
+				if kind.integers && variant.ptypes != "u32" {
+					continue
+				}
 				rows = append(rows, row{id: name + "/" + kind.name + "/" + variant.name, name: name, kind: kind, variant: variant,
 					source: kindProgram(kind, variant, name, name)})
 			}
@@ -293,7 +312,7 @@ func TestADeclarationUnderABuiltinsNameIsReadAsItsTwin(t *testing.T) {
 		fail := func(format string, args ...any) {
 			t.Errorf("%s (%s, differing by %s): %s\n  the row:  %s\n  the twin: %s\n%s", r.id, r.kind.what, r.variant.what, fmt.Sprintf(format, args...), r.facts, r.other, r.source)
 		}
-		function := r.kind.name == "package-function" || r.kind.name == "body-function" || r.kind.name == "member-of-a-module"
+		function := r.kind.name == "package-function" || r.kind.name == "body-function" || r.kind.name == "member-of-a-module" || r.kind.name == "operator"
 		value := r.kind.name == "local-of-function-type" || r.kind.name == "parameter-of-function-type"
 		switch {
 		case typechecker.ConstructorTypeName(r.name) && function:
