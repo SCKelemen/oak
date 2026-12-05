@@ -36,8 +36,10 @@ package rootnames
 import (
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -65,6 +67,10 @@ type Row struct {
 	// root is refused for the declaration itself, the row says nothing
 	// about another package.
 	Alone map[string]string
+	// Emits are names the emitted C of the row's module holds where the
+	// module is accepted: the names the compiler makes from the name the
+	// program gave the root's declaration (ComposedName).
+	Emits []string
 }
 
 // sampledNames are the names whose rows of the library's text the table
@@ -134,6 +140,21 @@ const (
 	// hold them: keeping the root's declarations to the root does not
 	// move what a package means by its own.
 	PackageOwnText = "package-own-text"
+	// ComposedName: the root declares a type under a name the language
+	// means, and its own text puts the type where the compiler makes a
+	// name from a type's name: the symbol of an instance of a generic
+	// type or function, a derived helper's, a codec's, a method's, the
+	// path of an instance of a generic package; where a type's name is
+	// data of the program, the text a derived formatter writes; and where
+	// the corpus writes a type's name and the uses of RootOwnText do not
+	// (renamedUses). The twin declares the type under a name of its own.
+	// A made name is made from the name the program gave (Row.Emits), as
+	// it was before the root's declaration took an internal spelling in
+	// the flat program; and where the argument is a type of the root
+	// under a builtin type's name, which only an inferred argument can
+	// be, the instance has a name the instance at the builtin type never
+	// has.
+	ComposedName = "composed-name"
 )
 
 // declaration is one kind of declaration of the root, with %N where its
@@ -733,7 +754,306 @@ func Rows() []Row {
 		}
 	}
 	rows = append(rows, libraryRows()...)
+	rows = append(rows, composedRows()...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Label() < rows[j].Label() })
+	return rows
+}
+
+// shape is a kind of type the root declares, with a text that makes a
+// value of it and a condition that holds of that value: %D is the name
+// the text means the declaration by, and %X the value.
+type shape struct {
+	d            declaration
+	value, holds string
+}
+
+// shapes are a record and a refinement that takes 7.
+var shapes = []shape{
+	{typeDeclarations[4], "%D { v: %FL }", "%X.v == %FL"},
+	{typeDeclarations[0], "%D(7)", "%X == 7"},
+}
+
+// composer is one place where the compiler makes a name from a type's
+// name, as a text that puts a type of the root there: %D is the name the
+// text means the declaration by, %V a value of it, %HX and %HY the
+// condition that holds of the values x and y, %N a builtin type and %L a
+// literal of it.
+type composer struct {
+	use, text string
+	// emits are the names the emitted C holds: %C is the name the program
+	// gave the declaration, %E that name as a package path holds it
+	// (modules.Escape) and %N the builtin type.
+	emits []string
+	// library says the text imports the standard library, and generic is
+	// the text of a generic package the root imports at the declaration.
+	library bool
+	generic string
+	// literal says the text writes a literal of the builtin type.
+	literal bool
+}
+
+// composers put a type of the root where a type annotation names it: in
+// an argument of a generic record, of a generic sum type and of a generic
+// function, inside an array type that is an argument, as the argument of
+// a generic package, under a derived equality, hash and order, and under
+// the two codecs. A generic refinement takes integer constants and no
+// type (docs/spec/20-types.md section 12), so no type is its argument;
+// the other derivations are named by the function that names these
+// three, and ask for a field or a library the rows do not have.
+var composers = []composer{
+	{use: "an-argument-of-a-generic-record",
+		text: "Pair[T]: type = struct { a: T, b: u32 }\nmake: (x: %D): Pair[%D] = Pair { a: x, b: 42 }\n" +
+			block("pub run: (): u32", "p := make(%V)", "x := p.a", "%HX ? p.b | 1"),
+		emits: []string{"oak_Pair_%C"}},
+	{use: "an-argument-of-a-generic-sum",
+		text: "Opt[T]: type = Some: T | None\npick: (x: %D): Opt[%D] = .Some(x)\n" +
+			block("pub run: (): u32", "o := pick(%V)", "o ? .Some(x) => (%HX ? 42 | 1) | .None => 7"),
+		emits: []string{"oak_Opt_%C"}},
+	{use: "an-argument-of-a-generic-function",
+		text: "same[T]: (x: T): T = x\n" +
+			block("pub run: (): u32", "x := same(%V)", "y := same[%D](%V)", "(%HX && %HY) ? 42 | 1"),
+		emits: []string{"oak_same_%C"}},
+	{use: "in-an-array-that-is-an-argument",
+		text: "Box[T]: type = struct { inner: T }\n" +
+			block("pub run: (): u32", "xs: [2]%D = [%V, %V]", "b: Box[[2]%D] = Box { inner: xs }", "x := b.inner[1]", "%HX ? 42 | 1"),
+		emits: []string{"oak_Box_arr_%C_2"}},
+	{use: "the-argument-of-a-generic-package",
+		generic: "pub Held: type = struct { v: T, n: u32 }\n\npub keep: (x: T, n: u32): Held = Held { v: x, n: n }\n\npub count: (h: Held): u32 = h.n\n",
+		text:    block("pub run: (): u32", "h := inst.keep(%V, 42)", "x := h.v", "%HX ? inst.count(h) | 1"),
+		emits:   []string{"oak_" + modules.Escape(path("g")+modules.InstanceMark) + "%E__keep"}},
+	{use: "under-a-derived-equality",
+		text: "alike: (a: %D, b: %D): Bool = derive.equal\n" +
+			block("pub run: (): u32", "x := %V", "y := %V", "alike(x, y) ? 42 | 1"),
+		emits: []string{"oak___derive_equal_%C"}},
+	{use: "under-a-derived-hash",
+		text: "hashed: (v: %D): u64 = derive.hash\n" +
+			block("pub run: (): u32", "x := %V", "hashed(x) == hashed(x) ? 42 | 1"),
+		emits: []string{"oak___derive_hash_%C"}},
+	{use: "under-a-derived-order",
+		text: "Ordering: type = Less | Equal | Greater\nordered: (a: %D, b: %D): Ordering = derive.compare\n" +
+			block("pub run: (): u32", "x := %V", "ordered(x, x) ? .Equal => 42 | .Less => 1 | .Greater => 2"),
+		emits: []string{"oak___derive_compare_%C"}},
+	{use: "under-the-json-codec", library: true,
+		text: "read: (src: []u8): Result[%D, JsonDecodeError] = decode[%D, Json](src)\n" +
+			"write: (value: %D, dst: [*]u8): Result[u32, JsonError] = encode[%D, Json](value, dst)\npub run: (): u32 = 42",
+		emits: []string{"oak___oak_json_decode_%C", "oak___oak_json_encode_%C"}},
+	{use: "under-the-binary-codec", library: true,
+		text: "sized: (value: %D): u32 = binary_result_value(encoded_size[%D, Binary](value))\n" +
+			"write: (value: %D, dst: [*]u8): Result[u32, BinaryError] = encode[%D, Binary](value, dst)\n" +
+			block("pub run: (): u32", "x := %V", "sized(x) == sized(x) ? 42 | 1"),
+		emits: []string{"oak___oak_bin_encoded_size_%C", "oak___oak_bin_encode_%C"}},
+}
+
+// inferred put a type of the root under a builtin type's name where only
+// an inferred argument can: such a name written where a type stands is
+// the builtin type (docs/spec/20-types.md section 11.0c). The instance
+// at the root's type is another than the instance at the builtin type,
+// which a text beside it makes, and is named as no application a program
+// writes is.
+var inferred = []composer{
+	{use: "an-inferred-argument-of-a-generic",
+		text: "Box[T]: type = struct { held: T }\nwrap[T]: (x: T): Box[T] = Box { held: x }\n" +
+			block("pub run: (): u32", "b := wrap(%V)", "x := b.held", "%HX ? 42 | 1"),
+		emits: []string{"oak___oak_spec__Box__root_d%E__", "oak___oak_spec__wrap__root_d%E__"}},
+	{use: "an-inferred-argument-beside-the-builtin-types", literal: true,
+		text: "Box[T]: type = struct { held: T }\nwrap[T]: (x: T): Box[T] = Box { held: x }\n" +
+			block("pub run: (): u32", "a: Box[%N] = Box { held: %L }", "b := wrap(%V)", "x := b.held", "(%HX && a.held == %L) ? 42 | 1"),
+		emits: []string{"oak___oak_spec__Box__root_d%E__", "oak___oak_spec__wrap__root_d%E__"}},
+}
+
+// write writes the composer's text for a declaration of the shape given
+// under name, which the text means by d.
+func (c composer) write(d string, s shape, name string, b builtin) string {
+	text := strings.NewReplacer(
+		"%HX", strings.ReplaceAll(s.holds, "%X", "x"),
+		"%HY", strings.ReplaceAll(s.holds, "%X", "y"),
+		"%V", s.value,
+	).Replace(c.text)
+	text = strings.NewReplacer("%D", d, "%N", b.name, "%L", b.literal).Replace(text)
+	return partsFor(name).write(text) + "\n"
+}
+
+// program is the root of a composer's row: its declaration, the text, and
+// what the text imports.
+func (c composer) program(d, declared, text string) map[string]string {
+	module := map[string]string{"oak.mod": Manifest}
+	head := "package main\n\n"
+	switch {
+	case c.library:
+		head += "import(std)\n\n"
+	case c.generic != "":
+		module["g/g.oak"] = "package g[T]\n\n" + c.generic
+		head += "inst := import(\"" + path("g") + "\")[" + d + "]\n\n"
+	}
+	module["main.oak"] = head + declared + "\n" + text + "\n" + rootOf("run()")
+	return module
+}
+
+// named writes the names a row's C holds for the name the program gave.
+func (c composer) named(name string, b builtin) []string {
+	names := make([]string, 0, len(c.emits))
+	for _, emit := range c.emits {
+		names = append(names, strings.NewReplacer("%C", name, "%E", modules.Escape(name), "%N", b.name).Replace(emit))
+	}
+	return names
+}
+
+// besideItsSpelling is a text that applies a generic record of the name
+// given beside a declaration under the customary spelling of the
+// instance: the instance takes the generated spelling
+// (docs/spec/20-types.md section 11.2).
+func besideItsSpelling(name, argument string) string {
+	return name + "_" + argument + ": type = struct { w: u32 }\n" +
+		"make: (x: " + argument + "): " + name + "[" + argument + "] = " + name + " { v: x }\n" +
+		block("pub run: (): u32", "b := make(40)", "q := "+name+"_"+argument+" { w: 2 }", "u32(b.v) + q.w") + "\n"
+}
+
+// methodOf is a text that declares a method for a sum type of the name
+// given and calls it (docs/spec/10-syntax.md section 13): the method's
+// symbol holds the type's name and its length (docs/spec/90-backend.md
+// section 13).
+func methodOf(name string) string {
+	return "fn (s: " + name + ") held() -> u32 = 42\n" +
+		block("pub run: (): u32", "x: "+name+" = .Left(42)", "x.held()") + "\n"
+}
+
+// formatted is a text that formats a value of a type with a derived
+// formatter and reads the bytes it wrote (docs/spec/83-modules.md section
+// 6.6): the text begins with the name the program gave the type, or its
+// variant. It is the one place where a type's name is data of the program:
+// the emitted C holds it as the bytes of a literal, which no name of the C
+// shows.
+func formatted(typ, value, begins string) string {
+	checks := make([]string, 0, len(begins))
+	for i := 0; i < len(begins); i++ {
+		checks = append(checks, "out["+strconv.Itoa(i)+"] == "+strconv.Itoa(int(begins[i])))
+	}
+	return "shown: (v: " + typ + ", dst: [*]u8): Result[u32, TextError] = derive.format\n" +
+		"fill: (dst: [*]u8): Bool = text_result_ok(shown(" + value + ", dst))\n" +
+		block("pub run: (): u32", "out: [64]u8", "ok: Bool = fill(span(&out))", "(ok && "+strings.Join(checks, " && ")+") ? 42 | 1") + "\n"
+}
+
+// withLibrary is a root that imports the standard library, declares
+// something and whose own text writes a name.
+func withLibrary(declared, text string) map[string]string {
+	return map[string]string{"oak.mod": Manifest, "main.oak": "package main\n\nimport(std)\n\n" + declared + "\n" + text + "\n" + rootOf("run()")}
+}
+
+// renamedUses are what the corpus writes with a type's name and the uses
+// above do not: found by renaming the first type of every corpus case to
+// `len` (mutation_test.go), each a row here. %D is the name the text means
+// the declaration by, %V a value of it and %HX the condition that holds of
+// the value x.
+var renamedUses = []composer{
+	// The bracket of a layout query holds a type, and a builtin that is
+	// called is none: the name is the declaration.
+	{use: "in-a-layout-query",
+		text:  "static_assert(size_of[%D]() == size_of[%D]())\n" + block("pub run: (): u32", "x := %V", "(%HX && size_of[%D]() >= align_of[%D]()) ? 42 | 1"),
+		emits: []string{"oak_layout_models_disagree_size_of_%C"}},
+	// A type parameter of the name is the parameter in its declaration.
+	{use: "beside-a-type-parameter-of-its-name",
+		text: "first[%D]: (v: %D): %D = v\n" + block("pub run: (): u32", "x := %V", "(%HX && first(u32(42)) == 42) ? 42 | 1")},
+	{use: "beside-a-type-parameter-of-a-type-of-its-name",
+		text: "Plain[%D, B]: type = Hold: %D | Other: B\n" +
+			block("pub run: (): u32", "x := %V", "p: Plain[u32, u8] = .Hold(42)", "%HX ? (p ? .Hold(a) => a | .Other(b) => u32(b)) | 1")},
+	// A message that names an instance writes the application, with the
+	// argument as the program wrote it.
+	{use: "in-a-refusal-that-names-an-instance",
+		text: "Box[T]: type = struct { held: T }\ntake: (b: Box[%D]): u32 = 42\n" +
+			block("pub run: (): u32", "b: Box[u32] = Box { held: 1 }", "take(b)")},
+}
+
+// overARegion is a generic record over a region under a builtin type's
+// name, applied at the region of the function that writes it: the base
+// of an application is the declaration (docs/spec/83-modules.md section
+// 7), at a region as at a type.
+func overARegion(name string) string {
+	return "open[R]: (buf: View[u8, R]): " + name + "[R] = " + name + " { data: buf, pos: 0 }\n" +
+		block("pub run: (): u32", "a: [4]u8 = [40, 2, 3, 4]", "c := open(view(&a))", "u32(c.data[0]) + 2 + u32(c.pos)") + "\n"
+}
+
+// regionRecord is the declaration overARegion applies; its second field
+// is of the type a variant's payload is in the other declarations
+// (partsFor), which is never the declaration's own name.
+var regionRecord = declaration{kind: "generic-record-over-a-region", text: "%N[R]: type = struct { data: View[u8, R], pos: %P }"}
+
+// composedRows are the rows of ComposedName.
+func composedRows() []Row {
+	var rows []Row
+	add := func(name string, d declaration, use string, files func(own string) map[string]string, emits []string) {
+		rows = append(rows, Row{
+			Part: ComposedName, Name: name, Declared: d.kind, Other: InRoot, Use: use,
+			Files: files(name), Twin: files(OwnName),
+			Alone: alone(d.declare(name, partsFor(name))),
+			Emits: emits,
+		})
+	}
+	// A type under the name of a builtin that is called by its name: a
+	// type annotation of the name is the declaration.
+	for _, name := range CalledBuiltinNames() {
+		for _, s := range shapes {
+			for _, c := range append(append([]composer{}, composers...), renamedUses...) {
+				names := c.named(name, builtin{})
+				if s.d.refinement && c.use == "in-a-layout-query" {
+					// The size of a refinement is its base's, and the
+					// emitted assertion names the base.
+					names = nil
+				}
+				add(name, s.d, c.use, func(own string) map[string]string {
+					return c.program(own, s.d.declare(own, partsFor(name)), c.write(own, s, name, builtin{}))
+				}, names)
+			}
+		}
+		add(name, genericRecord, "beside-a-declaration-of-its-instances-spelling", func(own string) map[string]string {
+			return ownText(genericRecord.declare(own, partsFor(name)), besideItsSpelling(own, "u16"))
+		}, []string{"oak_" + modules.Specialization(name, []string{"u16"})})
+		sum := typeDeclarations[5]
+		add(name, sum, "the-receiver-of-a-method", func(own string) map[string]string {
+			return ownText(sum.declare(own, partsFor(name)), methodOf(own))
+		}, []string{"oak_" + strconv.Itoa(len(name)) + name + "_held"})
+		// The text a derived formatter writes: a record's begins with its
+		// name, a type that is another type's with its one variant, which
+		// has the type's name, and a sum type's with the variant.
+		made := partsFor(name)
+		record := typeDeclarations[4]
+		add(name, record, "in-the-text-a-formatter-writes", func(own string) map[string]string {
+			return withLibrary(record.declare(own, made), formatted(own, made.write(own+" { v: %FL }"), own+" {"))
+		}, []string{"oak___derive_format_" + name})
+		add(name, anotherType, "in-the-text-a-formatter-writes", func(own string) map[string]string {
+			return withLibrary(anotherType.declare(own, made), formatted(own, own+"."+own+"(42)", own+"("))
+		}, []string{"oak___derive_format_" + name})
+		add(name, sum, "in-the-text-a-formatter-writes", func(own string) map[string]string {
+			return withLibrary(sum.declare(own, made), formatted(own, own+".Left(42)", "Left("))
+		}, []string{"oak___derive_format_" + name})
+	}
+	// A type under a builtin type's name: the argument is inferred, and
+	// the generic record's own name is the declaration.
+	for _, b := range builtins {
+		for _, s := range shapes {
+			for _, c := range inferred {
+				if c.literal && b.literal == "" {
+					continue
+				}
+				add(b.name, s.d, c.use, func(own string) map[string]string {
+					return c.program(own, s.d.declare(own, partsFor(b.name)), c.write(own, s, b.name, b))
+				}, c.named(b.name, b))
+			}
+		}
+		argument := otherArgument(b.name)
+		add(b.name, genericRecord, "beside-a-declaration-of-its-instances-spelling", func(own string) map[string]string {
+			return ownText(genericRecord.declare(own, partsFor(b.name)), besideItsSpelling(own, argument))
+		}, []string{"oak_" + modules.Specialization(b.name, []string{argument})})
+		add(b.name, regionRecord, "the-base-of-an-application-at-a-region", func(own string) map[string]string {
+			return ownText(regionRecord.declare(own, partsFor(b.name)), overARegion(own))
+		}, nil)
+		// A generic record under the name is named by its application,
+		// and a formatter writes the application.
+		add(b.name, genericRecord, "in-the-text-a-formatter-writes", func(own string) map[string]string {
+			applied := own + "[" + argument + "]"
+			text := "make: (x: " + argument + "): " + applied + " = " + own + " { v: x }\n" + formatted(applied, "make(42)", applied+" {")
+			return withLibrary(genericRecord.declare(own, partsFor(b.name)), text)
+		}, []string{"oak___derive_format_" + b.name + "_" + argument})
+	}
 	return rows
 }
 

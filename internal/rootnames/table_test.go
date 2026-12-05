@@ -71,6 +71,10 @@ type outcome struct {
 	calls string
 	// c is the emitted C.
 	c string
+	// bytes names the emitted C, the header and the Lean extraction of a
+	// module by what they hold (runWhole), so that the report of one
+	// compiler can be held to the report of another byte for byte.
+	bytes string
 }
 
 var codeOf = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
@@ -158,6 +162,51 @@ func run(dir string) (out outcome) {
 		out.value = fmt.Sprint(value.Value)
 	default:
 		out.value = "value: " + result.Inspect()
+	}
+	return out
+}
+
+// runWhole is run, and reads the header and the Lean extraction of the
+// module as run reads its C: neither holds the spelling a declaration of
+// the root takes for a builtin's name. A module that has no header or no
+// extraction says nothing here.
+func runWhole(dir string) (out outcome) {
+	out = run(dir)
+	if out.verdict != "ok" {
+		return out
+	}
+	outer := ice.Current()
+	defer func() {
+		if value := recover(); value != nil {
+			out = outcome{verdict: "internal: " + strings.Join(strings.Fields(fmt.Sprint(value)), " ")}
+			ice.Resume(outer)
+		}
+	}()
+	digest := func(text string) string {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(text, dir, "DIR"))))[:12]
+	}
+	out.bytes = "c " + digest(out.c)
+	internal := oakast.GivenUpName("")
+	for _, emitted := range []struct {
+		what string
+		emit func() (string, error)
+	}{
+		{"header", func() (string, error) {
+			return compiler.New().WithPackageDir(dir).WithCodegenChecks().EmitHeader().Get()
+		}},
+		{"lean", func() (string, error) {
+			return compiler.New().WithPackageDir(dir).WithCodegenChecks().EmitLean("Row").Get()
+		}},
+	} {
+		text, err := emitted.emit()
+		if err != nil {
+			out.bytes += ", " + emitted.what + " none"
+			continue
+		}
+		if strings.Contains(text, internal) {
+			return outcome{verdict: "emit: the " + emitted.what + " holds the internal spelling " + internal + ": " + lineWith(text, internal)}
+		}
+		out.bytes += ", " + emitted.what + " " + digest(text)
 	}
 	return out
 }
@@ -357,6 +406,10 @@ const (
 	// the row than in the twin: a call the root's declaration took, which
 	// gives the builtin's value at this argument.
 	otherBinding = "accepted as the twin, with a call bound to another declaration"
+	// otherName: the row is accepted as its twin, and a name the compiler
+	// makes from the declaration's name is not made from the name the
+	// program gave (rootnames.Row.Emits).
+	otherName = "accepted as the twin, with a made name that is not the program's"
 	// notSettled: the row is not its twin, and for a reason that is
 	// another question's. `never` and `any` are arguments of a generic
 	// package only beside a declaration of the importer under the name
@@ -383,7 +436,7 @@ func classify(r *result) {
 	// what follows them on a line stands at another column.
 	gotVerdict, twinVerdict := r.got.verdict, r.twin.verdict
 	gotCalls, twinCalls := r.got.calls, r.twin.calls
-	if r.row.Part == rootnames.RootOwnText || r.row.Part == rootnames.PackageOwnText {
+	if r.row.Part == rootnames.RootOwnText || r.row.Part == rootnames.PackageOwnText || r.row.Part == rootnames.ComposedName {
 		gotVerdict = placeOf.ReplaceAllString(gotVerdict, "$1")
 		twinVerdict = placeOf.ReplaceAllString(strings.ReplaceAll(twinVerdict, rootnames.OwnName, r.row.Name), "$1")
 		// The calls of a package's own text name its declaration, which
@@ -427,6 +480,24 @@ func classify(r *result) {
 	if r.class != heldAccepted && r.class != heldRefused && r.row.Other == rootnames.AtTheBuiltin && (r.row.Name == "never" || r.row.Name == "any") {
 		r.class = notSettled
 	}
+	if r.class == heldAccepted {
+		for _, name := range r.row.Emits {
+			if !strings.Contains(r.got.c, name) {
+				r.class = otherName
+			}
+		}
+	}
+}
+
+// missingNames lists the names of a row that its emitted C does not hold.
+func missingNames(r result) string {
+	var missing []string
+	for _, name := range r.row.Emits {
+		if !strings.Contains(r.got.c, name) {
+			missing = append(missing, strings.TrimSpace(name))
+		}
+	}
+	return strings.Join(missing, ", ")
 }
 
 // emitted is the C of a module as the report compares it: without its
@@ -694,7 +765,13 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 				results[i].alone, err = all.of(name+".alone", row.Alone, vet)
 				fail(err)
 				if results[i].alone.verdict == "ok" {
-					results[i].got, err = all.of(name+".row", row.Files, run)
+					// A row of a made name is read whole: its header
+					// and its extraction with its C.
+					reader := run
+					if row.Part == rootnames.ComposedName {
+						reader = runWhole
+					}
+					results[i].got, err = all.of(name+".row", row.Files, reader)
 					fail(err)
 					results[i].twin, err = all.of(name+".twin", row.Twin, run)
 					fail(err)
@@ -731,6 +808,8 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 			line += "\talone: " + r.alone.String()
 		case otherBinding:
 			line += fmt.Sprintf("\trow: %s\ttwin: %s\tcall: %s", r.got, r.twin, otherCall(r.got.calls, r.twin.calls))
+		case otherName:
+			line += fmt.Sprintf("\trow: %s\ttwin: %s\tnot in the C: %s", r.got, r.twin, missingNames(r))
 		default:
 			line += fmt.Sprintf("\trow: %s\ttwin: %s", r.got, r.twin)
 		}
@@ -739,6 +818,9 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 				otherC++
 				line += "\tc: " + difference
 			}
+		}
+		if r.got.bytes != "" {
+			line += "\tbytes: " + r.got.bytes
 		}
 		lines = append(lines, line)
 	}
@@ -784,6 +866,8 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 				t.Errorf("%s is told what its twin is told, and the table lists it as left: take it off the list\n  row:  %s\n  twin: %s", r.row.Label(), r.got, r.twin)
 			}
 		case rootRefused, notSettled:
+		case otherName:
+			t.Errorf("%s: %s: %s", r.row.Label(), r.class, missingNames(r))
 		default:
 			if why == "" {
 				t.Errorf("%s: %s\n  row:  %s\n  twin: %s", r.row.Label(), r.class, r.got, r.twin)

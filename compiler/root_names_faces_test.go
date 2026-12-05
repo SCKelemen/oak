@@ -204,6 +204,7 @@ var rootNamesRefusedAlone = []struct {
 }{
 	{"a record whose field is of its own builtin name", "u32: type = struct { v: u32 }\n\nmain: (): i32 = 42\n", "OAK-T0902"},
 	{"a refinement of its own builtin name", "u8: type = u8 where value > 5\n\nmain: (): i32 = 42\n", "OAK-T0902"},
+	{"a type declared as its own builtin name", "u8: type = u8\n\nmain: (): i32 = 42\n", "OAK-T0902"},
 	{"two declarations under each other's builtin names", "u8: type = struct { v: u16 }\nu16: type = struct { v: u8 }\n\nmain: (): i32 = 42\n", "OAK-T0902"},
 	{"a binding under the name the checker's scope holds", "byte: u32 = 7\n\nmain: (): i32 = 42\n", "OAK-T1003"},
 	{"a function under a builtin type's name", "u8: (x: u32): u32 = x + 1\n\nmain: (): i32 = 42\n", "OAK-T1003"},
@@ -222,6 +223,12 @@ func TestTheRootIsRefusedForItsOwnDeclarationAsItWas(t *testing.T) {
 			}
 			if got := faceCode.FindString(err.Error()); got != refused.code {
 				t.Fatalf("the source alone is refused with %s, want %s\n%v", got, refused.code, err)
+			}
+			// A type declared as itself is refused for the lanes that lay a
+			// type out, in their words (compiler/self_named_types.go), and
+			// not as a type that holds itself.
+			if strings.HasPrefix(refused.name, "a type declared as its own") && !strings.Contains(err.Error(), "is declared as itself") {
+				t.Fatalf("refused in other words than it was\n%v", err)
 			}
 		})
 	}
@@ -244,6 +251,9 @@ var rootNamesPrinted = []struct {
 	{"a refusal of the refinement's construction", "u8: type = u16 where value < 300\n\nbad: (): u16 = u8(true)\n\nmain: (): i32 = 42\n"},
 	{"a refusal of a record literal and of a field", "i16: type = struct { v: Bool }\ni64: u32 = 7\n\nbad: (): u32 {\n  p := i16 { w: 1 }\n  i64.missing\n}\n\nmain: (): i32 = 42\n"},
 	{"a refusal of a second declaration", "u8: type = struct { v: Bool }\n\npick: (u8: u32): u32 = u8 + 2\n\nmain: (): i32 = i32_bits_u32(pick(40))\n"},
+	{"an argument of a generic record in an exported signature", "pub len: type = struct { v: u32 }\n\npub Pair[T]: type = struct { a: T, b: T }\n\npub mk: (x: u32): Pair[len] = Pair { a: len { v: x }, b: len { v: x + 1 } }\n\npub run: (): u32 {\n  p := mk(41)\n  p.b.v\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a derived equality and a method", "len: type = struct { v: u32 }\n\nalike: (a: len, b: len): Bool = derive.equal\n\npub assert: type = | A | B: u32\n\nfn (s: assert) held() -> u32 = u32(42)\n\npub run: (): u32 {\n  p := len { v: 42 }\n  s: assert = .A\n  alike(p, p) ? s.held() | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"an instance at the root's refinement and at the builtin type", "u8: type = u16 where value < 300\n\nBox[T]: type = struct { held: T }\n\nwrap[T]: (x: T): Box[T] = Box { held: x }\n\npub run: (): u32 {\n  a: Box[u8] = Box { held: 200 }\n  b := wrap(u8(257))\n  (u16(b.held) == 257 && a.held == 200) ? 42 | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 }
 
 // TestAGivenUpNameIsPrintedAsTheProgramWroteIt holds each program, as a
@@ -355,5 +365,93 @@ func TestARootOfSeveralFilesGivesANameUpInEachOfThem(t *testing.T) {
 				"main.oak":     "package main\n\n" + module.use + "\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n",
 			}, false, "", "accepted, 42")
 		})
+	}
+}
+
+// The names the compiler makes from the name of a declaration: the symbol
+// of an instance of a generic type or function, a derived helper's, a
+// codec's, a method's, the path of an instance of a generic package. A
+// declaration the root gave up stands under an internal spelling, and a
+// name made from that spelling went into the emitted C, the header and
+// the Lean extraction as it stood, `oak_Pair_0own_len` where the same
+// program had `oak_Pair_len`; and an instance beside a declaration under
+// its customary spelling was not given the generated one. Each is a row
+// of the part composed-name of internal/rootnames, whose Emits are the
+// names the program's own name gives.
+var rootNamesMade = []struct {
+	name, row, was string
+}{
+	{"an instance of a generic record at a record under len", "composed-name/len/struct/the-root-itself/an-argument-of-a-generic-record", "accepted, 42, as oak_Pair_0own_len"},
+	{"an instance of a generic sum type at a refinement under len", "composed-name/len/refinement-above/the-root-itself/an-argument-of-a-generic-sum", "accepted, 42, as oak_Opt_0own_len"},
+	{"an instance of a generic function at a record under assert", "composed-name/assert/struct/the-root-itself/an-argument-of-a-generic-function", "accepted, 42, as oak_same_0own_assert"},
+	{"an array of a record under len as an argument", "composed-name/len/struct/the-root-itself/in-an-array-that-is-an-argument", "accepted, 42, as oak_Box_arr_0own_len_2"},
+	{"an instance of a generic package at a record under len", "composed-name/len/struct/the-root-itself/the-argument-of-a-generic-package", "accepted, 42, with 0own_ in the symbol of every member of the instance"},
+	{"a derived equality of a record under a conversion's name", "composed-name/u8_trunc_u32/struct/the-root-itself/under-a-derived-equality", "accepted, 42, as oak___derive_equal_0own_u8_trunc_u32"},
+	{"a derived order of a record under len", "composed-name/len/struct/the-root-itself/under-a-derived-order", "accepted, 42, as oak___derive_compare_0own_len"},
+	{"the JSON codec of a record under len", "composed-name/len/struct/the-root-itself/under-the-json-codec", "accepted, 42, as oak___oak_json_decode_0own_len"},
+	{"a method of a sum type under len", "composed-name/len/sum/the-root-itself/the-receiver-of-a-method", "OAK-C0304 once the root's declaration stood under an internal name"},
+	{"a generic record under u8 beside a declaration of its instance's spelling", "composed-name/u8/generic-record/the-root-itself/beside-a-declaration-of-its-instances-spelling", "accepted, 42, the instance named by the C backend's own rule for a symbol that is taken"},
+	{"an instance at a refinement under u8", "composed-name/u8/refinement-above/the-root-itself/an-inferred-argument-of-a-generic", "OAK-T1101 where the root's declaration stood under its own name"},
+	{"an instance at a record under i64 beside the instance at the builtin type", "composed-name/i64/struct/the-root-itself/an-inferred-argument-beside-the-builtin-types", "OAK-T1101 where the root's declaration stood under its own name"},
+}
+
+// TestANameMadeOfAGivenUpNameIsTheProgramsOwn holds each to its value and
+// its theorem, its emitted C to the names the program's own name gives,
+// and its header and its Lean extraction to holding no internal spelling
+// (docs/spec/83-modules.md section 3.4).
+func TestANameMadeOfAGivenUpNameIsTheProgramsOwn(t *testing.T) {
+	rows := map[string]rootnames.Row{}
+	for _, row := range rootnames.Rows() {
+		rows[row.Label()] = row
+	}
+	internal := ast.GivenUpName("")
+	for _, made := range rootNamesMade {
+		made := made
+		t.Run(strings.ReplaceAll(made.name, " ", "_"), func(t *testing.T) {
+			row, listed := rows[made.row]
+			if !listed {
+				t.Fatalf("the table has no row %s", made.row)
+			}
+			if len(row.Emits) == 0 {
+				t.Fatalf("the row %s names nothing its C holds", made.row)
+			}
+			checkRootNamesModule(t, row.Files, false, "", made.was)
+			dir := t.TempDir()
+			for name, text := range row.Files {
+				file := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			module := func() compiler.Compilation { return compiler.New().WithPackageDir(dir).WithCodegenChecks() }
+			c, err := module().EmitC().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range row.Emits {
+				if !strings.Contains(c, name) {
+					t.Errorf("the emitted C does not hold %s (before: %s)", strings.TrimSpace(name), made.was)
+				}
+			}
+			texts := map[string]string{"the emitted C": c}
+			if header, err := module().EmitHeader().Get(); err == nil {
+				texts["the header"] = header
+			}
+			if lean, err := module().EmitLean("Probe").Get(); err == nil {
+				texts["the Lean extraction"] = lean
+			}
+			for what, text := range texts {
+				if at := strings.Index(text, internal); at >= 0 {
+					from, to := max(at-60, 0), min(at+60, len(text))
+					t.Errorf("%s holds the internal spelling %s: ...%s...", what, internal, strings.Join(strings.Fields(text[from:to]), " "))
+				}
+			}
+		})
+	}
+	if len(rootNamesMade) < 12 {
+		t.Fatalf("%d faces: the list lost some", len(rootNamesMade))
 	}
 }
