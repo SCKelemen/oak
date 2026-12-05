@@ -48,12 +48,33 @@ func firstLine(err error, dir string) string {
 	return strings.ReplaceAll(first, dir+string(filepath.Separator), "")
 }
 
+// writeModule writes a row at the place package as the module it is: the
+// file that names the module, the file of the root, and the one file of
+// the package the root imports, in its directory.
+func writeModule(dir, root, imported string) error {
+	if err := os.MkdirAll(filepath.Join(dir, checkedagain.Imported), 0o755); err != nil {
+		return err
+	}
+	files := map[string]string{
+		"oak.mod":  "module " + checkedagain.Module + "\noak 0.1.0\n",
+		"main.oak": root,
+		filepath.Join(checkedagain.Imported, checkedagain.Imported+".oak"): imported,
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // verdict is what a build's front end and emitter say of one program:
 // "ok"; "refused: " and the first error, which is the one `oak vet` gives
 // where the check both make refuses the program; or "internal: " and the
 // compiler's own failure, which is what the check after a rewrite ends in
-// when it refuses.
-func verdict(dir, source string) (said string) {
+// when it refuses. With imported, the program is the root of a module
+// and imported the package it imports.
+func verdict(dir, source, imported string) (said string) {
 	outer := ice.Current()
 	defer func() {
 		if value := recover(); value != nil {
@@ -62,13 +83,22 @@ func verdict(dir, source string) (said string) {
 		}
 	}()
 	path := filepath.Join(dir, "main.oak")
-	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+	comp := compiler.New().WithFile(path, source)
+	if imported != "" {
+		// A directory of its own: a file given alone is the root package
+		// of one file, and is not to stand beside a module's.
+		module := filepath.Join(dir, "module")
+		if err := writeModule(module, source, imported); err != nil {
+			return "internal: " + err.Error()
+		}
+		comp = compiler.New().WithPackageDir(module)
+	} else if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		return "internal: " + err.Error()
 	}
 	// The emitter's stage makes the check `oak vet` makes, held to what the
 	// code generator lowers, then the rewrites and the check after them
 	// (compiler/compilation.go), and then lowers and emits.
-	if _, err := compiler.New().WithFile(path, source).EmitC().Get(); err != nil {
+	if _, err := comp.EmitC().Get(); err != nil {
 		return "refused: " + firstLine(err, dir)
 	}
 	return "ok"
@@ -95,16 +125,27 @@ func TestABuildChecksEveryRowAgainAsItWasChecked(t *testing.T) {
 	for i, row := range rows {
 		if keep != "" {
 			name := strings.ReplaceAll(row.Name, ".", "--")
-			if err := os.WriteFile(filepath.Join(keep, name+".oak"), []byte(row.Source), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if row.Twin != "" {
-				if err := os.WriteFile(filepath.Join(keep, name+".twin.oak"), []byte(row.Twin), 0o644); err != nil {
+			switch {
+			case row.Package != "":
+				// A module is kept as a directory, and its twin as another.
+				if err := writeModule(filepath.Join(keep, name), row.Source, row.Package); err != nil {
 					t.Fatal(err)
+				}
+				if err := writeModule(filepath.Join(keep, name+".twin"), row.Twin, row.TwinPackage); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(filepath.Join(keep, name+".oak"), []byte(row.Source), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if row.Twin != "" {
+					if err := os.WriteFile(filepath.Join(keep, name+".twin.oak"), []byte(row.Twin), 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 		}
-		lines[i] = line{row: row, program: verdict(dir, row.Source)}
+		lines[i] = line{row: row, program: verdict(dir, row.Source, row.Package)}
 		if row.Refused != "" {
 			if strings.HasPrefix(lines[i].program, "refused: ") && strings.Contains(lines[i].program, row.Refused) {
 				counts["a form only a check writes, refused where it is written"]++
@@ -116,7 +157,7 @@ func TestABuildChecksEveryRowAgainAsItWasChecked(t *testing.T) {
 			}
 			continue
 		}
-		lines[i].twin = verdict(dir, row.Twin)
+		lines[i].twin = verdict(dir, row.Twin, row.TwinPackage)
 		switch {
 		case lines[i].program == "ok" && lines[i].twin == "ok":
 			counts["accepted, as its twin"]++

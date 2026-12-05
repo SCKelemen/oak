@@ -62,7 +62,21 @@ type Row struct {
 	// Refused is the code the program is refused with, for a row that
 	// states a form only a check writes.
 	Refused string
+	// Package and TwinPackage are the one file of the package the program
+	// and its twin import, for a row at the place package. Such a row is
+	// a module of two packages: Source and Twin are the file of its root,
+	// and the package stands in the directory Imported under it.
+	Package, TwinPackage string
 }
+
+// A row at the place package is a module whose root imports one package.
+const (
+	// Module is the path of the module.
+	Module = "example.com/held"
+	// Imported is the name of the package and of its directory, and of
+	// the module of the file at the place module.
+	Imported = "lib"
+)
 
 // Rewrites lists the rewrites of a row, in the order of the table.
 var Rewrites = []string{"none", "integer-same", "integer-other", "bool-same", "bool-other", "library"}
@@ -511,7 +525,7 @@ func program(k kind, place string, h held, rewrite string) Row {
 		// function names the instance from outside.
 		wrap := func(decls string) string {
 			var out strings.Builder
-			out.WriteString("module lib {\n")
+			out.WriteString("module " + Imported + " {\n")
 			for _, line := range strings.Split(strings.TrimSuffix(decls, "\n"), "\n") {
 				out.WriteString("  pub " + line + "\n")
 			}
@@ -522,6 +536,26 @@ func program(k kind, place string, h held, rewrite string) Row {
 	}
 	for _, swap := range k.swaps {
 		twin = strings.ReplaceAll(twin, swap[0], swap[1])
+	}
+	if place == "package" {
+		// The declarations stand in a package of the module, and the
+		// function of the root names the instance through the import.
+		imported := func(decls string) string {
+			var out strings.Builder
+			out.WriteString("package " + Imported + "\n\n")
+			for _, line := range strings.Split(strings.TrimSuffix(decls, "\n"), "\n") {
+				out.WriteString("pub " + line + "\n")
+			}
+			return out.String()
+		}
+		root := func(below string) string {
+			return "package main\n\nimport(\"" + Module + "/" + Imported + "\")\n" + below
+		}
+		return Row{
+			Name: k.name + "." + place + "." + rewrite, Kind: k.name, Place: place, Rewrite: rewrite,
+			Source: root(text), Twin: root(twin), Layout: h.layout,
+			Package: imported(k.decls), TwinPackage: imported(k.twinDecls),
+		}
 	}
 	whole := func(declarations, below string) string {
 		text := strings.TrimLeft(declarations+below, "\n")
@@ -536,11 +570,12 @@ func program(k kind, place string, h held, rewrite string) Row {
 	}
 }
 
-// inModule names the instance from outside the module that declares it.
+// inModule names the instance from outside the module, or the package,
+// that declares it: both are named Imported.
 func (k kind) inModule() kind {
 	qualify := func(text string) string {
 		for _, swap := range k.swaps {
-			text = strings.ReplaceAll(text, swap[0], "lib."+swap[0])
+			text = strings.ReplaceAll(text, swap[0], Imported+"."+swap[0])
 		}
 		return text
 	}
@@ -560,7 +595,7 @@ func (k kind) inModule() kind {
 	}
 	moved.swaps = make([][2]string, len(k.swaps))
 	for i, swap := range k.swaps {
-		moved.swaps[i] = [2]string{"lib." + swap[0], "lib." + swap[1]}
+		moved.swaps[i] = [2]string{Imported + "." + swap[0], Imported + "." + swap[1]}
 	}
 	return moved
 }
@@ -591,6 +626,7 @@ func Rows() []Row {
 				moved := k.inModule()
 				h, _ := places[0].hold(moved)
 				rows = append(rows, program(moved, "module", h, rewrite))
+				rows = append(rows, program(moved, "package", h, rewrite))
 			}
 		}
 	}

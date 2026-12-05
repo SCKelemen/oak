@@ -31,8 +31,11 @@ func TestRowsAreNamedOnceAndStateATwin(t *testing.T) {
 			}
 			continue
 		}
-		if row.Twin == "" || row.Twin == row.Source {
+		if row.Twin == "" || (row.Twin == row.Source && row.TwinPackage == row.Package) {
 			t.Errorf("%s: the twin is the program written another way", row.Name)
+		}
+		if (row.Place == "package") != (row.Package != "") || (row.Package != "") != (row.TwinPackage != "") {
+			t.Errorf("%s: a row at the place package, and no other, states the package it imports and its twin's", row.Name)
 		}
 		if rewrites[row.Kind] == nil {
 			rewrites[row.Kind] = map[string]bool{}
