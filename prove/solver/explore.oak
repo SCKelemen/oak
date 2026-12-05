@@ -245,7 +245,10 @@ obligation_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, fi: u32, pi: u32): 
 // probe_text writes a protocol's probe record and function: legal, the
 // next state and data, the initial state and data, then one Bool per
 // liveness side (in entry order) and per invariant candidate (in
-// declaration order).
+// declaration order). The function's binders are written under their
+// placeholders, as obligation_text writes its own: the witness compiles
+// the probe into its driver's source, and a global of the program named
+// like one (`step`, `buf`) was a second declaration there.
 probe_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, pi: u32): u32 {
   at: u32 = at0
   name: u32 = rproto_word(rx, raw, pi, u32(0))
@@ -300,40 +303,37 @@ probe_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, pi: u32): u32 {
   at = tb_lit(out, at, u64(0xA7D20), u64(0x0), u32(3))
   // The function.
   at = tb_rs(out, at, rx, raw, prefix)
-  at = tb_lit(out, at, u64(0x203A65626F72705F), u64(0x203A657461747328), u32(16))
+  at = tb_text(out, at, str_bytes("_probe: (__oak_prove_state: "))
   at = tb_rs(out, at, rx, raw, state_t)
   with_data ? {
-    at = tb_lit(out, at, u64(0x203A61746164202C), u64(0x0), u32(8))
+    at = tb_text(out, at, str_bytes(", __oak_prove_data: "))
     at = tb_rs(out, at, rx, raw, data_t)
   } | { }
-  at = tb_lit(out, at, u64(0x203A70657473202C), u64(0x0), u32(8))
+  at = tb_text(out, at, str_bytes(", __oak_prove_step: "))
   at = tb_rs(out, at, rx, raw, step_t)
   at = tb_lit(out, at, u64(0x203A29), u64(0x0), u32(3))
   at = tb_rs(out, at, rx, raw, name)
   at = tb_lit(out, at, u64(0xA7B2065626F7250), u64(0x0), u32(8))
   with_data ? {
-    at = tb_lit(out, at, u64(0x5B203A6675622020), u64(0x5D31), u32(10))
+    at = tb_text(out, at, str_bytes("  __oak_prove_buf: [1]"))
     at = tb_rs(out, at, rx, raw, data_t)
     at = tb_lit(out, at, u64(0x5D315B203D20), u64(0x0), u32(6))
     at = tb_rs(out, at, rx, raw, data_t)
-    at = tb_lit(out, at, u64(0x7D2061746164207B), u64(0xA), u32(9))
+    at = tb_text(out, at, str_bytes("{ __oak_prove_data }\n"))
   } | { }
-  at = tb_lit(out, at, u64(0x3A6C6167656C2020), u64(0x203D206C6F6F4220), u32(16))
+  at = tb_text(out, at, str_bytes("  __oak_prove_legal: Bool = "))
   at = tb_rs(out, at, rx, raw, prefix)
-  with_data ? { at = tb_lit(out, at, u64(0x73286C6167656C5F), u64(0x6164202C65746174), u32(16)) } | { at = tb_lit(out, at, u64(0x73286C6167656C5F), u64(0x7473202C65746174), u32(16)) }
-  with_data ? { at = tb_lit(out, at, u64(0x70657473202C6174), u64(0xA29), u32(10)) } | { at = tb_lit(out, at, u64(0xA297065), u64(0x0), u32(4)) }
-  at = tb_lit(out, at, u64(0x203A74786E2020), u64(0x0), u32(7))
+  with_data ? { at = tb_text(out, at, str_bytes("_legal(__oak_prove_state, __oak_prove_data, __oak_prove_step)\n")) } | { at = tb_text(out, at, str_bytes("_legal(__oak_prove_state, __oak_prove_step)\n")) }
+  at = tb_text(out, at, str_bytes("  __oak_prove_nxt: "))
   at = tb_rs(out, at, rx, raw, state_t)
-  at = tb_lit(out, at, u64(0x6C6167656C203D20), u64(0x207B203F20), u32(13))
+  at = tb_text(out, at, str_bytes(" = __oak_prove_legal ? { "))
   at = tb_rs(out, at, rx, raw, prefix)
-  with_data ? { at = tb_lit(out, at, u64(0x7473287478656E5F), u64(0x617073202C657461), u32(16)) } | { at = tb_lit(out, at, u64(0x7473287478656E5F), u64(0x657473202C657461), u32(16)) }
-  with_data ? { at = tb_lit(out, at, u64(0x2C2966756226286E), u64(0x7D20297065747320), u32(16)) } | { at = tb_lit(out, at, u64(0x7D202970), u64(0x0), u32(4)) }
-  at = tb_lit(out, at, u64(0x617473207B207C20), u64(0xA7D206574), u32(13))
+  with_data ? { at = tb_text(out, at, str_bytes("_next(__oak_prove_state, span(&__oak_prove_buf), __oak_prove_step) }")) } | { at = tb_text(out, at, str_bytes("_next(__oak_prove_state, __oak_prove_step) }")) }
+  at = tb_text(out, at, str_bytes(" | { __oak_prove_state }\n"))
   at = tb_lit(out, at, u64(0x2020), u64(0x0), u32(2))
   at = tb_rs(out, at, rx, raw, name)
-  at = tb_lit(out, at, u64(0x207B2065626F7250), u64(0x6C203A6C6167656C), u32(16))
-  at = tb_lit(out, at, u64(0x786E202C6C616765), u64(0x74786E203A74), u32(14))
-  with_data ? { at = tb_lit(out, at, u64(0x203A61746164202C), u64(0x5D305B667562), u32(14)) } | { }
+  at = tb_text(out, at, str_bytes("Probe { legal: __oak_prove_legal, nxt: __oak_prove_nxt"))
+  with_data ? { at = tb_text(out, at, str_bytes(", data: __oak_prove_buf[0]")) } | { }
   at = tb_lit(out, at, u64(0x203A74696E69202C), u64(0x0), u32(8))
   at = tb_rs(out, at, rx, raw, prefix)
   at = tb_lit(out, at, u64(0x6C616974696E695F), u64(0x2928), u32(10))
@@ -354,8 +354,8 @@ probe_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, pi: u32): u32 {
         at = tb_rs(out, at, rx, raw, prefix)
         at = tb_lit(out, at, u64(0x6576696C5F), u64(0x0), u32(5))
         at = tb_dec(out, at, k + u32(1))
-        side == u32(0) ? { at = tb_lit(out, at, u64(0x7473286D6F72665F), u64(0x657461), u32(11)) } | { at = tb_lit(out, at, u64(0x74617473286F745F), u64(0x65), u32(9)) }
-        with_data ? { at = tb_lit(out, at, u64(0x2961746164202C), u64(0x0), u32(7)) } | { at = tb_lit(out, at, u64(0x29), u64(0x0), u32(1)) }
+        side == u32(0) ? { at = tb_text(out, at, str_bytes("_from(__oak_prove_state")) } | { at = tb_text(out, at, str_bytes("_to(__oak_prove_state")) }
+        with_data ? { at = tb_text(out, at, str_bytes(", __oak_prove_data)")) } | { at = tb_text(out, at, str_bytes(")")) }
         q = q + u32(1)
       } | { }
       side = side + u32(1)
@@ -369,7 +369,7 @@ probe_text: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, pi: u32): u32 {
       at = tb_dec(out, at, q)
       at = tb_lit(out, at, u64(0x203A), u64(0x0), u32(2))
       at = tb_rs(out, at, rx, raw, rf_word(rx, raw, fi, u32(0)))
-      with_data ? { at = tb_lit(out, at, u64(0x202C657461747328), u64(0x2961746164), u32(13)) } | { at = tb_lit(out, at, u64(0x29657461747328), u64(0x0), u32(7)) }
+      with_data ? { at = tb_text(out, at, str_bytes("(__oak_prove_state, __oak_prove_data)")) } | { at = tb_text(out, at, str_bytes("(__oak_prove_state)")) }
       q = q + u32(1)
     } | { }
     fi = fi + u32(1)

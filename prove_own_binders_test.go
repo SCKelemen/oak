@@ -143,8 +143,9 @@ NAME: u32 = 1
 // its law and obligation text puts each binder under the placeholder that
 // its parser reads as the compiler's spelling (prove/solver/tree.oak
 // px_intern_token), its rows show a binder as the chapter names it, and its
-// witness driver counts under the placeholder. Beside a program's global
-// `s`, `d` or `a` its rows are the twin's, the Go ladder agrees with them, and
+// witness driver counts under the placeholder, and so does its probe of
+// a protocol, which the witness compiles. Beside a program's global `s`,
+// `d`, `step`, `buf` or `a` its rows are the twin's, the Go ladder agrees with them, and
 // its Lean projection is the Go extractor's, byte for byte. With the plain
 // names in the shell's text, the extractor's projection named an operand
 // `oak_name__0gen_ua` where the shell's named it `a`.
@@ -155,6 +156,8 @@ func TestOakShellWritesBindersNoProgramMeets(t *testing.T) {
 	for _, p := range []struct{ source, name string }{
 		{turnstileBesideAGlobal, "s"},
 		{turnstileBesideAGlobal, "d"},
+		{turnstileBesideAGlobal, "step"},
+		{turnstileBesideAGlobal, "buf"},
 		{ownBinderPrograms[2].source, "a"},
 	} {
 		run := func(name string) (int, string) {
