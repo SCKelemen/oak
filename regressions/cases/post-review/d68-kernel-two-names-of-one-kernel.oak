@@ -1,0 +1,68 @@
+// Two names of one kernel are two names in every realization of it, and
+// a word of the device's language is a name like any other
+// (docs/spec/56-kernels.md section 5). `shadow` declares a local `class`
+// and, in an inner block, a local `class_`; `lens` declares `n_len` and
+// `n_len_`; `uint2` names itself, a parameter, a local, a field, a record
+// and a helper with words of the Metal Shading Language. Each of the first
+// two stores the outer name's element and the inner name's 7, and the
+// program answers 42 where all three kernels store what they compute.
+// Found after the review: the Metal emitter wrote a name as the program
+// spells it, with an underscore after a word of a list it kept and after
+// a name ending in `_len`. `class` and `class_` were one name on the
+// device, the inner declaration hid the outer one, and the device stored
+// 14 where the host stores 107. A local named `signed`, which the list
+// lacked, a field named `class`, a kernel named `uint2` and a record
+// named `sampler` passed `oak vet` and were rejected by the device. The
+// corpus has no lane on the device: this case holds the host's values,
+// and compiler/kernel_names_test.go holds the device's.
+// finding: library-language-requests-2026-11 D68
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/kernel-launch-and-names/findings/n1-two-names-one-metal-name/kernels.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+shadow: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? {
+    class: u32 = x[gid]
+    x[gid] > 0 ? {
+      class_: u32 = 7
+      y[gid] = class + class_
+    }
+  }
+}
+
+lens: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? {
+    n_len: u32 = x[gid]
+    x[gid] > 0 ? {
+      n_len_: u32 = 7
+      y[gid] = n_len + n_len_
+    }
+  }
+}
+
+sampler: type = struct {
+  class: u32
+  signed: u32
+}
+
+half: (register: u32): u32 = register / 2
+
+uint2: (gid: u32, INT_MAX: u32, float: sampler, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? {
+    signed: u32 = x[gid] + float.class
+    y[gid] = half(signed) + float.signed + INT_MAX
+  }
+}
+
+main: (): i32 {
+  x: [1]u32 = [100]
+  a: [1]u32 = [0]
+  b: [1]u32 = [0]
+  c: [1]u32 = [0]
+  shadow(0, view(&x), span(&a))
+  lens(0, view(&x), span(&b))
+  s: sampler = sampler { class: 20, signed: 3 }
+  uint2(0, 5, s, view(&x), span(&c))
+  a[0] == 107 && b[0] == 107 && c[0] == 68 ? 42 | 1
+}

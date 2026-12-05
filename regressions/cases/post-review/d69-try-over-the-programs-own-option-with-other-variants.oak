@@ -1,0 +1,21 @@
+// A `try` in a function whose result is written `Option[…]` binds the
+// payload of `Some` and leaves the function with `None`
+// (docs/spec/10-syntax.md section 2d). The program's own `Option` has
+// other variants, so the `try` is refused, at the `try`, in terms of
+// the program's type (OAK-M0402). Found after the review: the arms the
+// lowering writes were read as the program's, and the refusal was
+// "variant None not found in ADT Option" (OAK-T1401), twice.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/trytable/own-option-other-variants.function.oak
+// frontend: reject OAK-M0402
+Option[T]: type = | Present: T | Absent
+
+half: (n: u32): Option[u32] = n % 2 == 0 ? .Present(n / 2) | .Absent
+
+f: (n: u32): Option[u32] {
+  q: u32 = try half(n)
+  .Present(q + 1)
+}
+
+main: (): i32 = f(82) ? | .Present(v) => i32(u8_trunc_u32(v)) | .Absent => 1

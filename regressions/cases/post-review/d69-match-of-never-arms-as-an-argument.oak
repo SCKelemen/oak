@@ -1,0 +1,45 @@
+// A match on a sum type whose arms each make no value is a value of type
+// `never`, and stands where a record is expected: an argument, a field,
+// a payload, a store (docs/spec/90-backend.md section 5d). Found after
+// the review: such a match has no C expression, the temporary that holds
+// it had no type to be declared with, and every build stopped in the code
+// generator ("this match on a sum type is the value of an expression the
+// C backend has no statement position for") on a program `oak vet`
+// accepts.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/neverwide/match-call.argument.record.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Pair: type = struct { a: u32, b: u32 }
+
+Two: type = Left | Right: u32
+
+Box: type = struct { held: Pair }
+
+Hold: type = Nothing | Held: Pair
+
+stop: (): never = stop()
+
+rd: (v: Pair): u32 effects { } = v.a + v.b
+
+places: (two: Two, k: u32): u32 {
+  y: u32 = rd(two ? .Left => stop() | .Right(r) => stop())
+  b := Box { held: (two ? .Left => stop() | .Right(r) => stop()) }
+  o: Hold = .Held(two ? .Left => stop() | .Right(r) => stop())
+  a: [2]Pair = [Pair { a: k, b: 0 }, Pair { a: k, b: 0 }]
+  a[0] = (two ? .Left => stop() | .Right(r) => stop())
+  y + rd(b.held) + rd(a[0])
+}
+
+f: (two: Two, k: u32): u32 = k > 100 ? places(two, k) | k
+
+gives: theorem () { f(.Left, 42) == 42 }
+
+misses: theorem () { f(.Left, 42) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Left, 42)))

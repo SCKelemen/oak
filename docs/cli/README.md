@@ -458,10 +458,16 @@ Run `oak help exit-codes` for the built-in summary.
 | `143` | Terminated (`SIGTERM`). |
 
 On termination signals (`SIGHUP`, `SIGINT`, `SIGTERM`), `oak build`, `oak run`,
-`oak install`, `oak prove`, and `oak test` stop any child processes they
-launched (C compiler, executed program, solver, test workers) and remove
-temporary files before exiting. Saved `oak test` failure replay files and
-campaign state directories are preserved.
+`oak install`, `oak prove`, `oak test`, and `oak protocol` stop any child
+processes they launched (C compiler, executed program, solver, test workers,
+Java and TLC) and remove temporary files before exiting. Saved `oak test`
+failure replay files and campaign state directories are preserved.
+
+A `SIGINT` or `SIGHUP` that `oak` was started ignoring stays ignored: a command
+that a shell script runs in the background is not ended by `Ctrl-C` in the
+terminal, and a command run under `nohup` is not ended by a hangup. The command
+continues, as do the programs it launched. `SIGTERM` ends a command whatever it
+was started with.
 
 `oak run` propagates the executed program's own exit code. When a signal ends
 the child program, `oak run` exits with `128 + signal` (for example `133` for

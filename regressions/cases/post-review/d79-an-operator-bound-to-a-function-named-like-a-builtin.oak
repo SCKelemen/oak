@@ -1,0 +1,47 @@
+// An operator the program binds to a function is the call of that
+// function, whatever the function is named (docs/spec/10-syntax.md
+// section 14). Found after the review, by the audit of what the emitter
+// reads (library request D58): the elaboration that rewrites `a + b`
+// into the call wrote it without what the checker had resolved, so it
+// was the one call outside an unchecked arm that the stages behind the
+// checker read by its spelling, and a function of the package may be
+// spelled like a builtin: a float intrinsic, `len`, a layout query, a
+// conversion. No program of the table built with another value than its
+// twin; the call now carries its binding, and nothing reads its spelling.
+// finding: library-language-requests-2026-11 D79
+// roadmap: A13
+// probe: fixes/probes/batch10/operator-rewrite-binds-its-call/table/rows.py
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+Vec: type = struct { x: i32, y: i32 }
+
+Amount: type = Some: i32 | None
+
+worth: (a: Amount): i32 = a ? | .Some(x) => x | .None => 0
+
+operator(+) fma: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x, y: a.y + b.y }
+
+operator(-) len: (a: Vec, b: Vec): Vec = Vec { x: a.x - b.x, y: a.y - b.y }
+
+operator(*) size_of: (a: Vec, b: Vec): Vec = Vec { x: a.x * b.x, y: a.y * b.y }
+
+operator(+) min: (a: Amount, b: Amount): Amount = .Some(worth(a) + worth(b))
+
+operator(-) u8_trunc_u32: (a: Amount, b: Amount): Amount = .Some(worth(a) - worth(b))
+
+total: (): i32 {
+  a: Vec = Vec { x: 20, y: 1 }
+  b: Vec = Vec { x: 2, y: 2 }
+  c: Vec = a * b + b - a
+  p: Amount = .Some(30)
+  q: Amount = .Some(10)
+  r: Amount = p + q - q
+  c.x + worth(r) - 10
+}
+
+gives: theorem () { total() == 42 }
+
+main: (): i32 = total()
