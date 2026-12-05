@@ -1239,11 +1239,12 @@ what the scope of values holds under its name, a value and the name of a
 record, and for no other type (`20-types.md` §11.3.5). The callee of a
 layout query, the name before its type argument, is the query's beside
 every declaration of the package but a callable without a body of its
-own. A callee of a spelling that its own function binds, a parameter or a
-local, goes with that binder. Before the two were one reading,
-`size_of[i16]()` beside a package's `i16: u32 = 7` gave the size of the
-binding's type, 4, in a package, and the builtin type's, 2, in one file
-(requests note, D103).
+own. Beside a parameter or a local of its own function under the name a
+callee is read the same way; where that binder holds a function, which
+the checker learns, the checker gives the binder and the calls in its
+scope one name. Before the two were one reading, `size_of[i16]()` beside
+a package's `i16: u32 = 7` gave the size of the binding's type, 4, in a
+package, and the builtin type's, 2, in one file (requests note, D103).
 
 **A variant keeps its written name.** A variant's name is a label, and no
 package renames it. A type that is another type (`Ow: type = u16`) has
