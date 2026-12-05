@@ -1,0 +1,19 @@
+// A literals declaration brings the scanner's kernel into the program
+// (docs/spec/113-literals.md section 1), and a name the kernel declares
+// that the program declares too is OAK-M0304. The diagnostic stands at
+// the literals declaration, with a note that says where the program
+// declares the name (docs/spec/15-diagnostics.md section 10). Found after
+// the review: it was reported at the program, which has no place, so it
+// named no file, line or column, the one error of `oak vet` that did
+// not: 156 of 198 rows of that code in a table of generated names. The
+// header states the code; compiler/diagnostic_places_test.go holds the
+// place.
+// finding: library-language-requests-2026-11 D93
+// roadmap: T3
+// probe: fixes/probes/batch10/tools-say-what-they-skipped-and-where/d93/named/literals-kernel-type.oak
+// frontend: reject OAK-M0304
+Words: literals = { "alpha", "beta", "gamma" }
+
+LiteralsCarry: type = struct { n: u32 }
+
+main: (): i32 = 42
