@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 )
@@ -365,6 +366,50 @@ puts: (s: c.String): c.Int = c.extern("puts")
 	}
 	if len(declared) != len(want) {
 		t.Errorf("DeclaredSymbols = %v, want exactly %v", declared, want)
+	}
+}
+
+// A binder the compiler declares (ast.CompilerBinder: a parameter or a
+// local of generated text, a name of the host form of a kernel, a
+// session's binding) is written under a C spelling of its own. No name a
+// program can write has it, as a variable or as a member, and it begins
+// like none of the emitter's own names that start with a digit after
+// `oak_`.
+func TestACompilerBinderHasACSpellingOfItsOwn(t *testing.T) {
+	cg := New("main", nil)
+	spelled := map[string]string{}
+	for internal, want := range map[string]string{
+		ast.CompilerBinder(ast.BinderOfGeneratedText, "src"):      "oak_0gen_src",
+		ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_done"): "oak_0gen_oak_done",
+		ast.CompilerBinder(ast.BinderOfGeneratedText, "int"):      "oak_0gen_int",
+		ast.CompilerBinder(ast.BinderOfGeneratedText, "i_größe"):  "oak_0gen_i_gr_U0000f6_U0000dfe",
+		ast.CompilerBinder(ast.BinderOfTheHostForm, "lane"):       "oak_0host_lane",
+		ast.CompilerBinder(ast.BinderOfTheHostForm, "priv_v"):     "oak_0host_priv_v",
+		ast.CompilerBinder(ast.BinderOfTheHostForm, "sh1"):        "oak_0host_sh1",
+		ast.CompilerBinder(ast.BinderOfASession, "value"):         "oak_0repl_value",
+	} {
+		got := cg.cVariable(internal)
+		if got != want {
+			t.Errorf("cVariable(%q) = %q, want %q", internal, got, want)
+		}
+		spelled[got] = internal
+	}
+	names := append(sampleNames(),
+		"src", "oak_done", "lane", "oak_lane", "oak_priv_v", "oak_sh1", "oak_repl_value",
+		"oak_0gen_src", "oak_0host_lane", "oak_0repl_value", "oak_0gen_oak_done", "gen_src", "_0gen_src", "oak_gen_src", "oak_id_0gen_src", "oak_id_oak_0gen_src")
+	for _, name := range names {
+		for _, got := range []string{cg.cVariable(name), cIdent(name)} {
+			if internal, taken := spelled[got]; taken {
+				t.Errorf("the name %q of a program is written %q, the spelling of the compiler's binder %q", name, got, internal)
+			}
+		}
+	}
+	for got := range spelled {
+		for _, own := range []string{symbolEscape, "oak_0lit_", "oak_0g_", "oak_0fn_", "oak_0fnptr", "oak_0local_", "oak_0index", "oak_0view_as_", "oak_0span_as_"} {
+			if strings.HasPrefix(got, own) {
+				t.Errorf("%q begins like the emitter's own %s", got, own)
+			}
+		}
 	}
 }
 
