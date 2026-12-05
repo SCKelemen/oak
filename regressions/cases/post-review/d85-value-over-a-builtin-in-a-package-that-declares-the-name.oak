@@ -1,0 +1,20 @@
+// A field annotated `u8` is a byte in every package, whatever the package
+// declares under the name (docs/spec/20-types.md section 11.0c;
+// docs/spec/83-modules.md section 7), and 300 is no byte: the literal is
+// refused. Found after the review: in a package that is not the root the
+// field was the package's refinement of u16, the program was accepted,
+// and every lane gave 42 with a field sixteen bits wide. The same
+// declarations in one file are refused; the package was a way past that.
+// finding: library-language-requests-2026-11 D85
+// roadmap: A13
+// frontend: reject OAK-T1501
+module m {
+  pub u8: type = u16 where value > 5
+  pub Rec: type = struct { x: i16, held: u8 }
+  pub kept: (): Bool {
+    r: Rec = Rec { x: 1, held: 300 }
+    r.held == 300
+  }
+}
+
+main: (): i32 = m.kept() ? 42 | 7

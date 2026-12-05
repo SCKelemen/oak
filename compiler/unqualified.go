@@ -252,6 +252,238 @@ func typeSlots(v reflect.Value, visit func(reflect.Value)) {
 	}
 }
 
+var (
+	arrayLiteralType       = reflect.TypeOf(ast.ArrayLiteral{})
+	functionTypeType       = reflect.TypeOf(ast.FunctionTypeExpression{})
+	protocolDeclType       = reflect.TypeOf(ast.ProtocolDeclaration{})
+	returnFieldContextType = reflect.TypeOf(ast.ReturnFieldContext{})
+	tagDeclarationType     = reflect.TypeOf(ast.TagDeclaration{})
+)
+
+// typePlaces lists the fields of the syntax tree that hold a type, by the
+// kind of node: the expressions the checker hands its resolver of types
+// (typechecker, parseTypeExpression). A name written in one stands where
+// a type stands. The other fields that can hold an expression hold a
+// value, or a type by the form of their node (the element of an array
+// type, the arguments of a type application, the fields of a record type
+// written in place), which builtinTypesWrittenAlone reads.
+// TestEveryFieldThatCanHoldATypeIsClassified holds every such field of
+// the tree against this list, so that a field added to the tree is
+// classified before a package reads it another way than one file does.
+var typePlaces = map[reflect.Type][]string{
+	functionParamType:      {"Type"},
+	variableDeclType:       {"Type"},
+	functionStmtType:       {"ReturnType"},
+	functionLiteralType:    {"ReturnType"},
+	interfaceMethodType:    {"ReceiverType", "ReturnType"},
+	adtVariantType:         {"Payload", "Result"},
+	bindingPatternType:     {"Ascribed"},
+	returnFieldContextType: {"Annotation"},
+	importStmtType:         {"Signature"},
+	arrayLiteralType:       {"Type"},
+	functionTypeType:       {"Parameters", "Return"},
+	protocolDeclType:       {"Data"},
+	tagDeclarationType:     {"Schema"},
+}
+
+// syntaxStructs calls visit on every node of the syntax under v, a node
+// before what it holds.
+func syntaxStructs(v reflect.Value, visit func(reflect.Value)) {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if !v.IsNil() {
+			syntaxStructs(v.Elem(), visit)
+		}
+	case reflect.Struct:
+		t := v.Type()
+		if t == tokenType {
+			return
+		}
+		visit(v)
+		for _, i := range syntaxFields(t) {
+			syntaxStructs(v.Field(i), visit)
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			syntaxStructs(v.Index(i), visit)
+		}
+	case reflect.Map:
+		if v.Len() == 0 {
+			return
+		}
+		iter := v.MapRange()
+		for iter.Next() {
+			syntaxStructs(iter.Value(), visit)
+		}
+	}
+}
+
+// builtinTypesWrittenAlone collects the identifiers of a file that spell a
+// builtin type and stand alone where a type stands. Such a name is the
+// builtin type, whatever the program declares under it
+// (docs/spec/20-types.md section 11.0c): the checker asks its builtin
+// types before the declarations in scope. In a package that is not the
+// root, and in a file that imports a name or opens a package, the names
+// of declarations are rewritten before the checker reads them
+// (elaborate), and the walk that rewrites them is handed an identifier
+// without its place. It took a field written `u8` beside the package's
+// `u8: type = u16 where value > 5` for the declaration, so that the field
+// held 300 where the same declarations in one file are refused (requests
+// note, D85). The walk asks this set first and leaves its identifiers as
+// they are written.
+//
+// A type stands, by the node's place and without the checker, in the
+// fields of the syntax tree that hold one (typePlaces): the type of a
+// parameter and of a variable, the result of a function and of a function
+// literal, an interface method's types, the payloads, results and field
+// types of a type declaration, the type a `try` binding was declared
+// with, the signature an import is sealed to, the fields of a protocol's
+// data and of a tag's schema, and the parameters and the result of a
+// function type, wherever one is written; wherever the parser read an
+// array type or a type application (`[2]u8{ ... }`, `same[u8](x)`,
+// `size_of[u8]()`), which it records on the node
+// (ast.IndexExpression.TypeForm); and after the colon of a type
+// parameter, where the name is the integer kind of a value parameter
+// (`[N: u32]`): the checker asks those kinds by their spelling and takes
+// any other name there for a requirement the program declares.
+//
+// A type written there is read through the forms the checker's resolver
+// takes (typechecker, parseTypeExpression): a name; an array type, whose
+// element stands alone; a type application, whose arguments do; a record
+// type written in place (`{ row | held: u8 }`, a signature), whose field
+// types do; and an intersection of such. The base of an application does
+// not stand alone: beside `u8[T]: type = struct { v: T }`, `u8[u16]` is
+// the declared record to the checker. The length of an array type is a
+// constant and no type. A name that is called (`u8(x)`), the name of a
+// record literal (`u8 { a: 1 }`) and the left of a member access
+// (`u8.Second(3)`) are the declaration's own constructors, and are not in
+// the set. The first form of this function read a name, an array type
+// and an application and no other form, so that `(u8) -> u8`, `[N: u8]`
+// and `{ row | held: u8 }` in a package were still the declaration's.
+//
+// One place the parser cannot tell: a single bracket after an expression
+// is a subscript and a type argument alike (`a[i]`, `same[u8](x)`,
+// `size_of[u8]()`). The second set holds an identifier that spells a
+// builtin type and is the whole of such a bracket. Where the name in
+// scope is a type, it is no value that could index anything, so the
+// identifier is a type argument and the builtin; where it is a function
+// or a binding, the identifier is that value. The walk decides by the
+// kind of the member, which it knows.
+//
+// The third set holds an identifier that spells a builtin type and is
+// called (`u8(x)`). A call of a refinement's name is the refinement's
+// construction in every scope (section 12 of that chapter); beside any
+// other declaration of the name the checker finds nothing to construct
+// and takes the builtin's conversion. So the walk renames a called name
+// to the declaration in scope where that is a refinement, or a function,
+// and leaves it where the declaration is a type that is no refinement.
+func builtinTypesWrittenAlone(program *ast.Program) (alone, bracketed, called map[*ast.Identifier]bool) {
+	alone, bracketed, called = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
+	var mark func(expr ast.Expression)
+	mark = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			if e != nil && typechecker.BuiltinType(e.Value) {
+				alone[e] = true
+			}
+		case *ast.IndexExpression:
+			if e == nil || e.Dot {
+				return
+			}
+			switch e.TypeForm {
+			case ast.IndexArrayType:
+				mark(e.Left)
+			case ast.IndexGenericType:
+				// `F[A][B]` is the parser's spelling of `F[A, B]`: the
+				// inner node holds the base and the first argument.
+				if inner, nested := e.Left.(*ast.IndexExpression); nested {
+					mark(inner)
+				}
+				mark(e.Index)
+			}
+		case *ast.RecordLiteral:
+			// A record type written in place: every field holds a type,
+			// and a signature's shared member its definition
+			// (docs/spec/83-modules.md section 6.3).
+			if e == nil {
+				return
+			}
+			for _, field := range e.FieldOrder {
+				mark(field.Value)
+				mark(field.Manifest)
+			}
+			for _, field := range e.Fields {
+				mark(field)
+			}
+		case *ast.InfixExpression:
+			if e != nil && e.Operator == "&" {
+				mark(e.Left)
+				mark(e.Right)
+			}
+		}
+	}
+	var place func(field reflect.Value)
+	place = func(field reflect.Value) {
+		if !field.IsValid() || !field.CanInterface() {
+			return
+		}
+		if field.Kind() == reflect.Slice {
+			for i := 0; i < field.Len(); i++ {
+				place(field.Index(i))
+			}
+			return
+		}
+		if written, isExpression := field.Interface().(ast.Expression); isExpression {
+			mark(written)
+		}
+	}
+	syntaxStructs(reflect.ValueOf(program), func(node reflect.Value) {
+		for _, name := range typePlaces[node.Type()] {
+			place(node.FieldByName(name))
+		}
+		switch node.Type() {
+		case adtVariantType:
+			// A variant's literal is a tag's value (`Ok: 200`), or the
+			// shape of a struct declaration and an intersection of
+			// shapes, whose fields hold types.
+			switch literal := node.FieldByName("Literal").Interface().(type) {
+			case *ast.RecordLiteral:
+				mark(literal)
+			case *ast.InfixExpression:
+				mark(literal)
+			}
+		case typeParameterType:
+			// After the colon of a type parameter the checker asks the
+			// integer kinds of a value parameter by their spelling
+			// (`[N: u32]`), and takes any other name for a requirement
+			// the program declares (typechecker.ConstParameterKind).
+			if kind, isName := node.FieldByName("Constraint").Interface().(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
+				alone[kind] = true
+			}
+		}
+	})
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
+		if call, isCall := slot.Interface().(*ast.InvocationExpression); isCall && call != nil {
+			if callee, isName := call.Function.(*ast.Identifier); isName && callee != nil && typechecker.BuiltinType(callee.Value) {
+				called[callee] = true
+			}
+			return
+		}
+		written, isIndex := slot.Interface().(*ast.IndexExpression)
+		if !isIndex || written == nil || written.Dot {
+			return
+		}
+		if written.TypeForm != ast.IndexValue {
+			mark(written)
+			return
+		}
+		if argument, isName := written.Index.(*ast.Identifier); isName && argument != nil && typechecker.BuiltinType(argument.Value) {
+			bracketed[argument] = true
+		}
+	}}).walk(reflect.ValueOf(program), false)
+	return alone, bracketed, called
+}
+
 // typeParameterNames collects every type and constant parameter name of the
 // program: inside its declaration such a name is a binding, not a reference.
 func typeParameterNames(program *ast.Program) map[string]bool {

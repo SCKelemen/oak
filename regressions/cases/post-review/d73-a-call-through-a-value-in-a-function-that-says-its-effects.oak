@@ -1,0 +1,33 @@
+// A function that says what it does, does no more in the built program
+// (docs/spec/60-effects-allocation.md section 2). Found after the
+// review: the effect discipline reads the Oak program, where a call
+// through a parameter is a call of the function the parameter holds, and
+// the C backend wrote the call as the program named the parameter. Where
+// a header of the unit defines that name as a function-like macro (the
+// <stdio.h> of macOS defines `putchar_unlocked` and `getchar_unlocked`)
+// a function that declares `effects { }`, and one that forbids
+// Host.Write, wrote a byte to standard output, and one that forbids
+// Host.Read read standard input. `oak vet` accepted all three.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// probe: fixes/probes/batch10/program-names-in-emitted-c/findings/effects-declared-and-not-kept/pure_putchar_unlocked.oak
+// frontend: accept
+// build: exit 19
+// sanitize: clean
+// native: exit 19
+// prove: decided gives
+inc: (x: u32): u32 effects { } = x + 1
+
+seven: (): u32 effects { } = 7
+
+quiet: (putchar_unlocked: (u32) -> u32 effects { }, x: u32): u32 effects { } = putchar_unlocked(x)
+
+no_write: (putchar_unlocked: (u32) -> u32 effects { }, x: u32): u32 forbids { Host.Write } = putchar_unlocked(x)
+
+no_read: (getchar_unlocked: () -> u32 effects { }): u32 forbids { Host.Read } = getchar_unlocked()
+
+all: (): u32 = quiet(inc, 5) + no_write(inc, 5) + no_read(seven)
+
+gives: theorem () { all() == 19 }
+
+main: (): i32 = i32_bits_u32(all())

@@ -2172,26 +2172,21 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 }
 
 func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) object.Object {
-	// Check if this is Type.Variant (ADT constructor) rather than field access
-	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
-	if leftIdent, ok := ie.Left.(*ast.Identifier); ok && !notTypeCached(leftIdent, env) {
-		adtTypeName := leftIdent.Value
-		if _, ok := env.GetADTType(adtTypeName); ok {
-			// This is Type.Variant - convert to VariantExpression for evaluation
-			if variantIdent, ok := ie.Index.(*ast.Identifier); ok {
-				// Create a VariantExpression and evaluate it
-				ve := &ast.VariantExpression{
-					Token:    ie.Token,
-					TypeName: leftIdent,
-					Variant:  variantIdent,
-					Payload:  nil, // No payload for simple variants
-				}
-				return evalVariantExpression(ve, env)
-			}
+	// A variant of a type without a payload, `Shape.Dot`, where the
+	// checker read one (index_reading.go). The pass that rewrites the
+	// variants of the program's types before the checker reads them
+	// (compiler/variants.go) leaves the variant of a type declared in a
+	// body, and a tree no checker read holds every one as it was written.
+	if indexReading(ie, env) == ast.IndexVariant {
+		typeName, named := ie.Left.(*ast.Identifier)
+		variant, isVariant := ie.Index.(*ast.Identifier)
+		if named && isVariant {
+			return evalVariantExpression(&ast.VariantExpression{Token: ie.Token, TypeName: typeName, Variant: variant}, env)
 		}
 	}
 
-	// Not an ADT constructor, evaluate as normal index expression
+	// An element or a field of a value: the name before the dot or the
+	// bracket is a binding of the scope, whatever type has its name.
 	left := Eval(ie.Left, env)
 	if isAbrupt(left) {
 		return left
@@ -2202,8 +2197,10 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 // evalIndexOf indexes left, the value of ie.Left, which is already
 // evaluated: a field of a record, or an element of an array or a view.
 func evalIndexOf(ie *ast.IndexExpression, left object.Object, env *object.Environment) object.Object {
-	// Check if this is record field access (index is identifier) or array indexing
-	if fieldName, ok := ie.Index.(*ast.Identifier); ok {
+	// A name after a dot is the name of a field. A name in brackets is an
+	// expression, the index of an element, whatever it is spelled like
+	// (indexedByName).
+	if fieldName, ok := ie.Index.(*ast.Identifier); ok && !indexedByName(ie, left, env) {
 		// Special case: raw() method on ADT values. A record may declare a
 		// field of its own named raw (Idx[P]: type = struct { raw: u32 }),
 		// which is plain field access.

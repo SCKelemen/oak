@@ -21,6 +21,7 @@ import (
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // commandScalars are the payload scalar types that fit one u32 carrier word.
@@ -45,6 +46,12 @@ type commandField struct {
 func (d *deriver) carrierScalar(name string) (field commandField, ok bool) {
 	if _, scalar := commandScalars[name]; scalar {
 		return commandField{typ: name, base: name}, true
+	}
+	// A name the checker reads as a builtin type is the builtin where a
+	// type is written, and no refinement the program declares under it
+	// (docs/spec/20-types.md section 11.0c).
+	if typechecker.BuiltinType(name) {
+		return commandField{}, false
 	}
 	decl := d.types[name]
 	if base := refinementBase(decl); base == "u8" || base == "u16" {
@@ -223,6 +230,11 @@ func (d *deriver) commandVariants(kind, typeName string, decl *ast.ADTType, node
 				v.fields = []commandField{field}
 			} else {
 				payload := d.types[ident.Value]
+				if typechecker.BuiltinType(ident.Value) {
+					// The builtin, where a type is written: no record of
+					// the program's.
+					payload = nil
+				}
 				if payload == nil || len(payload.TypeParams) != 0 {
 					return unsupported("variant %s needs a closed record payload of at most two carrier scalars", v.name)
 				}

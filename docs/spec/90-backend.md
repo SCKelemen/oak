@@ -721,7 +721,16 @@ refuses these values, while it checks types and before any backend runs:
 | An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
 | A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
-| A binding of type `()`, or of an array of it, local or global, written or inferred: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Storage for the name: unit has one value and no bytes, and C has no object of type `void`. A unit result needs none, and `()` stays a value type. |
+| A value of type `()`, or of an array of it, where it would be stored: a binding, local or global, written or inferred (`x := log(n)`, `x: () = log(n)`); a parameter, of a function, a method, a function literal, a kernel or a theorem, and in a function type (`keep: (done: (), k: u32)`); the value a match inspects (`log(n) ? _ => k`); an argument that only statements can make, a conditional of blocks or a match on a sum type (`.Done(way ? .Hi => log(1) \| .Lo => log(2))`) | `OAK-C0302` | Storage: unit has one value and no bytes, and C has no object of type `void`, no parameter of it, and no temporary for a value that statements make. A unit result needs none, a payload of it is a member that is not there and its argument is evaluated where it stands, and `()` stays a value type. A parameter that is a view of it is a pointer and a length. |
+
+The last row was a binding alone until 2026-12-05 (requests note, D78):
+a parameter of type `()`, a match over a value of it and an argument made
+by a conditional of blocks or by a match were accepted by `oak vet`, and
+every build stopped in the C compiler, or in the code generator with no
+code. They are the same lack and the same code, each refused at the place
+the program writes it; whether `()` should instead have a placement of
+no bytes, so that a name can hold it, is not decided (road map, question
+79).
 
 Each diagnostic names what every lane runs instead: the constraint form
 `sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the
@@ -2019,6 +2028,48 @@ Oak scope does, which is how every other name is resolved. In a unit
 without such a binding a variable named `time` is ordinary C and keeps its
 name, and a field keeps its name in every unit.
 
+**A call through a value.** A local, a parameter and the binder of a match
+arm may hold a function, and a call through one names the value:
+`step(x)`. The C preprocessor takes a name for a function-like macro
+wherever a parenthesis follows it, and which names the headers of a unit
+define that way is not the emitter's to list. Every target's headers
+define their own (the `<stdio.h>` of macOS has `putchar_unlocked(x)` and
+`getchar_unlocked()`, its `<stdlib.h>` brings `htonl(x)`, `<arm_neon.h>`
+has more than a thousand), and a target constant (`92-ffi.md` §2.11)
+includes any header the program names. So the callee of a call through a
+value is written in parentheses, `(step)( x )`, which is the form C
+itself gives for calling a function and not a macro of its name (C99
+7.1.4): no parenthesis follows the name, and no macro of any header takes
+the call. A direct call needs none, since it names a function's symbol,
+which stands under `oak_`. Without the parentheses a program whose
+function-typed local was named `putchar_unlocked` built, wrote a byte to
+standard output and never called the function the local held, and so did
+a function that declares `effects { }` or forbids `Host.Write`: the
+effect discipline (`60-effects-allocation.md` §2) reads the Oak program,
+where the call is a call of the value.
+
+**The headers come first.** Every header of a unit is first included
+before the first line that comes from the program: its types, its
+bindings and its functions. A section the emitter writes among them asks
+for its headers at the top of the unit (the hook of the measured
+constants, `60-effects-allocation.md` §10b, is written with the globals,
+after the types). A declaration and its uses are then read under one set
+of macros. Where a header defines one name as another (`#define
+sv_onstack sv_flags` in the `<stdlib.h>` of macOS), a record with a field
+of each name that was declared before the header and read after it was
+declared with two fields and read as if it had one: the built program
+read the wrong field. With the header first the C compiler sees one
+member twice and stops, which is the first case of the list at the end of
+this section.
+
+`TestACallThroughAValueIsNotAMacroOfAHeader` and
+`TestEveryHeaderOfAUnitComesBeforeTheProgram`
+(`codegen/header_names_e2e_test.go`) hold the two rules without a list of
+names: the first asks the host's preprocessor for the function-like
+macros of an emitted unit and calls a value of each name in every
+position that can hold a function, the second reads where the units of
+the feature programs include their headers.
+
 **Symbol names** are functions, types, and the specializations of both. A
 symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
 unless the emitter may define that spelling itself, and then
@@ -2222,12 +2273,26 @@ emitter joins the test by being emitted.
 Not covered, because the user's names and the C library's still share one
 translation unit:
 
-- a value spelled like a macro, or a top-level binding spelled like a
-  declaration, that a C library adds to those headers beyond ISO C, or that
-  comes from a header outside that list: glibc's `major` and `minor`, a
-  global `close` in a program whose host shims include `<unistd.h>`, a
-  global named like an intrinsic of `<arm_neon.h>`. Which programs these
-  are depends on the target's libc;
+- a value spelled like an object-like macro, or a top-level binding
+  spelled like a declaration, that a C library adds to those headers
+  beyond ISO C, or that comes from a header outside that list: a local
+  `P_tmpdir` beside the `<stdio.h>` of macOS, a global `close` in a
+  program whose host shims include `<unistd.h>`, a global named like an
+  intrinsic of `<arm_neon.h>`. The C compiler stops at these. Where the
+  macro is another plain identifier, two names of the program are one C
+  identifier: two fields are one member twice, which stops the C compiler
+  too, and a variable hides the other where their scopes nest, so the
+  built program reads the wrong one (a local `sv_onstack` in a block of a
+  function whose local is `sv_flags`). Which programs these are depends
+  on the target's headers, and the emitter's lists hold the names of ISO
+  C only (library request D73 has the counts for each target). A
+  function-like macro no longer takes a call ("A call through a value"
+  above), and is no other danger to a value: without a parenthesis after
+  it the preprocessor leaves the name alone;
+- the symbol of an `export` marker, which is written as an identifier
+  where its wrapper is declared and defined, so a macro of a header
+  reaches it: `export("sv_onstack")` beside that `<stdlib.h>` defines
+  `sv_flags`;
 - names the emitter composes from two declarations (a layout assertion
   `oak_layout_off_<T>_<field>`, the constructor of a variant `tag_V`
   beside the tag of a variant `V`): the compositions are not injective,
