@@ -612,6 +612,7 @@ cases/post-review/d81-generic-function-of-a-helper-reaches-the-caller-through-a-
 cases/post-review/d81-generic-function-of-a-helper-tail-calls-a-constrained-caller.oak	built	42	e3b0c44298
 cases/post-review/d81-generic-function-of-a-helper-tail-calls-the-helpers-caller.oak	built	42	e3b0c44298
 cases/post-review/d81-generic-function-of-a-helper-under-a-constrained-caller.oak	built	42	e3b0c44298
+cases/post-review/d81-type-parameter-of-a-declared-function-spelled-like-a-parameter.oak	built	42	e3b0c44298
 cases/post-review/d84-element-called-by-a-name-spelled-raw.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-local-under-a-library-types-name.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-parameter-under-a-types-name.oak	built	42	e3b0c44298
