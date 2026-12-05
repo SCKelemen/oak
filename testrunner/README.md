@@ -126,7 +126,7 @@ For coverage-guided fuzzing:
 
 ```sh
 ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
-clang -std=c99 -ffp-contract=off -O1 -g \
+clang -std=c99 -ffp-contract=off -fno-strict-aliasing -O1 -g \
   -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
   build/fuzz.c -o build/fuzz
 mkdir -p build/fuzz-corpus

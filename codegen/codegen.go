@@ -4034,6 +4034,7 @@ func (cg *CodeGenerator) emitHostReads() {
 		// As in the write hook: a value that is no descriptor is refused
 		// rather than narrowed onto one.
 		cg.write("  if (fd < 0 || fd > 2147483647) { return -1; }\n")
+		cg.write("  if (len > (size_t)1073741824) { len = (size_t)1073741824; }\n")
 		cg.write("  ssize_t n;\n")
 		cg.write("  do { n = read((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
 		cg.write("  return (int64_t)n;\n")
@@ -5657,6 +5658,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 `
 				helper := fmt.Sprintf("oak_volatile_zero_%s", cg.elementIdent(info.element))
 				cg.sliceHelpers[helper] = fmt.Sprintf(`static inline void %s(%s s) {
+  if ((size_t)s.len > SIZE_MAX / sizeof(*s.base)) { __builtin_trap(); }
   oak_volatile_zero_bytes((void *)s.base, (size_t)s.len * sizeof(*s.base));
 }
 
@@ -7223,7 +7225,7 @@ func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 // scalar carriers, `= {0}` for a struct or union carrier.
 func zeroInitializerFor(cType string) string {
 	switch cType {
-	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64", "bf16", "f8", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
+	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune", "f16", "f32", "f64", "bf16", "f8e4m3", "f8e5m2", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
 		return " = 0"
 	}
 	if strings.HasSuffix(cType, "*") {
