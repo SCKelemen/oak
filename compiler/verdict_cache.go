@@ -160,7 +160,12 @@ const (
 	// body is left to the C backend (asm UntypedBody). A trusted verdict
 	// stored before for such a unit is of a body the lane no longer
 	// keeps; none is read.
-	verdictCacheNamespace     = "verdict-cache-43-untyped-body"
+	//
+	// 44: a builtin type's name is not read through a guard or a
+	// declaration where a type is written (asm oakTypeOf, namedType;
+	// nativegen layoutOf). A verdict stored before may be of a unit
+	// proven against the declaration's layout; none is read.
+	verdictCacheNamespace     = "verdict-cache-44-builtin-type-name"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
