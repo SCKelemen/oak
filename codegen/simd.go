@@ -291,7 +291,11 @@ func (cg *CodeGenerator) emitSimdSupport(program *ast.Program) {
 	cg.write("\n")
 	scalable := programUsesScalable(ops) || cg.programMentionsScalableLocals(program)
 	if scalable {
-		cg.writeRaw(scalableTypedefs)
+		// The zero of a scalable vector is defined beside each of its
+		// typedefs, in a unit that declares one without a value and in no
+		// other (scalableZeroDefinitions).
+		cg.scalableZero = programZeroesScalable(program)
+		cg.writeRaw(scalableTypedefSource(cg.scalableZero))
 		for _, mode := range cg.sortedDispatchModes() {
 			cg.writeRaw(cg.dispatchModeTypedefs(mode))
 		}
@@ -945,6 +949,136 @@ typedef struct oak_scalable_u32 { u32 lanes[4]; } oak_scalable_u32;
 #endif
 
 `
+
+// The zero of a scalable vector (docs/spec/93-simd.md section 4,
+// docs/spec/90-backend.md section 6).
+//
+// A local `x: simd.ScalableU8` declared without a value is the vector
+// whose lanes are zero. Its C type is one of three: a struct of lanes, or,
+// where the unit or a realization is compiled for SVE or for the RISC-V
+// vector extension, a sizeless vector, which C initializes with neither
+// `{0}` nor `0` ("initializing 'oak_scalable_u8' (aka '__SVUint8_t') with
+// an expression of incompatible type 'int'"). One emitted declaration
+// serves all three, so it names a macro that is defined beside each
+// typedef: `oak_scalable_u8 x = OAK_SCALABLE_ZERO_U8;`, and under the
+// suffix of the mode a realization is emitted in,
+// `oak_scalable_u8__sve x = OAK_SCALABLE_ZERO_U8__sve;`.
+//
+// Before this the declaration was `= {0}` on every carrier. A function
+// dispatched to `sve` compiles its realization for SVE on every AArch64
+// target whose C compiler has <arm_sve.h>, whatever the processor, so a
+// realization that declared such a local stopped every build there; a unit
+// built with `--cpu` naming the extension stopped the same way.
+
+// scalableElements are the element types of the scalable vectors, as the
+// suffix of their C types.
+var scalableElements = []string{"u8", "u32"}
+
+// scalableCarrierZeros is the zero of a scalable vector on each carrier,
+// by element: the splat of zero at the full vector length for the sizeless
+// vectors, and the braces for the struct.
+var scalableCarrierZeros = map[string]map[string]string{
+	"rvv":    {"u8": "__riscv_vmv_v_x_u8m1(0, __riscv_vsetvlmax_e8m1())", "u32": "__riscv_vmv_v_x_u32m1(0, __riscv_vsetvlmax_e32m1())"},
+	"sve":    {"u8": "svdup_n_u8(0)", "u32": "svdup_n_u32(0)"},
+	"struct": {"u8": "{0}", "u32": "{0}"},
+}
+
+// scalableZeroMacro is the macro that spells the zero of a scalable vector
+// of an element type, under a mode's suffix.
+func scalableZeroMacro(element, suffix string) string {
+	return "OAK_SCALABLE_ZERO_" + strings.ToUpper(element) + suffix
+}
+
+// scalableZeroOf is the macro that spells the zero of a scalable vector
+// type, given the type's C spelling: `oak_scalable_u8` or, in a
+// realization, `oak_scalable_u8__sve`.
+func scalableZeroOf(cType string) (string, bool) {
+	for _, element := range scalableElements {
+		if suffix, isScalable := strings.CutPrefix(cType, "oak_scalable_"+element); isScalable && (suffix == "" || strings.HasPrefix(suffix, "__")) {
+			return scalableZeroMacro(element, suffix), true
+		}
+	}
+	return "", false
+}
+
+// scalableZeroDefinitions defines the zero of each scalable vector type
+// beside the typedefs of one carrier, under a mode's suffix. The carrier
+// "" is a mode whose types alias the baseline's: its zeros alias the
+// baseline's too.
+func scalableZeroDefinitions(carrier, suffix string) string {
+	var b strings.Builder
+	for _, element := range scalableElements {
+		zero := scalableZeroMacro(element, "")
+		if carrier != "" {
+			zero = scalableCarrierZeros[carrier][element]
+		}
+		fmt.Fprintf(&b, "#define %s %s\n", scalableZeroMacro(element, suffix), zero)
+	}
+	return b.String()
+}
+
+// scalableCarrierTypedefs is the last typedef of each carrier of the
+// baseline (scalableTypedefs), after which its zeros are defined.
+var scalableCarrierTypedefs = []struct{ carrier, typedef string }{
+	{"rvv", "typedef vuint32m1_t oak_scalable_u32;\n"},
+	{"sve", "typedef svuint32_t oak_scalable_u32;\n"},
+	{"struct", "typedef struct oak_scalable_u32 { u32 lanes[4]; } oak_scalable_u32;\n"},
+}
+
+// scalableTypedefSource is the baseline's scalable types: as they always
+// were, and with the zero of each carrier beside its typedefs for a unit
+// that declares a scalable vector without a value.
+func scalableTypedefSource(zero bool) string {
+	if !zero {
+		return scalableTypedefs
+	}
+	text := scalableTypedefs
+	for _, carrier := range scalableCarrierTypedefs {
+		text = strings.Replace(text, carrier.typedef, carrier.typedef+scalableZeroDefinitions(carrier.carrier, ""), 1)
+	}
+	return text
+}
+
+// programZeroesScalable reports a local of a scalable vector type declared
+// without a value, which names the zero's macro.
+func programZeroesScalable(program *ast.Program) bool {
+	found := false
+	var visit func(value reflect.Value)
+	visit = func(value reflect.Value) {
+		if found || !value.IsValid() {
+			return
+		}
+		switch value.Kind() {
+		case reflect.Ptr, reflect.Interface:
+			if value.IsNil() {
+				return
+			}
+			if decl, ok := value.Interface().(*ast.VariableDeclaration); ok && decl.Value == nil {
+				if name, isName := decl.Type.(*ast.Identifier); isName && strings.HasPrefix(name.Value, "simd.Scalable") {
+					found = true
+					return
+				}
+			}
+			if value.Kind() == reflect.Ptr {
+				visit(value.Elem())
+			} else {
+				visit(reflect.ValueOf(value.Interface()))
+			}
+		case reflect.Struct:
+			for i := 0; i < value.NumField(); i++ {
+				if value.Type().Field(i).IsExported() {
+					visit(value.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < value.Len(); i++ {
+				visit(value.Index(i))
+			}
+		}
+	}
+	visit(reflect.ValueOf(program))
+	return found
+}
 
 // scalableHelperSource emits one scalable operation's helper: the portable
 // lane loop over the extent, and the RVV intrinsic under the guard.

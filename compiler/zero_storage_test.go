@@ -217,3 +217,95 @@ probe: (): u32 {
 		}
 	}
 }
+
+// scalableLocals is a program whose function `probe`, or the realization
+// `probe` is dispatched to on a feature, declares both scalable vectors,
+// without a value or with their zero written.
+func scalableLocals(feature string, written bool) string {
+	bytes, words := "bytes: simd.ScalableU8", "words: simd.ScalableU32"
+	if written {
+		bytes += " = simd.splat_active_u8(u8(0), a)"
+		words += " = simd.splat_active_u32(u32(0), b)"
+	}
+	body := "  a := simd.active_u8(u32(4))\n  b := simd.active_u32(u32(4))\n  " + bytes + "\n  " + words + "\n" +
+		"  u32(0) + (simd.any_active_u8(bytes, a) ? u32(1) | u32(0)) + simd.reduce_add_active_u32(words, b)\n"
+	if feature == "" {
+		return "probe: (): u32 {\n" + body + "}\n" + zeroTail
+	}
+	return "probe: (): u32 dispatch { " + feature + ": probe_realized } = {\n  u32(0)\n}\n\nprobe_realized: (): u32 = {\n" + body + "}\n" + zeroTail
+}
+
+// A local of a scalable vector declared without a value was `= {0}`
+// whatever its C type (docs/spec/90-backend.md section 6). In an ordinary
+// function on a target without a scalable extension the type is a struct,
+// and the program built. In the realization a function is dispatched to
+// on `sve` the type is SVE's sizeless vector wherever the C compiler has
+// <arm_sve.h>, on any AArch64 processor, since the realization is compiled
+// for the feature and run only where the processor has it: every build of
+// such a program stopped in the C compiler, on a machine without SVE as on
+// one with it, where the same realization with the vector written built.
+//
+// Each program is built here with the drivers' flags at two optimization
+// levels and run. What runs is the baseline on a processor without the
+// feature, so the test says which realizations this C compiler compiled
+// for their feature and which slots are inert on this target; it does not
+// run one. codegen's TestAScalableVectorWithoutAValueCompilesWhereItIsSizeless
+// gives the same C to a compiler for the targets whose baseline has the
+// feature.
+func TestAScalableVectorWithoutAValueBuildsAndRuns(t *testing.T) {
+	cc, ccErr := exec.LookPath("cc")
+	for _, tt := range []struct {
+		name, feature string
+		// sizeless is the zero of the realization's vector where the C
+		// compiler compiles it for the feature.
+		sizeless string
+	}{
+		{"an ordinary function", "", ""},
+		{"a realization for sve", "sve", "svdup_n_u8(0)"},
+		{"a realization for sve2", "sve2", "svdup_n_u8(0)"},
+		{"a realization for rvv", "rvv", "__riscv_vmv_v_x_u8m1(0, __riscv_vsetvlmax_e8m1())"},
+	} {
+		for _, written := range []bool{false, true} {
+			name := tt.name
+			if written {
+				name += ", the vectors written"
+			}
+			t.Run(name, func(t *testing.T) {
+				code, err := New().WithSource("zero.oak", scalableLocals(tt.feature, written)).EmitC().Get()
+				if err != nil {
+					t.Fatalf("EmitC = %v, want C", err)
+				}
+				if defines := strings.Contains(code, "OAK_SCALABLE_ZERO"); defines == written {
+					t.Fatalf("the emitted C names the zero of a scalable vector: %v, and the program declares one without a value: %v", defines, !written)
+				}
+				for _, level := range []string{"-O0", "-O2"} {
+					if status := buildAndRunAt(t, code, level); status != 42 {
+						t.Errorf("at %s the program exits with %d, want 42", level, status)
+					}
+				}
+				if written || tt.feature == "" || ccErr != nil {
+					return
+				}
+				// Which carrier the realization's vector has here: the
+				// preprocessor's output holds the zero it was declared with.
+				file := filepath.Join(t.TempDir(), "program.c")
+				if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command(cc, append(append([]string{}, testCFlags...), "-E", file)...).Output()
+				if err != nil {
+					t.Fatalf("the C preprocessor: %v", err)
+				}
+				flat := strings.ReplaceAll(strings.Join(strings.Fields(string(out)), " "), " ;", ";")
+				switch {
+				case strings.Contains(flat, "bytes = "+tt.sizeless+";"):
+					t.Logf("%s on %s/%s: the realization is compiled for the feature, its vectors sizeless; the baseline ran", tt.feature, runtime.GOOS, runtime.GOARCH)
+				case strings.Contains(flat, "bytes = {0};"):
+					t.Logf("%s on %s/%s: the slot is inert, or the C compiler has no header for the feature; the realization's vectors are the baseline's struct", tt.feature, runtime.GOOS, runtime.GOARCH)
+				default:
+					t.Logf("%s on %s/%s: the realization is not compiled for this target", tt.feature, runtime.GOOS, runtime.GOARCH)
+				}
+			})
+		}
+	}
+}

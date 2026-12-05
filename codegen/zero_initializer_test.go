@@ -140,6 +140,11 @@ func zeroKinds() []zeroKind {
 		{name: "simd.F32x4", typ: "simd.F32x4", want: zeroBraces},
 		{name: "simd.F64x2", typ: "simd.F64x2", want: zeroBraces},
 		{name: "the active extent", typ: "simd.Active", want: zeroBraces, localOnly: true},
+		// A scalable vector is a sizeless vector on some carriers, which
+		// no braces initialize: it names the macro of its zero
+		// (codegen/scalable_zero_test.go).
+		{name: "simd.ScalableU8", typ: "simd.ScalableU8", want: " = OAK_SCALABLE_ZERO_U8", localOnly: true},
+		{name: "simd.ScalableU32", typ: "simd.ScalableU32", want: " = OAK_SCALABLE_ZERO_U32", localOnly: true},
 
 		// Owned arrays: `{0}` names the first element of the first
 		// element, and the empty braces stand where there is none.

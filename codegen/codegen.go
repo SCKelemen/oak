@@ -169,6 +169,10 @@ type CodeGenerator struct {
 	// bitsGatesEmitted records that the `bits` realization gates
 	// (codegen/bits_realization.go) precede the functions that test them.
 	bitsGatesEmitted bool
+	// scalableZero marks a unit that declares a scalable vector without a
+	// value: the zero of each scalable type is then defined beside its
+	// typedefs (codegen/simd.go, scalableZeroDefinitions).
+	scalableZero bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
 	// frame. trampolineMember maps a member to its group's engine, which
@@ -7242,6 +7246,10 @@ func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 //     rest, which C reads as zero for a scalar and for an aggregate alike
 //     (C99 6.7.8p11, p21). A refinement of a scalar is a typedef of its
 //     base and takes the braces.
+//   - A scalable vector is the exception to the braces: its C type is a
+//     sizeless vector on some carriers, which no braces initialize, so it
+//     names the macro of its zero, defined beside each typedef of the type
+//     in the mode it is emitted in (codegen/simd.go, scalableZeroOf).
 //
 // Before this function a global asked the syntax of its annotation and
 // took `= 0` unless the type was an index expression, `string`, or a name
@@ -7265,9 +7273,16 @@ func (cg *CodeGenerator) zeroInitializer(typeExpr ast.Expression) string {
 }
 
 // zeroInitializerFor is the C zero of storage by its C type: `= 0` for the
-// scalar carriers it lists, `= {0}` for a struct or union carrier and for
-// every spelling it does not list. Only zeroInitializer asks it.
+// scalar carriers it lists, the zero's macro for a scalable vector, `= {0}`
+// for a struct or union carrier and for every spelling it does not list.
+// Only zeroInitializer asks it.
 func zeroInitializerFor(cType string) string {
+	// A scalable vector is a sizeless vector on some carriers, which no
+	// braces initialize: it names the zero's macro, defined beside each
+	// typedef of the type (scalableZeroOf, codegen/simd.go).
+	if macro, scalable := scalableZeroOf(cType); scalable {
+		return " = " + macro
+	}
 	switch cType {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64", "bf16", "f8", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
 		return " = 0"
