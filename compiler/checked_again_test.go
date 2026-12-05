@@ -31,11 +31,49 @@ import (
 // or not (Compilation.checkedAgain). A form a later change takes out of
 // the tree without handing it on stops here as soon as a program of the
 // corpus holds it.
+//
+// The test has no list of exceptions and is not to gain one. A program
+// it stops at is a program no build can make beside a rewrite, and the
+// standard library's own identities are rewrites: the case is right, and
+// the repair is in the checker (whatACaseOwes).
 
 // envCheckedAgainOut names a file that takes one line for each program:
 // its path and what the second check said. With it set the test counts
 // and does not fail.
 const envCheckedAgainOut = "OAK_CHECKEDAGAIN_CORPUS_OUT"
+
+// whatACaseOwes is what the test says to whoever meets it with a new
+// case: where the repair is, and that the case is not what is wrong.
+const whatACaseOwes = `
+The program is accepted by the first check, and the check a build makes
+again after a rewrite does not read it as the first did. Every build of
+it stops with the compiler's own failure (OAK-I0001) as soon as one
+rewrite of the optimizer fires anywhere in it, and importing the
+standard library is enough. The line above names the place and the code.
+What to do:
+  - Find the form at that place: something the first check takes out of
+    the tree (a template, a type written in brackets) or writes into it
+    (a symbol, a type on a literal, a statement at the end), which the
+    second check is not told or reads another way. The table of what is
+    handed on is docs/spec/90-backend.md section 16a.
+  - Repair the checker: a check that takes something out of the program
+    keeps it in a table and hands the table on in
+    typechecker.AdoptCheckedProgram (typechecker/checked_program.go);
+    what it writes into the tree the second check must read as the first
+    read the program.
+  - Give the form a row in internal/checkedagain, beside its twin.
+Do not change the case, leave it out of the differential or add a list of
+exceptions to this test: it has none, by design.`
+
+// refusedAt is the place and the code the compiler's own failure names:
+// they stand at the end of a message that first lists every rewrite.
+func refusedAt(said string) string {
+	said = strings.TrimPrefix(said, "again: ")
+	if at := strings.LastIndex(said, "refused at "); at >= 0 {
+		return "the check a build makes again " + said[at:]
+	}
+	return said
+}
 
 // everyDeclaration is the record of a program in which every declaration
 // counts as rewritten, so that the types of all of them are compared
@@ -72,6 +110,10 @@ func checkedAgain(comp Compilation) (said string, moved []string) {
 		}
 	}()
 	if _, err := comp.Lower().Get(); err != nil {
+		if strings.Contains(err.Error(), "OAK-I0001") {
+			// The compiler's own failure, however it reaches the caller.
+			return "again: " + strings.Join(strings.Fields(err.Error()), " "), nil
+		}
 		return "refused: " + firstErrorLine(err), nil
 	}
 	return "ok", moved
@@ -123,12 +165,12 @@ func TestEveryCorpusProgramIsCheckedAgainAsItWasChecked(t *testing.T) {
 		case said == "ok":
 			counts["accepted again, with an expression TYPED OTHERWISE"]++
 			if out == "" {
-				t.Errorf("%s: the second check types %d expressions otherwise than the first: %s", program, len(moved), strings.Join(moved[:min(len(moved), 3)], "; "))
+				t.Errorf("%s: the second check types %d expressions otherwise than the first: %s%s", program, len(moved), strings.Join(moved[:min(len(moved), 3)], "; "), whatACaseOwes)
 			}
 		case strings.HasPrefix(said, "again: "):
 			counts["REFUSED by the check a build makes again"]++
 			if out == "" {
-				t.Errorf("%s: %s", program, said)
+				t.Errorf("%s: %s%s\nThe compiler said: %s", program, refusedAt(said), whatACaseOwes, strings.TrimPrefix(said, "again: "))
 			}
 		default:
 			// The file records what the commands do on the host it names;
