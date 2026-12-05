@@ -763,7 +763,10 @@ than solver-generated lifetime names.
 
 A borrow written directly as an argument has no name in the program, and
 the checker keeps its loan under a name of its own, made of the argument's
-index and the address of the call. That name is not printed. A conflict
+index and the address of the call. That name is not printed, and no
+diagnostic carries it: the payload of a recorded assumption
+(`borrowchecker.UnsafeAssumptionData`) names the borrow as the message
+does. A conflict
 names the argument by its position, as it names the value a `match`
 inspects `(matched value)`:
 
@@ -1131,7 +1134,9 @@ Given the same source, compiler version, target options, and diagnostic mode,
 diagnostic ordering and semantic contents are deterministic.
 
 Map iteration order, pointer addresses, internal fresh-variable numbering, and
-other unstable implementation details must not leak into user-facing output.
+other unstable implementation details must not leak into user-facing output,
+nor into the payload of a diagnostic, which a tool reads and a command may
+print (the session's `:lean` states a recorded assumption from its payload).
 
 This is required for reproducible builds, golden tests, editor stability, and
 useful bug reports.
@@ -1288,6 +1293,26 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a derive reads the declaration its request's result names
+
+`derive.compare`, `derive.test_decode` and `derive.format` take a type
+from the result of their request: its `Ordering`, its `Option`, the
+strings library's `TextError` (`83-modules.md` §6.6; requests note, D87).
+Each read the name by its text and none in the scope of the request: the
+`Ordering` was the one whose internal name sorts first among those of
+every package, the `Option` was the name as the root spells it, and the
+`TextError` was any declaration under the name. The name is read from the
+declaration the module pass resolved the identifier to. No code is new and
+none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0202`, `derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less \| Equal \| Greater in scope`, from `oak vet`, every build, `oak run` and the session | accepted, and built | A request whose result is an `Ordering` of its own package, or one the package imports, beside an `Ordering` of another package whose internal name sorts before it: the root's, the library's, or that of a package whose path sorts first. The root's request over its own `Ordering` or over the library's, beside that of a package whose path begins with a digit. A second request over one type under another `Ordering`. |
+| `OAK-M0202`, `derive.test_decode requires the signature (command: TestCommand): Option[T]` | accepted, and built | A request whose result is an `Option` that a package other than the root declares: its own, or one it imports. |
+| `OAK-M0202`, the same words | `OAK-T1002`, where the name is written | A package that binds nothing under `Option` and writes it as the result of a decoder, beside a root that declares an `Option`: what the package is told beside a root that declares none. |
+| `OAK-T1101`, `function point_format: expected return type Result[u32, TextError], got Result[u32, strings.TextError]`, phase `typecheck` | `OAK-M0202`, `derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)`, phase `derive`, at the request's name | A request for a formatter whose result names a `TextError` that the program declares, in the root, in a nested module and in a package. |
+| `OAK-M0202`, `derive.format requires the signature …` | `OAK-M0117`, `TextError is not in scope: the imported package strings exports it; write strings.TextError` | A package that imports `strings` under its alias and writes `TextError` alone as the result of a formatter, beside a root that declares a `TextError`: what the package is told beside a root that declares none. |
+
 ### 2026-12-05: an instance of a generic package holds what the importer meant
 
 An instance of a generic package was a copy made of spellings: the
@@ -1343,6 +1368,20 @@ that the built program contradicts, and a session printed that value
 (`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a build lists what the two checkers record of the program as written
+
+A build that expands a small helper checks the program twice, as written
+and expanded (`90-backend.md` §12). What the type checker and the borrow
+checker record of the program is what the first check found; the second
+is read for its errors, which are the compiler's (requests note, D97). No
+code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet --profile strict`; `OAK-T0203` for `oak build --profile strict`, at an arm of the helper, with the help to remove the arm | accepted, and built | A helper that matches its parameter, called in an arm of a match of the argument. The copy of the helper's match stood where the argument is narrowed, and the check of the expanded program found the arm of another variant unreachable there. With calls in two arms, both arms of the helper. |
+| one `OAK-B0110` for `oak vet`; two in the model of a build, of one text and place | one | The assumption of an `unsafe` block about a borrow written as an argument, in a program of which a build expands a helper. The payload held the checker's name of the borrow, which ends in the address of the call, and each check reads its own copy of the tree. |
+| the checker's name of the borrow, `$argument:1:0x…`, in the Lean statement that `:lean` prints | `(argument 2)`, as the message names it | The same assumption over a symbolic region, in a session. Two sessions over one text printed two statements. |
 
 ### 2026-12-05: a derive reads a builtin type's name as the checker does
 
