@@ -99,8 +99,10 @@ func (cg *CodeGenerator) emitMeasuredInit(tc *typechecker.TypeChecker) {
 	}
 	cg.write("/* measured constants (docs/spec/60-effects-allocation.md section 10b): the load-time hook and the range check */\n")
 	cg.write("extern int64_t oak_measured_value(const char *name, int64_t pinned) __attribute__((weak));\n")
+	// <stdio.h>, <stdlib.h>, <string.h> and <errno.h> are included at the
+	// top of the unit (emitHeader): this section stands after the
+	// program's types, and no header is first included there.
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n")
 	cg.write("int64_t oak_measured_value(const char *name, int64_t pinned) {\n")
 	cg.write("  char key[128] = \"OAK_MEASURED_\";\n")
 	cg.write("  if (strlen(name) + 13 >= sizeof key) { return pinned; }\n")

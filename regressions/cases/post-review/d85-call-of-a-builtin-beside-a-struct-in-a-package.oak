@@ -1,0 +1,23 @@
+// A call of a refinement's name is the refinement's construction, in
+// every scope (docs/spec/20-types.md section 12). Beside any other
+// declaration of the name the checker finds nothing to construct, and
+// `u8(x)` is the builtin's conversion, in one file and in every package
+// (docs/spec/83-modules.md section 7). Found after the review: in a
+// package that is not the root the pass rewrote the callee to the
+// package's struct, which cannot be called, and the program was refused
+// (OAK-T1001) where the same declarations in one file give 42.
+// finding: library-language-requests-2026-11 D85
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+module m {
+  pub u8: type = struct { a: u16 }
+  pub same: (x: u8): u8 = u8(x)
+}
+
+kept: theorem (x: u8) { m.same(x) == x }
+
+main: (): i32 = m.same(42) == 42 ? 42 | 7

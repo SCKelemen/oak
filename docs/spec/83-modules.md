@@ -521,6 +521,72 @@ after elaboration a pass rewrites both into variant expressions
 (`compiler/variants.go`), so the checker, lowering, and backend see one
 construction form.
 
+**A value under the name of a type.** The checker keeps the names of sum
+types, of generic types and of types that are another type apart from
+the bindings of values, so a parameter, a local or the binder of a
+pattern may be spelled like one, and like a type that a selective or an
+open import binds; a parameter and a local may be spelled like a type of
+the standard library too, and the binder of a pattern may not, since a
+capitalized name in a pattern is a variant. A record type, a composition
+and a refinement bind their names where values are bound: a parameter or
+a local of such a name is `OAK-T1003`, and the binder of a pattern is
+accepted. A binding of the package may not carry the name of any of them
+(`OAK-M0103`, `OAK-M0107`, `OAK-M0115`, `OAK-T1003`). Under
+`bytes: type = i64`, in
+
+```oak
+first: (bytes: []u8, i: u32): u8 = bytes[i]
+```
+
+the name before the bracket is the parameter and the expression an
+element of it, for the checker and on every lane. What the name means is
+**not settled**, and this paragraph says what the stages do: brackets
+and the bare name read the value; a dot after the name of a sum type, a
+generic type or a type that is another type reads the type, so the field
+of a record under such a name is a variant the type does not have
+(`OAK-T1401`), for a parameter and for the binder of a pattern; a dot
+after the binder of a pattern under the name of a record type or of a
+composition reads the field; and a type position reads the type of the
+value (`90-backend.md` §5b).
+
+**An index expression is what the checker read.** An element of a value,
+`text[i]`, a field of a value, `p.x`, and a variant of a type,
+`Shape.Dot`, are one node of the tree, and the type checker is the stage
+that tells them apart: it has the scope and the declared types. It
+writes what it read on the expression (`ast.IndexReading`), and the
+interpreter, which `oak prove` and a session run, reads that record and
+no table of names (`evaluator/index_reading.go`). It asked its own table
+of declared types, and before the scope: a name the table holds, with a
+name after the dot or in the brackets, was a variant of the type. So
+`bytes[i]` above was a value of the type `bytes` with the variant `i`.
+Compared for equality or matched against a pattern with a wildcard, that
+value stopped nothing: `oak prove` refuted a theorem the built program
+satisfies, in both modes, and a session printed another value than the
+program gives. Anywhere else the evaluation stopped on it, a session
+showed the error, and the provers decided by a rung that does not
+evaluate or left the theorem open. The same held of a field read with a
+dot from the binder of a pattern under the name of a record type or of a
+composition, which the table holds as well; of the indexes the host form
+of a kernel writes (`56-kernels.md` §2a), `oak_priv_<name>[oak_lane]`,
+`oak_sh<n>[oak_lane]` and an array of the kernel read by `lane(G)`, under
+a type of the program with the array's name; and, by a spelling of its
+own, of a name in brackets spelled `raw`, which was read as the accessor
+of a sum value that only a tree no checker read may hold. No compiled
+lane was wrong: the lowering and the C backend take an index by its dot
+or its brackets, and the native lane gave the built program's value
+wherever the interpreter gave another.
+
+An expression that carries no reading is read by its syntax, by the rule
+the checker applies: a variant only where a dot is written after the
+name of a declared type that is no record type, and a name in brackets
+after a value that has elements is an expression. Such an expression is
+evaluated as an index in two places: in a tree no checker read, and in
+the host form of a kernel, which the interpreter writes after the checker
+has run. A checked program holds three more without a reading, each
+typed by another rule and evaluated by it: the callee of a call, the
+target of a store, and what a template declares, which only its instances
+run.
+
 ### 3.5 Nested modules
 
 A file may declare a package inside itself:
@@ -951,6 +1017,19 @@ point_hash: (v: Point): u64 = derive.hash
   type checker uses (`typechecker.SubstituteTypeAST`). Anything else is
   rejected (`OAK-M0203`); a generic template itself is not derivable over,
   only its instantiations.
+- A name of a builtin type that a request writes alone is the builtin,
+  whatever the program declares under the name (`20-types.md` §11.0c): the
+  type a function is derived for, a member, a payload, an argument of an
+  instance. The checker has typed the values so, and the derive asks the
+  checker's list of those names before it asks the program's
+  declarations. So a member of a builtin type that no derive has a rule
+  for (a float, `u128`, `ptr`, `uptr`) is rejected (`OAK-M0203`) beside
+  a declaration of its name as it is without one; a request for a
+  builtin type is rejected (`OAK-M0203`) as a type that is not declared;
+  and `derive.reserved_zero` asks no member of a builtin type for a
+  check of its own. The base of a type application does not stand alone
+  and is read among the declarations, as the checker reads it: beside
+  `u8[T]: type = struct { v: T }` a function is derived for `u8[u16]`.
 - Derivation is admitted only in the package declaring the type
   (`OAK-M0204`): it reads the definition, so `pub(opaque)` types derive their
   operations at home and export them as ordinary `pub` functions.
@@ -1058,6 +1137,36 @@ buffer (`92-ffi.md` §2.8.5). So does the name of a builtin type or a
 compiler-known library, which means the language's in every package, and
 the name of a floating-point intrinsic; where the root declares a
 function or a binding under one of the last two, the root gives it up.
+
+**A builtin type's name where a type stands is not renamed.** A package
+may today declare a type under the name of a builtin type, and a file may
+import such a name or open its package (whether a declaration may take
+the name at all is road map decision Q74). Written alone where a type
+stands, the name is the builtin in every package, as it is in one file
+(`20-types.md` §11.0c): the elaborator leaves the identifier as it is
+written, in a package's own files and in a file that imports the name.
+It tells the place from the syntax, before the checker runs: the type of
+a parameter, of a variable and of a result, the payloads and field types
+of a type declaration, the fields of a protocol's data and of a tag's
+schema, the signature an import is sealed to; and inside a type written
+in one of them, the element of an array type, the arguments of a type
+application, the parameters and the result of a function type
+(`(u8) -> u8`) and the field types of a record type written in place
+(`{ rest | held: u8 }`). After the colon of a type parameter the name is
+the integer kind of a value parameter where it is one of those kinds
+(`[N: u32]`, `20-types.md` §11.0), and a requirement the package
+declares otherwise, as the checker reads it. A single bracket after an
+expression is a subscript and a type argument alike (`same[u8](x)`,
+`size_of[u8]()`); there the identifier is left where the name in scope
+is a type, which is no value that could index anything. A name that is called is renamed where the
+declaration in scope is a refinement, whose construction a call is in
+every scope (`20-types.md` §12), and where it is a function or a binding;
+beside any other declaration of the name the call is the builtin's
+conversion, and the identifier is left. The name of a record literal, the
+left of a member access and the base of a type application are the
+declaration's and are renamed. A qualified name (`m.u8`) says its package
+and is the declaration. An import whose only use was such a written type
+is unused (`OAK-M0107`, section 3.3).
 
 The internal name of declaration `name` in package `path` is
 
