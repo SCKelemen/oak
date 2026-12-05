@@ -88,10 +88,23 @@ func (s *diagnosticsState) errorStrings() []string {
 // this over Errors(); Errors exists only as a compatibility text projection.
 // Both are the checker's way out, and both write a loan the checker named
 // for itself as a reader can place it (displayLoanNames).
+//
+// The payload of an assumption names the two borrows as its texts do
+// (UnsafeAssumptionData). It held the checker's own name of a borrow
+// written as an argument, which ends in the address of the call: the
+// session printed it in the Lean statement of an assumption over a
+// symbolic region, so two runs printed two texts, and two checks of one
+// program, each of its own copy of the tree, recorded one assumption as
+// two (docs/spec/15-diagnostics.md sections 6 and 11).
 func (bc *BorrowChecker) Diagnostics() []*diagnostic.Diagnostic {
 	diagnostics := bc.recorded()
 	for _, d := range diagnostics {
 		d.MapText(bc.diagnostics.displayLoanNames)
+		if data, isAssumption := d.Data.(UnsafeAssumptionData); isAssumption {
+			data.RequestedName = bc.diagnostics.displayLoanNames(data.RequestedName)
+			data.ExistingName = bc.diagnostics.displayLoanNames(data.ExistingName)
+			d.Data = data
+		}
 	}
 	return diagnostics
 }
