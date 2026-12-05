@@ -85,39 +85,68 @@ type effectReading struct {
 
 // effectPart is a store the reading has passed: the shape of its path
 // (the path with its indexes left out, `data.cells[]`), its indexes and
-// its value, all in order.
+// its value, all in order. unsaid marks a store whose value the reader
+// cannot say: one in a branch or a loop, which the effect may not make,
+// or one whose value holds what the reader cannot say.
 type effectPart struct {
-	shape       string
-	indexes     []ast.Expression
-	value       ast.Expression
-	conditional bool
+	shape   string
+	indexes []ast.Expression
+	value   ast.Expression
+	unsaid  bool
 }
 
+// effectReader reads the statements of an effect in order.
+//
+// What it can say is an expression over the record before the effect and
+// the payload: a path of the record with what the statements before it
+// stored (parts), and a local of the effect with its value (locals).
+//
+// What it cannot say is a name of the effect that means something no
+// such expression does (unsaid, each with why): a name an arm binds, a
+// parameter of a function the effect declares, a local declared with no
+// value or with a value the reader cannot say, a function the effect
+// declares, a name the effect assigns where the reader cannot follow it
+// (in a branch or a loop, or a name that is no local of the effect); a
+// path that a statement in a branch or a loop may have stored, or one
+// stored as a whole and read in part; and the record as a whole after a
+// store into it. Whatever holds one
+// of these is not said either: a local that is given it is unsaid, a
+// store of it is a part with no value, and an index that holds it is
+// refused. Every statement is walked for its indexes, so an index that
+// reads the payload alone has its bound wherever it stands.
 type effectReader struct {
-	m      *protocolMachine
-	s      *synth
-	out    *effectReading
+	m   *protocolMachine
+	s   *synth
+	out *effectReading
+
 	locals map[string]ast.Expression
-	parts  []effectPart
-	// bound are the names that an arm or a function of the effect binds
-	// where the reader stands, with what binds each.
-	bound map[string]string
-	// functions are the functions the effect declares.
-	functions map[string]bool
-	// branch counts the arms and bodies the reader stands in: a store
-	// there is one the effect may not make.
+	// localTypes are the types the effect declares its locals with, nil
+	// for a local declared without one.
+	localTypes map[string]ast.Expression
+	parts      []effectPart
+	unsaid     map[string]string
+	// scopes are the scopes the reader stands in, the effect's own first:
+	// a name ends with the scope that declared it. declaredIn is the
+	// scope of each name the effect declares.
+	scopes     []*effectScope
+	declaredIn map[string]*effectScope
+	// branch counts the arms, blocks and bodies the reader stands in: a
+	// store there is one the effect may not make.
 	branch int
+	// after is what a statement does that the reader sees while it reads
+	// an expression of it, and that holds from the next statement on.
+	after []func()
+
 	// index is the index of a data path the reader stands in, nil outside
 	// one, and indexText is that index as the effect writes it.
 	index     ast.Expression
 	indexText string
 	seen      map[string]bool
-	// localTypes are the types the effect declares its locals with, nil
-	// for a local declared without one.
-	localTypes map[string]ast.Expression
 	// reads counts the reads the reader has written as something else:
 	// what a statement before them stored, or the value of a local.
 	reads int
+	// cannot counts what the reader met outside an index and cannot say.
+	cannot int
 	// placed counts the values written where a read stood that have their
 	// type from the place they were given at, and no construction that
 	// says it (typed). placedAs is the last of them, and told is the count
@@ -127,16 +156,36 @@ type effectReader struct {
 	told     int
 }
 
+// effectScope is a scope of the effect: what puts back the names it
+// declared when it ends.
+type effectScope struct {
+	undo []func()
+}
+
+// What the reader says of a name or a path it cannot say, after "names
+// k, which" or "reads data.pos, which".
+const (
+	effectArm       = "an arm of the effect binds"
+	effectFunction  = "the effect declares"
+	effectParameter = "a function declared in the effect takes as a parameter"
+	effectNoValue   = "the effect declares with no value"
+	effectNoSaying  = "the effect gives a value that the line's guard cannot say"
+	effectBranch    = "the effect assigns in a branch or a loop"
+	effectNoLocal   = "the effect assigns, and that is no local of the effect"
+	effectForgotten = "a statement before it may assign in a way the line's guard cannot follow"
+	effectStoredIn  = "a statement before it stores into"
+	effectUnread    = "a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)"
+)
+
 // readEffect reads the effect of a line in order.
 func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *effectReading {
 	out := &effectReading{}
 	if line == nil || line.Effects == nil {
 		return out
 	}
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, bound: map[string]string{}, functions: map[string]bool{}, seen: map[string]bool{}}
-	for _, stmt := range line.Effects.Statements {
-		r.statement(stmt)
-	}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}}
+	r.scopes = []*effectScope{{}}
+	r.statements(line.Effects.Statements)
 	return out
 }
 
@@ -146,85 +195,187 @@ func (r *effectReader) notSayable(stmt ast.Statement) {
 	}
 }
 
+func (r *effectReader) statements(list []ast.Statement) {
+	for _, stmt := range list {
+		r.statement(stmt)
+		for _, do := range r.after {
+			do()
+		}
+		r.after = nil
+	}
+}
+
 func (r *effectReader) statement(stmt ast.Statement) {
 	switch n := stmt.(type) {
 	case nil:
 	case *ast.IndexAssignmentStatement:
-		if n.Target == nil {
-			r.notSayable(stmt)
-			return
-		}
-		target, _ := cloneExpression(n.Target).(*ast.IndexExpression)
-		shape, isPath := r.shape(target)
-		var indexes []ast.Expression
-		if isPath {
-			indexes = r.pathIndexes(target)
-		}
-		value := r.rewrite(n.Value)
-		if !isPath {
-			r.notSayable(stmt)
-			return
-		}
-		if r.branch == 0 {
-			r.out.stores = append(r.out.stores, effectStore{target: target, value: value})
-		}
-		r.parts = append(r.parts, effectPart{shape: shape, indexes: indexes, value: value, conditional: r.branch > 0})
+		r.store(n)
 	case *ast.VariableDeclaration:
-		if n.Name == nil || n.Value == nil || r.branch > 0 {
-			r.notSayable(stmt)
-			if n.Value != nil {
-				r.rewrite(n.Value)
-			}
-			return
-		}
-		r.localTypes[n.Name.Value] = n.Type
-		r.locals[n.Name.Value] = r.rewrite(n.Value)
+		r.declaration(n)
 	case *ast.AssignmentStatement:
-		if _, isLocal := r.locals[nameOf(n.Name)]; !isLocal || r.branch > 0 {
-			r.notSayable(stmt)
-			r.rewrite(n.Value)
-			return
-		}
-		r.locals[n.Name.Value] = r.rewrite(n.Value)
+		r.assignment(n)
 	case *ast.FunctionStatement:
 		// A function the effect declares: a store in its body is made
 		// when the effect calls it, with the parameters' values.
 		r.notSayable(stmt)
 		if n.Name != nil {
-			r.functions[n.Name.Value] = true
+			r.bind(n.Name.Value, effectFunction)
 		}
-		restore := r.bind("a parameter of a function declared in the effect", parameterNames(n)...)
-		r.branch++
-		r.body(n.Body)
-		r.branch--
-		restore()
+		r.inBranch(func() {
+			for _, name := range parameterNames(n) {
+				r.bind(name, effectParameter)
+			}
+			if block, isBlock := n.Body.(*ast.BlockExpression); isBlock && block.Block != nil {
+				r.statements(block.Block.Statements)
+			} else {
+				r.rewrite(n.Body)
+			}
+		})
 	case *ast.ExpressionStatement:
 		r.notSayable(stmt)
-		r.body(n.Expression)
+		r.does(n.Expression)
 	case *ast.BlockStatement:
 		r.notSayable(stmt)
-		r.branch++
-		for _, inner := range n.Statements {
-			r.statement(inner)
-		}
-		r.branch--
-	default:
+		r.inBranch(func() { r.statements(n.Statements) })
+	case *ast.UnsafeBlock:
 		r.notSayable(stmt)
+		if n.Body != nil {
+			r.inBranch(func() { r.statements(n.Body.Statements) })
+		}
+	case *ast.IfStatement:
+		r.notSayable(stmt)
+		r.rewrite(n.Condition)
+		if n.Consequence != nil {
+			r.inBranch(func() { r.statements(n.Consequence.Statements) })
+		}
+		if n.Alternative != nil {
+			r.inBranch(func() { r.statements([]ast.Statement{n.Alternative}) })
+		}
+	case *ast.WhileStatement:
+		// A loop runs its body again: what the body stores and assigns
+		// is stored and assigned before the body's own reads, and before
+		// the condition's.
+		r.notSayable(stmt)
+		r.forget()
+		r.rewrite(n.Condition)
+		if n.Body != nil {
+			r.inBranch(func() { r.statements(n.Body.Statements) })
+		}
+	case *ast.DeferStatement:
+		r.notSayable(stmt)
+		r.forget()
+		r.inBranch(func() { r.statements([]ast.Statement{n.Body}) })
+	default:
+		// A statement the reader has no reading of: it is walked for its
+		// indexes, and what it leaves is not said.
+		r.notSayable(stmt)
+		r.forget()
+		if copied, isStatement := cloneSyntax(reflect.ValueOf(stmt)).Interface().(ast.Statement); isStatement {
+			r.fields(reflect.ValueOf(copied))
+		}
 	}
 }
 
-// body reads an expression that stands as a statement: a conditional or a
-// match whose arms hold statements, a block, a call.
-func (r *effectReader) body(e ast.Expression) {
+// store reads a store through a path.
+func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
+	if n.Target == nil {
+		r.notSayable(n)
+		return
+	}
+	target, _ := cloneExpression(n.Target).(*ast.IndexExpression)
+	shape, isPath := r.shape(target)
+	if !isPath {
+		// A store through something else than a path of the record: into
+		// a local of the effect, or through a name the reader has no
+		// reading of. Its indexes and its value are read, and what it
+		// stores into is not said from here on.
+		r.notSayable(n)
+		root := rootName(target)
+		r.visit(target)
+		r.rewrite(n.Value)
+		if root == "data" {
+			r.forget()
+		} else if root != "" {
+			r.lose(root, effectStoredIn)
+		}
+		return
+	}
+	cannot := r.cannot
+	indexes := r.pathIndexes(target)
+	value := r.rewrite(n.Value)
+	if r.branch == 0 {
+		r.out.stores = append(r.out.stores, effectStore{target: target, value: value})
+	}
+	r.parts = append(r.parts, effectPart{shape: shape, indexes: indexes, value: value, unsaid: r.branch > 0 || r.cannot > cannot})
+}
+
+// declaration reads a local of the effect.
+func (r *effectReader) declaration(n *ast.VariableDeclaration) {
+	if r.branch > 0 || n.Value == nil {
+		r.notSayable(n)
+	}
+	cannot := r.cannot
+	var value ast.Expression
+	if n.Value != nil {
+		value = r.rewrite(n.Value)
+	}
+	name := nameOf(n.Name)
+	switch {
+	case name == "":
+	case n.Value == nil:
+		r.bind(name, effectNoValue)
+		r.localTypes[name] = n.Type
+	case r.cannot > cannot:
+		r.bind(name, effectNoSaying)
+		r.localTypes[name] = n.Type
+	default:
+		r.bind(name, "")
+		r.locals[name], r.localTypes[name] = value, n.Type
+	}
+}
+
+// assignment reads an assignment to a name. A local of the effect that
+// is assigned in the scope that declared it, with a value the reader can
+// say, has that value from here on. Any other assignment leaves a name
+// the reader cannot say: one in a branch or a loop may not be made, and a
+// name that is no local of the effect is read by the guard before the
+// effect assigns it.
+func (r *effectReader) assignment(n *ast.AssignmentStatement) {
+	cannot := r.cannot
+	value := r.rewrite(n.Value)
+	name := nameOf(n.Name)
+	scope, declared := r.declaredIn[name]
+	switch {
+	case name == "":
+	case name == "data":
+		r.notSayable(n)
+		r.forget()
+	case declared && scope == r.scopes[len(r.scopes)-1] && r.cannot == cannot:
+		if r.branch > 0 {
+			r.notSayable(n)
+		}
+		delete(r.unsaid, name)
+		r.locals[name] = value
+	case declared && r.cannot > cannot && scope == r.scopes[len(r.scopes)-1]:
+		r.notSayable(n)
+		r.lose(name, effectNoSaying)
+	case declared:
+		r.notSayable(n)
+		r.lose(name, effectBranch)
+	default:
+		r.notSayable(n)
+		r.lose(name, effectNoLocal)
+	}
+}
+
+// does reads an expression that stands as a statement: a conditional or
+// a match whose arms hold statements, a block, a call.
+func (r *effectReader) does(e ast.Expression) {
 	switch n := e.(type) {
 	case nil:
 	case *ast.BlockExpression:
 		if n.Block != nil {
-			r.branch++
-			for _, inner := range n.Block.Statements {
-				r.statement(inner)
-			}
-			r.branch--
+			r.inBranch(func() { r.statements(n.Block.Statements) })
 		}
 	case *ast.MatchExpression:
 		r.rewrite(n.Scrutinee)
@@ -232,39 +383,98 @@ func (r *effectReader) body(e ast.Expression) {
 			if arm == nil {
 				continue
 			}
-			restore := r.bind("an arm of the effect", patternNames(arm.Pattern)...)
-			r.branch++
-			r.body(arm.Body)
-			r.branch--
-			restore()
+			r.inBranch(func() {
+				for _, name := range patternNames(arm.Pattern) {
+					r.bind(name, effectArm)
+				}
+				r.does(arm.Body)
+			})
 		}
 	default:
+		// A call, or another expression that stands for what it does. The
+		// record and the locals are values: a call changes one only
+		// through a reference to it, which the reader sees where it is
+		// taken (visit).
 		r.rewrite(e)
 	}
 }
 
-// bind says that the names are bound by kind where the reader goes next,
-// and returns what puts the reader back.
-func (r *effectReader) bind(kind string, names ...string) func() {
-	type was struct {
-		kind  string
-		bound bool
+// inBranch reads what f reads as a branch of the effect, in a scope of
+// its own.
+func (r *effectReader) inBranch(f func()) {
+	r.branch++
+	scope := &effectScope{}
+	r.scopes = append(r.scopes, scope)
+	f()
+	for i := len(scope.undo) - 1; i >= 0; i-- {
+		scope.undo[i]()
 	}
-	before := map[string]was{}
-	for _, name := range names {
-		k, bound := r.bound[name]
-		before[name] = was{k, bound}
-		r.bound[name] = kind
-	}
-	return func() {
-		for name, w := range before {
-			if w.bound {
-				r.bound[name] = w.kind
-			} else {
-				delete(r.bound, name)
+	r.scopes = r.scopes[:len(r.scopes)-1]
+	r.branch--
+}
+
+// bind declares a name in the scope the reader stands in: one the reader
+// cannot say, with why, or, with no why, one whose value the caller gives.
+// The name is what it was before when the scope ends.
+func (r *effectReader) bind(name, why string) {
+	scope := r.scopes[len(r.scopes)-1]
+	value, wasLocal := r.locals[name]
+	typ, hadType := r.localTypes[name]
+	said, wasUnsaid := r.unsaid[name]
+	in, wasDeclared := r.declaredIn[name]
+	if len(r.scopes) > 1 {
+		scope.undo = append(scope.undo, func() {
+			delete(r.locals, name)
+			delete(r.localTypes, name)
+			delete(r.unsaid, name)
+			delete(r.declaredIn, name)
+			if wasLocal {
+				r.locals[name] = value
 			}
-		}
+			if hadType {
+				r.localTypes[name] = typ
+			}
+			if wasUnsaid {
+				r.unsaid[name] = said
+			}
+			if wasDeclared {
+				r.declaredIn[name] = in
+			}
+		})
 	}
+	delete(r.locals, name)
+	delete(r.unsaid, name)
+	r.declaredIn[name] = scope
+	if why != "" {
+		r.unsaid[name] = why
+	}
+}
+
+// lose says that the reader cannot say a name from here on.
+func (r *effectReader) lose(name, why string) {
+	delete(r.locals, name)
+	r.unsaid[name] = why
+}
+
+// forget says that the reader cannot say, from here on, any path of the
+// record or any local it could say: a statement stores and assigns in a
+// way the reader does not follow.
+func (r *effectReader) forget() {
+	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true})
+	for name := range r.locals {
+		r.lose(name, effectForgotten)
+	}
+}
+
+// cannotSay records something the reader cannot say where it stands: an
+// index that holds it is refused, and outside an index what holds it is
+// not said.
+func (r *effectReader) cannotSay(format string, args ...interface{}) {
+	if r.index != nil {
+		r.refuse(format, args...)
+		return
+	}
+	r.cannot++
 }
 
 func nameOf(id *ast.Identifier) string {
@@ -272,6 +482,20 @@ func nameOf(id *ast.Identifier) string {
 		return ""
 	}
 	return id.Value
+}
+
+// rootName is the name a path starts at.
+func rootName(e ast.Expression) string {
+	for {
+		switch n := e.(type) {
+		case *ast.IndexExpression:
+			e = n.Left
+		case *ast.Identifier:
+			return n.Value
+		default:
+			return ""
+		}
+	}
 }
 
 func parameterNames(fn *ast.FunctionStatement) []string {
@@ -311,10 +535,14 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	case nil:
 		return nil
 	case *ast.Identifier:
-		if kind, isBound := r.bound[n.Value]; isBound {
-			if r.index != nil {
-				r.refuse("names %s, which %s binds", n.Value, kind)
-			}
+		if why, isUnsaid := r.unsaid[n.Value]; isUnsaid {
+			r.cannotSay("names %s, which %s", n.Value, why)
+			return n
+		}
+		if _, hidden := r.declaredIn["data"]; n.Value == "data" && !hidden && len(r.parts) > 0 {
+			// The record as a whole, after a store into it: the guard has
+			// the record before the effect.
+			r.cannotSay("reads the record whole, which a statement before it stores into")
 			return n
 		}
 		if value, isLocal := r.locals[n.Value]; isLocal {
@@ -333,8 +561,13 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		return n
 	case *ast.InvocationExpression:
 		if callee, named := n.Function.(*ast.Identifier); named {
-			if r.functions[callee.Value] && r.index != nil {
-				r.refuse("calls %s, which the effect declares", callee.Value)
+			// A name the effect declares is no name of the guard: a
+			// function of the effect, a local that holds one, an arm's
+			// binder.
+			if why, isUnsaid := r.unsaid[callee.Value]; isUnsaid {
+				r.cannotSay("calls %s, which %s", callee.Value, why)
+			} else if _, own := r.declaredIn[callee.Value]; own {
+				r.cannotSay("calls %s, which is a local of the effect", callee.Value)
 			}
 		} else {
 			n.Function = r.visit(n.Function)
@@ -343,15 +576,42 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 			n.Arguments[i] = r.visit(n.Arguments[i])
 		}
 		return n
+	case *ast.PrefixExpression:
+		if n.Operator == "&" {
+			// A reference to a place: what is done through it is not
+			// said. The place is the record's or a local's from the next
+			// statement on.
+			switch root := rootName(n.Right); {
+			case root == "data":
+				r.after = append(r.after, r.forget)
+			case root != "":
+				r.after = append(r.after, func() { r.lose(root, effectForgotten) })
+			}
+		}
+		n.Right = r.visit(n.Right)
+		return n
+	case *ast.FunctionLiteral:
+		// A function written in an expression: what it does when it is
+		// called is not said, and neither is what holds it.
+		r.cannotSay("holds a function, which the line's guard cannot follow")
+		r.after = append(r.after, r.forget)
+		return n
 	case *ast.MatchExpression:
 		n.Scrutinee = r.visit(n.Scrutinee)
 		for _, arm := range n.Arms {
 			if arm == nil {
 				continue
 			}
-			restore := r.bind("an arm of the effect", patternNames(arm.Pattern)...)
+			scope := &effectScope{}
+			r.scopes = append(r.scopes, scope)
+			for _, name := range patternNames(arm.Pattern) {
+				r.bind(name, effectArm)
+			}
 			arm.Body = r.visit(arm.Body)
-			restore()
+			for i := len(scope.undo) - 1; i >= 0; i-- {
+				scope.undo[i]()
+			}
+			r.scopes = r.scopes[:len(r.scopes)-1]
 		}
 		return n
 	}
@@ -360,7 +620,10 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 }
 
 // fields visits the expressions a node holds, for the nodes visit has no
-// case of.
+// case of. A statement that an expression holds (in a block that is an
+// arm) and that stores or assigns is done when the expression is
+// evaluated: what holds it is not said, and neither is the record or a
+// local from the next statement on.
 func (r *effectReader) fields(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -374,6 +637,13 @@ func (r *effectReader) fields(v reflect.Value) {
 		if v.Type() == expressionType && v.CanSet() {
 			v.Set(reflect.ValueOf(r.visit(v.Interface().(ast.Expression))))
 			return
+		}
+		if v.CanInterface() {
+			switch v.Interface().(type) {
+			case *ast.IndexAssignmentStatement, *ast.AssignmentStatement, *ast.WhileStatement, *ast.FunctionStatement, *ast.ReturnStatement, *ast.BreakStatement, *ast.DeferStatement, *ast.UnsafeBlock:
+				r.cannotSay("holds a statement that stores or assigns, which the line's guard cannot follow")
+				r.after = append(r.after, r.forget)
+			}
 		}
 		r.fields(v.Elem())
 	case reflect.Struct:
@@ -393,7 +663,7 @@ func (r *effectReader) fields(v reflect.Value) {
 // out. A path under a binder of the effect that is spelled `data` is the
 // binder's.
 func (r *effectReader) shape(e *ast.IndexExpression) (string, bool) {
-	if _, hidden := r.bound["data"]; hidden {
+	if _, hidden := r.declaredIn["data"]; hidden {
 		return "", false
 	}
 	var parts []string
@@ -471,32 +741,51 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 	return indexes
 }
 
-// read is a data path as the statements before it leave it.
+// read is a data path as the statements before it leave it. The stores
+// are passed in order. One the reader cannot say, a store over the path
+// or under it, and a statement after which no path is said (forget)
+// leave the path unsaid; a later store of the path itself, with a value
+// the reader can say, is its value again.
 func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []ast.Expression) ast.Expression {
 	var result ast.Expression = path
+	unsaid := false
 	for _, part := range r.parts {
 		switch {
 		case part.shape == shape:
-			if part.conditional {
-				r.refuseRead(path, shape)
-				return path
+			if part.unsaid {
+				unsaid = true
+				continue
 			}
-			r.reads++
-			result = r.choose(indexes, part.indexes, r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), result)
+			conditions, never := r.sameIndexes(indexes, part.indexes)
+			switch {
+			case never:
+				// Another element, by two constants.
+			case len(conditions) == 0:
+				// The path itself: its value from here on.
+				r.reads++
+				result, unsaid = r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), false
+			default:
+				r.reads++
+				result = r.s.cond(r.s.and(conditions...), r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), result)
+			}
 		case under(shape, part.shape) || under(part.shape, shape):
-			// A store of the whole that the path reads a part of, or a
-			// store into what the path reads whole.
-			r.refuseRead(path, shape)
-			return path
+			// A store of the whole that the path reads a part of, a store
+			// into what the path reads whole, or a statement after which
+			// no path is said.
+			unsaid = true
 		}
+	}
+	if unsaid {
+		r.cannotRead(shape)
+		return path
 	}
 	return result
 }
 
-// choose is `then` where the indexes of a read are those of a store, and
-// `otherwise` where they are not.
-func (r *effectReader) choose(read, stored []ast.Expression, then, otherwise ast.Expression) ast.Expression {
-	var conditions []ast.Expression
+// sameIndexes is what makes the indexes of a read those of a store: the
+// comparisons that are not settled by two constants or one spelling.
+// never reports two constants that differ.
+func (r *effectReader) sameIndexes(read, stored []ast.Expression) (conditions []ast.Expression, never bool) {
 	for i := range stored {
 		if i >= len(read) {
 			break
@@ -507,14 +796,11 @@ func (r *effectReader) choose(read, stored []ast.Expression, then, otherwise ast
 		case aLiteral && bLiteral && a == b, read[i].String() == stored[i].String():
 			continue
 		case aLiteral && bLiteral:
-			return otherwise
+			return nil, true
 		}
 		conditions = append(conditions, r.s.eq(cloneExpression(read[i]), cloneExpression(stored[i])))
 	}
-	if len(conditions) == 0 {
-		return then
-	}
-	return r.s.cond(r.s.and(conditions...), then, otherwise)
+	return conditions, false
 }
 
 // refuse refuses the index the reader stands in.
@@ -596,15 +882,14 @@ func saysItsType(e ast.Expression) bool {
 	return false
 }
 
-// refuseRead refuses an index that reads a path whose value the reading
-// cannot write: one a branch of the effect may have stored, or one stored
-// as a whole and read in part.
-func (r *effectReader) refuseRead(path *ast.IndexExpression, shape string) {
-	if r.index != nil {
-		r.refuse("reads %s, which a statement before it stores in a way the line's guard cannot say (in a branch, or as a whole and in part)", shape)
-	} else if r.out.unreadable == "" {
+// cannotRead says that the reader cannot say a path where it stands: one
+// a statement in a branch or a loop may have stored, or one stored as a
+// whole and read in part.
+func (r *effectReader) cannotRead(shape string) {
+	if r.index == nil && r.out.unreadable == "" {
 		r.out.unreadable = shape
 	}
+	r.cannotSay("reads %s, which %s", shape, effectUnread)
 }
 
 // under reports that shape is a path below prefix.
