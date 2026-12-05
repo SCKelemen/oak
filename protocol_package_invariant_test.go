@@ -23,19 +23,31 @@ import (
 // function has a second name under which the prover's own spelling finds
 // it (compiler.ProtocolPrefix).
 //
-// The protocol here counts to three. `bounded` holds in every state the
-// machine reaches and in no other: read as a plain theorem over every
-// value of the data, it is refuted at n = 4. In one file, in a module
-// nested in a file, and in a package behind a root, both modes of the
-// prover decide it as the invariant, with the same cases.
+// The protocol here counts to three and then rests. `bounded` holds in
+// every state the machine reaches and in no other: read as a plain
+// theorem over every value of the data, it is refuted at n = 4. Its step
+// `up` has two guarded lines from one state, whose guards the prover
+// shows exclusive, and it states that it ends, which the prover decides
+// under the fairness it declares: both are rows the prover makes from the
+// declaration, and names what the protocol projects to decide them
+// (compiler.ProtocolLivenessName, compiler.ProtocolGuardExclusivity). In
+// one file, in a module nested in a file, and in a package behind a
+// root, both modes of the prover decide the five rows, the invariant as
+// the invariant with the same cases. The liveness row of a package's
+// protocol was left open, "the projection … is not loaded", while its
+// name was made without the prefix the other readers ask.
 func TestAnInvariantOfAPackagesProtocolStaysAnInvariant(t *testing.T) {
-	const protocol = `Step: protocol = {
+	const protocol = `Meter: protocol = {
   data { n: u8 }
   init { n: u8(0) }
   initial Run
-  inc: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
+  up: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
+  up: Run -> Done when data.n >= u8(3)
+  rest: Done -> Done
+  fair up
+  eventually Done
 }
-bounded: theorem (s: StepState, d: StepData) { d.n <= u8(3) }
+bounded: theorem (s: MeterState, d: MeterData) { d.n <= u8(3) }
 `
 	indented := "  " + strings.ReplaceAll(strings.TrimSuffix(protocol, "\n"), "\n", "\n  ") + "\n"
 	for _, placed := range []struct {
@@ -63,8 +75,18 @@ bounded: theorem (s: StepState, d: StepData) { d.n <= u8(3) }
 		for _, mode := range [][]string{nil, {"--solver", "go"}} {
 			args := append(append([]string{"prove"}, mode...), filepath.Join(dir, placed.target))
 			code, text := oak(t, args...)
-			if code != 0 || strings.Contains(text, "refuted") || !strings.Contains(text, "bounded: invariant: base all 1 cases, step all 256 cases") || !strings.Contains(text, "3 decided") {
-				t.Errorf("%s, oak %s: exit %d, want the invariant decided at its base and across its 256 steps:\n%s", placed.name, strings.Join(args[:len(args)-1], " "), code, text)
+			for _, row := range []string{
+				"bounded: invariant: base all 1 cases, step all 1024 cases",
+				"Meter: guards of up from Run: pairwise exclusive (1 pairs)",
+				"meter_live1: eventually Done: holds on all 5 reachable states under fair up",
+				"oak prove: 5 decided",
+			} {
+				if !strings.Contains(text, row) {
+					t.Errorf("%s, oak %s: no row %q", placed.name, strings.Join(args[:len(args)-1], " "), row)
+				}
+			}
+			if code != 0 || strings.Contains(text, "refuted") || strings.Contains(text, "\nopen ") || strings.HasPrefix(text, "open ") {
+				t.Errorf("%s, oak %s: exit %d, want every row decided:\n%s", placed.name, strings.Join(args[:len(args)-1], " "), code, text)
 			}
 		}
 	}

@@ -573,7 +573,7 @@ func (m *protocolMachine) livenessPredicates(s *synth, prefix, stateType, dataTy
 // ProtocolLivenessName names the projected predicate of one side ("from"
 // or "to") of the k-th (1-based) `eventually` entry of a protocol.
 func ProtocolLivenessName(protocol string, k int, side string) string {
-	return fmt.Sprintf("%s_live%d_%s", snakeCase(protocol), k, side)
+	return fmt.Sprintf("%s_live%d_%s", ProtocolPrefix(protocol), k, side)
 }
 
 // variantName spells a transition name as its step variant: inject -> Inject.
