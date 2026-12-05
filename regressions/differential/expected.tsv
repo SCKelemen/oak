@@ -587,6 +587,12 @@ cases/post-review/d76-self-tail-call-in-a-constrained-function-of-a-body.oak	bui
 cases/post-review/d76-tail-cycle-through-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d76-view-returned-by-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d79-an-operator-bound-to-a-function-named-like-a-builtin.oak	built	42	e3b0c44298
+cases/post-review/d84-element-called-by-a-name-spelled-raw.oak	built	42	e3b0c44298
+cases/post-review/d84-element-of-a-local-under-a-library-types-name.oak	built	42	e3b0c44298
+cases/post-review/d84-element-of-a-parameter-under-a-types-name.oak	built	42	e3b0c44298
+cases/post-review/d84-field-of-a-pattern-binder-under-a-compositions-name.oak	built	42	e3b0c44298
+cases/post-review/d84-field-of-a-pattern-binder-under-a-record-types-name.oak	built	42	e3b0c44298
+cases/post-review/d84-kernel-array-read-by-its-lane-under-a-types-name.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
