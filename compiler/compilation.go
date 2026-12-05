@@ -947,11 +947,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				}
 				addPostSpecializationValidationTypes(candidate, tc)
 				checked := newTypeChecker()
-				// The first checker rewrote size_of[T]() to its plain spelling
-				// with the query recorded by position; the validating checker
-				// reads the same positions.
-				checked.AdoptLayoutQueries(tc)
-				checked.AdoptSpecializationNames(tc)
+				// The first checker took declarations out of the tree and
+				// respelled nodes of it (size_of[T]() to its plain spelling,
+				// a generic refinement to its instances): the validating
+				// checker is told what the tree no longer says, in one
+				// place (typechecker/checked_program.go).
+				checked.AdoptCheckedProgram(tc)
 				checkTypes(checked, candidate)
 				// The program was accepted before the rewrites: a check
 				// that refuses the rewritten one, or types a rewritten

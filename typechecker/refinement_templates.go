@@ -49,16 +49,23 @@ type refinementTemplateSet struct {
 // refinement in the program and replaces the templates by their
 // instantiations.
 func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
-	set := &refinementTemplateSet{
-		templates: map[string]*ast.ADTType{},
-		instances: map[string][]*ast.ADTType{},
-		seen:      map[string]bool{},
+	// A check of a program another check has changed starts from the
+	// generic refinements that check took out of it (checked_program.go).
+	set := tc.refinementTemplateSet
+	if set == nil {
+		set = &refinementTemplateSet{
+			templates: map[string]*ast.ADTType{},
+			instances: map[string][]*ast.ADTType{},
+			seen:      map[string]bool{},
+		}
 	}
+	declared := 0
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)
 		if !isADT || adt.Refinement == nil || len(adt.TypeParams) == 0 || adt.Name == nil {
 			continue
 		}
+		declared++
 		set.templates[adt.Name.Value] = adt
 		for _, param := range adt.TypeParams {
 			if param == nil || param.Name == nil || !isConstParameter(param) {
@@ -74,10 +81,13 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 			set.templates[adt.Name.Value] = nil
 		}
 	}
-	if len(set.templates) == 0 {
+	if declared == 0 {
+		// The program declares none: there is nothing to replace, and
+		// what the check was handed stays as it was handed.
 		return
 	}
 	tc.refinementTemplateSet = set
+	set.live = false
 	tc.rewriteRefinementApplications(reflect.ValueOf(program), set)
 	kept := make([]ast.Statement, 0, len(program.Statements))
 	for _, stmt := range program.Statements {
