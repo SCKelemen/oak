@@ -137,32 +137,6 @@ func checkProtocolNamedRow(row builtinnamed.ProtocolRow, keep string) protocolNa
 	return result
 }
 
-// protocolNamedCaptured reports a row that is refused, where its reading
-// is accepted, for a call the projection itself writes. The projection of
-// a protocol is Oak that the compiler generates and the checker then
-// types, and it writes its typed constants as calls of a type's name:
-// `u32(n)` in every projection (compiler/protocols.go), `u8(0)` in the
-// static projection's handle (compiler/protocol_static.go), and in the
-// typed-command derive `u32(n)` and the carrier's own name
-// (compiler/derive_testing.go). A call of a refinement's name is the
-// refinement's construction (docs/spec/20-types.md section 12), so beside
-// `u32: type = u8 where value > 5` the projection's `u32(4294967295)` is
-// refused as a literal that does not fit a byte (OAK-T1501), at the
-// protocol's declaration, in a program that never wrote the call. Any
-// protocol beside a refinement under `u32` is refused so.
-//
-// That is no reader of a written type and this change does not repair it:
-// it is generated text that a declaration of the program captures (road
-// map decision Q74). The calls the projection writes of a builtin
-// function (`assert`, `len`, and the derive's `test_range`, `test_bool`,
-// `test_u32`, `u8_trunc_u32`, `u16_trunc_u32`) are not captured by a
-// function the program declares under the name: beside one named `assert`
-// the generated assertion still traps.
-func protocolNamedCaptured(result protocolNamedResult) bool {
-	return result.row.Kind == builtinnamed.Refinement && result.row.Spelling == "u32" &&
-		result.reading == "ok" && strings.Contains(result.named, "OAK-T1501") && strings.Contains(result.named, "4294967295")
-}
-
 func checkProtocolNamed(t *testing.T) []protocolNamedResult {
 	t.Helper()
 	rows := builtinnamed.ProtocolRows()
@@ -311,6 +285,16 @@ main: (): i32 = 42
 // reading, in which the declaration has a name of its own; and so is the
 // C emitted for it. No model checker runs: the texts are compared.
 //
+// A row that is refused where its reading is accepted fails the test,
+// whatever refuses it. The projection of a protocol is Oak the compiler
+// generates, and it writes its typed constants as calls of a type's name
+// (`u32(n)`): beside a refinement under `u32` such a call was the
+// refinement's construction, the protocol was refused in text the
+// program never wrote, and this test counted those rows without holding
+// them. A generator says on a call what it wrote now, and the checker
+// reads it as the builtin's (compiler/generated_calls.go; library request
+// D77), so those rows are their reading and are held to it.
+//
 // Four spellings run by default. The whole table runs on request:
 //
 //	OAK_BUILTINNAMED=all go test ./compiler -run TestAProtocolReadsABuiltinsNameOnceInEveryForm -count=1
@@ -341,10 +325,6 @@ func TestAProtocolReadsABuiltinsNameOnceInEveryForm(t *testing.T) {
 			} else {
 				note("refused as its reading", "")
 			}
-		case result.named != "ok" && protocolNamedCaptured(result):
-			// Counted, and no fault of a reader of a written type: see
-			// protocolNamedCaptured.
-			note("refused for a generated call that the declaration captures", "")
 		case result.named != "ok":
 			note("refused where its reading is accepted", name+": "+result.named+", and its reading is accepted")
 		case result.reading != "ok":
