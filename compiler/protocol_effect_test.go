@@ -457,6 +457,19 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
 			main:  effectStep("data[0].cells[3] == 1 && data[0].pos == 5", ".Set(1)")},
 
+		{name: "an index that holds a block which stores into the record", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.cells[to == 0 ? { data.other = data.other + 1; u32(2) } | { to }] = 5 }"},
+			main:    effectStep("data[0].cells[2] == 5 && data[0].other == 1", ".Set(0)"),
+			refusal: "of the effect holds a statement that stores or assigns, which the line's guard cannot follow" + sayable},
+		{name: "an index that holds a block which stores what the index's own condition reads", data: other, init: "pos: 1, other: 1, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.cells[data.other != 0 ? { data.other = to; data.pos } | { u32(4) }] = 5 }"},
+			main:    effectEdge(".Set(0)"),
+			refusal: "of the effect holds a statement that stores or assigns, which the line's guard cannot follow" + sayable},
+		{name: "an index that holds a block which assigns a local of the effect", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; data.cells[to == 0 ? { k = 1; u32(2) } | { to }] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "of the effect holds a statement that stores or assigns, which the line's guard cannot follow" + sayable},
+
 		// The order the effect runs in. The arms of a conditional are
 		// alternatives: what one stores or assigns is not stored or
 		// assigned for another, and is for what comes after them.
