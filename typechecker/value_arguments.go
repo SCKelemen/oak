@@ -63,8 +63,16 @@ func valueArgumentOf(literal *ast.IntegerLiteral) *ConstIntType {
 
 // ValueArgumentAtom is the atom an integer literal has in the name of the
 // instance it is an argument of: the number in decimal, however the
-// program wrote it. A stage that names an instance from syntax asks here,
-// so that it names the instance the checker made.
+// program wrote it, and unsigned for a literal of 2^63 and above. It is
+// the spelling the checker names an instance with (typeAtom) and writes
+// back into one (spellArgument), and every stage that names an instance
+// from the syntax of an application asks here, so that the name it asks
+// for is the name of the instance the checker made: the checker's own
+// lookups (ADTApplicationName, RefinementApplicationName), the C backend
+// (codegen/mono.go), the derives (compiler/derive.go) and the API
+// snapshot (compiler/api_snapshot.go). A stage that spells the atom from
+// the literal's signed value names another instance for such a literal,
+// `Tag_-1`, which nothing declares.
 func ValueArgumentAtom(literal *ast.IntegerLiteral) string {
 	return valueArgumentOf(literal).String()
 }
