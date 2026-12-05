@@ -39,14 +39,12 @@ import (
 // one another, the explorer among them, whose own reader of a protocol's
 // theorems is not the compiler's.
 //
-// The explorer builds a program for each run: it is asked of every row in
-// the half whose program breaks the invariant, where a reader that missed
-// the theorem would say the protocol's states were explored and nothing
-// was refuted, and of one row for each place of the protocol in the half
-// that keeps it.
+// The explorer is asked of every row in both halves: where the program
+// breaks the invariant, a reader that missed the theorem would say the
+// protocol's states were explored and nothing was refuted; where it keeps
+// it, the explorer says the theorem holds on all the reachable states.
 func TestTheCommandsReadTheInvariantsTheProverReads(t *testing.T) {
 	row := regexp.MustCompile(`(?m)^(\w+)\s+(?:\S+__)?` + invariantplaces.Theorem + `: (.*)$`)
-	exploredKept := map[string]bool{"R-file": true, "N-root": true, "D-root-sel": true}
 	for _, half := range []struct {
 		name   string
 		broken bool
@@ -79,16 +77,14 @@ func TestTheCommandsReadTheInvariantsTheProverReads(t *testing.T) {
 						t.Errorf("oak %s: exit %d, want %d and the theorem %s as the invariant:\n%s", strings.Join(mode, " "), code, exit, status, text)
 					}
 				}
-				if half.broken || exploredKept[placed.Name] {
-					code, text := oak(t, "prove", "--explore", target)
-					said := row.FindStringSubmatch(text)
-					want := "holds on all "
-					if half.broken {
-						want = "invariant "
-					}
-					if code != exit || said == nil || said[1] != status || !strings.HasPrefix(said[2], want) {
-						t.Errorf("oak prove --explore: exit %d, want %d and the theorem %s on the reachable states:\n%s", code, exit, status, text)
-					}
+				code, text := oak(t, "prove", "--explore", target)
+				said := row.FindStringSubmatch(text)
+				want := "holds on all "
+				if half.broken {
+					want = "invariant "
+				}
+				if code != exit || said == nil || said[1] != status || !strings.HasPrefix(said[2], want) {
+					t.Errorf("oak prove --explore: exit %d, want %d and the theorem %s on the reachable states:\n%s", code, exit, status, text)
 				}
 				module, config := filepath.Join(dir, "Gate.tla"), filepath.Join(dir, "Gate.cfg")
 				if code, text := oak(t, "protocol", "--tla", placed.Protocol, "-o", module, "--cfg", config, target); code != 0 || text != "" {
