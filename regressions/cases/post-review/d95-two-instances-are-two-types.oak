@@ -1,0 +1,17 @@
+// Two arguments make two instances, and a value of one is no value of the
+// other (docs/spec/20-types.md section 11.0), at 2^63 and above as below
+// it. The diagnostic names each instance by the number the program wrote.
+// Found after the review: it named them `Tag_-9223372036854775808` and
+// `Tag_-1`.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd-after/pair-03.oak
+// frontend: reject OAK-T1101
+Tag[N: u64]: type = struct { x: u8 }
+
+read: (t: Tag[9223372036854775808]): u8 = t.x
+
+main: (): i32 {
+  a: Tag[18446744073709551615] = Tag { x: 42 }
+  i32(read(a))
+}

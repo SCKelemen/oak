@@ -43,7 +43,6 @@ func TestADeriveLooksATypeUpInOnePlace(t *testing.T) {
 		"lowerDerived": "write", // fills it from the program
 		"declaration":  "read",  // the one look-up
 		"instantiate":  "write", // registers an instance under its mangled name
-		"orderingName": "range", // finds the type named Ordering by its variants
 	}
 	asks := map[string]int{
 		"declaredType": 1, // a name written alone where a type stands

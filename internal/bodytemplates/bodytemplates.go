@@ -723,9 +723,12 @@ var things = []thing{
 	{
 		name: "nested-pattern", about: "a match that binds under a nested variant, which the compiled lanes do not lower",
 		prelude: []string{optionSum},
+		// The first local is not spelled `inner`: the placement that
+		// declares the template in a function of a body names that
+		// function `inner`, and a local may not repeat it (OAK-T1003).
 		body: []string{
-			"inner: Opt[u32] = .Some(u32(1))",
-			"outer: Opt[Opt[u32]] = .Some(inner)",
+			"held: Opt[u32] = .Some(u32(1))",
+			"outer: Opt[Opt[u32]] = .Some(held)",
 			"outer ?",
 			"  | .Some(.Some(w)) => v",
 			"  | _ => v",

@@ -1,0 +1,46 @@
+// The zero value of a sum type whose first variant carries a type the
+// interpreter had no zero value for, in three more places: a global, the
+// first variant of another sum type, and an element of an array. Both
+// provers refuted the first two theorems, which the built program satisfies,
+// and left the third open (docs/spec/125-verification.md section 4.4).
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided global
+// prove: decided nested
+// prove: decided element
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Holder: type = struct { t: Table[41], n: u8 }
+Either: type =
+  | Left: Holder
+  | Right
+Inner: type =
+  | A: Holder
+  | B
+Outer: type =
+  | First: Inner
+  | Second
+
+held: Either
+
+of_global: (): u32 = held ? | .Left(h) => u32(0) | _ => u32(1)
+
+of_nested: (): u32 {
+  x: Outer
+  x ? | .First(i) => u32(0) | _ => u32(1)
+}
+
+of_element: (): u32 {
+  x: [2]Either
+  x[1] ? | .Left(h) => u32(0) | _ => u32(1)
+}
+
+global: theorem () { of_global() == u32(0) }
+
+nested: theorem () { of_nested() == u32(0) }
+
+element: theorem () { of_element() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_global() + of_nested() + of_element())) + 42

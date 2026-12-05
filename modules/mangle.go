@@ -181,6 +181,62 @@ func DemangleSpecialization(symbol string) (declaration string, args []string, o
 	return components[0], components[1:], true
 }
 
+// The path of an instance of a generic package is the generic package's
+// path, InstanceMark, and the atoms of the arguments joined by AtomSeparator
+// (docs/spec/83-modules.md sections 6.7 and 7). An import path holds no
+// InstanceMark and an atom neither it nor AtomSeparator, so the path
+// decodes in one way, and two instances have one path only where they are
+// one generic package at the same arguments.
+const (
+	InstanceMark  = "@"
+	AtomSeparator = ","
+)
+
+// InstancePath is the path of the instance of the generic package at
+// template whose arguments have the atoms given.
+func InstancePath(template string, atoms []string) string {
+	return template + InstanceMark + strings.Join(atoms, AtomSeparator)
+}
+
+// arrayAtomHead stands where the name of a generic type stands in the atom
+// of an application, for an array type: no declaration is spelled so.
+const arrayAtomHead = "[]"
+
+// ApplicationAtom is the atom of an argument that applies a generic type
+// to arguments, `Box[u8]`, given the atom of the type and of each
+// argument. It is the encoding of Specialization, which keeps every
+// boundary: joined with an underscore, `Box[u8]` and a type named Box_u8
+// were one atom, and the two imports one instance.
+func ApplicationAtom(head string, args []string) string {
+	return Specialization(head, args)
+}
+
+// ArrayAtom is the atom of an argument that is an array type, `[2]u8`,
+// given the atom of its length and of its element.
+func ArrayAtom(length, element string) string {
+	return Specialization(arrayAtomHead, []string{length, element})
+}
+
+// spellInstancePath writes the path of a package as a message may print
+// it: the atoms of an instance's arguments are names of the elaborated
+// program, and each is spelled as the source spells it.
+func spellInstancePath(path string) string {
+	template, rest, isInstance := strings.Cut(path, InstanceMark)
+	if !isInstance {
+		return path
+	}
+	// A nested module of an instance has its name after the atoms.
+	below := ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest, below = rest[:slash], rest[slash:]
+	}
+	atoms := strings.Split(rest, AtomSeparator)
+	for i, atom := range atoms {
+		atoms[i] = DemangleText(atom)
+	}
+	return template + InstanceMark + strings.Join(atoms, AtomSeparator) + below
+}
+
 // DemangleText rewrites every canonical mangled name inside free text to its
 // source spelling, so diagnostics rendered from the elaborated program read
 // as the programmer wrote them: a package-qualified name to `path.name`, and
@@ -211,7 +267,14 @@ func DemangleText(text string) string {
 			j++
 		}
 		word := text[i:j]
-		if declaration, args, ok := DemangleSpecialization(word); ok {
+		if declaration, args, ok := DemangleSpecialization(word); ok && declaration == arrayAtomHead && len(args) == 2 {
+			// The atom of an array type (ArrayAtom): its length and its
+			// element, as the source writes the type.
+			out.WriteByte('[')
+			out.WriteString(DemangleText(args[0]))
+			out.WriteByte(']')
+			out.WriteString(DemangleText(args[1]))
+		} else if ok {
 			// A component is itself a name of the elaborated program: a
 			// package-qualified declaration, or another instance.
 			out.WriteString(DemangleText(declaration))
@@ -224,7 +287,9 @@ func DemangleText(text string) string {
 			}
 			out.WriteByte(']')
 		} else if path, name, ok := Demangle(word); ok && path != "" && name != "" {
-			out.WriteString(path)
+			// The package may be an instance of a generic package, whose
+			// path holds the names of its arguments.
+			out.WriteString(spellInstancePath(path))
 			out.WriteByte('.')
 			out.WriteString(name)
 		} else {

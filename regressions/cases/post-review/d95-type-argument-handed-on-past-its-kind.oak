@@ -1,0 +1,14 @@
+// The argument of a value parameter is within the parameter's kind where a
+// generic declaration hands its own parameter on as well
+// (docs/spec/20-types.md section 11.0): `Pair[M: u16]` writes `Buf[M]`, and
+// the instance `Pair[300]` gives `Buf[N: u8]` 300. It is an error at the
+// application the template writes. Found after the review: the instance
+// was made, and this program built and gave 42.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd/row-handed-on-by-a-type-u8-one-past-the-high-bound.oak
+// frontend: reject OAK-T1501
+Buf[N: u8]: type = struct { bytes: [N]u8 }
+Pair[M: u16]: type = struct { left: Buf[M], right: Buf[M] }
+
+main: (): i32 = i32(u8_trunc_u32(size_of[Pair[300]]() - u32(558)))
