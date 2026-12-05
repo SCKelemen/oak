@@ -27,6 +27,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -41,7 +42,8 @@ type tryKind struct {
 	errPayload bool // Err carries the error; None carries nothing
 }
 
-// tryKindOf reads the propagation pair from a declared return type.
+// tryKindOf reads the propagation pair from a declared return type: the
+// name at its head, as the declaration it names was given it.
 func tryKindOf(returnType ast.Expression) (tryKind, bool) {
 	// `Result[T, E]` parses as nested applications, (Result[T])[E]: walk
 	// the applications down to the head.
@@ -59,13 +61,50 @@ func tryKindOf(returnType ast.Expression) (tryKind, bool) {
 	if !applied || !isIdent {
 		return tryKind{}, false
 	}
-	switch name.Value {
+	switch declaredName(name.Value) {
 	case "Result":
 		return tryKind{ok: "Ok", err: "Err", errPayload: true}, true
 	case "Option":
 		return tryKind{ok: "Some", err: "None"}, true
 	}
 	return tryKind{}, false
+}
+
+// declaredName is the name a declaration was given where it is declared,
+// for an identifier of the program after the module pass
+// (compiler/modules.go).
+//
+// The pass resolves every name of a package's member, and the lowering of
+// `try` runs after it. A member of the root keeps the name the source gave
+// it, and so do the library's declarations and every binder. A member of
+// any other package stands in the program under an internal name, which
+// holds the package and the name (modules.Mangle), wherever the program
+// names it: in its own package, in a module nested in a file, through a
+// selective or an open import, and through the importer's alias. An
+// identifier of such a package that is spelled like a member of the root
+// and that its package binds nothing under has an internal spelling as
+// well (outOfPackageName).
+//
+// The lowering compared the identifier's text with `Result` and `Option`,
+// which is the root's spelling and no other package's: a `try` in a
+// function whose result is the package's own `Result` was lowered in the
+// root and refused (OAK-M0401) in every other package, in a nested module
+// and in a root that imports the type (library request D86). So the name
+// is read from the declaration the pass resolved the identifier to, by
+// what the internal name holds, and not from the identifier's text. What
+// the declaration is, the type checker decides as before
+// (typechecker/propagation.go).
+func declaredName(identifier string) string {
+	// A package has a path and a member a name: a word with nothing
+	// before the separator is a name the compiler generates, and none of
+	// a package's (modules.DemangleText).
+	if path, member, internal := modules.Demangle(identifier); internal && path != "" && member != "" {
+		return member
+	}
+	if written, internal := ast.BuiltinShadowed(identifier); internal {
+		return written
+	}
+	return identifier
 }
 
 type tryLowering struct {
