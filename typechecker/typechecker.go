@@ -1187,6 +1187,19 @@ var constParameterKinds = map[string]bool{
 	"int": true, "uint": true, "ptr": true, "uptr": true, "byte": true, "rune": true,
 }
 
+// ConstParameterKind reports whether name, written after the colon of a
+// type parameter, is the integer kind of a value parameter
+// (docs/spec/20-types.md section 11.0). The checker asks these names before
+// the requirements a program declares (isConstParameter), so the name
+// there is the builtin kind whatever the program declares under it; any
+// other name after the colon is a requirement, an interface or a record
+// shape of the program. The pass that renames a package's names asks
+// here, so that a package reads `[N: u8]` as one file does
+// (compiler/unqualified.go).
+func ConstParameterKind(name string) bool {
+	return constParameterKinds[name]
+}
+
 // isConstParameter reports whether a type parameter declares an integer
 // kind and so ranges over integer constants.
 func isConstParameter(param *ast.TypeParameter) bool {
