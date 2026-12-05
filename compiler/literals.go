@@ -45,10 +45,16 @@ func lowerLiterals(tree *SyntaxTree) error {
 		diags = append(diags, diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, modules.DemangleText(fmt.Sprintf(format, args...))))
 	}
 	declared := map[string]bool{}
+	// declaredBy is the program's first declaration of each name, for the
+	// note of a diagnostic about a name the kernel declares too.
+	declaredBy := map[string]ast.Statement{}
 	found := false
 	for _, stmt := range program.Statements {
 		if name := declarationName(stmt); name != "" {
 			declared[name] = true
+			if _, again := declaredBy[name]; !again {
+				declaredBy[name] = stmt
+			}
 		}
 		if _, isLiterals := stmt.(*ast.LiteralsDeclaration); isLiterals {
 			found = true
@@ -60,11 +66,17 @@ func lowerLiterals(tree *SyntaxTree) error {
 	var out []ast.Statement
 	var kernelContext string
 	var kernelOwner *ast.Identifier
+	// first is the first literals declaration of the program: the place of
+	// a diagnostic about the kernel, which every one of them brings in.
+	var first *ast.Identifier
 	for _, stmt := range program.Statements {
 		decl, isLiterals := stmt.(*ast.LiteralsDeclaration)
 		if !isLiterals {
 			out = append(out, stmt)
 			continue
+		}
+		if first == nil {
+			first = decl.Name
 		}
 		if kernelContext == "" && decl.Name != nil {
 			kernelContext = decl.Name.Token.SemanticContext
@@ -80,9 +92,23 @@ func lowerLiterals(tree *SyntaxTree) error {
 		if err != nil {
 			return err
 		}
+		// The kernel is text the compiler generates, with no place of its
+		// own in the program, so a diagnostic about it stands at the
+		// declaration that asked for it (docs/spec/15-diagnostics.md
+		// section 10): the first literals declaration, which brings the
+		// kernel in for every one of the program. It was reported at the
+		// program, which has no place, and so named no file, line or
+		// column.
+		var owner ast.Node = program
+		if first != nil {
+			owner = first
+		}
 		for _, stmt := range kernel {
 			if name := declarationName(stmt); declared[name] {
-				report(CodeLiteralsShape, program, "the literals kernel declares %s, which the program already declares", name)
+				report(CodeLiteralsShape, owner, "the literals kernel declares %s, which the program already declares", name)
+				if at := declarationPlace(declaredBy[name]); at != "" {
+					diags[len(diags)-1].AddNote(fmt.Sprintf("the program declares %s at %s", name, at))
+				}
 			}
 		}
 		out = append(out, kernel...)
@@ -92,6 +118,25 @@ func lowerLiterals(tree *SyntaxTree) error {
 	}
 	program.Statements = out
 	return nil
+}
+
+// declarationPlace spells where a declaration of the program stands, as a
+// diagnostic's note names a second place: the file when the declaration has
+// one, the line and the column. It is empty for a declaration without a
+// place.
+func declarationPlace(stmt ast.Statement) string {
+	if stmt == nil {
+		return ""
+	}
+	at := diagnostic.NewDiagnosticFromNode(stmt, "compiler", "")
+	if !at.HasPosition() {
+		return ""
+	}
+	place := fmt.Sprintf("%d:%d", at.Range.Start.Line+1, at.Range.Start.Character+1)
+	if at.File != "" {
+		place = at.File + ":" + place
+	}
+	return place
 }
 
 // literalsTables computes the nibble tables (stdlib/literals.oak `build`)
