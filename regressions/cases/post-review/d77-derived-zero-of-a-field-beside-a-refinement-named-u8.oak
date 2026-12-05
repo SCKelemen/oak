@@ -1,0 +1,32 @@
+// A derived function means what the derive wrote, whatever the program
+// declares (docs/spec/83-modules.md section 3.4). `derive.reserved_zero`
+// compares a reserved field with the zero of its type, and writes that zero
+// as a call of the type, `u8(0)`. Beside a refinement that the program
+// declares under the name the call is still the builtin's conversion: the
+// field is a builtin `u8` (docs/spec/20-types.md section 11.0c), and the
+// program constructs no value of the refinement. Found on 2026-12-05: the
+// checker read the generated call as the refinement's construction, whose
+// guard fails on 0, so `oak vet` accepted the program and it trapped on the
+// C lane, natively and under `oak run`, and both provers refuted `checked`;
+// with the refinement under a name of its own the program gave 42 and the
+// provers decided. The decider of the default `oak prove` still reads the
+// callee's spelling against the names of the program's refinements and
+// refutes `checked`, where `oak prove --solver go` decides it: the `prove`
+// lane is in the ledger until that reader takes the checker's binding.
+// finding: library-language-requests-2026-11 D77
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/derived-zero.refinement-under-u8.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided checked
+u8: type = u16 where value > 5
+
+Rec: type = struct { x: i16, reserved: u8 }
+
+clean: (v: Rec): Bool = derive.reserved_zero
+
+checked: theorem (n: i16) { clean(Rec { x: n, reserved: 0 }) && !clean(Rec { x: n, reserved: 9 }) }
+
+main: (): i32 = (clean(Rec { x: 1, reserved: 0 }) && !clean(Rec { x: 1, reserved: 9 })) ? 42 | 7
