@@ -194,6 +194,7 @@ func effectRows() []effectRow {
 		quantified    = "set(to: u8): Idle -> Idle when forall (i: u8) { data.cells[u32(to)] == u32(i) || i > 0 } then { data.pos = 1 }"
 		flagArm       = "set(to: u32): Idle -> Idle when isOn(Flag{ on: (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false), y: 0 }) then { data.pos = to }"
 		inFront       = "; a line bounds its indexes in front of its guard, where the name is not the quantifier's: write the index over the payload and data"
+		calledField   = "set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[data.pos] }; data.other = f() }"
 		sayable       = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
 		given         = " has its type from where it is given" + sayable
 	)
@@ -661,11 +662,18 @@ func effectRows() []effectRow {
 		{name: "an index in a function the effect declares reads the record", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[data.pos] }; data.pos = 7; data.other = f() }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which the function it stands in reads when the function is called, and not where it is declared" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement of the effect stores into, and the function it stands in reads it when the function is called" + sayable},
+		{name: "an index in a function the effect declares reads a field no statement stores", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 9 }", lines: []string{calledField},
+			main: effectStep("data[0].other == 9", ".Set(1)")},
+		{name: "an index in a function the effect declares reads a field no statement stores, past the array", data: other, init: "pos: 6, other: 0, cells: [4]u32{ 0, 0, 0, 9 }", lines: []string{calledField},
+			main: effectEdge(".Set(1)")},
+		{name: "an index in a function the effect declares names a local no statement assigns", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; f: (): u32 { data.cells[k] }; data.other = f() }"},
+			main:  effectEdge(out)},
 		{name: "an index in a function the effect declares names a local of the effect", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 1; f: (): u32 { data.cells[k] }; k = 7; data.other = f() }"},
 			main:    effectEdge(out),
-			refusal: "the index k of the effect names k, which the function it stands in reads when the function is called, and not where it is declared" + sayable},
+			refusal: "the index k of the effect names k, which a statement of the effect assigns, and the function it stands in reads it when the function is called" + sayable},
 		{name: "an index in a function the effect declares reads the payload", data: other, init: "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 9 }", lines: []string{calledPayload},
 			main: effectStep("data[0].other == 9", ".Set(3)")},
 		{name: "an index in a function the effect declares reads the payload, past the array", data: other, init: otherInit, lines: []string{calledPayload},

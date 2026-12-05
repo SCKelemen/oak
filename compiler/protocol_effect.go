@@ -179,6 +179,13 @@ type effectReader struct {
 	// whenCalled are the names that a function of the effect assigns when
 	// it is called: none is said again.
 	whenCalled map[string]bool
+	// effect is the effect as the line has it, assigned the names a
+	// statement the reader has read assigns, and ever what the statements
+	// of the whole effect store and assign (everywhere), read when the
+	// body of a function is.
+	effect   []ast.Statement
+	assigned map[string]bool
+	ever     *effectEver
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
 	// is set aside.
@@ -201,6 +208,13 @@ type effectReader struct {
 	placed   int
 	placedAs string
 	told     int
+}
+
+// effectEver is what the statements of an effect store and assign,
+// wherever they stand: the stores as parts, and the names.
+type effectEver struct {
+	parts    []effectPart
+	assigned map[string]bool
 }
 
 // effectScope is a scope of the effect: its depth, the effect's own
@@ -236,7 +250,8 @@ const (
 	effectReference = "a statement before it may store into through a reference to the record"
 	// And of what a function the effect declares reads, stores and
 	// assigns: its body runs when the function is called.
-	effectWhenCalled         = "the function it stands in reads when the function is called, and not where it is declared"
+	effectStoredAndCalled    = "a statement of the effect stores into, and the function it stands in reads it when the function is called"
+	effectAssignedAndCalled  = "a statement of the effect assigns, and the function it stands in reads it when the function is called"
 	effectStoredWhenCalled   = "a function the effect declares stores into when it is called"
 	effectAssignedWhenCalled = "a function the effect declares assigns when it is called"
 )
@@ -366,6 +381,7 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 		return out
 	}
 	r := newEffectReader(m, s, out)
+	r.effect = line.Effects.Statements
 	// The statements are read in place, on a copy of the effect: what a
 	// statement reads is written as what it is where the statement
 	// stands, and the line keeps its own text.
@@ -377,7 +393,7 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 // newEffectReader is a reader at the top of an effect, before its first
 // statement.
 func newEffectReader(m *protocolMachine, s *synth, out *effectReading) *effectReader {
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth, whenCalled: map[string]bool{}}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth, whenCalled: map[string]bool{}, assigned: map[string]bool{}}
 	r.scopes = []*effectScope{{depth: 1}}
 	return r
 }
@@ -695,6 +711,7 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 		}
 		delete(r.unsaid, name)
 		r.locals[name] = value
+		r.assigned[name] = true
 	case declared && scope == r.scopes[len(r.scopes)-1]:
 		r.notSayable(n)
 		r.lose(name, fmt.Sprintf(effectNoSaying, unsayable))
@@ -714,9 +731,12 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 //
 //   - in the body, the record and the locals of the effect are what they
 //     are at the call, and not what the statements before the declaration
-//     left: neither is said there, and an index of the body that reads one
-//     is refused. An index over the payload has its bound, and the
-//     parameters are the function's own;
+//     left. A path that some statement of the effect stores, and a local
+//     that some statement assigns, is not said there, and an index of the
+//     body that reads one is refused. A path that no statement stores is
+//     the record before the effect at every call, and a local that none
+//     assigns is its value; an index over them, or over the payload, has
+//     its bound. The parameters are the function's own;
 //   - what the body stores into, or assigns, outside itself is stored or
 //     assigned at a call: it is unsaid from the declaration on, and no
 //     later statement says it again.
@@ -733,6 +753,33 @@ func (r *effectReader) function(parameters []string, body func()) {
 		body()
 		r.called, r.calledDepth = called, depth
 	})
+}
+
+// everOf is what the statements of the whole effect store and assign,
+// read once, when the first body of a function is: by a reader of its
+// own, on a copy, for what it marks.
+func (r *effectReader) everOf() *effectEver {
+	if r.ever == nil {
+		ahead := newEffectReader(r.m, newSynth(r.s.context+" ahead", r.s.generated), &effectReading{written: map[string]bool{}})
+		// In the reading ahead a body of a function is read for what it
+		// stores, and what it reads is no one's question.
+		ahead.ever = &effectEver{assigned: map[string]bool{}}
+		copied, _ := cloneSyntax(reflect.ValueOf(r.effect)).Interface().([]ast.Statement)
+		ahead.statements(copied)
+		r.ever = &effectEver{parts: ahead.parts, assigned: ahead.assigned}
+	}
+	return r.ever
+}
+
+// everStores reports a path that some statement of the effect stores,
+// or stores a part of or the whole of, or may store.
+func (r *effectReader) everStores(shape string) bool {
+	for _, part := range r.everOf().parts {
+		if part.shape == shape || part.shape == "data" || under(shape, part.shape) || under(part.shape, shape) {
+			return true
+		}
+	}
+	return false
 }
 
 // loop reads the condition and the body of a loop.
@@ -894,6 +941,7 @@ func (r *effectReader) bind(name, why string) {
 // assigns it, or stores into it.
 func (r *effectReader) lose(name, why string) {
 	r.touch(r.depthOf(name))
+	r.assigned[name] = true
 	if r.called > 0 && r.depthOf(name) < r.calledDepth {
 		// In the body of a function, a name from outside it: assigned
 		// when the function is called.
@@ -1012,10 +1060,10 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	switch n := e.(type) {
 	case *ast.Identifier:
 		if value, isLocal := r.locals[n.Value]; isLocal {
-			if r.called > 0 && r.depthOf(n.Value) < r.calledDepth {
+			if r.called > 0 && r.depthOf(n.Value) < r.calledDepth && r.everOf().assigned[n.Value] {
 				// In the body of a function: the local is what it is
 				// when the function is called.
-				r.cannotSay("names %s, which %s", n.Value, effectWhenCalled)
+				r.cannotSay("names %s, which %s", n.Value, effectAssignedAndCalled)
 				return n
 			}
 			// A local of the effect is its value.
@@ -1033,8 +1081,8 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		if _, hidden := r.declaredIn["data"]; n.Value == "data" && !hidden {
 			switch {
-			case r.called > 0:
-				r.cannotSay("reads the record whole, which %s", effectWhenCalled)
+			case r.called > 0 && len(r.everOf().parts) > 0:
+				r.cannotSay("reads the record whole, which %s", effectStoredAndCalled)
 			case len(r.parts) > 0:
 				// The record as a whole, after a store into it: the guard
 				// has the record before the effect.
@@ -1099,6 +1147,7 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		case root != "":
 			delete(r.locals, root)
 			r.unsaid[root] = effectReferred
+			r.assigned[root] = true
 		}
 		return n
 	case *ast.FunctionLiteral:
@@ -1336,10 +1385,10 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 // store of the path itself, with a value the reader can say, is its
 // value again.
 func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []ast.Expression) ast.Expression {
-	if r.called > 0 {
+	if r.called > 0 && r.everStores(shape) {
 		// In the body of a function: the path is what it is when the
 		// function is called.
-		r.cannotRead(shape, effectWhenCalled)
+		r.cannotRead(shape, effectStoredAndCalled)
 		return path
 	}
 	var result ast.Expression = path
