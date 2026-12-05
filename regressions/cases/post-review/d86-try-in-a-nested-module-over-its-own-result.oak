@@ -1,0 +1,38 @@
+// A `try` means in a package what it means in one file. The module `m`
+// declares a `Result` of its own (whether a program may is question 65 of
+// the road map), and a `try` in a function of the module whose result is
+// written with the name binds the payload of `Ok` and leaves the function
+// with what `Err` carries (docs/spec/10-syntax.md section 2d), as it does
+// where the same declarations stand in the file itself. Found after the
+// review: the lowering of a `try` read the text of the identifier, which
+// the module pass had replaced by the internal name of the module's
+// member, and refused the `try` as one that "does not return from the
+// function" (OAK-M0401) in every package but the root; the same text as
+// one file returned 42.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/placed7/own-result-same.function.nested-module
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+module m {
+  pub Result[A, E]: type = | Ok: A | Err: E
+
+  half: (n: u32): Result[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+
+  pub f: (n: u32): Result[u32, u32] {
+    q: u32 = try half(n)
+    .Ok(q + 1)
+  }
+
+  pub val: (r: Result[u32, u32]): u32 = r ? | .Ok(v) => v | .Err(e) => e + 100
+}
+
+gives: theorem () { m.val(m.f(82)) == 42 && m.val(m.f(7)) == 107 }
+
+misses: theorem () { m.val(m.f(82)) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(m.val(m.f(82)) + m.val(m.f(7)) - 107))

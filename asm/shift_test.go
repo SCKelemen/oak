@@ -41,9 +41,14 @@ func TestVerifyVariableShift(t *testing.T) {
 	if v := verifyCase(t, "shl8: (x: u8, n: u8) -> u8", "x << n", wide); v.Kind != VerdictTrusted || !strings.Contains(v.Message, "not guarded at the width") {
 		t.Fatalf("a shift guarded above the operand's width must stay trusted, got %s: %s", v.Kind, v.Message)
 	}
-	// A guard on another register is no guard on the count.
-	if v := verifyCase(t, "shl32: (x: u32, n: u32) -> u32", "x << n", strings.Replace(word, "cmp w10, #32", "cmp w9, #32", 1)); v.Kind != VerdictTrusted {
-		t.Fatalf("a shift whose count is unguarded must stay trusted, got %s: %s", v.Kind, v.Message)
+	// A guard on another register is no guard on the count: the body is
+	// not lowered, and it traps wherever x is 32 or more. The trap
+	// witness runs an edge of x (all ones) with a count below the width,
+	// where the Oak body yields: a mismatch, where the grid's first
+	// inputs held no such x and the verdict stayed trusted
+	// (trapWitnessInputs).
+	if v := verifyCase(t, "shl32: (x: u32, n: u32) -> u32", "x << n", strings.Replace(word, "cmp w10, #32", "cmp w9, #32", 1)); v.Kind != VerdictMismatch || !strings.Contains(v.Message, "the machine traps where Oak yields") {
+		t.Fatalf("a shift guarded on its operand must be a mismatch where the operand is large, got %s: %s", v.Kind, v.Message)
 	}
 }
 

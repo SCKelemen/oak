@@ -153,7 +153,12 @@ func TestVerifyAtomicsDoNotProveAnEarlyTrap(t *testing.T) {
 	early := "  cbz w1, trap\n  sub w9, w1, #1\n  cmp w2, w9\n  b.hs trap\n  cmp w2, w1\n  b.hs trap\n"
 	for _, c := range atomicBoundsCases {
 		v, _ := verifyUnchecked(t, atomicBoundsDecl, c.body, atomicBoundsHead+early+atomicBoundsAddress+c.access+atomicBoundsTail)
-		if v.Kind == VerdictProven || !strings.Contains(v.Message, "the machine trap-domain obligation is not proven") || !strings.Contains(v.Message, "len(v) sub 1") {
+		// The refuted obligation names an input (i = len(v) - 1), and the
+		// run there makes it a mismatch (trapWitnessInputs); where no run
+		// decides, the verdict still names the unproven obligation.
+		named := v.Kind == VerdictMismatch && strings.Contains(v.Message, "the machine traps where Oak yields")
+		unproven := v.Kind != VerdictProven && strings.Contains(v.Message, "the machine trap-domain obligation is not proven") && strings.Contains(v.Message, "len(v) sub 1")
+		if !named && !unproven {
 			t.Errorf("%s trapping one element early must not be proven, and the verdict must name the trap, got %s: %s", c.name, v.Kind, v.Message)
 		}
 	}
