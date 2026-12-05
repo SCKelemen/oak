@@ -223,3 +223,164 @@ func TestSimplifyRebuildRegisterReuse(t *testing.T) {
 		})
 	}
 }
+
+func d(n int) asm.Register {
+	return asm.Register{Text: "d" + itoa(n), Class: asm.ClassV, Num: n, Vec: "d", Lane: -1}
+}
+
+func TestLICMDoesNotHoistWideV8AcrossCall(t *testing.T) {
+	// Under AAPCS64, bl/blr clobbers bits 64–127 of v8–v15 while preserving
+	// d8–d15. LICM must never hoist a 128-bit v8 definition out of a loop that
+	// contains a call, while keeping 64-bit d8 hoisting and call-free v8 hoisting.
+	for _, call := range []struct {
+		name string
+		ins  asm.Instruction
+	}{
+		{"bl", ins("bl", sym("helper"))},
+		{"blr", ins("blr", x(9))},
+	} {
+		t.Run("wide_v8_blocked_by_"+call.name, func(t *testing.T) {
+			body := fn(
+				ins("mov", w(19), w(0)),
+				ins("mov", w(20), w(1)),
+				label("loop"),
+				ins("dup", v(8, "16b"), w(20)),
+				ins("add", v(0, "16b"), v(8, "16b"), v(0, "16b")),
+				call.ins,
+				ins("sub", w(19), w(19), imm(1)),
+				ins("cbnz", w(19), sym("loop")),
+				ins("ret"),
+			)
+			f, err := Lift(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved, err := f.HoistInvariants()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved != 0 {
+				t.Fatalf("hoisted %d instruction(s) across %s:\n%s", moved, call.name, text(f.Items()))
+			}
+		})
+	}
+
+	t.Run("scalar_d8_still_hoists_across_bl", func(t *testing.T) {
+		body := fn(
+			ins("mov", w(19), w(0)),
+			ins("fmov", d(9), d(1)),
+			label("loop"),
+			ins("fadd", d(8), d(9), d(9)),
+			ins("fadd", d(0), d(8), d(0)),
+			ins("bl", sym("helper")),
+			ins("sub", w(19), w(19), imm(1)),
+			ins("cbnz", w(19), sym("loop")),
+			ins("ret"),
+		)
+		f, err := Lift(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved, err := f.HoistInvariants()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved != 1 {
+			t.Fatalf("expected scalar d8 invariant to hoist across bl, moved=%d:\n%s", moved, text(f.Items()))
+		}
+	})
+
+	t.Run("wide_v8_hoists_without_call", func(t *testing.T) {
+		body := fn(
+			ins("mov", w(19), w(0)),
+			ins("mov", w(20), w(1)),
+			label("loop"),
+			ins("dup", v(8, "16b"), w(20)),
+			ins("add", v(0, "16b"), v(8, "16b"), v(0, "16b")),
+			ins("sub", w(19), w(19), imm(1)),
+			ins("cbnz", w(19), sym("loop")),
+			ins("ret"),
+		)
+		f, err := Lift(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved, err := f.HoistInvariants()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved != 1 {
+			t.Fatalf("expected wide v8 invariant to hoist in call-free loop, moved=%d:\n%s", moved, text(f.Items()))
+		}
+	})
+}
+
+func TestSimplifyDoesNotPropagateWideV8AcrossCall(t *testing.T) {
+	// v8 is kept live past bl/blr via a scalar d8 read, so v8.liveAt(use) is
+	// true after the call. Simplify must still refuse to propagate a 128-bit
+	// v8 copy across bl/blr, while still propagating scalar d8 copies across bl.
+	for _, tc := range []struct {
+		name string
+		body *asm.Function
+		want int
+	}{
+		{
+			name: "wide_v8_across_bl",
+			body: fn(
+				ins("dup", v(8, "16b"), w(0)),
+				ins("mov", v(9, "16b"), v(8, "16b")),
+				ins("bl", sym("helper")),
+				ins("add", v(0, "16b"), v(9, "16b"), v(0, "16b")),
+				ins("fadd", d(1), d(8), d(1)),
+				ins("ret"),
+			),
+			want: 0,
+		},
+		{
+			name: "wide_v8_across_blr",
+			body: fn(
+				ins("dup", v(8, "16b"), w(0)),
+				ins("mov", v(9, "16b"), v(8, "16b")),
+				ins("blr", x(9)),
+				ins("add", v(0, "16b"), v(9, "16b"), v(0, "16b")),
+				ins("fadd", d(1), d(8), d(1)),
+				ins("ret"),
+			),
+			want: 0,
+		},
+		{
+			name: "wide_v8_across_loop_call",
+			body: fn(
+				ins("dup", v(8, "16b"), w(0)),
+				ins("mov", v(9, "16b"), v(8, "16b")),
+				label("loop"),
+				ins("add", v(0, "16b"), v(9, "16b"), v(0, "16b")),
+				ins("bl", sym("helper")),
+				ins("fadd", d(1), d(8), d(1)),
+				ins("sub", w(19), w(19), imm(1)),
+				ins("cbnz", w(19), sym("loop")),
+				ins("ret"),
+			),
+			want: 0,
+		},
+		{
+			name: "scalar_d8_across_bl",
+			body: fn(
+				ins("fadd", d(8), d(0), d(1)),
+				ins("fmov", d(9), d(8)),
+				ins("bl", sym("helper")),
+				ins("fadd", d(0), d(9), d(0)),
+				ins("fadd", d(1), d(8), d(1)),
+				ins("ret"),
+			),
+			want: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := checkSimplifyRebuild(t, tc.body)
+			if p != tc.want {
+				t.Fatalf("propagated=%d, want %d", p, tc.want)
+			}
+		})
+	}
+}

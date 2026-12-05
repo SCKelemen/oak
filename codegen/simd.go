@@ -1141,9 +1141,9 @@ func scalableHelperChain(member, mode string) string {
 		b.WriteString("static inline u32 oak_simd_count( oak_active a ) { return (u32)a; }\n")
 		return b.String()
 	}
-	elem, cap := "u8", "OAK_SCALABLE_CAP_U8"
+	elem, cap, lanes := "u8", "OAK_SCALABLE_CAP_U8", 16
 	if strings.HasSuffix(member, "_u32") {
-		elem, cap = "u32", "OAK_SCALABLE_CAP_U32"
+		elem, cap, lanes = "u32", "OAK_SCALABLE_CAP_U32", 4
 	}
 	vec := "oak_scalable_" + elem
 	bits := elem[1:]
@@ -1172,32 +1172,36 @@ func scalableHelperChain(member, mode string) string {
 	case "splat":
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( %s x, oak_active a ) {\n", vec, member, elem)
 		b.WriteString(rvv(fmt.Sprintf("  return __riscv_vmv_v_x_%s(x, a);\n", sfx), fmt.Sprintf("  (void)a; return svdup_n_%s(x);\n", elem)))
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = x; }\n  return r;\n#endif\n}\n", vec)
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = x; }\n  return r;\n#endif\n}\n", lanes, vec)
 	case "load":
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( oak_view_%s v, u32 off, oak_active a ) {\n", vec, member, elem)
 		b.WriteString("  if ((u64)off + (u64)a > (u64)v.len) { __builtin_trap(); }\n")
-		b.WriteString(rvv(fmt.Sprintf("  return %s;\n", load("v.base + off")), fmt.Sprintf("  return svld1_%s(%s, v.base + off);\n", elem, pg)))
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = v.base[off + i]; }\n  return r;\n#endif\n}\n", vec)
+		b.WriteString(rvv(
+			fmt.Sprintf("  if (a == 0) { return __riscv_vmv_v_x_%s(0, 0); }\n  if (v.base == 0) { __builtin_trap(); }\n  return %s;\n", sfx, load("v.base + off")),
+			fmt.Sprintf("  if (a == 0) { return svdup_n_%s(0); }\n  if (v.base == 0) { __builtin_trap(); }\n  return svld1_%s(%s, v.base + off);\n", elem, elem, pg)))
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  if (a == 0) { return r; }\n  if (v.base == 0) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = v.base[off + i]; }\n  return r;\n#endif\n}\n", lanes, vec)
 	case "store":
 		fmt.Fprintf(&b, "static inline void oak_simd_%s( oak_span_%s s, u32 off, %s val, oak_active a ) {\n", member, elem, vec)
 		b.WriteString("  if ((u64)off + (u64)a > (u64)s.len) { __builtin_trap(); }\n")
+		b.WriteString("  if (a == 0) { return; }\n")
+		b.WriteString("  if (s.base == 0) { __builtin_trap(); }\n")
 		b.WriteString(rvv(fmt.Sprintf("  __riscv_vse%s_v_%s(s.base + off, val, a);\n", bits, sfx), fmt.Sprintf("  svst1_%s(%s, s.base + off, val);\n", elem, pg)))
-		b.WriteString("  for (u32 i = 0; i < a; i++) { s.base[off + i] = val.lanes[i]; }\n#endif\n}\n")
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { s.base[off + i] = val.lanes[i]; }\n#endif\n}\n", lanes)
 	case "shr":
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( %s v, u32 n, oak_active a ) {\n", vec, member, vec)
 		fmt.Fprintf(&b, "  if (n >= %su) { __builtin_trap(); }\n", bits)
 		// The count is below the lane width here, so narrowing it to the
 		// lane type for SVE's per-lane shift loses nothing.
 		b.WriteString(rvv(fmt.Sprintf("  return __riscv_vsrl_vx_%s(v, (size_t)n, a);\n", sfx), fmt.Sprintf("  return svlsr_%s_z(%s, v, svdup_n_%s((%s)n));\n", elem, pg, elem, elem)))
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = (%s)(v.lanes[i] >> n); }\n  return r;\n#endif\n}\n", vec, elem)
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = (%s)(v.lanes[i] >> n); }\n  return r;\n#endif\n}\n", lanes, vec, elem)
 	case "any", "all":
 		fmt.Fprintf(&b, "static inline Bool oak_simd_%s( %s v, oak_active a ) {\n", member, vec)
 		if op == "any" {
 			b.WriteString(rvv(fmt.Sprintf("  return __riscv_vcpop_m_b%s(__riscv_vmsne_vx_%s_b%s(v, 0, a), a) != 0 ? oak_Bool_True : oak_Bool_False;\n", bits, sfx, bits), fmt.Sprintf("  { svbool_t pg = %s; return svptest_any(pg, svcmpne_n_%s(pg, v, 0)) ? oak_Bool_True : oak_Bool_False; }\n", pg, elem)))
-			b.WriteString("  for (u32 i = 0; i < a; i++) { if (v.lanes[i] != 0) { return oak_Bool_True; } }\n  return oak_Bool_False;\n#endif\n}\n")
+			fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { if (v.lanes[i] != 0) { return oak_Bool_True; } }\n  return oak_Bool_False;\n#endif\n}\n", lanes)
 		} else {
 			b.WriteString(rvv(fmt.Sprintf("  return __riscv_vcpop_m_b%s(__riscv_vmseq_vx_%s_b%s(v, 0, a), a) == 0 ? oak_Bool_True : oak_Bool_False;\n", bits, sfx, bits), fmt.Sprintf("  { svbool_t pg = %s; return svptest_any(pg, svcmpeq_n_%s(pg, v, 0)) ? oak_Bool_False : oak_Bool_True; }\n", pg, elem)))
-			b.WriteString("  for (u32 i = 0; i < a; i++) { if (v.lanes[i] == 0) { return oak_Bool_False; } }\n  return oak_Bool_True;\n#endif\n}\n")
+			fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { if (v.lanes[i] == 0) { return oak_Bool_False; } }\n  return oak_Bool_True;\n#endif\n}\n", lanes)
 		}
 	case "load_masked":
 		// Predicated load (docs/spec/93-simd.md section 4.1): lanes under a
@@ -1205,33 +1209,36 @@ func scalableHelperChain(member, mode string) string {
 		// still lies within the view, so no realization can fault.
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( oak_view_%s v, u32 off, %s m, oak_active a ) {\n", vec, member, elem, vec)
 		b.WriteString("  if ((u64)off + (u64)a > (u64)v.len) { __builtin_trap(); }\n")
-		b.WriteString(rvv(fmt.Sprintf("  return __riscv_vle%s_v_%s_mu(__riscv_vmsne_vx_%s_b%s(m, 0, a), __riscv_vmv_v_x_%s(0, a), v.base + off, a);\n", bits, sfx, sfx, bits, sfx),
-			fmt.Sprintf("  { svbool_t pg = %s; return svld1_%s(svcmpne_n_%s(pg, m, 0), v.base + off); }\n", pg, elem, elem)))
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = m.lanes[i] != 0 ? v.base[off + i] : (%s)0; }\n  return r;\n#endif\n}\n", vec, elem)
+		b.WriteString(rvv(
+			fmt.Sprintf("  if (a == 0) { return __riscv_vmv_v_x_%s(0, 0); }\n  if (v.base == 0) { __builtin_trap(); }\n  return __riscv_vle%s_v_%s_mu(__riscv_vmsne_vx_%s_b%s(m, 0, a), __riscv_vmv_v_x_%s(0, a), v.base + off, a);\n", sfx, bits, sfx, sfx, bits, sfx),
+			fmt.Sprintf("  if (a == 0) { return svdup_n_%s(0); }\n  if (v.base == 0) { __builtin_trap(); }\n  { svbool_t pg = %s; return svld1_%s(svcmpne_n_%s(pg, m, 0), v.base + off); }\n", elem, pg, elem, elem)))
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  if (a == 0) { return r; }\n  if (v.base == 0) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = m.lanes[i] != 0 ? v.base[off + i] : (%s)0; }\n  return r;\n#endif\n}\n", lanes, vec, elem)
 	case "store_masked":
 		// Predicated store: only lanes under a nonzero mask lane are
 		// written; the span keeps its other values.
 		fmt.Fprintf(&b, "static inline void oak_simd_%s( oak_span_%s s, u32 off, %s m, %s val, oak_active a ) {\n", member, elem, vec, vec)
 		b.WriteString("  if ((u64)off + (u64)a > (u64)s.len) { __builtin_trap(); }\n")
+		b.WriteString("  if (a == 0) { return; }\n")
+		b.WriteString("  if (s.base == 0) { __builtin_trap(); }\n")
 		b.WriteString(rvv(fmt.Sprintf("  __riscv_vse%s_v_%s_m(__riscv_vmsne_vx_%s_b%s(m, 0, a), s.base + off, val, a);\n", bits, sfx, sfx, bits),
 			fmt.Sprintf("  { svbool_t pg = %s; svst1_%s(svcmpne_n_%s(pg, m, 0), s.base + off, val); }\n", pg, elem, elem)))
-		b.WriteString("  for (u32 i = 0; i < a; i++) { if (m.lanes[i] != 0) { s.base[off + i] = val.lanes[i]; } }\n#endif\n}\n")
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  for (u32 i = 0; i < a; i++) { if (m.lanes[i] != 0) { s.base[off + i] = val.lanes[i]; } }\n#endif\n}\n", lanes)
 	case "select":
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( %s m, %s x, %s y, oak_active a ) {\n", vec, member, vec, vec, vec)
 		b.WriteString(rvv(fmt.Sprintf("  return __riscv_vmerge_vvm_%s(y, x, __riscv_vmsne_vx_%s_b%s(m, 0, a), a);\n", sfx, sfx, bits),
 			fmt.Sprintf("  { svbool_t pg = %s; return svsel_%s(svcmpne_n_%s(pg, m, 0), x, y); }\n", pg, elem, elem)))
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = m.lanes[i] != 0 ? x.lanes[i] : y.lanes[i]; }\n  return r;\n#endif\n}\n", vec)
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  for (u32 i = 0; i < a; i++) { r.lanes[i] = m.lanes[i] != 0 ? x.lanes[i] : y.lanes[i]; }\n  return r;\n#endif\n}\n", lanes, vec)
 	case "count_nonzero":
 		fmt.Fprintf(&b, "static inline u32 oak_simd_%s( %s m, oak_active a ) {\n", member, vec)
 		b.WriteString(rvv(fmt.Sprintf("  return (u32)__riscv_vcpop_m_b%s(__riscv_vmsne_vx_%s_b%s(m, 0, a), a);\n", bits, sfx, bits),
 			fmt.Sprintf("  { svbool_t pg = %s; return (u32)svcntp_b%s(pg, svcmpne_n_%s(pg, m, 0)); }\n", pg, bits, elem)))
-		b.WriteString("  u32 n = 0;\n  for (u32 i = 0; i < a; i++) { n += m.lanes[i] != 0 ? 1u : 0u; }\n  return n;\n#endif\n}\n")
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  u32 n = 0;\n  for (u32 i = 0; i < a; i++) { n += m.lanes[i] != 0 ? 1u : 0u; }\n  return n;\n#endif\n}\n", lanes)
 	case "reduce_add":
 		// The wrapping sum is associative and commutative, so a tree
 		// reduction is the lane-order sum exactly.
 		fmt.Fprintf(&b, "static inline %s oak_simd_%s( %s v, oak_active a ) {\n", elem, member, vec)
 		b.WriteString(rvv(fmt.Sprintf("  return __riscv_vmv_x_s_%s_%s(__riscv_vredsum_vs_%s_%s(v, __riscv_vmv_v_x_%s(0, 1), a));\n", sfx, elem+"", sfx, sfx, sfx), fmt.Sprintf("  return (%s)svaddv_%s(%s, v);\n", elem, elem, pg)))
-		fmt.Fprintf(&b, "  %s sum = 0;\n  for (u32 i = 0; i < a; i++) { sum = (%s)(sum + v.lanes[i]); }\n  return sum;\n#endif\n}\n", elem, elem)
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s sum = 0;\n  for (u32 i = 0; i < a; i++) { sum = (%s)(sum + v.lanes[i]); }\n  return sum;\n#endif\n}\n", lanes, elem, elem)
 	default:
 		laneExpr, isBinary := simdBinaryOps[op]
 		if compare, isCompare := scalableCompareOps[op]; isCompare {
@@ -1260,7 +1267,7 @@ func scalableHelperChain(member, mode string) string {
 		if strings.Contains(laneCode, "%") {
 			laneCode = fmt.Sprintf(laneExpr, elem)
 		}
-		fmt.Fprintf(&b, "  %s r;\n  for (u32 i = 0; i < a; i++) {\n    %s x = a_.lanes[i]; %s y = b_.lanes[i];\n    r.lanes[i] = %s;\n  }\n  return r;\n#endif\n}\n", vec, elem, elem, laneCode)
+		fmt.Fprintf(&b, "  if (a > %du) { __builtin_trap(); }\n  %s r = {0};\n  for (u32 i = 0; i < a; i++) {\n    %s x = a_.lanes[i]; %s y = b_.lanes[i];\n    r.lanes[i] = %s;\n  }\n  return r;\n#endif\n}\n", lanes, vec, elem, elem, laneCode)
 	}
 	return b.String()
 }

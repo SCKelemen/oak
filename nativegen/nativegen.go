@@ -3064,6 +3064,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if frame > arm64MaxFrame {
 		return nil, 0, 0, unsupported("a frame of %d bytes", frame)
 	}
+	if err := g.checkStackParamOffsets(fn, frame); err != nil {
+		return nil, 0, 0, err
+	}
 	out := &asm.Function{Name: NativeSymbol(fn), Signature: fn, Line: fn.Token.Line, Arch: asm.ArchArm64, Fallback: true, Records: records, ADTs: adts, System: g.system, Tables: tableSizes(g.tables)}
 	facts := editFacts(out)
 	recordFrameObjects(out, g.frameObjects, g.slotMem(0).Offset)
@@ -3076,21 +3079,30 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		prologue = append(prologue, g.ins("sub", sp(), sp(), imm(frame)))
 	}
 	if g.hasCalls {
-		prologue = append(prologue, g.ins("stp", xr(29), xr(30), mem(g.outgoing)))
+		if pairable(mem(g.outgoing)) {
+			prologue = append(prologue, g.ins("stp", xr(29), xr(30), mem(g.outgoing)))
+		} else {
+			prologue = append(prologue, g.ins("str", xr(29), mem(g.outgoing)), g.ins("str", xr(30), mem(g.outgoing+8)))
+		}
 	}
-	// Save the callee-saved registers the variables occupy, in pairs.
+	// Save the callee-saved registers the variables occupy, in pairs while
+	// the offset fits stp's signed 7-bit scaled field (-512..504).
 	for i := 0; i < g.usedCallee; i += 2 {
 		offset := g.saveBase() + int64(8*i)
-		if i+1 < g.usedCallee {
+		if i+1 < g.usedCallee && pairable(mem(offset)) {
 			prologue = append(prologue, g.ins("stp", xr(calleeLow+i), xr(calleeLow+i+1), mem(offset)))
+		} else if i+1 < g.usedCallee {
+			prologue = append(prologue, g.ins("str", xr(calleeLow+i), mem(offset)), g.ins("str", xr(calleeLow+i+1), mem(offset+8)))
 		} else {
 			prologue = append(prologue, g.ins("str", xr(calleeLow+i), mem(offset)))
 		}
 	}
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
-		if i+1 < g.usedCalleeV {
+		if i+1 < g.usedCalleeV && pairable(mem(offset)) {
 			prologue = append(prologue, g.ins("stp", dr(vecCalleeLow+i), dr(vecCalleeLow+i+1), mem(offset)))
+		} else if i+1 < g.usedCalleeV {
+			prologue = append(prologue, g.ins("str", dr(vecCalleeLow+i), mem(offset)), g.ins("str", dr(vecCalleeLow+i+1), mem(offset+8)))
 		} else {
 			prologue = append(prologue, g.ins("str", dr(vecCalleeLow+i), mem(offset)))
 		}
@@ -6613,26 +6625,92 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 	return g.items, nil
 }
 
+func (g *generator) checkStackParamOffsets(fn *ast.FunctionStatement, frame int64) error {
+	for _, p := range fn.Parameters {
+		place, onStack := g.stackParams[p.Name.Value]
+		if !onStack {
+			continue
+		}
+		at := frame + place.Offset
+		if rp, isRecord := g.recordParams[p.Name.Value]; isRecord {
+			maxAt := at
+			if !rp.inPlace && !rp.indirect && rp.regs > 1 {
+				maxAt += int64(8 * (rp.regs - 1))
+			}
+			if maxAt > 32760 {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, maxAt)
+			}
+			continue
+		}
+		if _, isSpan := g.spans[p.Name.Value]; isSpan {
+			if at > 32760 || at+8 > 16380 {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, at+8)
+			}
+			continue
+		}
+		if s, ok := scalarOf(p.Type); ok && (s.isVec || s.isFloat) {
+			maxOff := int64(65520)
+			if !s.isVec {
+				if s.wide() {
+					maxOff = 32760
+				} else {
+					maxOff = 16380
+				}
+			}
+			if at > maxOff {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, at)
+			}
+			continue
+		}
+		s, _ := scalarOf(p.Type)
+		maxOff := int64(16380)
+		switch {
+		case s.isBool || s.bits == 32:
+		case s.bits == 8:
+			maxOff = 4095
+		case s.bits == 16:
+			maxOff = 8190
+		default:
+			maxOff = 32760
+		}
+		if at > maxOff {
+			return unsupported("stack parameter %s at frame offset %d exceeds load immediate", p.Name.Value, at)
+		}
+	}
+	return nil
+}
+
 func (g *generator) releaseFrame() {
 	frame := g.frameSize()
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
-		if i+1 < g.usedCalleeV {
+		if i+1 < g.usedCalleeV && pairable(mem(offset)) {
 			g.emit("ldp", dr(vecCalleeLow+i), dr(vecCalleeLow+i+1), mem(offset))
+		} else if i+1 < g.usedCalleeV {
+			g.emit("ldr", dr(vecCalleeLow+i), mem(offset))
+			g.emit("ldr", dr(vecCalleeLow+i+1), mem(offset+8))
 		} else {
 			g.emit("ldr", dr(vecCalleeLow+i), mem(offset))
 		}
 	}
 	for i := 0; i < g.usedCallee; i += 2 {
 		offset := g.saveBase() + int64(8*i)
-		if i+1 < g.usedCallee {
+		if i+1 < g.usedCallee && pairable(mem(offset)) {
 			g.emit("ldp", xr(calleeLow+i), xr(calleeLow+i+1), mem(offset))
+		} else if i+1 < g.usedCallee {
+			g.emit("ldr", xr(calleeLow+i), mem(offset))
+			g.emit("ldr", xr(calleeLow+i+1), mem(offset+8))
 		} else {
 			g.emit("ldr", xr(calleeLow+i), mem(offset))
 		}
 	}
 	if g.hasCalls {
-		g.emit("ldp", xr(29), xr(30), mem(g.outgoing))
+		if pairable(mem(g.outgoing)) {
+			g.emit("ldp", xr(29), xr(30), mem(g.outgoing))
+		} else {
+			g.emit("ldr", xr(29), mem(g.outgoing))
+			g.emit("ldr", xr(30), mem(g.outgoing+8))
+		}
 	}
 	if frame > 0 {
 		g.emit("add", sp(), sp(), imm(frame))

@@ -13,7 +13,7 @@ import (
 // The dialect is one list, the same for every compiler, and starts none
 // (docs/spec/90-backend.md section 2b).
 func TestSemanticFlags(t *testing.T) {
-	want := []string{"-std=c99", "-ffp-contract=off"}
+	want := []string{"-std=c99", "-ffp-contract=off", "-fno-strict-aliasing"}
 	if got := SemanticFlags(); !slices.Equal(got, want) {
 		t.Fatalf("SemanticFlags() = %v, want %v", got, want)
 	}

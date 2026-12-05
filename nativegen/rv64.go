@@ -463,6 +463,11 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	if frame > rvMaxFrame {
 		return nil, unsupported("a frame of %d bytes", frame)
 	}
+	for _, p := range fn.Parameters {
+		if place, onStack := g.stackParams[p.Name.Value]; onStack && frame+place.Offset > 2047 {
+			return nil, unsupported("stack parameter %s at frame offset %d exceeds the 12-bit load immediate", p.Name.Value, frame+place.Offset)
+		}
+	}
 	out := &asm.Function{Name: NativeSymbolFor(asm.ArchRV64, fn), Signature: fn, Line: fn.Token.Line, Arch: asm.ArchRV64, Fallback: true, Records: records, ADTs: adts, Tables: tableSizes(g.tables)}
 	recordFrameObjects(out, g.frameObjects, g.slotMem(0).Offset)
 	out.ResultSlot = g.returnSlotPlaced
