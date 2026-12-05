@@ -607,6 +607,9 @@ type TypeChecker struct {
 	// package where elaboration renamed it, and rootPackage the path of the
 	// root package, for uniform call syntax (SetPackageRenames).
 	packageRenames map[string]map[string]string
+	// packageUncalled are the names of each package that a call leaves
+	// to the builtin (SetPackageUncalled).
+	packageUncalled map[string]map[string]bool
 	rootPackage    string
 	// packageExports is every loaded package's member table, for uniform
 	// call syntax (docs/spec/10-syntax.md section 13).
@@ -4789,6 +4792,10 @@ func (tc *TypeChecker) uniformCallee(recvType Type, member *ast.Identifier) (str
 		// the form stands for, which such a declaration does not take.
 		if internal, givenUp := tc.gaveUp(site, name); givenUp {
 			found = visible(internal)
+		} else if tc.packageUncalled[site][name] {
+			// The same of a package that is not the root, whose
+			// declaration stands under the package's internal name.
+			found = visible(tc.packageRenames[site][name])
 		}
 	}
 	if found && tc.namedIn(site, callee, name) {
@@ -4844,6 +4851,12 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 	}
 	if renames, elaborated := tc.packageRenames[site]; elaborated {
 		if internal, renamed := renames[name]; renamed {
+			// A declaration of a package under a builtin's name that a
+			// call does not mean leaves the call to the builtin, after a
+			// dot as before one (SetPackageUncalled).
+			if tc.packageUncalled[site][name] {
+				return name
+			}
 			// A declaration that gave the name up is called by it only
 			// where it is a refinement, whose construction a call of
 			// the name is (ast.GivenUpName): beside any other the call is

@@ -240,10 +240,15 @@ func (tc *TypeChecker) IsFunctionTemplate(name string) bool {
 // gives the identifier in such a bracket the value's spelling, as a
 // subscript reads it. Where the bracket holds a type the name is the
 // builtin type, whatever the program declares under it
-// (docs/spec/20-types.md section 11.0c).
+// (docs/spec/20-types.md section 11.0c). A package that is not the root
+// reads its own text the same way: what it declares under a builtin
+// type's name stands under the package's internal name, and the
+// elaborator gave the identifier that spelling (modules.Mangle).
 func writtenWhereATypeStands(arg ast.Expression) {
 	if id, isName := arg.(*ast.Identifier); isName && id != nil {
 		if written, givenUp := ast.GivenUp(id.Value); givenUp && builtinTypeNames[written] {
+			id.Value = written
+		} else if _, written, internal := modules.Demangle(id.Value); internal && builtinTypeNames[written] {
 			id.Value = written
 		}
 	}

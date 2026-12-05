@@ -849,6 +849,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				tc.SetModuleContext(tree.Modules.OpaqueTypes, tree.Modules.Packages)
 				tc.SetPackageExports(tree.Modules.Exports)
 				tc.SetPackageRenames(tree.Modules.Renames, tree.Modules.RootPackage)
+				tc.SetPackageUncalled(tree.Modules.Uncalled)
 				tc.SetSealedOpaque(tree.Modules.SealedOpaque)
 				tc.SetAbstractTypes(tree.Modules.Abstract)
 			}

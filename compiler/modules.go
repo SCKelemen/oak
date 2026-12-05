@@ -201,6 +201,15 @@ type ModuleInfo struct {
 	// here what an identifier of the label's spelling means in the package
 	// of the call (docs/spec/10-syntax.md section 13).
 	Renames map[string]map[string]string
+	// Uncalled are, for each package, the names under which it declares
+	// something that a call does not mean, or imports such a thing by
+	// name, where the name is a builtin's: a type that is no refinement
+	// and a value that holds no function. The root's own are left out:
+	// it gives such a name up. A call of such a name is the builtin's in
+	// the package's own text, as it is in one file, and uniform call
+	// syntax asks here for a label, which is not renamed where it stands
+	// (compiler/builtin_shadow.go, ownReading).
+	Uncalled map[string]map[string]bool
 	// Obligations are the sealed-import member types the type checker must
 	// verify after checking the program.
 	Obligations []typechecker.SignatureObligation
@@ -427,12 +436,15 @@ type loadedPackage struct {
 	// files when the first argument of a generic package is resolved
 	// (importedNamesOf); nil in a package that imports none.
 	imported *importedNames
-	// givenUp are the declarations of the root that took an internal
-	// name because every other text of the program means the language's
-	// by theirs, and what the root's own text means by each
-	// (compiler/builtin_shadow.go, rootReading); nil in any other
-	// package, and in a root that declares none.
-	givenUp   *rootReading
+	// own is the reading of the package's own text: what it declares
+	// under names the language means, and so which identifiers of its
+	// text mean the declaration and which the language's
+	// (compiler/builtin_shadow.go, ownReading). The root's holds the
+	// declarations that took an internal name because every other text
+	// of the program means the language's by theirs; any other
+	// package's holds every declaration under such a name. nil in a
+	// package that declares none.
+	own       *ownReading
 	Bootstrap map[string]*ast.ImportStatement
 	// statements after elaboration, in source order across files
 	Statements []ast.Statement
@@ -1057,7 +1069,7 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 	// Which declarations are refinements is read from every package as
 	// its source writes it, before elaboration gives the names their
 	// internal spellings: an importer asks it of a package that is
-	// elaborated already (meansTheBuiltin).
+	// elaborated already (ownReading.meansTheLanguage).
 	l.refinements = map[string]map[string]bool{}
 	for _, path := range order {
 		pkg := l.packages[path]
@@ -1873,11 +1885,37 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 		}
 		pkg.LayoutNamed = shadowLayoutNamedFunctions(roots)
 	}
+	// The callables a package that is not the root declares at its top,
+	// in any of its files: a binder of function type under such a name
+	// keeps it (shadowCallableBinders).
+	var callables map[string]bool
+	if !pkg.IsRoot {
+		for _, file := range pkg.Files {
+			for _, stmt := range file.Root.Statements {
+				switch decl := stmt.(type) {
+				case *ast.FunctionStatement:
+					if decl.Name != nil && decl.Receiver == nil {
+						if callables == nil {
+							callables = map[string]bool{}
+						}
+						callables[decl.Name.Value] = true
+					}
+				case *ast.VariableDeclaration:
+					if decl.Name != nil && holdsFunction(decl.Type, decl.Value) {
+						if callables == nil {
+							callables = map[string]bool{}
+						}
+						callables[decl.Name.Value] = true
+					}
+				}
+			}
+		}
+	}
 	for _, file := range pkg.Files {
 		// A parameter or a local of function type spelled like a builtin is
 		// what a call of the name means in its function, in any package
 		// (compiler/builtin_shadow.go).
-		shadowCallableBinders(file.Root)
+		shadowCallableBinders(file.Root, callables)
 		// Nor does a body declare a function under the name of a primitive
 		// type. The declaration is read before its tokens are stamped with
 		// their file (elaborate), so the diagnostic is given the file here:
@@ -1912,11 +1950,19 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 				// (compiler/builtin_shadow.go, givenUpName).
 				if internal := givenUpName(stmt); internal != "" {
 					pkg.Renames[name] = internal
-					if pkg.givenUp == nil {
-						pkg.givenUp = &rootReading{}
+					if pkg.own == nil {
+						pkg.own = &ownReading{}
 					}
-					pkg.givenUp.noteGivenUp(stmt)
+					pkg.own.noteGivenUp(stmt)
 				}
+			} else if renamable && languageName(name) {
+				// What a package declares under a name the language
+				// means, by its kind: its own text is read as one file
+				// reads it (ownReading).
+				if pkg.own == nil {
+					pkg.own = &ownReading{}
+				}
+				pkg.own.note(name, stmt)
 			}
 			// A primitive type is in scope in every package, so no package
 			// declares a function of its name.
@@ -2250,30 +2296,35 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		// of the package, no name it imports and no member of the root
 		// takes it (builtinTypesWrittenAlone).
 		builtinAlone, builtinBracketed, builtinCalled := builtinTypesWrittenAlone(file.Root)
-		if pkg.givenUp != nil {
-			pkg.givenUp.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
+		// The places of the file, for the reading of what the package's
+		// own text means by a name the language means: asked for a name
+		// the package declares something under, and for one it imports
+		// by name, with the kinds of the package that declares it
+		// (ownReading). A package that declares and imports none has no
+		// reading, and its file is not read for one.
+		places := pkg.own
+		if places == nil {
+			for _, binding := range pkg.Selective {
+				if owner := l.packages[binding.Path]; owner != nil && owner.own != nil {
+					places = &ownReading{}
+					break
+				}
+			}
 		}
-		// meansTheBuiltin decides, for an identifier that spells a builtin
-		// type, whether the builtin is meant where it stands, as one file
-		// would read it: always where a type stands; in a bracket where
-		// the name in scope is a type; and where it is called, where the
-		// name in scope is a type that is no refinement. The name in
-		// scope is the package's own declaration or the one it imports.
-		meansTheBuiltin := func(id *ast.Identifier) bool {
-			if builtinAlone[id] {
-				return true
+		if places != nil {
+			places.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
+		}
+		// declaredIn is the reading of the package that declares what the
+		// name means in this file: the package's own, or the one a name
+		// it imports by name comes from.
+		declaredIn := func(name string) *ownReading {
+			if binding := pkg.Selective[name]; binding != nil {
+				if owner := l.packages[binding.Path]; owner != nil {
+					return owner.own
+				}
+				return nil
 			}
-			if !builtinBracketed[id] && !builtinCalled[id] {
-				return false
-			}
-			owner := pkg
-			if binding := pkg.Selective[id.Value]; binding != nil {
-				owner = l.packages[binding.Path]
-			}
-			if owner == nil || owner.Exports[id.Value].Kind != modules.KindType {
-				return false
-			}
-			return builtinBracketed[id] || !l.refinements[owner.Path][id.Value]
+			return pkg.own
 		}
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
@@ -2346,16 +2397,18 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				if label || id.Origin == ast.ResolvedIdentifier {
 					return
 				}
-				// A name the root gave up to the other texts of the
-				// program is the root's declaration or the language's by
-				// what one file reads where it stands (rootReading).
-				if pkg.givenUp.gaveUp(id.Value) {
-					if !pkg.givenUp.meansTheLanguage(id) {
-						id.Value = pkg.Renames[id.Value]
-					}
+				// A builtin type's name where a type stands is the
+				// builtin, whatever the file declares or imports under
+				// it.
+				if builtinAlone[id] {
 					return
 				}
-				if meansTheBuiltin(id) {
+				// A name the language means, under which the package
+				// declares something or imports something by name, is the
+				// declaration or the language's by what one file reads
+				// where it stands (ownReading): the root's for a name it
+				// gave up, every other package's for each of its own.
+				if declared := declaredIn(id.Value); declared.declares(id.Value) && places.meansTheLanguage(id, declared) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {
@@ -3277,9 +3330,32 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	}
 	exports := map[string]modules.Exports{}
 	renames := map[string]map[string]string{}
+	uncalled := map[string]map[string]bool{}
 	for path, pkg := range l.packages {
 		exports[path] = pkg.Exports
 		renames[path] = pkg.Renames
+		// The names of the package that a call leaves to the builtin,
+		// after a dot as before one (ownReading.leftToTheBuiltin): its
+		// own, where it is not the root, whose own are asked as the
+		// names it gave up; and in any package the ones it imports by
+		// name, by what the package that declares them says.
+		for name := range pkg.Renames {
+			declared := pkg.own
+			if binding := pkg.Selective[name]; binding != nil {
+				declared = nil
+				if owner := l.packages[binding.Path]; owner != nil && !owner.IsRoot {
+					declared = owner.own
+				}
+			} else if pkg.IsRoot {
+				declared = nil
+			}
+			if declared.leftToTheBuiltin(name) {
+				if uncalled[path] == nil {
+					uncalled[path] = map[string]bool{}
+				}
+				uncalled[path][name] = true
+			}
+		}
 		if len(pkg.LayoutNamed) != 0 {
 			// What a label of that spelling names is the function, as for
 			// a callable spelled like a builtin: the checker is told both.
@@ -3326,7 +3402,7 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		cachedModules = append(cachedModules, cm)
 	}
 	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, Uncalled: uncalled, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
 	// A package is a directory. The root package of one file given alone
 	// is that file (WithFile): the name the emitted C gives a trap in it,
 	// the text a proof is bound to, and the name of what was to be built

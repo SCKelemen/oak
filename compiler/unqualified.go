@@ -364,19 +364,25 @@ func syntaxStructs(v reflect.Value, visit func(reflect.Value)) {
 // One place the parser cannot tell: a single bracket after an expression
 // is a subscript and a type argument alike (`a[i]`, `same[u8](x)`,
 // `size_of[u8]()`). The second set holds an identifier that spells a
-// builtin type and is the whole of such a bracket. Where the name in
-// scope is a type, it is no value that could index anything, so the
-// identifier is a type argument and the builtin; where it is a function
-// or a binding, the identifier is that value. The walk decides by the
-// kind of the member, which it knows.
+// builtin type and is the whole of such a bracket. The bracket of a
+// layout query and of a reinterpreting cast holds a type by its form, and
+// the builtin is meant there. Any other takes the spelling of the
+// declaration in scope, as a subscript reads it, and the checker, which
+// tells a generic function from a value that has elements, gives the
+// builtin's spelling back where the bracket holds a type argument
+// (typechecker, writtenWhereATypeStands).
 //
 // The third set holds an identifier that spells a builtin type and is
 // called (`u8(x)`). A call of a refinement's name is the refinement's
 // construction in every scope (section 12 of that chapter); beside any
-// other declaration of the name the checker finds nothing to construct
-// and takes the builtin's conversion. So the walk renames a called name
-// to the declaration in scope where that is a refinement, or a function,
-// and leaves it where the declaration is a type that is no refinement.
+// other declaration of the name the checker takes the builtin's
+// conversion, where the type has one, and looks the name up where it has
+// none.
+//
+// What an identifier of the second and the third set means beside a
+// declaration of the package, or beside one it imports by name, is the
+// reading's to say, which the root and every other package ask alike
+// (compiler/builtin_shadow.go, ownReading).
 func builtinTypesWrittenAlone(program *ast.Program) (alone, bracketed, called map[*ast.Identifier]bool) {
 	alone, bracketed, called = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
 	var mark func(expr ast.Expression)

@@ -133,13 +133,36 @@ func givenUpName(stmt ast.Statement) string {
 	return ""
 }
 
-// rootReading says, for the identifiers of the root's own text that are
-// spelled like a declaration of the root that gave its name up, which
-// mean the declaration and which the language's.
-type rootReading struct {
-	// types, values and refinements are the names the root gave up, by
-	// what it declares under each.
+// ownReading says what a package's own text means by a name the language
+// means and the package declares something under: the declaration, or the
+// language's. It is what the checker reads in one file, where a
+// declaration keeps its spelling and the checker decides
+// (docs/spec/20-types.md section 11.0c, docs/spec/83-modules.md sections
+// 3.4 and 7). A package's declaration stands in the flat program under
+// another spelling, the root's where it gave the name up and any other
+// package's always, and the identifiers of the package's own text that
+// mean it are given that spelling before the checker runs
+// (compiler/modules.go, elaborate). Which identifiers those are is asked
+// here, by the root and by every other package alike, so that the same
+// text means one thing wherever it stands (library request D103: a walk
+// of its own for the packages read a binding in the bracket of a layout
+// query, and `size_of[i16]()` beside `i16: u32 = 7` was 4 in a package and
+// 2 in one file).
+//
+// The reading has two parts. The kinds, by the name the program wrote,
+// are a package's: what it declares under each name. The places are a
+// file's: where each identifier stands. A name a file imports by name is
+// read at the file's places with the kinds of the package that declares
+// it.
+type ownReading struct {
+	// types, values and refinements are the names the reading answers
+	// for, by what the package declares under each.
 	types, values, refinements map[string]bool
+	// records are the types that are a record or a record composition,
+	// whose name the checker's scope of values holds; callables the
+	// values a call of the name calls, a function or a binding that holds
+	// one; bodied the functions with a body of their own.
+	records, callables, bodied map[string]bool
 	// alone, bracketed and called are the identifiers of one file that
 	// spell a builtin type where a type stands, as the whole of a
 	// bracket, and as the callee of a call (builtinTypesWrittenAlone).
@@ -150,40 +173,119 @@ type rootReading struct {
 	queried, calledByName map[*ast.Identifier]bool
 	// parameters are the identifiers that declare a type parameter.
 	parameters map[*ast.Identifier]bool
+	// stepped are the callees that spell a floating-point intrinsic, and
+	// queries the callees of a layout query and of a reinterpreting
+	// cast: the name before the bracket.
+	stepped, queries map[*ast.Identifier]bool
+	// hidden are the callees whose spelling the function they stand in
+	// binds for itself: a parameter, a local, a function declared in its
+	// body.
+	hidden map[*ast.Identifier]bool
 }
 
-// noteGivenUp records a declaration of the root that gave its name up.
-func (r *rootReading) noteGivenUp(stmt ast.Statement) {
-	internal := givenUpName(stmt)
-	if internal == "" {
-		return
-	}
-	name, _ := ast.GivenUp(internal)
+// languageName reports a name the language means without a declaration,
+// where it is called or where a type stands: a builtin type, a builtin
+// called by its name, a layout query and a floating-point intrinsic. The
+// name of a compiler-known library is not among them (it is read before a
+// dot, and the checker asks its scope).
+func languageName(name string) bool {
+	return typechecker.BuiltinType(name) || typechecker.CallBuiltinName(name) ||
+		typechecker.LayoutQueryName(name) || typechecker.FloatIntrinsicName(name)
+}
+
+// note records what a top-level statement declares under name, the name
+// the program wrote.
+func (r *ownReading) note(name string, stmt ast.Statement) {
 	if r.types == nil {
 		r.types, r.values, r.refinements = map[string]bool{}, map[string]bool{}, map[string]bool{}
+		r.records, r.callables, r.bodied = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
-	if decl, isType := stmt.(*ast.ADTType); isType {
+	switch decl := stmt.(type) {
+	case *ast.ADTType:
 		r.types[name] = true
 		if decl.Refinement != nil {
 			r.refinements[name] = true
+		} else if len(decl.Variants) == 1 && decl.Variants[0] != nil && decl.Variants[0].Literal != nil {
+			r.records[name] = true
 		}
-		return
+	case *ast.FunctionStatement:
+		r.values[name] = true
+		r.callables[name] = true
+		if decl.Body != nil && decl.ExternSymbol == "" {
+			r.bodied[name] = true
+		}
+	case *ast.VariableDeclaration:
+		r.values[name] = true
+		if holdsFunction(decl.Type, decl.Value) {
+			r.callables[name] = true
+		}
 	}
-	r.values[name] = true
 }
 
-// gaveUp reports a name the root gave up.
-func (r *rootReading) gaveUp(name string) bool {
+// noteGivenUp records a declaration of the root that gave its name up.
+func (r *ownReading) noteGivenUp(stmt ast.Statement) {
+	if internal := givenUpName(stmt); internal != "" {
+		name, _ := ast.GivenUp(internal)
+		r.note(name, stmt)
+	}
+}
+
+// declares reports a name the reading answers for: one the root gave up,
+// or one a package that is not the root declares something under.
+func (r *ownReading) declares(name string) bool {
 	return r != nil && (r.types[name] || r.values[name])
 }
 
-// read collects the places of one file of the root that decide what an
-// identifier of a given-up spelling means. alone, bracketed and called
-// are what builtinTypesWrittenAlone gives for the file.
-func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.Identifier]bool) {
+// leftToTheBuiltin reports a name of the package whose call the builtin
+// keeps, before a dot and after one: a declaration under the name of a
+// builtin that a call does not mean, a type that is no refinement and a
+// value that holds no function. The checker asks it for the label of a
+// uniform call, which is not renamed where it stands (typechecker,
+// labelSpelling).
+func (r *ownReading) leftToTheBuiltin(name string) bool {
+	if !r.declares(name) || r.refinements[name] || r.callables[name] {
+		return false
+	}
+	return callReadAsTheBuiltins(name)
+}
+
+// read collects the places of one file that decide what an identifier
+// means. alone, bracketed and called are what builtinTypesWrittenAlone
+// gives for the file.
+func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.Identifier]bool) {
 	r.alone, r.bracketed, r.called = alone, bracketed, called
 	r.queried, r.calledByName = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
 	r.parameters = map[*ast.Identifier]bool{}
+	r.stepped, r.queries = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
+	r.hidden = map[*ast.Identifier]bool{}
+	if file != nil {
+		for _, stmt := range file.Statements {
+			fn, isFunction := stmt.(*ast.FunctionStatement)
+			if !isFunction || fn == nil {
+				continue
+			}
+			// What the function binds for itself, and its callees of
+			// those spellings: a call of a binder is the binder's, and
+			// whether it holds a function is the checker's to say
+			// (typechecker/called_binders.go).
+			binds := map[string]bool{}
+			syntaxStructs(reflect.ValueOf(fn), func(node reflect.Value) {
+				switch node.Type() {
+				case functionParamType, variableDeclType, functionStmtType:
+					if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil {
+						binds[name.Value] = true
+					}
+				}
+			})
+			(&syntaxVisitor{expr: func(slot reflect.Value) {
+				if call, isCall := slot.Interface().(*ast.InvocationExpression); isCall && call != nil {
+					if callee, isName := call.Function.(*ast.Identifier); isName && callee != nil && binds[callee.Value] {
+						r.hidden[callee] = true
+					}
+				}
+			}}).walk(reflect.ValueOf(fn), false)
+		}
+	}
 	syntaxStructs(reflect.ValueOf(file), func(node reflect.Value) {
 		if node.Type() != typeParameterType {
 			return
@@ -203,27 +305,36 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 			if node == nil {
 				return
 			}
-			if callee, isName := node.Function.(*ast.Identifier); isName && callee != nil && typechecker.CallBuiltinName(callee.Value) {
-				r.calledByName[callee] = true
+			if callee, isName := node.Function.(*ast.Identifier); isName && callee != nil {
+				if typechecker.CallBuiltinName(callee.Value) {
+					r.calledByName[callee] = true
+				}
+				if typechecker.FloatIntrinsicName(callee.Value) {
+					r.stepped[callee] = true
+				}
 			}
 		case *ast.IndexExpression:
 			if node == nil || node.Dot {
 				return
 			}
 			query, isName := node.Left.(*ast.Identifier)
-			argument, isArgument := node.Index.(*ast.Identifier)
-			if isName && isArgument && query != nil && argument != nil && (typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
+			if !isName || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
+				return
+			}
+			r.queries[query] = true
+			if argument, isArgument := node.Index.(*ast.Identifier); isArgument && argument != nil {
 				r.queried[argument] = true
 			}
 		}
 	}}).walk(reflect.ValueOf(file), false)
 }
 
-// meansTheLanguage reports whether an identifier of the root that is
-// spelled like a declaration the root gave up means the language's where
-// it stands, and so keeps its spelling. It is what one file reads
-// (docs/spec/20-types.md section 11.0c, docs/spec/83-modules.md section
-// 3.4):
+// meansTheLanguage reports whether an identifier of a file that is
+// spelled like a declaration of declared, the reading of the package
+// that declares it, means the language's where it stands, and so keeps
+// its spelling. r is the reading of the file's own package, which holds
+// the file's places; declared is r itself for a name of the package's
+// own. It is what one file reads:
 //
 //   - where a type stands, and in the bracket of a layout query or of a
 //     reinterpreting cast, the name is the builtin type, beside a type
@@ -233,17 +344,29 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 //     checker, which tells a generic function from a value that has
 //     elements, gives the builtin's back where the bracket holds a type
 //     argument (typechecker, writtenWhereATypeStands);
+//   - the callee of a layout query and of a reinterpreting cast, the name
+//     before the bracket, is the query's and the cast's beside every
+//     declaration but a callable that has no body of its own, or for the
+//     cast any callable, which one file renames whole
+//     (builtinShadowRename);
 //   - called, it is the declaration's where that is a refinement, whose
-//     construction a call is, and the builtin's beside any other type and
-//     beside a value. A builtin type without a constructor (`Bool`,
-//     `never`, `any`) is not called: the name is looked up, and finds the
-//     declaration;
+//     construction a call is, and where it is a function or a binding
+//     that holds one. Beside any other type and beside a value that
+//     holds no function it is the builtin's ("a binding that holds no
+//     function is never called"). A builtin type without a constructor
+//     (`Bool`, `never`, `any`) is not called: the name is looked up, and
+//     finds the declaration. A floating-point intrinsic steps aside for
+//     what the checker's scope of values holds under the name, a value
+//     and the name of a record, and for nothing else
+//     (docs/spec/20-types.md section 11.3.5);
 //   - everywhere else it is the declaration: the name of a record
 //     literal, of a variant's type and of a pattern's type, the base of
 //     an application, and the name read as a value. A binder of the
-//     root's own text under the name is renamed with its uses, so that
-//     what it hides and what it is refused beside stay what they were.
-func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
+//     package's own text under the name is renamed with its uses, so
+//     that what it hides and what it is refused beside stay what they
+//     were; a callee of a spelling that its own function binds goes
+//     with the binder.
+func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) bool {
 	name := id.Value
 	// A type parameter under the name is the parameter in its function,
 	// where a type stands and where the name is called: its declaration
@@ -251,20 +374,41 @@ func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 	if r.parameters[id] {
 		return true
 	}
+	if r.queries[id] {
+		if typechecker.LayoutQueryName(name) {
+			return !declared.callables[name] || declared.bodied[name]
+		}
+		return !declared.callables[name]
+	}
+	// A callee under which its function binds something of its own is
+	// that binder's to answer for, and takes the spelling the binder
+	// takes.
+	if r.hidden[id] {
+		return false
+	}
 	switch {
-	case r.types[name]:
+	case declared.types[name]:
 		if r.alone[id] || r.queried[id] {
 			return true
 		}
 		if r.called[id] || r.calledByName[id] {
-			return !r.refinements[name] && callReadAsTheBuiltins(name)
+			return !declared.refinements[name] && callReadAsTheBuiltins(name)
 		}
-	case r.values[name]:
+		if r.stepped[id] {
+			return !declared.refinements[name] && !declared.records[name]
+		}
+	case declared.values[name]:
 		if r.alone[id] || r.queried[id] {
 			return true
 		}
+		if declared.callables[name] {
+			return false
+		}
 		if r.called[id] {
 			return typechecker.ConstructorTypeName(name)
+		}
+		if r.calledByName[id] {
+			return true
 		}
 	}
 	return false
@@ -402,8 +546,13 @@ func holdsFunction(annotation, value ast.Expression) bool {
 
 // shadowCallableBinders renames, in each function of the root, the
 // parameters and locals of function type that are spelled like a builtin:
-// the binder and every use of the name in that function.
-func shadowCallableBinders(root *ast.Program) {
+// the binder and every use of the name in that function. declared are the
+// callables a package that is not the root declares at its top: a binder
+// of such a spelling is left, and takes the package's internal name with
+// its uses (compiler/modules.go, elaborate), so that it stands under the
+// name of the package's callable and is refused as a second declaration
+// of it, as one file refuses it, where both take the spelling above.
+func shadowCallableBinders(root *ast.Program, declared map[string]bool) {
 	if root == nil {
 		return
 	}
@@ -414,7 +563,7 @@ func shadowCallableBinders(root *ast.Program) {
 		}
 		renames := map[string]string{}
 		note := func(name *ast.Identifier, annotation, value ast.Expression) {
-			if name != nil && holdsFunction(annotation, value) && calledLikeBuiltin(name.Value, false) {
+			if name != nil && holdsFunction(annotation, value) && calledLikeBuiltin(name.Value, false) && !declared[name.Value] {
 				renames[name.Value] = ast.BuiltinShadowName(name.Value)
 			}
 		}
@@ -615,7 +764,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 	// The types and the values that give their names up to the other
 	// texts of the program, which for a single file are the spliced
 	// library and what a generator writes (rootReading).
-	reading := &rootReading{}
+	reading := &ownReading{}
 	var diags []*diagnostic.Diagnostic
 	for _, stmt := range root.Statements {
 		if internal := builtinShadowRename(stmt); internal != "" {
@@ -632,7 +781,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 		}
 	}
 	diags = append(diags, constructorNamesInBodies(root)...)
-	shadowCallableBinders(root)
+	shadowCallableBinders(root, nil)
 	shadowLayoutNamedFunctions([]*ast.Program{root})
 	if len(renames) == 0 {
 		return diags
@@ -650,7 +799,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 			if label {
 				return
 			}
-			if reading.gaveUp(id.Value) && reading.meansTheLanguage(id) {
+			if reading.declares(id.Value) && reading.meansTheLanguage(id, reading) {
 				return
 			}
 			if internal, renamed := renames[id.Value]; renamed {
