@@ -467,7 +467,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		finishLines()
 		lineOf, since = item.name, len(diagnostics)
 		if item.jobIndex < 0 {
-			line := diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason))
+			line := leftToC(item.name, item.fallbackReason)
 			if item.unselected {
 				nameBesideSpelling(line, item.name)
 			}
@@ -495,7 +495,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		if job.err != nil {
 			if _, outside := job.err.(nativegen.Unsupported); outside {
-				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%v)", fn.Name.Value, job.err)))
+				diagnostics = append(diagnostics, leftToC(fn.Name.Value, job.err.Error()))
 				result.Fallbacks[fn.Name.Value] = job.err.Error()
 				continue
 			}
@@ -513,6 +513,15 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			for _, finding := range job.validation.Findings {
 				diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: the checker refuses the lowering of %s: %s", fn.Name.Value, finding)))
 			}
+			continue
+		}
+		// A unit the verifier declined because it could not type the body
+		// is left to the C backend: the lane lowered it at types nothing
+		// checked (asm.UntypedBody).
+		if reason, untyped := asm.UntypedBody(job.proof); untyped {
+			because := "the verifier does not type its body: " + reason
+			diagnostics = append(diagnostics, leftToC(fn.Name.Value, because))
+			result.Fallbacks[fn.Name.Value] = because
 			continue
 		}
 		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
@@ -595,7 +604,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			demoted := false
 			for _, callee := range nativegen.VectorCallees(fn, functions) {
 				if target := functions[callee]; target != nil && !target.NativeBacked {
-					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (it passes vectors to %s, which the C backend realizes)", fn.Name.Value, callee)))
+					diagnostics = append(diagnostics, leftToC(fn.Name.Value, fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)))
 					tellUnitApart(diagnostics[len(diagnostics)-1:], fn.Name.Value, printed)
 					result.Fallbacks[fn.Name.Value] = fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)
 					delete(result.Verdicts, fn.Name.Value)
@@ -1535,4 +1544,11 @@ func nativeUnitName(name string) string {
 		return local
 	}
 	return module + "__" + local
+}
+
+// leftToC is the line of a function the native backend leaves to the C
+// backend, with the reason: one construction for every such reason, so
+// the lines read alike and the lane's log has one place that writes them.
+func leftToC(name, reason string) *diagnostic.Diagnostic {
+	return diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", name, reason))
 }

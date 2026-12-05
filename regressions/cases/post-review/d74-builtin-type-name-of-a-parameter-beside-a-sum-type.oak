@@ -1,0 +1,31 @@
+// Where a type is written, a builtin's name is the builtin, whatever the
+// program declares under it: with a sum type named `uint`, the parameter
+// `f: uint` is a uint, and the caller passes it 4000000000. Found after
+// the review: the native backend resolved the name through the program's
+// declarations, so `f` was the sum type, sixteen bytes in two registers,
+// and `g` was taken from the register after them; the verifier read the
+// same declaration and proved the unit. Called from a function the C
+// backend keeps (`main`, for its local of a function type), `second`
+// returned what that register held: 7 where every other build has 42
+// (docs/spec/94-assembler.md section 9, "A builtin type's name where a
+// type is written"). A function with a value of such a type is left to
+// the C backend.
+// finding: library-language-requests-2026-11 D74
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/native-lays-out-a-builtins-name-as-the-declaration
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+uint: type =
+  | A: u64
+  | B: u8
+
+seven: (v: u64): u64 = v + 7
+
+pub second: (f: uint, g: u64): u64 = g
+
+main: (): i32 {
+  mark: (u64) -> u64 = seven
+  second(4000000000, 35 + mark(0)) == 42 ? 42 | 7
+}

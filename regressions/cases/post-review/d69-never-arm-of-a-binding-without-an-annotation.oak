@@ -1,0 +1,36 @@
+// An arm that makes no value, in a match that no position types, stands
+// where the other arms give the match its type
+// (docs/spec/20-types.md section 3): the value of a binding without an
+// annotation, of a block that is such an arm, of a conditional that a
+// match inspects, and one whose field is read. Found after the review:
+// `oak vet` accepted each and every build stopped in the C compiler
+// ("incompatible operand types ('int' and 'oak_Pair')").
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/untyped/n1-untyped-declaration.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Pair: type = struct { a: u32, b: u32 }
+
+Kept: type = Nothing | Held: Pair
+
+stop: (): never = stop()
+
+rd: (v: Pair): u32 effects { } = v.a + v.b
+
+f: (o: Kept, k: u32): u32 {
+  x := k > 200 ? stop() | Pair { a: k, b: 0 }
+  y := k > 200 ? { z := k + 1; stop() } | Pair { a: 0, b: 0 }
+  w: u32 = (k > 200 ? stop() | o) ? .Held(h) => rd(h) | .Nothing => 0
+  rd(x) + rd(y) + w + (k > 200 ? stop() | Pair { a: 0, b: 0 }).a
+}
+
+gives: theorem () { f(.Nothing, 42) == 42 }
+
+misses: theorem () { f(.Nothing, 42) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Nothing, 42)))

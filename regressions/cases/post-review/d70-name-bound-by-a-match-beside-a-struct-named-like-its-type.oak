@@ -1,0 +1,24 @@
+// The name a match binds to a value of a builtin type is a value of that
+// type beside a struct declared under the type's name too
+// (docs/spec/20-types.md section 11.0c). Found after the review: the C
+// backend declared the bound name with the struct's type, `oak vet`
+// accepted, and every build stopped in the C compiler ("initializing
+// 'oak_f32' (aka 'struct oak_f32') with an expression of incompatible
+// type").
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+f32: type = struct { a: u32 }
+
+row: (): Bool {
+  k: f32 = 1.5
+  k ? n => (n == 1.5)
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

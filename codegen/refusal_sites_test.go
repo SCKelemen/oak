@@ -149,6 +149,7 @@ var emitterErrors = map[string]refusalPlace{
 	"error[%s]: %s%s":                                               {1, refusedFirst, "OAK-T0501, and OAK-F0114 for a target constant: the one error of every refusal of a global (refuseGlobal). The last gate comes first for an initializer that is no constant, for a binding without a type, and for a constant initializer the generator has no value for (OAK_GLOBAL_INITIALIZER_NOT_FOLDED)"},
 	"internal error: the sequencing pass took the name of the form": {1, notReached, "the sequencing pass reads the names of forms from one table (TestNameOfALibraryFormIsNoOperand, TestHeldFormNameIsRefused)"},
 	"the exported surface names a type without a C representation":  {1, refusedFirst, "OAK-F0109"},
+	"does not return, and it stands where a value of type":          {1, refusedFirst, "OAK-T0000, OAK-T0901, OAK-F0113: a position that expects a type no annotation spells takes no expression of type never. A Buffer and an Atomic cell take their value from no expression, a c.Fn is initialized by c.fn_at alone, and a record no declaration names is no value of a compiled lane (docs/spec/90-backend.md section 5b)"},
 }
 
 // cStageChecks records what the C stage of the compilation refuses by

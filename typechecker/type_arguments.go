@@ -125,6 +125,20 @@ func BuiltinTypeName(name string) bool {
 	return namesWithoutDeclaration[name]
 }
 
+// BuiltinType reports whether name, written alone where a type stands, is
+// a builtin type: one of the names the resolver asks before it asks the
+// declarations of the program (parseTypeExpression). A program may declare
+// a type under such a name, and the name written as a type is the builtin
+// all the same (docs/spec/20-types.md section 11.0c; whether a declaration
+// may take such a name is not settled). A stage that places or spells a
+// type by the name it is written with asks here before it looks for a
+// declaration of the name, so that it reads what the checker read: the
+// layout model (compiler/layout_queries.go) and the C backend's placement
+// of a field and of a payload (codegen/records.go).
+func BuiltinType(name string) bool {
+	return builtinTypeNames[name]
+}
+
 // collectDeclaredTypeParameters records the parameters of every type the
 // program declares. It runs after region erasure and after generic
 // refinements are specialized, so a region-carrying record is recorded with

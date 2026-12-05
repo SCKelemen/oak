@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 )
 
@@ -46,8 +47,8 @@ func TestE2EKernelHelperNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"plus", "minus", "thread", "thread_u", "apply__f__plus", "apply__f__minus"} {
-		if strings.Count(result.Source, "static inline float oak_helper__"+name+"(") != 1 {
+	for _, name := range []string{metal.Helper("plus"), metal.Helper("minus"), metal.Helper("thread"), metal.Helper("thread_"), metal.Helper("apply") + "__f__plus", metal.Helper("apply") + "__f__minus"} {
+		if strings.Count(result.Source, "static inline float "+name+"(") != 1 {
 			t.Errorf("helper %s must have one private definition", name)
 		}
 	}

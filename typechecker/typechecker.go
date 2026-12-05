@@ -568,7 +568,10 @@ type TypeChecker struct {
 	// operatorBindings maps "TypeName SYM" to the function an operator
 	// declaration bound (docs/spec/10-syntax.md section 14), and
 	// operatorCalls records, position-keyed by the operator token, the
-	// callee of every infix expression that resolved through a binding.
+	// callee of every infix expression that resolved through a binding,
+	// and operatorCallBindings what that call is a call of, as the call
+	// written by the program would be bound: the function of the package,
+	// or the function's own call.
 	operatorBindings map[string]string
 	operatorLaws     []OperatorLaw
 	lawLowerings     []LawLowering
@@ -597,8 +600,9 @@ type TypeChecker struct {
 	// custodyInitializer is the custody transition call currently checked
 	// as a Buffer declaration's initializer, the one position such a call
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
-	custodyInitializer ast.Expression
-	operatorCalls      map[tokenKey]string
+	custodyInitializer   ast.Expression
+	operatorCalls        map[tokenKey]string
+	operatorCallBindings map[tokenKey]ast.CallBinding
 	// packageRenames is what an unqualified name means in each loaded
 	// package where elaboration renamed it, and rootPackage the path of the
 	// root package, for uniform call syntax (SetPackageRenames).
@@ -757,6 +761,10 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
+	// neverFlows records, by position, the type each expression of type
+	// never was expected at where that is another type: what its position
+	// holds, which a lane cannot read off the expression (never_flow.go).
+	neverFlows map[tokenKey]Type
 	// intDefaults holds the literals the checker last gave the type int
 	// because no context types them, and that int does not hold, until
 	// they are reported; intDefaultsReported the places already reported
@@ -802,6 +810,10 @@ type TypeChecker struct {
 	// is told about them (narrowing.go).
 	endedNarrowings []endedNarrowing
 	widenedBindings map[string]endedNarrowing
+	// callable is the function whose body is being checked, with the
+	// result its declaration gave it: what a `try` in the body leaves it
+	// with (propagation.go).
+	callable callable
 	// instanceBodies counts the functions being checked that are
 	// instances of a generic function: the copies this checker makes,
 	// and the ones a validating checker is handed by name
@@ -1755,6 +1767,16 @@ func (tc *TypeChecker) OperatorCallee(tok token.Token) (string, bool) {
 	return callee, ok
 }
 
+// OperatorCallBinding reports what the call that an infix expression at
+// tok denotes is a call of: the binding the checker would write on
+// `callee(left, right)` written there by the program
+// (docs/spec/83-modules.md section 3.4). The elaboration that rewrites the
+// expression into that call writes the binding on it, so the call reaches
+// every reader bound, like any call the checker typed.
+func (tc *TypeChecker) OperatorCallBinding(tok token.Token) ast.CallBinding {
+	return tc.operatorCallBindings[positionKey(tok)]
+}
+
 // checkOperatorCall checks `left SYM right` as the call callee(left, right)
 // and records it for rewriting.
 func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee string, leftType Type) Type {
@@ -1791,6 +1813,23 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.operatorCalls = make(map[tokenKey]string)
 	}
 	tc.operatorCalls[positionKey(expr.Token)] = callee
+	// What the call is a call of, decided as for a call the program
+	// writes (checkInvocationExpression): the function of the package that the name
+	// resolves to, or the function's own call where the operator stands in
+	// the body of the function it is bound to.
+	binding := ast.CallUnresolved
+	if tc.globalEnv != nil {
+		if top, _ := tc.globalEnv.Get(callee); top == scheme {
+			binding = ast.CallPackageBinding
+		}
+	}
+	if scheme == tc.selfSignature {
+		binding = ast.CallSelf
+	}
+	if tc.operatorCallBindings == nil {
+		tc.operatorCallBindings = make(map[tokenKey]ast.CallBinding)
+	}
+	tc.operatorCallBindings[positionKey(expr.Token)] = binding
 	if len(tc.globalIndexNames) > 0 {
 		tc.killFacts(tc.globalIndexNames)
 	}
@@ -2266,6 +2305,10 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 				tc.expressionTypes[positionKey(tok)] = result
 			}
 		}
+		// An expression that does not return stands where a value is
+		// expected: what the position holds is recorded with it
+		// (never_flow.go).
+		tc.noteNeverFlow(expr, result, expectedType)
 	}()
 	var expected Type
 	if len(expectedType) > 0 {
@@ -3211,9 +3254,13 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	outerFacts := tc.enterCallableFacts(fn.Parameters, paramTypes)
 	var returnType Type
 	if typed {
+		outerCallable := tc.enterCallable(declaredReturn)
 		returnType = tc.checkBlockExpression(fn.Body, declaredReturn)
+		tc.callable = outerCallable
 	} else {
+		outerCallable := tc.enterCallable(nil)
 		returnType = tc.checkBlockExpression(fn.Body)
+		tc.callable = outerCallable
 	}
 	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
@@ -3776,6 +3823,11 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// unified first; ordinary Oak assignability remains the fallback for concrete
 	// types (for example, numeric widening).
 	argTypes := make([]Type, len(expr.Arguments))
+	// parameterTypes are the types the arguments are held to, as the
+	// function declares them: an argument that does not return stands
+	// where a value of that type would, under what the whole call binds
+	// (never_flow.go).
+	parameterTypes := make([]Type, len(expr.Arguments))
 	bindings := make(Substitution)
 	unifier := NewUnifier()
 	validCall := !tc.hasErrorsSince(beforeCall)
@@ -3811,6 +3863,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		} else {
 			parameterType = fnType.Parameters[pos]
 		}
+		parameterTypes[i] = parameterType
 		expectedType := bindings.Apply(parameterType)
 		argType, held := tc.receiverType(arg, expectedType)
 		if !held {
@@ -3886,6 +3939,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// use only after the entire call, including constraints, succeeds.
 	if validCall {
 		tc.stageMonomorphicBindings(bindings)
+	}
+
+	for i, arg := range expr.Arguments {
+		if parameterTypes[i] != nil {
+			tc.noteNeverArgument(arg, argTypes[i], bindings.Apply(parameterTypes[i]))
+		}
 	}
 
 	result = bindings.Apply(fnType.ReturnType)
@@ -4868,6 +4927,9 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		if !tc.isAssignable(argType, expectedType) {
 			tc.addCodedError(arg, CodeTypeMismatch, "method %s argument %d: expected %s, got %s", methodName, i+1, expectedType, argType)
 		}
+		// The argument was checked against nothing: one that does not
+		// return stands where the parameter's value would (never_flow.go).
+		tc.noteNeverArgument(arg, argType, expectedType)
 	}
 
 	if len(tc.globalIndexNames) > 0 {
@@ -5030,6 +5092,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	if len(expectedType) > 0 {
 		expected = expectedType[0]
 	}
+	reported := len(tc.Diagnostics())
 	scrutineeType := tc.checkExpression(expr.Scrutinee)
 	if scrutineeType == nil {
 		return nil
@@ -5039,9 +5102,14 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		return nil
 	}
 	// No position types the value a match inspects: a constructor written
-	// there takes no instantiation (inferred_arguments.go).
-	tc.requireDeterminedArguments(expr.Scrutinee, "match scrutinee", scrutineeType, nil)
-	tc.requireTypedAccessor(expr.Scrutinee, "match scrutinee", scrutineeType)
+	// there takes no instantiation (inferred_arguments.go). The value a
+	// `try` inspects is its operand (propagation.go).
+	inspected := "match scrutinee"
+	if expr.Try.Lowered() {
+		inspected = "try operand"
+	}
+	tc.requireDeterminedArguments(expr.Scrutinee, inspected, scrutineeType, nil)
+	tc.requireTypedAccessor(expr.Scrutinee, inspected, scrutineeType)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5057,6 +5125,14 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	}
 
 	analysis := tc.analyzeMatch(expr, scrutineeType)
+	// A match that stands for a `try` is the lowering's text: what the
+	// function's result and the operand are is judged before its arms
+	// are read, and said at the `try` (propagation.go).
+	if expr.Try.Lowered() && !tc.tryPropagates(expr, scrutineeType, analysis, tc.hasErrorsSince(reported)) {
+		// The value of the block is the function's result all the same:
+		// what holds the try has nothing more to say.
+		return tc.callable.result
+	}
 	tc.emitMatchAnalysisDiagnostics(expr, analysis)
 
 	// Every arm is checked. An arm the analysis rules out (a redundant
@@ -5069,6 +5145,10 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
 	var waiting []armScope
+	// makeNoValue are the bodies of the arms that count and are of type
+	// never: where no position types the match, they stand where the
+	// other arms put a value (never_flow.go).
+	var makeNoValue []ast.Expression
 	for armIndex, arm := range expr.Arms {
 		// Create a new scoped environment for this match arm to support type narrowing
 		armEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -5119,6 +5199,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		armType := tc.checkArmBody(expr, armScope{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		armTypes = append(armTypes, armType)
+		if _, never := armType.(*NeverType); never {
+			makeNoValue = append(makeNoValue, arm.Body)
+		}
 
 		// Restore environment
 		tc.env = oldEnv
@@ -5135,6 +5218,15 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.env = outer
 	}
 	tc.restoreDead(armsAfter)
+	if expected == nil && !statementPosition {
+		// The match is a value of the type its other arms give it: an
+		// arm that makes none stands where that value would.
+		if into := valueTypeOfArms(returnType); into != nil {
+			for _, body := range makeNoValue {
+				tc.noteNeverFlowInto(body, into)
+			}
+		}
+	}
 
 	// Expected typing keeps branch-local widening, shape satisfaction, and
 	// never elimination out of the runtime representation. A mismatch already
@@ -6520,6 +6612,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Parse return type
 	returnType := tc.parseTypeExpressionInEnv(stmt.ReturnType, funcEnv)
+	// The result as the declaration gave it: nil where it gave none, or
+	// one that did not resolve and has said why (propagation.go).
+	declaredResult := returnType
 	if returnType == nil {
 		returnType = &UnitType{}
 	}
@@ -6568,7 +6663,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
 	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
+	outerCallable := tc.enterCallable(declaredResult)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
+	tc.callable = outerCallable
 	tc.selfSignature = outerSelf
 	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth

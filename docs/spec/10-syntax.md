@@ -166,10 +166,50 @@ hex_encode: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, EncodingError] {
 ```
 
 Which pair of variants is meant is read from the function's declared
-return type, `Result[…]` or `Option[…]` — the same fact that makes the
-re-raise well typed: an `Option` operand in a `Result` function is a type
-error at the generated arm, and so is an operand whose error type differs
-from the function's. The form is legal only where the block's value is
+return type, `Result[…]` or `Option[…]`, as it is spelled. What the name
+spelled there is, and what the operand is, the type checker decides, where
+it resolves both and before it reads the arms of the match
+(`typechecker/propagation.go`), by asking what the arms need:
+
+- the function's result is a sum type with the variant the `try` leaves
+  the function with, carrying a payload for `Err` and none for `None`
+  (and, for `try e` as a block's value, the variant `Ok` or `Some` with a
+  payload);
+- the operand is a sum type with the two variants of the pair and no
+  third that a value of its type can be, `Ok` or `Some` carrying a
+  payload and the other carrying one or none as the pair has it;
+- what the operand's `Err` carries flows to what the `Err` of the
+  function's result carries (and the payloads of `Ok` or `Some` likewise,
+  for `try e` as a block's value).
+
+A `try` that does not meet this is refused once, at the `try`, with
+`OAK-M0402`, in terms of the program's types: an `Option` operand in a
+`Result` function is `try: the operand's type Option[u32] has no variant
+Ok and no variant Err: its variants are Some and None`, and an operand
+whose error type differs from the function's is `try: the operand's Err
+carries Fault, and the Err of the function's result Result[u32, Other]
+carries Other`. The arms of the match are the lowering's and not the
+program's, so the warnings for an arm that is ruled out (`OAK-T0202`,
+`OAK-T0203`, `35-pattern-analysis.md` §10) are not issued for them: a
+`try` whose operand cannot be the `Err` where it stands has no arm that
+the program could remove.
+
+A name that no declaration of a type has is no type, and nothing is
+judged of it. It is reported where it is written (`unknown type
+Option`), and the `try` says of it what every other use of the name
+says, `ADT type Option not found` (`OAK-T1002`): a file of a package
+that is checked without the file that declares its `Result` is told of
+the name, and not that a type which is not there "is not a sum type".
+
+Found after the review (requests note, D69). The arms were read as the
+program's own, and each of these was refused in words about a match the
+program does not hold: `variant None not found in ADT Option` for a
+program's `Option` with the variants `Present` and `Absent`, `match is
+not exhaustive` for a `Result` with a third variant, `variant pattern
+used on non-ADT type` for a record under the name, `variant Err payload:
+expected u8, got u32` for the two error types.
+
+The form is legal only where the block's value is
 the function's result: the body, and a block that is the tail expression
 of such a block (the arms of a tail `?`; a bare nested `{ … }` is a
 statement whose value is `()`, not a tail expression). Anywhere else the re-raise would
@@ -196,7 +236,21 @@ generated binders are `oak_try_err_N` and `oak_try_ok_N`, numbered per
 declaration; a program that spells the same name is not captured, since
 the arm reads only the binder it declares. There is no `try` for a function
 returning anything else, and no non-local exit: the constitution's rule
-that a result is the only way out stands (`85-discipline.md` §3a).
+that a result is the only way out stands (`85-discipline.md` §3a). A `try`
+in a function whose result is written otherwise is `OAK-M0401`, and the
+diagnostic says what the result is written as (`the function's result is
+written Maybe`), or that the function declares none.
+
+**Not settled** (road map, question 65): whether a program may declare a
+type named `Result` or `Option` of its own. The implementation accepts
+the declaration in a program that does not import the library's, and a
+`try` in a function whose result is spelled with the name is judged as
+above, by what the type is: a program's `Result[A, E]: type = | Ok: A |
+Err: E` propagates, whatever the order of its variants and the order or
+the number of its parameters, and so does an operand of another sum type
+that has the two variants. One with other variants, a third variant, an
+`Err` that carries nothing, a record or an alias under the name is
+`OAK-M0402`.
 
 **Lean** (`Oak.Propagation`): the lowered match is bind on `Except` and
 on `Option` (`tryResult_eq_bind`, `tryOption_eq_bind`); the re-raise
@@ -1289,6 +1343,17 @@ spelled-out call, whose diagnostics name `add`. Nothing is dispatched and
 nothing is hidden: every `+` on a `Vec` names one function a reader can
 find in the package that declares `Vec` (`00-constitution.md`, no hidden
 work).
+
+The function may be named like a compiler builtin, where a declaration
+of the package may take such a name (`83-modules.md` §3.4): `operator(+)
+fma: (a: Vec, b: Vec): Vec`. `a + b` is then the call of that function
+and never of the builtin, in every lane, as `fma(a, b)` written there by
+the program is. The call the elaboration writes carries what the checker
+resolved the operator to, a function of the package or the function's
+own call, like a call the checker typed (`90-backend.md` §5b), so no
+stage behind the checker reads it by its spelling. The name of a
+primitive type is not such a name: a function `u32` is refused
+(`OAK-T1003`), bound to an operator or not.
 
 Rules:
 

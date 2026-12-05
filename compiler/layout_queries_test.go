@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -163,6 +164,57 @@ func TestLayoutModelMachineSizedPrimitives(t *testing.T) {
 			}
 			if fmt.Sprint(got) != fmt.Sprint(c.want) {
 				t.Fatalf("answers:\n got %v\nwant %v", got, c.want)
+			}
+		})
+	}
+}
+
+// The C backend writes a layout query over a name of the target's width
+// through the fixed-width name the checker reads it as, so the built program
+// returns the number the layout model answers and a static_assert decides
+// (docs/spec/20-types.md section 11.0c; requests note, D70). Written by its
+// Oak spelling, `size_of[uint]()` passed `oak vet` and stopped every build in
+// the C compiler: C has no type `uint`, `uptr` or `ptr`, and `size_of[int]()`
+// built only because C has a type of that name.
+func TestTheCBackendWritesAMachineSizedQueryAsTheModelAnswersIt(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		int, ptr int
+		written  map[string]string
+	}{
+		{"LP64", 32, 64, map[string]string{"int": "i32", "uint": "u32", "ptr": "i64", "uptr": "u64"}},
+		{"ILP32", 32, 32, map[string]string{"int": "i32", "uint": "u32", "ptr": "i32", "uptr": "u32"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, name := range []string{"int", "uint", "ptr", "uptr"} {
+				src := fmt.Sprintf("pub ask: (): u32 = size_of[%s]() + align_of[%s]()\nmain: (): i32 = 0\n", name, name)
+				model, err := New().WithSource("query.oak", src).WithPlatformSizes(c.int, c.ptr).Check().Get()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				fixed := c.written[name]
+				placement := semir.FieldRepresentations[fixed]
+				answered := map[string]uint32{}
+				for _, entry := range model.TypeChecker.AnsweredLayoutQueries() {
+					answered[entry.Query.Kind] = entry.Query.Value
+				}
+				if answered["size_of"] != placement.Size || answered["align_of"] != placement.Alignment {
+					t.Errorf("%s: the model answers size %d and alignment %d, and %s is %d at %d", name, answered["size_of"], answered["align_of"], fixed, placement.Size, placement.Alignment)
+				}
+				emitted, err := New().WithSource("query.oak", src).WithPlatformSizes(c.int, c.ptr).EmitC().Get()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				for _, want := range []string{"((u32)sizeof(" + fixed + "))", "((u32)_Alignof(" + fixed + "))"} {
+					if !strings.Contains(emitted, want) {
+						t.Errorf("%s: the emitted C has no %s", name, want)
+					}
+				}
+				for _, spelled := range []string{"((u32)sizeof(" + name + "))", "((u32)_Alignof(" + name + "))"} {
+					if strings.Contains(emitted, spelled) {
+						t.Errorf("%s: the emitted C writes the query by its Oak spelling: %s", name, spelled)
+					}
+				}
 			}
 		})
 	}

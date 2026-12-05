@@ -1,0 +1,29 @@
+// Where a type is written, a name of a builtin type is the builtin, whatever
+// the program declares under it (docs/spec/20-types.md section 11.0c). The
+// field `held: int` is the builtin `int` with and without `int: type = i64`
+// above it, and a record with such a field has no layout
+// (docs/spec/40-records.md section 6): the names of the target's width have
+// no established placement. Found after the review: `oak vet` accepted the
+// program, and every build stopped in the C compiler on the layout agreement
+// ("'oak_layout_size_Record' declared as an array with a negative size"). The
+// member was the builtin's, four bytes, and the numbers of the agreement were
+// those of the declared type, sixteen. The interpreter has no layout to ask,
+// so `oak prove` decides the theorem.
+// probe: fixes/probes/batch10/callee-by-binding/rows/A1-alias-named-int-in-a-field.oak
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/left-probes/l2-alias-declared-under-a-machine-sized-name.oak
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: reject OAK-R0305
+// prove: decided kept
+int: type = i64
+
+Record: type = struct { held: int, other: u32 }
+
+row: (): Bool {
+  r: Record = Record { held: 7, other: 1 }
+  r.held == 7
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

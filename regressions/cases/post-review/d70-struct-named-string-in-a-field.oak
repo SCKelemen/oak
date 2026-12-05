@@ -1,0 +1,18 @@
+// A field annotated `string` is the builtin string beside a struct
+// declared under that name (docs/spec/20-types.md section 11.0c), and a
+// record with a string field has no layout
+// (docs/spec/40-records.md section 6). Found after the review: with the
+// struct above it, `oak vet` accepted the record, placed by the struct's
+// four bytes, and every build stopped in the C compiler on the layout
+// agreement ("'oak_layout_size_Record' declared as an array with a
+// negative size"), since the member was a string. `string` is not among
+// the spellings of the table of D70, whose rows store a value in the
+// position: a field of a string holds no literal.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: reject OAK-R0305
+string: type = struct { a: u32 }
+
+Record: type = struct { name: string, n: u32 }
+
+main: (): i32 = 42

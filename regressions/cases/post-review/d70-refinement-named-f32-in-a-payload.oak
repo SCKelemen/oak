@@ -1,0 +1,24 @@
+// A payload annotated `f32` is a float beside a refinement declared under
+// that name over an integer (docs/spec/20-types.md section 11.0c). Found
+// after the review: the C backend placed the payload as the refinement's
+// base, eight bytes, while the member was an `f32`, and every build stopped
+// in the C compiler on the union's layout agreement.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+f32: type = u64 where value > 5
+
+Carrier: type = Nothing | Holds: f32
+
+row: (): Bool {
+  s: Carrier = .Holds(1.5)
+  s ? .Holds(h) => (h == 1.5 && u32_bits_f32(h) == 1069547520) | .Nothing => false
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

@@ -1,0 +1,20 @@
+// A `try` has an arm for each of the two variants its function's result
+// names and none for a third (docs/spec/10-syntax.md section 2d): an
+// operand of the program's own `Result` with the variant `Later` is
+// refused at the `try`, which names the type and the variant
+// (OAK-M0402). Found after the review: the refusal was "match is not
+// exhaustive" (OAK-T0201), of a match the program does not hold.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/trytable/own-result-third-variant.function.oak
+// frontend: reject OAK-M0402
+Result[A, E]: type = | Ok: A | Err: E | Later
+
+half: (n: u32): Result[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+
+f: (n: u32): Result[u32, u32] {
+  q: u32 = try half(n)
+  .Ok(q + 1)
+}
+
+main: (): i32 = f(82) ? | .Ok(v) => i32(u8_trunc_u32(v)) | .Err(e) => 1 | .Later => 3

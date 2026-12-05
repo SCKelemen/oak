@@ -1,0 +1,30 @@
+// A field annotated with a builtin type's name is the builtin, whatever the
+// program declares under the name (docs/spec/20-types.md section 11.0c), so
+// a record with such a field holds no declaration through it. Found after
+// the review: the search for a type that holds itself by value followed
+// the field's name to the sum type declared under it, which holds the
+// record, and refused the program ("OAK-T0902: recursive value type Rec
+// has infinite size (Rec -> u32 -> Rec)"). The same program with the sum
+// type under another name was accepted. The sum type is declared after the
+// record here and holds an array of it.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+Rec: type = struct { n: u32, m: u16 }
+
+u32: type = First | Second: [2]Rec
+
+Outer: type = struct { inner: Rec, count: u32 }
+
+row: (): Bool {
+  o: Outer = Outer { inner: Rec { n: 7, m: 1 }, count: 2 }
+  o.inner.n == 7 && o.count == 2
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

@@ -58,7 +58,7 @@ compiler's internals, which move freely.
 | Attributes other than the clauses above (layout `struct(packed)`, section names) | `40-records.md` §6b, `65-machine-memory.md` | stabilizing | no general attribute syntax exists; none is planned before the effect and protocol clauses settle |
 | Typestate-indexed handles, `via` parameter modes, `Buffer[T, S]` custody and Buffer fields in records | `112-protocols.md` §5a, `92-ffi.md` §2.8 | stabilizing | landed 2026-09-12 |
 | Parameterized effects | `60-effects-allocation.md` | direction | |
-| Kernels (`kernel` declarations, launch descriptors, `reduce.group_tree`), the `tensor` and `reduce` packages | `56-kernels.md`, `55-parallelism.md` §4 | stabilizing | the Metal emitter's subset grows; the descriptor line is versioned by its shape |
+| Kernels (`kernel` declarations, launch descriptors, `reduce.group_tree`), the `tensor` and `reduce` packages | `56-kernels.md`, `55-parallelism.md` §4 | stabilizing | the Metal emitter's subset grows; the descriptor line is versioned by its shape; a host asks for a kernel by the name the descriptor gives it, and the identifiers of the emitted text are the emitter's own and no interface (`56-kernels.md` §5) |
 | `order tree \| left \| bounded { }` blocks and `reduce.reduce` | `55-parallelism.md` §4 | direction | first increment 2026-09-12; `any` became `bounded` and laws reached plain functions 2026-09-13 |
 | Measured constants (`(measured: lo, hi)`) | `60-effects-allocation.md` §10b | direction | first increment 2026-09-13; the hook's name and the environment spelling are the surface |
 | `view_as[U]` / `span_as[U]` scalar views of record views | `50-borrowing.md` §8d | stabilizing | |

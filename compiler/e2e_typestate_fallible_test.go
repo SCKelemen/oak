@@ -65,6 +65,10 @@ func TestE2ETypestateFallibleTransition(t *testing.T) {
 // error, the consumed handle is dead on both paths, and a later failure
 // cannot re-raise a handle in a state the function's failure type does not
 // name — the failure type has to say which state the resource is left in.
+// That last refusal is the `try`'s own (OAK-M0402, docs/spec/10-syntax.md
+// section 2d), in the two types the program wrote: it was the words of an
+// arm of the match the `try` is lowered to, "variant Err payload: expected
+// Segment[Fresh], got Segment[Published]".
 func TestE2ETypestateFallibleRejections(t *testing.T) {
 	program := strings.ReplaceAll(fallibleTypestateProgram, "ID", "7")
 	cases := map[string][2]string{
@@ -88,7 +92,7 @@ both: (s: Segment[Fresh]): Result[Segment[Offloaded], Segment[Fresh]] {
   .Ok(o)
 }
 main: (): i32 = 0
-`, "variant Err payload: expected Segment[Fresh], got Segment[Published]"},
+`, "try: the operand's Err carries Segment[Published], and the Err of the function's result Result[Segment[Offloaded], Segment[Fresh]] carries Segment[Fresh]"},
 	}
 	for name, c := range cases {
 		_, err := New().WithSource("fallible.oak", c[0]).Check().Get()
