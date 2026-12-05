@@ -43,11 +43,41 @@ bracket (§2.7, §2.8, §2.12). A call through a binding carries no such
 record. A rewrite that copies a call copies the record, and one that
 writes a call of a library after the checker has run sets it where it
 writes the call. A stage after the checker asks the record and not the
-spelling of the receiver: the effect analysis, the C backend and the
-borrow checker do, and the native lane and its verifier ask the record
-and never the spelling (`94-assembler.md` §9, "A library call is the
-checker's fact"). The provers still read the spelling
-(`docs/notes/library-language-requests-2026-11.md`, D46). The
+spelling of the receiver: the effect analysis, the C backend, the borrow
+checker, the discipline analysis, the lowering and the interpreter do,
+and the native lane and its verifier ask the record and never the
+spelling (`94-assembler.md` §9, "A library call is the checker's fact").
+The interpreter, which `oak prove` and a session evaluate with, asked the
+scope the call runs in until it read the record
+(`docs/notes/library-language-requests-2026-11.md`, D76). That scope
+holds what a body declares below a function of the body, which the scope
+the call is written in does not (`10-syntax.md` §3):
+
+```oak
+f: (x: u32): u32 {
+  g: (y: u32): u32 = arm64.rev32(y)
+  arm64: Kind = .Near
+  g(x)
+}
+```
+
+In `g` the name is the library's, and every build reverses the bytes of
+`x`. The interpreter found the local in the frame `g` closes over and
+called the method `rev32` of `Kind`: `oak prove` decided a theorem about
+`f` that the built program contradicts, in both modes, and a session
+printed the method's value. The same for a function literal bound above
+the local, for a function of an inner body, for a function of the body
+that a function of the package is handed and calls, and for `simd` and
+`c`. With a record for the local, whose member is a function that takes
+it first, the evaluation stopped and the theorem stayed open. The other
+way round, a call the checker bound to a method of a binding of the
+package ran as the library's while the binding's initializer had not
+run: a program no lane builds (`60-effects-allocation.md` §10a), of which
+the provers decided a theorem by the library's value. The interpreter
+reads the spelling, with the scope the call runs in, only for a call that
+carries no record: one of a program no checker typed. The decision
+procedures of `oak prove` that read the tree themselves still read the
+spelling (D46). The
 declaration of a generic function declared in a body stays in the body
 beside its instances and is never typed, so its calls carry no record.
 No stage after the checker reads it, for what it calls or for anything

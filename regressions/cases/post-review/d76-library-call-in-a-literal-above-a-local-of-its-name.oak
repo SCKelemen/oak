@@ -1,0 +1,30 @@
+// A function literal bound above a local named like a compiler-known
+// library calls the library, as a function declared there does
+// (docs/spec/92-ffi.md section 2, docs/spec/10-syntax.md section 3): the
+// local is in scope from its statement on. Below it, `simd.popcount_u32(x)`
+// is the program's function `popcount_u32` with the local as its first
+// argument (docs/spec/10-syntax.md section 13). Found after the review,
+// with the function of a body above a local named like `arm64`: the
+// interpreter asked the scope the call runs in, found the local, a record,
+// and stopped ("cannot resolve method popcount_u32 on receiver RECORD"),
+// so `oak prove` left open a theorem that every build bears out.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/interp/rows/simd-rec-local-after-an-inferred-literal.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counted
+Vec: type = struct { v: u32 }
+
+popcount_u32: (a: Vec, x: u32): u32 = 70 + a.v
+
+f: (x: u32): u32 {
+  g := fn(y: u32): u32 = simd.popcount_u32(y)
+  simd: Vec = Vec { v: 1 }
+  g(x) + simd.popcount_u32(x) - 71
+}
+
+counted: theorem () { f(7) == 3 }
+
+main: (): i32 = f(7) == 3 ? 42 | 7

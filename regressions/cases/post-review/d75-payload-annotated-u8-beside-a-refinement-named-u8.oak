@@ -1,0 +1,38 @@
+// A step's payload annotated with a builtin type's name is that builtin,
+// whatever the program declares under the name (docs/spec/112-protocols.md
+// section 1, docs/spec/20-types.md section 11.0c). The projection takes
+// every u8: main sends 3, the level it reaches is 3, and the theorem that
+// the level stays above 5 is refuted on the reachable states. This is what
+// the machine does, before and after the change it is filed with; the
+// model-checker module is held to it. Found after the review: `oak
+// protocol --tla` gave the payload the set of the refinement declared
+// under `u8` ("To == {value \in -128..127 : (value > 5)}"), in which the
+// invariant holds (compiler/protocol_named_test.go holds the module).
+// finding: library-language-requests-2026-11 D75
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: refuted level_stays_high
+u8: type = i8 where value > 5
+
+Gate: protocol = {
+  data { level: u16 }
+  init { level: u16(9) }
+  initial Idle
+  set(to: u8): Idle -> Idle then { data.level = u16(to) }
+}
+
+level_stays_high: theorem (s: GateState, d: GateData) { d.level > u16(5) }
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  low: u8 = 3
+  !gate_legal(s, data[0], .Set(low)) ? { return 1 }
+  s = gate_next(s, data, .Set(low))
+  data[0].level > u16(5) ? 7 | 42
+}

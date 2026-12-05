@@ -82,9 +82,7 @@ func (bc *BorrowChecker) collectFieldInits(steps *[]fieldInit, path string, typ 
 		}
 		switch e := value.(type) {
 		case *ast.InvocationExpression:
-			callee, ok := e.Function.(*ast.Identifier)
-			if !ok || (callee.Value != "view" && callee.Value != "span") ||
-				len(e.Arguments) != 1 || bc.extractOwnerName(e.Arguments[0]) == "" {
+			if !builtinCall(e, "view", "span") || len(e.Arguments) != 1 || bc.extractOwnerName(e.Arguments[0]) == "" {
 				return false
 			}
 		case *ast.Identifier:
