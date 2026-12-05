@@ -666,6 +666,21 @@ program declares a type under the name the diagnostic names the
 declaration and says which of the two types of that spelling the position
 is read as.
 
+The search for a type that holds itself by value (`OAK-T0902`) and the
+order the declarations are checked in read the name so where it is
+written in a declaration under a name of its own:
+`Rec: type = struct { n: u32, m: u16 }` holds a builtin `u32`, and beside
+`u32: type = First | Second: Rec` nothing holds itself. Inside a
+declaration under a builtin type's name that search follows the name to
+the declaration, as it did before the rest of this section was true of
+it. So a declaration that writes its own builtin name
+(`u8: type = u8 where value > 5`) and declarations under each other's
+builtin names are refused as types that hold themselves, although each
+name is the builtin where it is written. That is what the stages do
+today and no rule of the language: accepted, such a program builds, and
+the default mode of `oak prove` does not end on it. Whether it should be
+accepted belongs to road map decision Q74.
+
 `internal/builtinnamed` holds this reading with a table: each kind of
 declaration under each such spelling in each position a type is written
 in, written once for the declaration and once for the builtin, and in
