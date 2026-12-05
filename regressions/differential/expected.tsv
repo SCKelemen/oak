@@ -548,6 +548,13 @@ cases/post-review/d69-try-over-the-programs-own-option-with-other-variants.oak	r
 cases/post-review/d69-try-over-the-programs-own-result-with-a-third-variant.oak	refused-oak	-	-
 cases/post-review/d69-try-over-the-programs-own-result.oak	built	42	e3b0c44298
 cases/post-review/d69-try-whose-arm-for-the-error-cannot-be-taken.oak	built	42	e3b0c44298
+cases/post-review/d78-match-that-inspects-a-unit-value.oak	refused-oak	-	-
+cases/post-review/d78-unit-argument-made-by-a-conditional-of-blocks.oak	refused-oak	-	-
+cases/post-review/d78-unit-argument-made-by-a-match.oak	refused-oak	-	-
+cases/post-review/d78-unit-arm-of-a-statement.oak	built	42	e3b0c44298
+cases/post-review/d78-unit-parameter-of-each-kind-of-function.oak	refused-oak	-	-
+cases/post-review/d78-unit-parameter.oak	refused-oak	-	-
+cases/post-review/d78-unit-payload-made-by-a-call.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

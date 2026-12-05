@@ -1,0 +1,31 @@
+// A parameter of type `()`, or of a fixed array or a span of it, has no
+// storage on a compiled lane, whatever declares it: a function, a method,
+// a function literal, a kernel, a theorem, and a function type that is the
+// type of a parameter (docs/spec/90-backend.md section 5b). Each is
+// refused where it is written. Found after the review: `oak vet` accepted
+// each and every build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/parameter-of-a-method.call.unit.oak
+// frontend: reject OAK-C0302
+// prove: decided gives
+// prove: refuted|open misses
+quiet: (k: u32) effects { } { }
+Side: type = Near | Far
+fn (s: Side) take(u: (), k: u32): u32 = k
+pair: (a: [2](), k: u32): u32 = k
+over: (s: [*](), k: u32): u32 = k
+call: (h: ((), u32) -> u32, k: u32): u32 = k
+scale: (gid: u32, u: (), y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = y[gid] + 1 }
+}
+law: theorem (u: ()) { 42 == 42 }
+p: (k: u32): u32 {
+  s: Side = .Near
+  h := fn(u: (), n: u32): u32 { n }
+  r: u32 = s.take(quiet(4), k)
+  h(quiet(5), r)
+}
+gives: theorem () { p(42) == 42 }
+misses: theorem () { p(42) == 41 }
+main: (): i32 = i32(u8_trunc_u32(p(42)))
