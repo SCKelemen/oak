@@ -1308,6 +1308,7 @@ package. No code is new and none is renumbered.
 | `OAK-T1003`, `__oak_concurrent_Race__thread0 already declared in this package`, phase `typecheck` | accepted, and built | A concurrent test of one name in two packages. |
 | `OAK-T1003`, the same words | `OAK-M0103`, `Race redeclared (first in f.oak)`, phase `modules` | A concurrent test declared twice in one package. |
 | `oak protocol: f.oak declares no protocol m.Name` | the module | `oak protocol --tla m.Name` of a protocol of the module `m` nested in the file. |
+| `oak protocol: f.oak declares no protocol m.Name` | `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | The same where a theorem of the file states an invariant of the protocol from outside the module `m`: in the enclosing package through the module's name, or in a module beside it through its import (`112-protocols.md` §4). The command writes the invariants the module declares, and leaves none out in silence. |
 
 ### 2026-12-05: a derive reads the declaration its request's result names
 

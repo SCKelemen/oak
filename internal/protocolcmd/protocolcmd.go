@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SCKelemen/clix/v2"
@@ -102,6 +103,10 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 	// The protocol is one the file declares, or, as `m.Name`, one of a
 	// module nested in it, read among that module's declarations.
 	if decl, program := protocolNamed(tree.Root, o.tla); decl != nil {
+		if theorem := outsideTheorem(tree.Root, o.tla, decl); theorem != "" {
+			fmt.Fprintf(stderr, "oak protocol: theorem %s states an invariant of %s from outside the module; this command writes the invariants declared in the module\n", theorem, o.tla)
+			return 1
+		}
 		theorems := compiler.InvariantTheorems(program, decl)
 		module, err := compiler.ProtocolTLADeclared(decl, path, compiler.ProtocolDeclarationsOf(program), theorems)
 		if err != nil {
@@ -173,6 +178,10 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 		return 2
 	}
 	if decl, program := protocolNamed(tree.Root, name); decl != nil {
+		if theorem := outsideTheorem(tree.Root, name, decl); theorem != "" {
+			fmt.Fprintf(stderr, "oak protocol: theorem %s states an invariant of %s from outside the module; this command writes the invariants declared in the module\n", theorem, name)
+			return 2
+		}
 		report, err := compiler.ProtocolConformanceWith(decl, string(module), compiler.RecordDeclarations(program), compiler.InvariantTheorems(program, decl))
 		if err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
@@ -364,4 +373,111 @@ func protocolNamed(root *ast.Program, name string) (*ast.ProtocolDeclaration, *a
 		}
 	}
 	return nil, nil
+}
+
+// outsideTheorem names a theorem of the file that states an invariant of
+// the protocol a command names as `m.Name` and stands outside the module
+// `m`. The prover reads a theorem over a protocol's state, and over its
+// data where it has data, as an invariant of the protocol wherever the
+// theorem stands (docs/spec/112-protocols.md section 4): in the package
+// that encloses the module, which writes the types through the module's
+// name (`m.NameState`), and in a module beside it, which writes them
+// through the name its import of the module binds, or with no qualifier
+// where the import is selective or open. This command reads the
+// declarations of the module, and would write a module and a
+// configuration without that invariant, which a model checker given them
+// is then never asked. So it refuses, with the theorem's name, and leaves
+// no invariant out in silence (library request D89).
+//
+// It returns "" where the file holds no such theorem, and for a protocol
+// the file itself declares, whose theorems stand beside it. A type is the
+// module's where the package of the theorem binds it to the module: a
+// package's own type that is spelled like one the protocol projects is
+// that package's.
+//
+// The command reads one file. A theorem in a file it was not given, the
+// importer of a package in a directory, is beyond its reach.
+func outsideTheorem(root *ast.Program, name string, decl *ast.ProtocolDeclaration) string {
+	parts := strings.Split(name, ".")
+	if len(parts) < 2 || decl == nil {
+		return ""
+	}
+	module, protocol := parts[:len(parts)-1], parts[len(parts)-1]
+	state, data := protocol+"State", protocol+"Data"
+	// A module nested in a file is the package `<enclosing path>/name`
+	// (docs/spec/83-modules.md section 3.5), which a module beside it
+	// imports by that path.
+	tail := strings.Join(module, "/")
+	var search func(statements []ast.Statement, path []string) string
+	search = func(statements []ast.Statement, path []string) string {
+		// What this package reads the module's types by: the names it
+		// binds to the module, and the types an import binds with none.
+		qualifiers, bare := map[string]bool{}, map[string]bool{}
+		for _, stmt := range statements {
+			switch declared := stmt.(type) {
+			case *ast.ModuleDeclaration:
+				if declared.Name != nil && slices.Equal(append(append([]string{}, path...), declared.Name.Value), module) {
+					qualifiers[declared.Name.Value] = true
+				}
+			case *ast.ImportStatement:
+				if declared.Path == nil || declared.Path.Value != tail && !strings.HasSuffix(declared.Path.Value, "/"+tail) {
+					continue
+				}
+				switch {
+				case declared.Open:
+					bare[state], bare[data] = true, true
+				case len(declared.Names) > 0:
+					for _, bound := range declared.Names {
+						if bound != nil {
+							bare[bound.Value] = true
+						}
+					}
+				case declared.Alias != nil:
+					qualifiers[declared.Alias.Value] = true
+				default:
+					qualifiers[declared.Path.Value[strings.LastIndex(declared.Path.Value, "/")+1:]] = true
+				}
+			}
+		}
+		// A type through a qualifier is one identifier, the dotted name
+		// (parser: "the dotted name stays one identifier").
+		names := func(typ ast.Expression, projected string) bool {
+			written, isName := typ.(*ast.Identifier)
+			if !isName {
+				return false
+			}
+			if qualifier, member, qualified := strings.Cut(written.Value, "."); qualified {
+				return qualifiers[qualifier] && member == projected
+			}
+			return written.Value == projected && bare[projected]
+		}
+		inside := slices.Equal(path, module)
+		for _, stmt := range statements {
+			switch declared := stmt.(type) {
+			case *ast.ModuleDeclaration:
+				if declared.Name == nil || declared.Body == nil {
+					continue
+				}
+				if found := search(declared.Body.Statements, append(append([]string{}, path...), declared.Name.Value)); found != "" {
+					return found
+				}
+			case *ast.FunctionStatement:
+				// The shape that is read as an invariant
+				// (compiler.InvariantTheorems): the state, and the data
+				// where the protocol has data.
+				if inside || !declared.Theorem || declared.Name == nil || len(declared.Parameters) == 0 || len(declared.Parameters) > 2 {
+					continue
+				}
+				if (decl.Data != nil) != (len(declared.Parameters) == 2) || !names(declared.Parameters[0].Type, state) {
+					continue
+				}
+				if decl.Data != nil && !names(declared.Parameters[1].Type, data) {
+					continue
+				}
+				return declared.Name.Value
+			}
+		}
+		return ""
+	}
+	return search(root.Statements, nil)
 }
