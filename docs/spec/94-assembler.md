@@ -9114,7 +9114,13 @@ hand, and say nothing of a body that turns on one particular element
 value other than zero and all ones; a record span's leaves share the
 memory's rule and are not varied apart; the trap witnesses of a body
 without a loop still read the fixed memory; a vector parameter's lanes
-are the grid's. No verdict rises: the inputs can only refute.
+are the grid's. No unit becomes proven by these inputs. One label can
+rise, and did for one unit of the library: a unit none of whose witness
+inputs ran to an end was "not verified ... no completed witness"
+(trusted), and is witness-checked once one of these does. `base32_decode`
+traps on both sides on every input of the fixed memory, whose bytes are
+not base-32 text, and agrees on one input of another memory; its line
+says "on 1 concrete inputs", which is the whole of its evidence.
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
