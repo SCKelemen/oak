@@ -130,11 +130,13 @@ one place (`codegen/metal/callee.go`, whose sources
 - a call through a function parameter of a helper is a call of the
   function bound to the parameter where the helper is called, and a call
   through any other value is refused;
-- one call carries no binding: the rewrite of an operator that the
-  program binds to a function writes a call of that function
-  (`10-syntax.md` §14), which is read as the call of a declaration that
-  it is. A call without a binding that names no function of the program
-  is refused by name.
+- a call that carries no binding is refused by name. Every call a kernel
+  can reach is bound by the checker, and so is the call that the rewrite
+  of an operator the program binds to a function writes
+  (`10-syntax.md` §14): it is a call of that function like one the
+  program wrote. A call without a binding is one that a pass wrote
+  behind the checker without saying what it calls, and nothing else says
+  it.
 
 Until 2026-12-04 the callee's spelling decided
 (`docs/notes/library-language-requests-2026-11.md`, D68). With
