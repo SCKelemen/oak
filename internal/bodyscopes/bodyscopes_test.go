@@ -25,7 +25,7 @@ func TestProgramsAreDistinct(t *testing.T) {
 		if !strings.Contains(p.Source, "\nmain: (): i32 = ") {
 			t.Errorf("%s: no main", p.Name)
 		}
-		if p.Control != (p.Outer == OuterNothing) {
+		if p.Control != (p.Outer == OuterNothing || p.Outer == OuterNothingNested) {
 			t.Errorf("%s: a control is the program whose binder repeats nothing", p.Name)
 		}
 		if p.Value != 42 {

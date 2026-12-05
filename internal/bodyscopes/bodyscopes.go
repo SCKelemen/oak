@@ -26,19 +26,25 @@ const (
 
 // The names a binder can repeat.
 const (
-	OuterParameter     = "parameter-around"
-	OuterLocal         = "local-around"
-	OuterVariable      = "variable-of-the-package"
-	OuterFunction      = "function-of-the-package"
-	OuterEnclosing     = "function-around"
-	OuterBodyFunction  = "function-of-the-body"
-	OuterSelf          = "function-itself"
-	OuterOwnParameter  = "parameter-of-the-function"
-	OuterOwnLocal      = "local-of-the-function"
-	OuterType          = "type-of-the-package"
-	OuterRefinement    = "refinement-of-the-package"
-	OuterTypeParameter = "type-parameter-around"
-	OuterNothing       = "nothing"
+	OuterParameter    = "parameter-around"
+	OuterLocal        = "local-around"
+	OuterVariable     = "variable-of-the-package"
+	OuterFunction     = "function-of-the-package"
+	OuterEnclosing    = "function-around"
+	OuterBodyFunction = "function-of-the-body"
+	OuterSelf         = "function-itself"
+	OuterOwnParameter = "parameter-of-the-function"
+	OuterOwnLocal     = "local-of-the-function"
+	OuterType         = "type-of-the-package"
+	// OuterBodyFunctionAround is the function the function is declared
+	// in, where that one is itself declared in a body: a function the
+	// package does not hold. OuterNothingNested is the control of that
+	// placement.
+	OuterBodyFunctionAround = "function-of-a-body-around"
+	OuterNothingNested      = "nothing-in-a-function-of-a-body"
+	OuterRefinement         = "refinement-of-the-package"
+	OuterTypeParameter      = "type-parameter-around"
+	OuterNothing            = "nothing"
 )
 
 // The forms of the function.
@@ -73,19 +79,21 @@ type Program struct {
 
 // outerName is the spelling of each name of the scope around the function.
 var outerName = map[string]string{
-	OuterParameter:     "n",
-	OuterLocal:         "k",
-	OuterVariable:      "limit",
-	OuterFunction:      "twice",
-	OuterEnclosing:     "f",
-	OuterBodyFunction:  "h",
-	OuterSelf:          "g",
-	OuterOwnParameter:  "p",
-	OuterOwnLocal:      "z",
-	OuterType:          "Has",
-	OuterRefinement:    "Small",
-	OuterTypeParameter: "T",
-	OuterNothing:       "fresh",
+	OuterParameter:          "n",
+	OuterLocal:              "k",
+	OuterVariable:           "limit",
+	OuterFunction:           "twice",
+	OuterEnclosing:          "f",
+	OuterBodyFunction:       "h",
+	OuterSelf:               "g",
+	OuterOwnParameter:       "p",
+	OuterOwnLocal:           "z",
+	OuterType:               "Has",
+	OuterBodyFunctionAround: "around",
+	OuterNothingNested:      "fresh",
+	OuterRefinement:         "Small",
+	OuterTypeParameter:      "T",
+	OuterNothing:            "fresh",
 }
 
 // head is what a form writes after the function's name, and the type of
@@ -217,6 +225,60 @@ func program(binder, outer, form string) Program {
 	}
 }
 
+// nestedProgram declares the function in a function of the body of f, so
+// that the function around it is one the instance of a template does not
+// find in the package: a binder that repeats its name was refused in the
+// function that is not generic and accepted in a template.
+func nestedProgram(binder, outer, form string) Program {
+	name := outerName[outer]
+	typeParams, first := head(form)
+	reads := ""
+	if form == FormBound {
+		reads = " + j(u32(0))"
+	}
+	var decl []string
+	call := "g(Has { v: 0 })"
+	switch binder {
+	case BinderParameter:
+		decl = []string{fmt.Sprintf("    g%s: (p: %s, %s: u32): u32 = %s + 40%s", typeParams, first, name, name, reads)}
+		call = "g(Has { v: 0 }, 2)"
+	case BinderLocal:
+		decl = []string{
+			fmt.Sprintf("    g%s: (p: %s): u32 {", typeParams, first),
+			fmt.Sprintf("      %s: u32 = 2", name),
+			fmt.Sprintf("      %s + 40%s", name, reads),
+			"    }",
+		}
+	}
+	result := "    " + call
+	if form == FormNeverCalled {
+		result = "    u32(42)"
+	}
+	lines := []string{
+		"Shape: type = { v: u32 }",
+		"Has: type = struct { v: u32 }",
+		"f: (x: u32, n: u32): u32 {",
+		"  i: u32 = 0",
+		"  while i < 1 {",
+		"    i = i + 1",
+		"  }",
+		"  j: (v: u32): u32 = v",
+		"  around: (y: u32): u32 {",
+	}
+	lines = append(lines, decl...)
+	lines = append(lines, result, "  }", "  around(n)", "}", "main: (): i32 = i32_bits_u32(f(7, 5))", "")
+	return Program{
+		Name:     strings.Join([]string{binder, outer, form}, "."),
+		Binder:   binder,
+		Outer:    outer,
+		Form:     form,
+		Control:  outer == OuterNothingNested,
+		Repeated: name,
+		Source:   strings.Join(lines, "\n"),
+		Value:    42,
+	}
+}
+
 // packageProgram is the function declared at package level, where the
 // scope around it is the package: the control of the table for the place.
 func packageProgram(binder, outer, form string) Program {
@@ -294,6 +356,13 @@ func Programs() []Program {
 		// is not generic.
 		for _, outer := range []string{OuterType, OuterParameter, OuterVariable, OuterFunction} {
 			programs = append(programs, program(BinderTypeParameter, outer, form))
+		}
+	}
+	// The function declared in a function of the body, with a binder
+	// that repeats the function it is declared in.
+	for _, form := range Forms {
+		for _, binder := range []string{BinderParameter, BinderLocal} {
+			programs = append(programs, nestedProgram(binder, OuterNothingNested, form), nestedProgram(binder, OuterBodyFunctionAround, form))
 		}
 	}
 	// The same function at package level, where the names around it are
