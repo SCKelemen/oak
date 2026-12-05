@@ -165,7 +165,7 @@ func effectRows() []effectRow {
 		quotient   = "d: u32, q: u32, cells: [4]u32"
 		other      = "pos: u32, other: u32, cells: [4]u32"
 		otherInit  = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
-		sayable    ="; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
+		sayable    = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
 		given      = " has its type from where it is given" + sayable
 	)
 	out := ".Set(6)"
@@ -298,7 +298,7 @@ func effectRows() []effectRow {
 			main: effectStep("data[0].cells[3] == 5", ".Set(3)")},
 		{name: "an index reads a local that a loop assigns", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.cells[i] = to; i = i + 1 } }"},
 			main:    effectEdge(out),
-			refusal: "the index i of the effect names i, which a statement before it may assign in a way the line's guard cannot follow" + sayable},
+			refusal: "the index i of the effect names i, which the effect assigns in a branch or a loop" + sayable},
 		{name: "an index reads a field that a loop stores", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { data.pos = data.pos + 1; i = i + 1 }; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
 			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
@@ -386,6 +386,67 @@ func effectRows() []effectRow {
 		{name: "an index in a block of a right-hand side reads a field no statement before it stores", data: other, init: "pos: 0, other: 3, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
 			main:  effectStep("data[0].cells[3] == 1 && data[0].pos == 5", ".Set(1)")},
+
+		// The order the effect runs in. The arms of a conditional are
+		// alternatives: what one stores or assigns is not stored or
+		// assigned for another, and is for what comes after them.
+		{name: "a later arm reads a field that an earlier arm stores", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.pos = 6 } | { data.cells[data.pos] = 5 } }"},
+			main:  effectStep("data[0].cells[1] == 5 && data[0].pos == 1", ".Set(1)")},
+		{name: "a later arm reads a field that an earlier arm stores, past the array", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.pos = 6 } | { data.cells[data.pos] = 5 } }"},
+			main:  effectEdge(".Set(1)", ".Set(0)")},
+		{name: "a later arm names a local that an earlier arm assigns", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = 1; to == 0 ? { k = 6 } | { data.cells[k] = 5 } }"},
+			main:  effectStep("data[0].cells[1] == 5", ".Set(1)")},
+		{name: "a later arm of a value reads a field that an earlier arm stores", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 9, 7, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = to == 0 ? { data.pos = 6; u32(1) } | { data.cells[data.pos] } }"},
+			main:  effectStep("data[0].other == 7 && data[0].pos == 1", ".Set(1)")},
+		{name: "an index after a conditional reads a field that its second arm stores", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.other = 2 } | { data.pos = 6 }; data.cells[data.pos] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "an index after a conditional names a local that its second arm assigns", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; to == 0 ? { } | { k = 6 }; data.cells[k] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which the effect assigns in a branch or a loop" + sayable},
+
+		// A loop runs its body again: what the body stores and assigns is
+		// stored and assigned for the body's own reads and the
+		// condition's, and nothing else is.
+		{name: "an index in a loop reads a field that the loop does not store", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.cells[data.pos] = to; i = i + 1 } }"},
+			main:  effectStep("data[0].cells[3] == 7", ".Set(7)")},
+		{name: "an index in a loop reads a field that the loop does not store, past the array", data: other, init: "pos: 6, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.cells[data.pos] = to; i = i + 1 } }"},
+			main:  effectEdge(".Set(7)")},
+		{name: "an index after a loop reads a field that the loop does not store", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.other = data.other + 1; i = i + 1 }; data.cells[data.pos] = to }"},
+			main:  effectStep("data[0].cells[3] == 7 && data[0].other == 2", ".Set(7)")},
+		{name: "an index in the condition of a loop reads a field that the loop does not store", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 && data.cells[data.pos] == 0 { i = i + 1 }; data.other = i }"},
+			main:  effectStep("data[0].other == 2", ".Set(7)")},
+		{name: "an index after a loop that a block of a right-hand side holds reads a field no statement stores", data: other, init: "pos: 0, other: 3, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { i: u32 = 0; while i < 2 { i = i + 1 }; i } | { u32(1) }; data.cells[data.other] = 5 }"},
+			main:  effectStep("data[0].cells[3] == 5 && data[0].pos == 2", ".Set(1)")},
+		{name: "an index after a loop that a break leaves reads a field that the loop does not store", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 4 { i == 2 ? { break } | { }; i = i + 1 }; data.cells[data.pos] = i }"},
+			main:  effectStep("data[0].cells[3] == 2", ".Set(7)")},
+		{name: "an index in a loop reads a field that the loop stores after it", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.cells[data.pos] = 5; data.pos = 7; i = i + 1 } }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "an index in the condition of a loop reads a field that the loop stores", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { while data.cells[data.pos] == 0 { data.pos = data.pos + 1 } }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "an index after a loop names a local that the loop assigns", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { i = i + 1 }; data.cells[i] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index i of the effect names i, which the effect assigns in a branch or a loop" + sayable},
+		{name: "a local declared before a loop that the loop does not assign is its value in the loop", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; i: u32 = 0; while i < 2 { data.cells[k] = 5; i = i + 1 } }"},
+			main:  effectEdge(out)},
 
 		// The type a store gives its value.
 		{name: "a stored literal is read with the type of its place", data: "a: u32, cells: [4]u32", init: "a: 0, cells: [4]u32{ 0, 0, 0, 0 }",

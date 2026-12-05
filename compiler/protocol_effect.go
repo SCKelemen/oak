@@ -142,6 +142,10 @@ type effectReader struct {
 	// holds: a statement there that stores or assigns is done when the
 	// expression is evaluated.
 	held int
+	// ahead marks a first reading of what runs more than once (twice):
+	// it is read for what it stores and assigns, and what else it leaves
+	// is set aside.
+	ahead bool
 
 	// index is the index of a data path the reader stands in, nil outside
 	// one, and indexText is that index as the effect writes it.
@@ -254,24 +258,38 @@ func (r *effectReader) statement(stmt ast.Statement) {
 			r.inBranch(func() { r.statements(n.Body.Statements) })
 		}
 	case *ast.IfStatement:
+		// The branch statement that lowering makes of a conditional; the
+		// projection reads an effect before it. Its two sides are
+		// alternatives, as the arms of the conditional are.
 		r.notSayable(stmt)
 		n.Condition = r.visit(n.Condition)
-		if n.Consequence != nil {
-			r.inBranch(func() { r.statements(n.Consequence.Statements) })
-		}
-		if n.Alternative != nil {
-			r.inBranch(func() { r.statement(n.Alternative) })
-		}
+		r.alternatives(2, func(side int) {
+			switch {
+			case side == 0 && n.Consequence != nil:
+				r.inBranch(func() { r.statements(n.Consequence.Statements) })
+			case side == 1 && n.Alternative != nil:
+				r.inBranch(func() { r.statement(n.Alternative) })
+			}
+		})
 	case *ast.WhileStatement:
 		// A loop runs its body again: what the body stores and assigns
 		// is stored and assigned before the body's own reads, and before
-		// the condition's.
+		// the condition's. So it is read twice, the first time for that.
 		r.notSayable(stmt)
-		r.forget()
-		n.Condition = r.visit(n.Condition)
-		if n.Body != nil {
-			r.inBranch(func() { r.statements(n.Body.Statements) })
-		}
+		r.twice(func() {
+			copied, _ := cloneSyntax(reflect.ValueOf(n)).Interface().(*ast.WhileStatement)
+			r.loop(copied)
+		}, func() { r.loop(n) })
+	case *ast.BreakStatement:
+		// A break leaves a loop and stores nothing. What the statements
+		// of the loop store and assign, those after the break among them,
+		// is marked before the loop is read as it runs (twice).
+		r.notSayable(stmt)
+	case *ast.ReturnStatement:
+		// In a function the effect declares: its value is read, and it
+		// stores nothing.
+		r.notSayable(stmt)
+		n.Value = r.visit(n.Value)
 	case *ast.DeferStatement:
 		r.notSayable(stmt)
 		r.forget()
@@ -374,6 +392,81 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	default:
 		r.notSayable(n)
 		r.lose(name, effectNoLocal)
+	}
+}
+
+// loop reads the condition and the body of a loop.
+func (r *effectReader) loop(n *ast.WhileStatement) {
+	if n == nil {
+		return
+	}
+	n.Condition = r.visit(n.Condition)
+	if n.Body != nil {
+		r.inBranch(func() { r.statements(n.Body.Statements) })
+	}
+}
+
+// twice reads what runs more than once. What it stores and assigns in
+// one turn is stored and assigned before the reads of the next, so it is
+// read two times: first, on a copy, for what it stores and assigns, which
+// stays (a store there is one the effect may not make, and a name
+// assigned there is one the reader cannot say); and then as it stands,
+// with those marks before it. What else the first reading leaves, the
+// indexes it met and what it refused, is the second's to say. What runs
+// more than once inside a first reading is read once: its marks are the
+// same.
+func (r *effectReader) twice(first, second func()) {
+	if !r.ahead {
+		out, seen := r.out, r.seen
+		reads, cannot, placed, placedAs, told := r.reads, r.cannot, r.placed, r.placedAs, r.told
+		r.out, r.seen, r.ahead = &effectReading{written: map[string]bool{}}, map[string]bool{}, true
+		first()
+		r.out, r.seen, r.ahead = out, seen, false
+		r.reads, r.cannot, r.placed, r.placedAs, r.told = reads, cannot, placed, placedAs, told
+	}
+	second()
+}
+
+// alternatives reads each of n alternatives from where the reader
+// stands: the arms of a conditional or a match, of which the effect runs
+// one. What one of them stores or assigns is not stored or assigned for
+// the others. After them, what any of them stored or assigned is.
+func (r *effectReader) alternatives(n int, read func(i int)) {
+	at := len(r.parts)
+	locals := make(map[string]ast.Expression, len(r.locals))
+	for name, value := range r.locals {
+		locals[name] = value
+	}
+	unsaid := make(map[string]string, len(r.unsaid))
+	for name, why := range r.unsaid {
+		unsaid[name] = why
+	}
+	var stored []effectPart
+	lost := map[string]string{}
+	for i := 0; i < n; i++ {
+		read(i)
+		// The stores of an arm are stores of a branch: none of them is a
+		// value the reader says.
+		stored = append(stored, r.parts[at:]...)
+		r.parts = r.parts[:at]
+		for name, why := range r.unsaid {
+			if before, was := unsaid[name]; !was || before != why {
+				lost[name] = why
+			}
+		}
+		r.locals = make(map[string]ast.Expression, len(locals))
+		for name, value := range locals {
+			r.locals[name] = value
+		}
+		r.unsaid = make(map[string]string, len(unsaid))
+		for name, why := range unsaid {
+			r.unsaid[name] = why
+		}
+	}
+	r.parts = append(r.parts, stored...)
+	for name, why := range lost {
+		delete(r.locals, name)
+		r.unsaid[name] = why
 	}
 }
 
@@ -592,12 +685,14 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		return n
 	case *ast.MatchExpression:
-		// A conditional or a match: the scrutinee, then its arms, each a
-		// branch in which the names of its pattern are the arm's.
+		// A conditional or a match: the scrutinee, then its arms, of
+		// which the effect runs one (alternatives), each a branch in
+		// which the names of its pattern are the arm's.
 		n.Scrutinee = r.visit(n.Scrutinee)
-		for _, arm := range n.Arms {
+		r.alternatives(len(n.Arms), func(i int) {
+			arm := n.Arms[i]
 			if arm == nil {
-				continue
+				return
 			}
 			r.inBranch(func() {
 				for _, name := range patternNames(arm.Pattern) {
@@ -605,7 +700,7 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 				}
 				arm.Body = r.visit(arm.Body)
 			})
-		}
+		})
 		return n
 	}
 	r.fields(reflect.ValueOf(e))
