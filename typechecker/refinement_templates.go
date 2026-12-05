@@ -148,6 +148,9 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 		return "", false
 	}
 	template, isTemplate := set.templates[name]
+	if !isTemplate {
+		name, template, isTemplate = tc.templateOfKeptCallee(index, name, set)
+	}
 	if !isTemplate || template == nil || len(args) != len(template.TypeParams) {
 		return "", false
 	}
@@ -217,6 +220,57 @@ func (tc *TypeChecker) rewriteRefinementApplications(value reflect.Value, set *r
 	}
 }
 
+// templateOfKeptCallee is the generic refinement that name, the spelling
+// at the head of node, means where the head stands, under the
+// declaration's own name: asked where no template is declared under the
+// spelling itself, of the callee of a layout query and of a reinterpreting
+// cast.
+//
+// A package's declarations stand in the flat program under internal
+// names, and the elaborator gives the identifiers of the package's text
+// that mean one of them that name (compiler/modules.go). The callee of
+// `size_of[...](...)` beside the package's own
+// `size_of[N: u32]: type = ...` it cannot name: with a type in the bracket
+// the call is the layout query, with an integer literal it constructs an
+// instance of the refinement, and the bracket is read here and nowhere
+// else, with three outcomes (refinementApplication): an instance; a
+// refusal in this pass's words, after which the checker reads the call;
+// and no word, the call left to the checker. So the elaborator leaves
+// such a callee the spelling the program wrote, which is the language's
+// (compiler/builtin_shadow.go, ownReading), and this pass asks what that
+// spelling means in the package of the callee's token
+// (SetPackageRenames): a declaration of the package or one it imports by
+// name, and of the root the declaration it gave the name up for. One file
+// compiled alone reads the same text by the spelling, which the
+// declaration keeps there, and a package reads what one file reads
+// (docs/spec/83-modules.md section 7).
+//
+// Under any other name the elaborator says what a head means before this
+// pass runs: it gives the head the declaration's name or leaves it the
+// language's, and nothing is asked here.
+func (tc *TypeChecker) templateOfKeptCallee(node *ast.IndexExpression, name string, set *refinementTemplateSet) (string, *ast.ADTType, bool) {
+	if !LayoutQueryName(name) && !ReinterpretingCastName(name) {
+		return name, nil, false
+	}
+	head := typeApplicationHead(node)
+	if head == nil {
+		return name, nil, false
+	}
+	site := tc.packageOf(head.Token)
+	if site == "" {
+		site = tc.rootPackage
+	}
+	internal, renamed := tc.packageRenames[site][name]
+	if !renamed {
+		return name, nil, false
+	}
+	template, isTemplate := set.templates[internal]
+	if !isTemplate {
+		return name, nil, false
+	}
+	return internal, template, true
+}
+
 // refinementApplication specializes one application `Name[k...]` of a
 // generic refinement and returns the identifier that replaces it; nil when
 // the node is not an application of a template (array syntax, another
@@ -227,6 +281,9 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 		return nil
 	}
 	template, isTemplate := set.templates[name]
+	if !isTemplate {
+		name, template, isTemplate = tc.templateOfKeptCallee(node, name, set)
+	}
 	if !isTemplate {
 		return nil
 	}
