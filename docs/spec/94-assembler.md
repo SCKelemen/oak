@@ -9128,6 +9128,18 @@ traps on both sides on every input of the fixed memory, whose bytes are
 not base-32 text, and agrees on one input of another memory; its line
 says "on 1 concrete inputs", which is the whole of its evidence.
 
+The memory of all ones is a NaN in every element of a float span, and it
+found a fault of the verifier's own, not of a unit: the summary of a
+call gave the callee's span parameters a contract without the element's
+floatness, so `left[i] == right[i]` in a callee was equality of the bits
+on the machine's side of the comparison and the IEEE comparison on the
+Oak side. A caller of the library's `matching_prefix_len` at `f32` was
+then a mismatch, though its unit compares with `fcmp` and is right (a
+program over spans of NaN has the same result from both backends). The
+callee's contract now says its elements are floats, on both sides. With
+the two sides one reading, callers that were witness-checked for this
+difference alone are proven.
+
 **The leaves of a record on a witness (2026-12-05).** The edge inputs
 of "The inputs of a witness" stood in each integer *parameter*; a record
 parameter's leaves, which the grid binds by name (`p.x`), stayed the
