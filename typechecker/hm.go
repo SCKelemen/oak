@@ -165,11 +165,19 @@ func (a *substitutionApplication) applyVariable(t *TypeVar) Type {
 			if replacement == t {
 				return t
 			}
-			// A persistent solution resolves children in its own substitution.
+			// A persistent solution resolves children in its own substitution,
+			// then continues applying the active outer bindings so outer type
+			// variables inside the replacement are not dropped.
+			var resolved Type
 			if a.share {
-				return t.Monomorphic.instantiate(replacement)
+				resolved = t.Monomorphic.instantiate(replacement)
+			} else {
+				resolved = t.Monomorphic.Apply(replacement)
 			}
-			return t.Monomorphic.Apply(replacement)
+			if len(a.bindings) > 0 && resolved != t {
+				return a.apply(resolved)
+			}
+			return resolved
 		}
 	}
 	return t

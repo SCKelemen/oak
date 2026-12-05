@@ -227,6 +227,35 @@ func (f *Flow) Registered(name string) bool {
 	return ok
 }
 
+// Names returns all currently registered alias names in deterministic order.
+func (f *Flow) Names() []string {
+	if f == nil || len(f.aliases) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(f.aliases))
+	for name := range f.aliases {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// RegisterAuthority binds name to a fresh isolated class carrying the given
+// authority and consumption sites. Used by callers to preserve conservative
+// consumed/maybe-consumed state when branch rebinding drops class identity.
+func (f *Flow) RegisterAuthority(name string, authority Authority, consumptions []Consumption) {
+	if f == nil || name == "" {
+		return
+	}
+	f.nextClass++
+	id := f.nextClass
+	f.classes[id] = &classState{
+		authority:    authority,
+		consumptions: dedupeConsumptions(consumptions),
+	}
+	f.aliases[name] = aliasInfo{class: id}
+}
+
 // CanUse is deliberately strict: conditional authority is not authority.
 func (f *Flow) CanUse(name string) bool {
 	authority, exists := f.AuthorityOf(name)
