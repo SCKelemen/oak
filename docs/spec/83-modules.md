@@ -949,6 +949,18 @@ compiler-known library, which means the language's in every package, and
 the name of a floating-point intrinsic; where the root declares a
 function or a binding under one of the last two, the root gives it up.
 
+**A variant keeps its written name.** A variant's name is a label, and no
+package renames it. A type that is another type (`Ow: type = u16`) has
+one variant, named like the type, by which a value is made and read:
+`Ow.Ow(300)`, `.Ow(300)` where the position gives the type, a match on
+`.Ow(w)` (`30-adts-patterns.md`). Its declaration takes the internal
+name and that variant keeps the name `Ow`, as the variants of every sum
+type do, so the three forms mean in a package, in a module declared
+inside a file, and in a file that imports the type by name or opens its
+package what they mean in one file. A stage that tells such a type by
+the name of its one variant reads the declaration's written name for it
+(`compiler/own_variant.go`).
+
 The internal name of declaration `name` in package `path` is
 
 ```text

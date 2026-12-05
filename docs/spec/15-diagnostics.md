@@ -1288,6 +1288,21 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a type that is another type is made by its name in every package
+
+A type that is another type (`Ow: type = u16`) has one variant, named like
+the type. The elaborator gave that variant the declaration's internal name
+with the declaration, since the two shared one name in the syntax tree, and
+the program's labels found no variant: the forms that make and read a value
+by the type's own name were accepted in the root and refused in every other
+package (requests note, D88). The variant keeps its written name
+(`83-modules.md` §7). No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package |
+| `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
+
 ### 2026-12-04: a command does not write over what it read
 
 A command wrote the path it was given over a file it had just read: `oak
