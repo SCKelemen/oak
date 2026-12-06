@@ -1,0 +1,35 @@
+// A constructor written without its type takes the instance its variant
+// states (docs/spec/30-adts-patterns.md section 9), and a program that
+// binds one builds beside a rewrite: here the standard library's own
+// identities. Found after the review, by checking every program of the
+// corpus again as a build does after a rewrite: the copy that check reads
+// holds each instance written out as a declaration, the constructor named
+// a variant of `Expr`, of `Expr_i64` and of `Expr_Bool`, and the check
+// refused it as ambiguous. Every build of such a program beside one
+// identity stopped with an internal error of the optimization phase.
+// finding: library-language-requests-2026-11 D104
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/other-causes/hand-probes/shorthand-one-instance.with-a-rewrite.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+import(std)
+
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+probe: (): i32 {
+  x := .Int(5)
+  y := .Flag(true)
+  a: i32 = x ?
+    | .Int(n) => (n == 5 ? 40 | 7)
+  b: i32 = y ?
+    | .Flag(f) => (f ? 2 | 9)
+  a + b
+}
+
+kept: theorem () { probe() == 42 }
+
+main: (): i32 = probe()

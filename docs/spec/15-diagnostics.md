@@ -1347,6 +1347,21 @@ new and none is renumbered.
 | accepted, and built, with the bound read off the record before the effect | `OAK-M0301`, `transition set: the index … of the effect reads data.mode, and the value a statement before it gives it (.On) has its type from where it is given; …` | An index that reads a stored value whose type is given by its place and that has no construction to say it (a variant in a field of a declared type; a literal in a field of `int`, `uint`, `ptr` or `uptr`), unless the index is that constant. For a literal in a local declared with no type it was `OAK-T1001`. |
 | `oak protocol: protocol Gate: step from Idle: effects assign a twice`; `… effects assign cells whole and by element`; `… effects: only data.field = expr and data.field[i] = expr translate` | the module | `oak protocol --tla` of a protocol whose effect stores a field twice, whole and then by element, or through a local that a store reads. An effect with any other statement is told `… effects: only data.field = expr, data.field[i] = expr and a local that such a store reads translate`. |
 | `oak protocol: … expression *ast.MatchExpression does not translate` | the module, with `IF c THEN a ELSE b` | A conditional over expressions that translate, in a guard or a right-hand side. One whose arms are blocks is told `expression *ast.BlockExpression does not translate`, and a match that is no conditional `a match does not translate`. |
+### 2026-12-05: a protocol's theorems are read in the program
+
+`oak protocol --tla --cfg` and `--conform` read the program that `oak
+prove` reads for the same argument, and find the protocol's invariants
+there (`112-protocols.md` §4; requests note, D105). They read the parsed
+file they were given. No code is new and none is renumbered; the lines
+below are the command's own.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | the module, with `Invariant_bounded`, and the configuration that lists it | A theorem of the file states an invariant of `m.Name` from outside the module `m`. |
+| the module without the invariant, exit status 0 and no word | the module with it | The theorem stands in another file or a test file of the protocol's package, in the package that imports it or in another package, and the command is given the program that holds it: the package's directory, or the root. |
+| `oak protocol: read d: is a directory` | the module | The argument is a package directory. |
+| the module, and no word | the module, and on standard error `oak protocol: f.oak does not check (OAK-T1001 at f.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one` | A file whose program does not check: it is written from its parsed declarations, as it was. |
+| the refusal of the first row, for one of the two | `oak protocol: two invariants of m.Name are named bounded (example.com/app/m.bounded and bounded): the module would state both as Invariant_bounded`, exit status 1 under `--tla` and 2 under `--conform` | Two packages each state an invariant of one name over one protocol. |
 
 ### 2026-12-05: what a protocol and a `literals` declaration project are members of their package
 
