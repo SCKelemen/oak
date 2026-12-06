@@ -1,0 +1,25 @@
+// No package names a declaration of the package that imports it: an
+// identifier of a package that is spelled like a member of the root, and
+// that the package binds nothing under, names nothing
+// (docs/spec/83-modules.md sections 3.4 and 7). What the file's protocol
+// projects are members of the file's package, and the module's
+// `virtual_irq_legal` is a name nothing declares (OAK-T1001), as the
+// name of a function of the file is there.
+// Found after the review: a projection was no member, so the rule did
+// not reach it: the module called what the file's protocol projects and
+// returned 42.
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/table/placed/protocol-function.roots-own.nested-module
+// frontend: reject OAK-T1001
+module m {
+  pub run: (): i32 = virtual_irq_legal(virtual_irq_initial(), .Inject) ? 21 | 7
+}
+
+VirtualIrq: protocol = {
+  initial Idle
+  inject: Idle -> Pending
+  eoi: Pending -> Idle
+}
+
+main: (): i32 = (virtual_irq_legal(virtual_irq_initial(), .Inject) ? 21 | 7) + m.run()

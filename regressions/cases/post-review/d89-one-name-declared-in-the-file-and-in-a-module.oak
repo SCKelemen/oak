@@ -1,0 +1,71 @@
+// Two packages may each declare a member of one name
+// (docs/spec/83-modules.md section 6.1), and what a protocol, a
+// `literals` declaration and a concurrent test declare are their
+// package's. The file and the module `m` each declare a protocol
+// `VirtualIrq`, a literals declaration `Http` and a concurrent test
+// `Race`, and each uses its own.
+// Found after the review: the projections and the functions of the test
+// were named for the whole build: the second protocol was refused,
+// "protocol VirtualIrq projects VirtualIrqState twice" (OAK-M0301), the
+// second literals declaration "http_count already declared in this
+// package" (OAK-T1003), and the second test in the compiler's own word,
+// "__oak_concurrent_Race__thread0 already declared in this package"
+// (OAK-T1003).
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/table/placed/protocol-function.twice.root-and-package-nested
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+module m {
+  VirtualIrq: protocol = {
+    initial Idle
+    inject: Idle -> Pending
+    eoi: Pending -> Idle
+  }
+
+  Http: literals = {
+    "GET ", "PUT ",
+  }
+
+  seen: [1]u32
+
+  note: (): () { seen[0] = seen[0] + u32(1) }
+
+  Race: concurrent {
+    thread { note() }
+    thread { note() }
+  }
+
+  pub run: (): i32 {
+    text: [8]u8 = [71, 69, 84, 32, 80, 85, 84, 32]
+    legal: i32 = virtual_irq_legal(virtual_irq_initial(), .Inject) ? 19 | 7
+    legal + i32(u8_trunc_u32(http_count(view(&text))))
+  }
+}
+
+VirtualIrq: protocol = {
+  initial Idle
+  raise: Idle -> Raised
+  lower: Raised -> Idle
+}
+
+Http: literals = {
+  "HEAD ", "POST ", "PATCH ",
+}
+
+seen: [1]u32
+
+note: (): () { seen[0] = seen[0] + u32(1) }
+
+Race: concurrent {
+  thread { note() }
+  thread { note() }
+}
+
+main: (): i32 {
+  text: [10]u8 = [72, 69, 65, 68, 32, 80, 79, 83, 84, 32]
+  legal: i32 = virtual_irq_legal(virtual_irq_initial(), .Raise) ? 19 | 7
+  legal + i32(u8_trunc_u32(http_count(view(&text)))) + m.run()
+}

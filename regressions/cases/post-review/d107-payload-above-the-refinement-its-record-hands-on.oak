@@ -1,0 +1,26 @@
+// A sum whose payload is an instance of a generic record is declared above
+// the record and above the generic refinement the record hands its
+// parameter to, and a value of it is made and read: the payload is what
+// it is with the refinement declared first (docs/spec/83-modules.md
+// section 2). Found after the review, with the record that holds such an
+// instance in a field: `oak vet` refused the constructor's argument in
+// this order and accepted it with `Under` first.
+// finding: library-language-requests-2026-11 D107
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/a-declarations-order-does-not-decide-an-instance/implementer/table/gen.py
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+Carry: type = Full: Table[41] | Empty
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Under[L: u8]: type = u64 where value != L
+
+held: (): u32 {
+  c: Carry = .Full(Table { slot: Under[41](40), n: 2 })
+  0 + (c ? | .Full(x) => u32(x.n) + u32_trunc_u64(u64(x.slot)) | .Empty => 0)
+}
+
+kept: theorem () { held() == 42 }
+
+main: (): i32 = i32_bits_u32(held())

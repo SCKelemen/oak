@@ -1,0 +1,24 @@
+// A declaration is private to its package unless `pub`
+// (docs/spec/83-modules.md section 6.1), and "`pub` on the declaration
+// exports every projection" of a protocol (docs/spec/112-protocols.md
+// section 2): without it none is exported. The module's protocol has no
+// `pub`, and the file's `m.virtual_irq_legal` is refused as a member the
+// module does not export (OAK-M0106), as a private function is.
+// Found after the review: the projection was a member of no package, so
+// the refusal said that the module has no such member (OAK-M0105), and
+// said the same of a `pub` protocol's.
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/table/placed/protocol-function.qualified.private.nested-module
+// frontend: reject OAK-M0106
+module m {
+  VirtualIrq: protocol = {
+    initial Idle
+    inject: Idle -> Pending
+    eoi: Pending -> Idle
+  }
+
+  pub run: (): i32 = virtual_irq_legal(virtual_irq_initial(), .Inject) ? 21 | 7
+}
+
+main: (): i32 = (m.virtual_irq_legal(m.virtual_irq_initial(), .Inject) ? 21 | 7) + m.run()
