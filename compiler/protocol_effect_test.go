@@ -851,6 +851,10 @@ func effectRows() []effectRow {
 		{name: "an index of the effect reads a field that a block of the guard stores", data: effectSpanned, init: effectSpannedInit,
 			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) then { data.more[data.cells[0]] = 1 }"},
 			main:  effectEdge(out)},
+		{name: "an index of the effect whose bound the guard states before the guard stores what it reads", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.more[data.cells[0]] == 0 && (to != 9 ? { data.cells[0] = to; true } | { false }) then { data.more[data.cells[0]] = 1 }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "a bound that an index of the guard states in front is not stated again behind the guard, and the guard stores between the two: name_legal says yes and name_next indexes past the array", gives: "stopped: array index out of bounds: 6 (length: 3)"},
 
 		// The bound of an index of the effect stands in the line's guard,
 		// whatever branch of the effect the index stands in: a conditional
