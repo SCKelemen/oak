@@ -84,7 +84,18 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 			}
 			switch e := expr.(type) {
 			case *ast.Identifier:
-				if params[e.Value] || byName[e.Value] == nil || (adt.Name != nil && e.Value == adt.Name.Value) {
+				if params[e.Value] {
+					return
+				}
+				// A declaration of the root under a builtin type's name
+				// stands under an internal spelling (ast.GivenUpName), and
+				// so does the declaration that a builtin's name written
+				// inside it is followed to.
+				name, under := e.Value, adt.Name != nil && builtinTypeNames[adt.Name.Value]
+				if adt.Name != nil && builtinTypeNames[name] && gaveUpABuiltinTypesName(adt.Name.Value) {
+					name, under = ast.GivenUpName(name), true
+				}
+				if byName[name] == nil || (adt.Name != nil && name == adt.Name.Value) {
 					return
 				}
 				// A name the resolver reads as a builtin type is that type
@@ -94,15 +105,15 @@ func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
 				// for a cycle (findByValueCycle), the rule is applied where
 				// the name is written in a declaration under a name of its
 				// own.
-				if builtinTypeNames[e.Value] && adt.Name != nil && !builtinTypeNames[adt.Name.Value] {
+				if builtinTypeNames[e.Value] && adt.Name != nil && !under {
 					return
 				}
-				if !seen[e.Value] {
-					seen[e.Value] = true
-					refs.names = append(refs.names, e.Value)
+				if !seen[name] {
+					seen[name] = true
+					refs.names = append(refs.names, name)
 				}
 				if stored {
-					refs.stored[e.Value] = true
+					refs.stored[name] = true
 				}
 			case *ast.RecordLiteral:
 				for _, f := range e.FieldOrder {
@@ -390,16 +401,23 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 		return false
 	}
 	id, ok := v.Payload.(*ast.Identifier)
-	return ok && id.Value == decl.Name.Value
+	// The payload names the declaration as the program wrote it. A
+	// declaration of the root under a builtin type's name stands under an
+	// internal spelling (ast.GivenUpName), and its payload, written where
+	// a type stands, keeps the builtin's: `u8: type = u8` is the spelling
+	// it was, and is refused where it was, for the lanes that lay a type
+	// out and in their words.
+	return ok && (id.Value == decl.Name.Value || id.Value == WrittenTypeName(decl.Name.Value))
 }
 
 // VariantNamesDeclaration reports whether a variant stands under the name
 // of its declaration: the one variant of a type that is another type
 // (`Ow: type = u16`), of a declaration that names itself, of a record and
 // of a record composition. declared is the declaration's name as a stage
-// reads it: the written name in the root, and the internal name in any
-// other package, where the variant of a type that is another type keeps
-// the written name as its label, as every variant does
+// reads it: the written name in the root, the internal name in any other
+// package, and the spelling a declaration of the root takes under a name
+// the language means, where the variant of a type that is another type
+// keeps the written name as its label, as every variant does
 // (docs/spec/83-modules.md section 7; compiler/own_variant.go). Every
 // stage that tells such a declaration by its variant's name asks here: a
 // comparison of the two names alone takes the declaration for a sum type
@@ -410,6 +428,11 @@ func VariantNamesDeclaration(variant *ast.ADTVariant, declared string) bool {
 	}
 	if variant.Name.Value == declared {
 		return true
+	}
+	// So does the variant of a type of the root that gave its name up
+	// (ast.GivenUpName, compiler/builtin_shadow.go).
+	if written, givenUp := ast.GivenUp(declared); givenUp {
+		return written == variant.Name.Value
 	}
 	_, written, internal := modules.Demangle(declared)
 	return internal && written == variant.Name.Value
@@ -476,12 +499,26 @@ func (tc *TypeChecker) builtinNameInside(within, written string) (string, bool) 
 	if builtinTypeNames[within] {
 		return written, true
 	}
+	// The root's declaration under a builtin type's name stands under an
+	// internal spelling, and so does its declaration of the spelling
+	// written (ast.GivenUpName, compiler/builtin_shadow.go): the search
+	// is what it was in one file.
+	if gaveUpABuiltinTypesName(within) {
+		return ast.GivenUpName(written), true
+	}
 	if path, name, mangled := modules.Demangle(within); mangled && builtinTypeNames[name] {
 		if internal, bound := tc.packageRenames[path][written]; bound {
 			return internal, true
 		}
 	}
 	return "", false
+}
+
+// gaveUpABuiltinTypesName reports the internal name of a declaration of
+// the root under a builtin type's name (ast.GivenUpName).
+func gaveUpABuiltinTypesName(internal string) bool {
+	name, givenUp := ast.GivenUp(internal)
+	return givenUp && builtinTypeNames[name]
 }
 
 func findByValueCycle(start string, decls map[string]*ast.ADTType, valueParams map[string][]bool, builtinNameInside func(within, written string) (string, bool)) []string {

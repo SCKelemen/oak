@@ -1,0 +1,19 @@
+// A record literal names a declaration, and the module `p` declares none
+// under `u8`: the name is the builtin type, which has no fields
+// (docs/spec/83-modules.md section 3.4). Found after the review: the
+// literal made the root's struct of that name, and the program built and
+// returned 42, so what the package's text meant was up to the program
+// that imported it.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: reject OAK-T1002
+module p {
+  pub run: (): u32 {
+    made := u8 { v: true }
+    made.v == true ? 42 | 1
+  }
+}
+
+u8: type = struct { v: Bool }
+
+main: (): i32 = i32_bits_u32(p.run())

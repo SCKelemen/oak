@@ -8,6 +8,7 @@ import (
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // The derived binary codec (docs/spec/71-codecs.md section 22, dbs ask 9):
@@ -26,7 +27,9 @@ import (
 // (compiler/synth.go): __oak_bin_encoded_size_T, __oak_bin_encode_T, and
 // __oak_bin_decode_T (Oak.BinaryCodec states the byte laws).
 
-func binaryCodecName(operation, typ string) string { return "__oak_bin_" + operation + "_" + typ }
+func binaryCodecName(operation, typ string) string {
+	return "__oak_bin_" + operation + "_" + typechecker.WrittenTypeName(typ)
+}
 
 // CodecLayout is one derived fixed layout: the record, its size, and each
 // top-level field's place in it (docs/spec/71-codecs.md section 22).

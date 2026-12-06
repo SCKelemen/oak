@@ -426,7 +426,13 @@ type loadedPackage struct {
 	// imported is what the imports of the package bind, read off its
 	// files when the first argument of a generic package is resolved
 	// (importedNamesOf); nil in a package that imports none.
-	imported  *importedNames
+	imported *importedNames
+	// givenUp are the declarations of the root that took an internal
+	// name because every other text of the program means the language's
+	// by theirs, and what the root's own text means by each
+	// (compiler/builtin_shadow.go, rootReading); nil in any other
+	// package, and in a root that declares none.
+	givenUp   *rootReading
 	Bootstrap map[string]*ast.ImportStatement
 	// statements after elaboration, in source order across files
 	Statements []ast.Statement
@@ -1901,6 +1907,16 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 				if internal := builtinShadowRename(stmt); internal != "" {
 					pkg.Renames[name] = internal
 				}
+				// Nor a type or a value under a name that every other
+				// text of the program writes for the language's
+				// (compiler/builtin_shadow.go, givenUpName).
+				if internal := givenUpName(stmt); internal != "" {
+					pkg.Renames[name] = internal
+					if pkg.givenUp == nil {
+						pkg.givenUp = &rootReading{}
+					}
+					pkg.givenUp.noteGivenUp(stmt)
+				}
 			}
 			// A primitive type is in scope in every package, so no package
 			// declares a function of its name.
@@ -1912,6 +1928,8 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 				internal := name
 				if !pkg.IsRoot {
 					internal = modules.Mangle(pkg.Path, name)
+				} else if given, up := pkg.Renames[name]; up {
+					internal = given
 				}
 				l.opaque[internal] = pkg.Path
 			}
@@ -2262,6 +2280,18 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		// of the package, no name it imports and no member of the root
 		// takes it (builtinTypesWrittenAlone).
 		builtinAlone, builtinBracketed, builtinCalled := builtinTypesWrittenAlone(file.Root)
+		if pkg.givenUp != nil {
+			pkg.givenUp.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
+		}
+		// A label of the root's own text is no name: the field an
+		// offset_of query names and the names of a protocol's own
+		// vocabulary keep the spelling the program wrote beside a
+		// declaration of the root that took an internal name
+		// (compiler/builtin_shadow.go, labelsOf).
+		var rootLabels map[*ast.Identifier]bool
+		if pkg.IsRoot && len(pkg.Renames) != 0 {
+			rootLabels = labelsOf(reflect.ValueOf(file.Root))
+		}
 		// meansTheBuiltin decides, for an identifier that spells a builtin
 		// type, whether the builtin is meant where it stands, as one file
 		// would read it: always where a type stands; in a bracket where
@@ -2352,7 +2382,19 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier || meansTheBuiltin(id) {
+				if label || id.Origin == ast.ResolvedIdentifier || rootLabels[id] {
+					return
+				}
+				// A name the root gave up to the other texts of the
+				// program is the root's declaration or the language's by
+				// what one file reads where it stands (rootReading).
+				if pkg.givenUp.gaveUp(id.Value) {
+					if !pkg.givenUp.meansTheLanguage(id) {
+						id.Value = pkg.Renames[id.Value]
+					}
+					return
+				}
+				if meansTheBuiltin(id) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {

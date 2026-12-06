@@ -1,0 +1,20 @@
+// A variant qualified by a type's name names a declaration, and the
+// module `p` declares none under `u8` (docs/spec/83-modules.md section
+// 3.4). Found after the review: `u8.Left(42)` and the pattern
+// `u8.Left(a)` named the root's sum type, and the program built and
+// returned 42.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: reject OAK-T1001
+module p {
+  same: (a: u32): u32 = a == 42 ? 42 | 1
+
+  pub run: (): u32 {
+    made := u8.Left(42)
+    made ? u8.Left(a) => same(a) | u8.Right(b) => same(b)
+  }
+}
+
+u8: type = Left: u32 | Right: u32
+
+main: (): i32 = i32_bits_u32(p.run())

@@ -2968,6 +2968,11 @@ func ident(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
+	// So is a type or a value the root declares under a name the
+	// language means (ast.GivenUpName).
+	if user, givenUp := ast.GivenUp(name); givenUp {
+		name = user
+	}
 	// An instance of a generic function is extracted under its spelling,
 	// as it was before it had a name of its own (ast.InstanceName).
 	if spelling, isInstance := ast.InstanceNamed(name); isInstance {

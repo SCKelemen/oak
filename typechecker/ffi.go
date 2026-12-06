@@ -1417,6 +1417,15 @@ func (tc *TypeChecker) checkForeignBorrow(expr *ast.InvocationExpression, member
 		tc.addError(expr, "c.%s takes a c.Ptr and a u32 element count", member)
 		return nil
 	}
+	// The bracket holds a type, and the checker is the stage that knows
+	// it: to the syntax `c.own[u8]` is a bracket after an expression,
+	// which a subscript is too, and beside a declaration of the root
+	// under `u8` the identifier was given the declaration's spelling
+	// (ast.GivenUpName). Where a type stands the name is the builtin
+	// type (docs/spec/20-types.md section 11.0c): `c.own[u8](p, n)`
+	// beside `u8: type = struct { v: Bool }` was a buffer of that record
+	// and refused, where one file owns a buffer of bytes.
+	writtenWhereATypeStands(elementExpr)
 	element := tc.parseTypeExpression(elementExpr)
 	if element == nil {
 		tc.addError(elementExpr, "c.%s: invalid element type", member)

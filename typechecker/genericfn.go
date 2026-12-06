@@ -308,6 +308,24 @@ func (tc *TypeChecker) IsFunctionTemplate(name string) bool {
 // resolveGenericInvocation recognizes and monomorphizes a call to a generic
 // function. Reports (type, true) when the invocation was a generic call
 // (even on error, so the caller does not double-diagnose).
+// writtenWhereATypeStands gives a type argument the spelling the program
+// wrote where the elaborator read it as a value. A single bracket after
+// an expression is a subscript and a type argument alike, and the checker
+// is the stage that knows which: after a generic function it holds a
+// type. A value the root declares under a builtin type's name gives the
+// name up (ast.GivenUpName), and the elaborator, which reads the syntax,
+// gives the identifier in such a bracket the value's spelling, as a
+// subscript reads it. Where the bracket holds a type the name is the
+// builtin type, whatever the program declares under it
+// (docs/spec/20-types.md section 11.0c).
+func writtenWhereATypeStands(arg ast.Expression) {
+	if id, isName := arg.(*ast.Identifier); isName && id != nil {
+		if written, givenUp := ast.GivenUp(id.Value); givenUp && builtinTypeNames[written] {
+			id.Value = written
+		}
+	}
+}
+
 func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) (Type, bool) {
 	// Explicit instantiation: max[u32](x, y).
 	if indexExpr, isIndex := expr.Function.(*ast.IndexExpression); isIndex && !indexExpr.Dot {
@@ -325,6 +343,7 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 		}
 		args := make([]Type, 0, len(argExprs))
 		for _, argExpr := range argExprs {
+			writtenWhereATypeStands(argExpr)
 			argType := tc.parseTypeExpression(argExpr)
 			if argType == nil {
 				tc.addError(expr, "%s: cannot resolve type argument", name)
@@ -972,8 +991,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	// as a type specialization takes it (chooseName). A function the root
 	// declares under a builtin's name owns it too: it is declared under an
 	// internal name, and its C symbol is the one its spelling gives
-	// (compiler/builtin_shadow.go).
-	_, reserved := tc.specializationReserved[short]
+	// (compiler/builtin_shadow.go). So does a type or a value the root
+	// declares under a name the language means (spellingReserved).
+	reserved := tc.spellingReserved(short)
 	if !reserved {
 		_, reserved = tc.specializationReserved[ast.BuiltinShadowName(short)]
 	}

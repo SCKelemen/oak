@@ -63,7 +63,11 @@ func (tc *TypeChecker) spellPair(first, second Type) (string, string) {
 func (tc *TypeChecker) spellTypes(types []Type) ([]string, bool) {
 	spellings := make([]string, len(types))
 	for i, typ := range types {
-		spellings[i] = fmt.Sprint(typ)
+		// As the program spells it: a type the root declares under a
+		// builtin's name stands under an internal spelling
+		// (ast.GivenUpName), and is one of the two types a diagnostic
+		// then prints alike.
+		spellings[i] = ast.SourceSpelling(fmt.Sprint(typ))
 	}
 	qualified := false
 	done := make([]bool, len(types))
@@ -224,22 +228,28 @@ func (tc *TypeChecker) instanceSpelling(instance RecordInstantiation) string {
 // The checker's record of its instances decides what is an instance, never
 // the text of a name: Box_u8 can also be a type the program declares.
 func (tc *TypeChecker) SourceSpelling(typ Type) string {
+	return ast.SourceSpelling(tc.sourceSpelling(typ))
+}
+
+// sourceSpelling is SourceSpelling before the names of the compiler's own
+// are written as the program wrote them.
+func (tc *TypeChecker) sourceSpelling(typ Type) string {
 	switch t := typ.(type) {
 	case *RecordType:
 		if t != nil && t.Name != "" {
 			// An instance is its application whatever it prints as; any
 			// other record prints its name only when it is a nominal one.
-			if spelling := tc.SourceSpellingOfName(t.Name); spelling != t.Name || t.Struct {
+			if spelling := tc.sourceSpellingOfName(t.Name); spelling != t.Name || t.Struct {
 				return spelling
 			}
 		}
 	case *ADTType:
 		if t != nil {
-			return tc.SourceSpellingOfName(t.Name)
+			return tc.sourceSpellingOfName(t.Name)
 		}
 	case *PrimitiveType:
 		if t != nil && t.Refinement != "" {
-			return tc.SourceSpellingOfName(t.Refinement)
+			return tc.sourceSpellingOfName(t.Refinement)
 		}
 	case *GenericType:
 		if t != nil && len(t.TypeArgs) != 0 {
@@ -275,6 +285,17 @@ func (tc *TypeChecker) SourceSpelling(typ Type) string {
 // name is itself. A specialization of a generic function is spelled the
 // same way, f[u64].
 func (tc *TypeChecker) SourceSpellingOfName(name string) string {
+	return ast.SourceSpelling(tc.sourceSpellingOfName(name))
+}
+
+// sourceSpellingOfName is SourceSpellingOfName with a declaration the
+// compiler holds under a spelling of its own named by that spelling: the
+// checker asks it whether a name is an instance's, by whether its
+// spelling is another than the name. What leaves the checker, for a
+// message, a report or the language server, is said as the program wrote
+// it (ast.SourceSpelling): a type the root declares under a name the
+// language means was `0own_len` in a hover.
+func (tc *TypeChecker) sourceSpellingOfName(name string) string {
 	if instance, isInstance := tc.recordInstantiationArgs[name]; isInstance {
 		return tc.instanceSpelling(instance)
 	}
@@ -283,7 +304,7 @@ func (tc *TypeChecker) SourceSpellingOfName(name string) string {
 		// constant, or the symbol of another instance.
 		args := make([]string, len(instance.Args))
 		for i, arg := range instance.Args {
-			args[i] = tc.SourceSpellingOfName(arg)
+			args[i] = tc.sourceSpellingOfName(arg)
 		}
 		return instance.ADT + "[" + strings.Join(args, ", ") + "]"
 	}
@@ -306,7 +327,7 @@ func (tc *TypeChecker) SourceSpellingOfTypeExpression(expr ast.Expression) strin
 		if node == nil {
 			return ""
 		}
-		return tc.SourceSpellingOfName(node.Value)
+		return tc.sourceSpellingOfName(node.Value)
 	case *ast.IndexExpression:
 		if node == nil {
 			return ""
@@ -320,10 +341,10 @@ func (tc *TypeChecker) SourceSpellingOfTypeExpression(expr ast.Expression) strin
 			return strings.TrimSuffix(node.String(), node.Left.String()) + tc.SourceSpellingOfTypeExpression(node.Left)
 		}
 		if symbol, isInstance := tc.ADTApplicationName(node); isInstance {
-			return tc.SourceSpellingOfName(symbol)
+			return tc.sourceSpellingOfName(symbol)
 		}
 		if symbol, isRefinement := tc.RefinementApplicationName(node); isRefinement {
-			return tc.SourceSpellingOfName(symbol)
+			return tc.sourceSpellingOfName(symbol)
 		}
 		if node.TypeForm == ast.IndexGenericType {
 			if name, args, isApplication := lenientFlattenApplication(node); isApplication {
@@ -344,11 +365,11 @@ func (tc *TypeChecker) SourceSpellingOfTypeExpression(expr ast.Expression) strin
 func (tc *TypeChecker) InstanceSymbols() map[string]string {
 	symbols := make(map[string]string, len(tc.recordInstantiationArgs)+len(tc.specializationNames))
 	for symbol := range tc.recordInstantiationArgs {
-		symbols[symbol] = tc.SourceSpellingOfName(symbol)
+		symbols[symbol] = tc.sourceSpellingOfName(symbol)
 	}
 	for symbol, instance := range tc.specializationNames {
 		if len(instance.Args) != 0 {
-			symbols[symbol] = tc.SourceSpellingOfName(symbol)
+			symbols[symbol] = tc.sourceSpellingOfName(symbol)
 		}
 	}
 	return symbols

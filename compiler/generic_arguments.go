@@ -153,17 +153,23 @@ func (l *moduleLoader) resolveArgument(pkg *loadedPackage, argument ast.Expressi
 	case *ast.Identifier:
 		copied := *a
 		copied.Cache, copied.NotType = 0, 0
+		// The atom is made from the name the program gave the type. A
+		// type the root declares under a name the language means stands
+		// in the flat program under an internal spelling
+		// (ast.GivenUpName), which the argument names; an atom made from
+		// it went into the instance's path, and with the path into the
+		// internal name and the C symbol of every member of the instance.
 		if a.Origin == ast.ResolvedIdentifier {
 			// Resolved where it was written, by the importer of the
 			// package this import stands in.
-			return &copied, a.Value, nil
+			return &copied, typechecker.WrittenTypeName(a.Value), nil
 		}
 		name, refusal := l.resolveArgumentName(pkg, a)
 		if refusal != nil {
 			return nil, "", refusal
 		}
 		copied.Value, copied.Origin = name, ast.ResolvedIdentifier
-		return &copied, name, nil
+		return &copied, typechecker.WrittenTypeName(name), nil
 	case *ast.IndexExpression:
 		if a.Dot {
 			return nil, "", &argumentRefusal{}
@@ -372,6 +378,12 @@ func (l *moduleLoader) resolveArgumentName(pkg *loadedPackage, id *ast.Identifie
 			return "", &argumentRefusal{}
 		}
 		if pkg.IsRoot {
+			// A type of the root stands in the flat program under the
+			// name the program gave it, or under the internal name it
+			// took for a builtin's (compiler/builtin_shadow.go).
+			if given, up := pkg.Renames[name]; up {
+				return given, nil
+			}
 			return name, nil
 		}
 		return modules.Mangle(pkg.Path, name), nil

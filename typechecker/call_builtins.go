@@ -67,6 +67,29 @@ func CallBuiltinName(name string) bool {
 // name for one unless the program declares a function with a body under it.
 func LayoutQueryName(name string) bool { return layoutBuiltinNames[name] }
 
+// writtenCallee is the name the program wrote where a callee stands. The
+// root's own construction of a refinement it declares under a builtin's
+// name carries the declaration's internal spelling (ast.GivenUpName,
+// compiler/builtin_shadow.go). The judgments that read a call by its
+// callee's name, from the syntax and before a binding is recorded, read it
+// under the name the program wrote, as they did when the declaration stood
+// under that name: whether an initializer is a constant, which the fold
+// then evaluates as the checker bound it (codegen/global_folds.go);
+// whether a layout's constant is one; and what an extent may read through.
+func writtenCallee(name string) string {
+	if written, givenUp := ast.GivenUp(name); givenUp {
+		return written
+	}
+	return name
+}
+
+// ReinterpretingCastName reports the name of a cast that is written with
+// its target type in a bracket: view_as[U](v) and span_as[U](s)
+// (docs/spec/50-borrowing.md section 8d). The bracket holds a type, as a
+// layout query's does, whatever the program declares under the name
+// written there.
+func ReinterpretingCastName(name string) bool { return name == "view_as" || name == "span_as" }
+
 // conversionName reports the names checkNarrowingFunction takes for a
 // conversion: <target>_<operation>_<source> over the scalar types.
 func conversionName(name string) bool {

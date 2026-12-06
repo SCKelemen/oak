@@ -8,6 +8,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // This closed first codec projection generates ordinary Oak before semantic
@@ -169,7 +170,9 @@ func codecApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 	return "", nil, false
 }
 
-func codecName(operation, typ string) string { return "__oak_json_" + operation + "_" + typ }
+func codecName(operation, typ string) string {
+	return "__oak_json_" + operation + "_" + typechecker.WrittenTypeName(typ)
+}
 
 type codecDeriver struct {
 	layouts         []CodecLayout
