@@ -146,6 +146,12 @@ func ProtocolLines() []Line {
 				fmt.Sprintf("Peer: type = struct { acked: Bool, term: u8 }\nGate: protocol = {\n  data { peers: [2]Peer, view: %[1]s }\n  init { peers: [2]Peer{ Peer { acked: true, term: u8(1) }, Peer { acked: true, term: u8(1) } }, view: %[1]s(1) }\n  initial Idle\n  go: Idle -> Idle when count(data.peers, p, p.acked && %[1]s(p.term) == data.view) >= u32(2)\n}\n", name)+lineMain)
 			add("conversion-as-an-index", name, kind, declared+
 				fmt.Sprintf("Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when data.acks[%s(1)]\n}\n", name)+lineMain)
+			// A constant index past the field's last element is refused
+			// where the line is read, and a computed one is bounded by
+			// the line's guard: which of the two `data.acks[u32(5)]` is
+			// is told by the conversion's spelling.
+			add("conversion-as-an-index-out-of-range", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when data.acks[%s(5)]\n}\n", name)+lineMain)
 			add("conversion-in-a-guard", name, kind, declared+
 				fmt.Sprintf("Gate: protocol = {\n  data { level: %[2]s }\n  init { level: 1 }\n  initial Idle\n  go: Idle -> Idle when %[1]s(data.level) < 3\n}\n", name, field)+lineMain)
 		}

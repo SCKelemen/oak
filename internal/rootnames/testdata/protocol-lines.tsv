@@ -190,6 +190,70 @@ callee-in-an-effect/none/record	ok, 42; module 3079ecacbf06; no table
 callee-in-an-effect/none/refinement	ok, 42; module 3079ecacbf06; no table
 callee-in-an-effect/none/sum	ok, 42; module 3079ecacbf06; no table
 callee-in-an-effect/none/value	ok, 42; module 3079ecacbf06; no table
+conversion-as-an-index-out-of-range/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/i16/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i16/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/i32/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i32/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/i64/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i64/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/i8/generic-record	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/generic-refinement	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/none	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/record	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/refinement	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/sum	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/i8/value	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/u16/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u16/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/u32/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u32/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/u64/generic-record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/generic-refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/none	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/record	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/refinement	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/sum	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u64/value	refused: error[OAK-M0301]: line.oak:6:38: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-as-an-index-out-of-range/u8/generic-record	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/generic-refinement	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/none	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/record	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/refinement	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/sum	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
+conversion-as-an-index-out-of-range/u8/value	refused: error[OAK-M0301]: line.oak:6:37: transition go: index 5 is out of range for a field of 3 elements
 conversion-as-an-index/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-as-an-index/i16/generic-record	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/i16/generic-refinement	ok, 42; module 33f9219ee7de; no table
