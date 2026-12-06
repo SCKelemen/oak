@@ -3965,6 +3965,33 @@ by how it reads a map:
 | in the order of its keys, the same from run to run (`transformSyntax`, `syntaxVisitor.walk`, the placing of tokens, the walk of a simulation, the spelling of checked types, the check of sealed constructions) | in the map, in the order it was first there before, which is by the fields' names; of each entry of the written order it goes through everything but the value the map holds | `ast.OrderedPlaces` |
 | in Go's own order, another from run to run (every other walk: the shared read-only walk of the compiler and the discipline's, the stamps of a context and of generated syntax, the renames, the readers of a program in the checker and the C backend, `rewriteValue`, the source inliner's substitution) | in the written order, which is the visit that was the same from run to run; the map is left out where it holds nothing the order does not | `ast.MapRepeatsOrder` |
 
+**What a compilation says and writes is a function of its source.** Go
+starts the iteration of a map at a place it draws, so a walk that read a
+literal's map in Go's order was first at the literal's fields in an order
+that was another on every run, and what it did at its first visit it did
+in that order. One compiler, run again on one program, printed other
+lines and wrote other C:
+
+- The instances of a generic refinement were made in the order a walk
+  first met their applications. With a record of six fields, each an
+  instance of a generic record that hands its parameter to the
+  refinement, `oak vet` listed the six instances in six orders in twenty
+  runs, and the emitted C held their declarations in the same six orders.
+- Six refused claims (`static_assert`), one in each field of a literal,
+  were said in six orders.
+- The refusal of a function that forbids effects for a call through a
+  function value named the first such call the analysis met: one of six
+  names, by the run.
+
+A walk that reads a map in Go's order goes through the written order
+alone, so each of these is as written on every run. A test compiles the
+three programs twelve times in one process and once in each of six
+processes and holds every compilation to one text
+(`TestTheOutputIsAFunctionOfTheSource`), and a second compiles the
+programs of the tree three times each
+(`TestEveryProgramIsCompiledTheSameEachTime`: a sample by default, every
+directory and file with `OAK_RUN_TO_RUN=1`).
+
 A literal that holds two nodes for a field, or a field in one view alone,
 is walked through both views as before, so nothing a view holds is left
 out. The order of a walk's first visit is kept on purpose: two refusals
