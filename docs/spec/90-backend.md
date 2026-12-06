@@ -3884,8 +3884,8 @@ nor the binding of a call nor the instance of a generic function.
 
 Both had happened. A copy of syntax copied the two views apart, and a walk
 that puts another value in a place visited the map's place and the ordered
-place apart and made a replacement for each. Four programs showed what the
-stages behind then read:
+place apart and made a replacement for each. These programs showed what
+the stages behind then read:
 
 - A function declared in a body under a builtin's name (§17, `83-modules.md`
   §3.4) was renamed in the node the order holds, in a statement the
@@ -3898,10 +3898,20 @@ stages behind then read:
   contradicts.
 - The borrow checker read a view in the node the order holds, which had no
   type, as no borrow, and `oak vet` accepted a read of an array after its
-  block had ended (`OAK-B0109` without the copy).
+  block had ended (`OAK-B0109` without the copy). With no copy at all it
+  accepted a block whose value borrows the block's array through a variant
+  written with its type, which a walk had replaced once for each view.
+- The resource analysis read a literal of a typestate-indexed resource in
+  the node the order holds, which had no type, as no construction, and
+  `oak vet` accepted a handle in a state no transition had entered
+  (`OAK-B0121` without the copy, `112-protocols.md` §5a).
 - A derive replaced the subject of a refinement in the node the order holds
   alone, and the checker refused the program for a name that still stood in
   the map's node.
+- The projection of a protocol copied a line's effect into the function
+  that steps the machine and into its static form. No lane read the node
+  the checker had not read, and the program ran; the census of the index
+  expressions of a checked program found it, unread.
 
 What keeps the rule:
 
