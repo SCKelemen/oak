@@ -212,7 +212,21 @@ With `data`, the record joins the signatures:
 | `name_legal` | `(state: NameState, data: NameData, step: NameStep): Bool`: some line of the step leaves `state` and its guard holds on `data` |
 | `name_next` | `(state: NameState, data: [*]NameData, step: NameStep): NameState`: asserts legality on `data[0]`, copies the record out, applies the first matching line's effects to the copy, writes it back through the span, returns its target |
 
-`pub` on the declaration exports every projection. The projections are the
+`pub` on the declaration exports every projection. The projections are
+members of the declaring package (`83-modules.md` §6.1): private to it
+without `pub`; named by an importer through the import's alias
+(`m.name_legal`, `m.NameState`) or bound by a selective or an open import;
+and two packages may each declare a protocol of one name. In a package that
+is not the root they stand in the program under the package's internal names
+(§7 there). One function says where a projection stands in the elaborated
+program, `compiler.ProtocolProjection`: a tool asks it and does not make the
+name from the protocol's. For the tools that still do, each function that a
+package's protocol projects has a second name the program cannot write,
+`__oak_protocol__<path>__<name>`, that calls it, and the declaration of a
+package's protocol carries the package's name for it. `oak protocol --tla
+m.Name` projects a protocol of the module `m` nested in the file, with the
+invariants that module declares (§4). The
+projections are the
 executable state-machine scaffolding: a scenario keeps a `NameState` (and a
 one-element `NameData` array it spans), asks `name_legal` before acting, and
 moves with `name_next`; an illegal step is a bug in the caller and traps like
@@ -510,6 +524,35 @@ the projection, TLC on the module — and a false theorem is refuted by
 both. A theorem outside the subset (a call, an `if`, a store) is left to
 the prover, and the module says so in a comment. Conformance (§4a)
 compares the `Invariant_*` definitions by their canonical text.
+
+**The theorems the command reads.** The command reads one file, and for
+`m.Name` the declarations of the module `m`. A theorem that states an
+invariant of `m.Name` from outside the module is an invariant to the
+prover wherever it stands: in the enclosing package, which writes the
+types through the module's name (`m.NameState`, `m.NameData`), and in a
+module beside it, which writes them through the name its import of the
+module binds, or with no qualifier under a selective or an open import.
+The command does not read such a theorem, and the module and the
+configuration it wrote without it stated the type invariant alone: a model
+checker given them is never asked the invariant. So the command refuses
+the file and writes nothing,
+
+```text
+oak protocol: theorem bounded states an invariant of m.Gate from outside the module; this command writes the invariants declared in the module
+```
+
+with exit status 1 under `--tla` and 2 under `--conform` (§4a), which
+compares the same theorems. A theorem that only looks like one is not
+refused: one over the enclosing package's own types of those spellings,
+and one whose parameters are not the state and the data, which no reader
+takes for an invariant. **The command's reach is the file it is given.**
+For a package in a directory it is given the file that declares the
+protocol, and an invariant stated in another file of the package, or by
+the package's importer, is in neither the module nor the configuration:
+`oak prove` decides it, and a check of the module does not. Finding the
+theorems of a protocol in one place, in the elaborated program, for this
+command and for the other tools that read them, is a change of its own
+(requests note, D89).
 
 ## 4a. Conformance of a hand-written module
 

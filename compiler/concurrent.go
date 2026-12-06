@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -50,7 +51,17 @@ func lowerConcurrent(tree *SyntaxTree) {
 			out = append(out, stmt)
 			continue
 		}
-		setup, bodies, check := ConcurrentFunctions(decl.Name.Value, len(decl.Threads))
+		// A concurrent test of a package that is not the root is the
+		// package's: its functions are named by the package's internal
+		// name for it, so that two packages may each declare one of a
+		// name (docs/spec/83-modules.md section 6.1). `oak test` runs
+		// the tests of the directory it is given, which is the root of
+		// that command, under the names it has always had.
+		name := decl.Name.Value
+		if path := projectionPackage(tree, decl.Name); path != "" {
+			name = modules.Mangle(path, name)
+		}
+		setup, bodies, check := ConcurrentFunctions(name, len(decl.Threads))
 		if decl.Setup != nil {
 			out = append(out, concurrentFunction(decl.Name.Token, setup, decl.Setup, false))
 		}
