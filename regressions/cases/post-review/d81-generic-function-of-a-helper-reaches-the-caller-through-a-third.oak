@@ -1,0 +1,40 @@
+// A cycle of tail calls through an instance of a generic function is a
+// cycle of functions of the program (docs/spec/85-discipline.md section 2,
+// docs/spec/20-types.md section 11.2): `g[Has]` calls `k`, `k` calls `h`,
+// `h` calls `f` and `f` calls `g[Has]`, each as its last action, and the
+// program exits 42 after five million turns. Found after the review,
+// beside the helper whose generic function calls the helper's caller
+// itself: every build refused this program too (OAK-D0101, a recursion
+// through `k` and a function `g[Has]` of its body), where `oak vet`
+// accepted it. The copy travelled. `h`, with `f` copied into it, called
+// nothing but the generic function it then held, was judged a small helper
+// in its turn and was copied into `k`, where `g` names the function around
+// it. A helper that declares a function keeps its call, so no function
+// comes to hold a declaration it did not write (docs/spec/90-backend.md
+// section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/table/programs/generic.third.package-function.body/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_three
+// prove: refuted|open counts_four
+Has: type = struct { v: u32 }
+
+h: (p: Has, n: u32, acc: u32): u32 = f(p, n, acc + 1)
+
+k: (p: Has, n: u32, acc: u32): u32 = h(p, n, acc)
+
+f: (p: Has, n: u32, acc: u32): u32 {
+  g[T]: (q: T, m: u32, total: u32): u32 = m == 0 ? total | k(Has { v: 0 }, m - 1, total)
+  g(p, n, acc)
+}
+
+check: (): u32 = f(Has { v: 0 }, u32(3), u32(0))
+
+counts_three: theorem () { check() == u32(3) }
+
+counts_four: theorem () { check() == u32(4) }
+
+main: (): i32 = f(Has { v: 0 }, u32(5000000), u32(0)) == u32(5000000) ? 42 | 1

@@ -391,7 +391,11 @@ func programUsesFloats(program *ast.Program) bool {
 				return
 			}
 			if ident, ok := value.Interface().(*ast.Identifier); ok && ident != nil {
-				if typechecker.IsFloatName(ident.Value) || typechecker.IsStorageFloatName(ident.Value) {
+				// A name is read as the program wrote it: a value the root
+				// declares under a float type's name stands under an
+				// internal spelling, and the support is emitted for the
+				// program as it was (programName).
+				if written := programName(ident.Value); typechecker.IsFloatName(written) || typechecker.IsStorageFloatName(written) {
 					found = true
 					return
 				}

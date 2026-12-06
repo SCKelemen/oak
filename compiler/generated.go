@@ -28,8 +28,15 @@ import (
 // generatedFor is the record of the syntax generated for a clause of the
 // program. The text names it as the program asked for it: "derive.hash of
 // S", "the JSON reader of Inner", "protocol Utf8".
+//
+// It is spelled as the program writes it here, where it is made: a type
+// the root declares under a name it gives up stands under an internal
+// spelling (ast.GivenUpName), and the text is put into a message that was
+// spelled when it was made (generatedNames, diagnosticNames.finish). The
+// warning of a loop in the reader of a record `len` of the root said
+// "loop in the JSON reader of 0own_len".
 func generatedFor(clause ast.Node, format string, args ...interface{}) *token.Generated {
-	generated := &token.Generated{What: fmt.Sprintf(format, args...)}
+	generated := &token.Generated{What: ast.SourceSpelling(fmt.Sprintf(format, args...))}
 	if clause == nil || reflect.ValueOf(clause).IsNil() {
 		return generated
 	}

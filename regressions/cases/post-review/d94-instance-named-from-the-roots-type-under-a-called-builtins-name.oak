@@ -1,0 +1,36 @@
+// A name the compiler makes from a declaration's name is made from the
+// name the program gave (docs/spec/83-modules.md section 3.4). The root
+// declares a record under `len` and a record `Pair_len`, and applies a
+// generic record `Pair` at its `len`: the instance's customary spelling
+// is the declaration's, so the instance takes the generated one
+// (docs/spec/20-types.md section 11.2), and the two are two types on
+// every lane. Found after the review, beside the request: with the
+// root's declaration under an internal name the instance was spelled
+// from that name, nothing asked whether `Pair_len` was free, and the C
+// backend's own rule for a taken symbol named the instance.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided keeps_both
+len: type = struct { v: u32 }
+
+Pair[T]: type = struct { a: T, b: T }
+
+Pair_len: type = struct { w: u32 }
+
+make: (x: u32): Pair[len] = Pair { a: len { v: x }, b: len { v: x + 1 } }
+
+alike: (a: len, b: len): Bool = derive.equal
+
+run: (): u32 {
+  p := make(39)
+  q := Pair_len { w: 2 }
+  alike(p.a, p.a) && !alike(p.a, p.b) ? p.b.v + q.w | 1
+}
+
+keeps_both: theorem () { run() == 42 }
+
+main: (): i32 = i32_bits_u32(run())

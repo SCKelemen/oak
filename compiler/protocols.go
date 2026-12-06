@@ -11,9 +11,6 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"reflect"
 	"sort"
 	"strings"
@@ -424,13 +421,13 @@ func (m *protocolMachine) rewriteQuantifiers(node ast.Node, prefix string, s *sy
 			key := predicateKey(form, field, binder, pred)
 			for _, q := range m.quantifiers {
 				if q.key == key {
-					return s.call(q.helperName(prefix), s.id("data"))
+					return s.callOfHelper(q.helperName(prefix), s.id("data"))
 				}
 			}
 			return nil
 		}
 		use := quantifierUse{form: form, field: field, sub: sub}
-		return s.call(use.helperName(prefix), s.id("data"))
+		return s.callOfHelper(use.helperName(prefix), s.id("data"))
 	})
 }
 
@@ -464,21 +461,20 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		if m.decl.Exported {
 			src = "pub " + src
 		}
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
 		if q.pred != nil {
 			pred := q.pred
-			rewriteExpressions(program.Statements[0], func(e ast.Expression) ast.Expression {
+			rewriteExpressions(declaration, func(e ast.Expression) ast.Expression {
 				if ident, isIdent := e.(*ast.Identifier); isIdent && ident.Value == "__oak_predicate" {
 					return cloneExpression(pred)
 				}
 				return nil
 			})
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }
@@ -583,7 +579,7 @@ func (m *protocolMachine) livenessPredicates(s *synth, prefix, stateType, dataTy
 // ProtocolLivenessName names the projected predicate of one side ("from"
 // or "to") of the k-th (1-based) `eventually` entry of a protocol.
 func ProtocolLivenessName(protocol string, k int, side string) string {
-	return fmt.Sprintf("%s_live%d_%s", snakeCase(protocol), k, side)
+	return fmt.Sprintf("%s_live%d_%s", ProtocolPrefix(protocol), k, side)
 }
 
 // variantName spells a transition name as its step variant: inject -> Inject.
@@ -600,7 +596,75 @@ func variantName(transition string) string {
 // VirtualIrq -> virtual_irq.
 // ProtocolPrefix is the snake_case prefix of a protocol's projected
 // functions: `Turnstile` -> `turnstile` (docs/spec/112-protocols.md §2).
-func ProtocolPrefix(name string) string { return snakeCase(name) }
+//
+// The declaration of a protocol of a package that is not the root carries
+// the package's internal name for it after the lowering (lowerProtocols),
+// and what it projects are members of the package under their internal
+// names (ProtocolProjection). For such a name the prefix is that of the
+// functions' second names (protocolSecondNames), so that a reader that
+// writes `ProtocolPrefix(decl.Name.Value) + "_legal"` finds a function
+// that calls the member, as it found the member while a projection's name
+// was the same in every package.
+func ProtocolPrefix(name string) string {
+	if path, member, internal := modules.Demangle(name); internal && path != "" && member != "" {
+		return protocolSecondNames + modules.Escape(path) + modules.Separator + snakeCase(member)
+	}
+	return snakeCase(name)
+}
+
+// protocolSecondNames begins the second name of a function that a protocol
+// of a package that is not the root projects: the prefix, the package's
+// escaped path, the separator, and the name the source spells the
+// projection by (`__oak_protocol__example_dcom_sm__virtual_irq_legal`).
+//
+// A program cannot write such a name: it holds the reserved sequence. It
+// meets no other name the compiler makes: it begins with the separator,
+// which no member's internal name does (a package has a path), and no
+// other family of generated names begins with this prefix
+// (TestASecondNameOfAProjectionMeetsNoOtherName). And two of them are one
+// name only for one projection: an escaped path holds no separator, so
+// the first one after the prefix ends the path, and what follows is a
+// projected name, of which a package has each once (lowerProtocols).
+const protocolSecondNames = "__oak_protocol__"
+
+// ProtocolProjection is the name, in the elaborated program, of what a
+// protocol projects under the spelling `<Name><suffix>` (a type: suffix
+// "State") or `<name><suffix>` (a function: suffix "_legal"): the
+// spelling itself for a protocol of the root, and the package's internal
+// name for it elsewhere. It is the one place that says where a projection
+// stands: a reader of a protocol asks it, and does not make the name from
+// the declaration's (docs/spec/112-protocols.md section 2).
+func ProtocolProjection(decl *ast.ProtocolDeclaration, suffix string) string {
+	path, name := protocolPackage(decl)
+	written := name + suffix
+	if strings.HasPrefix(suffix, "_") {
+		written = snakeCase(name) + suffix
+	}
+	if path == "" {
+		return written
+	}
+	return modules.Mangle(path, written)
+}
+
+// ProtocolName is the name the source gives a protocol, whichever package
+// declares it.
+func ProtocolName(decl *ast.ProtocolDeclaration) string {
+	_, name := protocolPackage(decl)
+	return name
+}
+
+// protocolPackage is the package of a protocol that is not the root's,
+// and the name its source gives it. The declaration of such a protocol
+// carries the internal name after the lowering.
+func protocolPackage(decl *ast.ProtocolDeclaration) (path, name string) {
+	if decl == nil || decl.Name == nil {
+		return "", ""
+	}
+	if path, member, internal := modules.Demangle(decl.Name.Value); internal && path != "" && member != "" {
+		return path, member
+	}
+	return "", decl.Name.Value
+}
 
 func snakeCase(name string) string {
 	var out strings.Builder
@@ -1070,7 +1134,7 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 	declared := map[string]bool{}
 	projectedBy := map[string]string{}
 	functions := map[string]*ast.FunctionStatement{}
-	templates := map[string]int{}
+	templates := recordTemplates(program.Statements)
 	for _, stmt := range program.Statements {
 		if name := declarationName(stmt); name != "" {
 			declared[name] = true
@@ -1084,11 +1148,6 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 				functions[receiver.Value+"::"+fn.Name.Value] = fn
 			}
 		}
-		if adt, isADT := stmt.(*ast.ADTType); isADT && adt.Name != nil && len(adt.TypeParams) > 0 && len(adt.Variants) == 1 {
-			if _, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
-				templates[adt.Name.Value] = len(adt.TypeParams)
-			}
-		}
 	}
 	for _, stmt := range program.Statements {
 		decl, isProtocol := stmt.(*ast.ProtocolDeclaration)
@@ -1097,37 +1156,48 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 			continue
 		}
 		found = true
+		// A protocol of a package that is not the root: its declaration
+		// has the name the source gives it while it is analyzed and
+		// projected (the module pass renames a declaration whose name is
+		// a member, as a protocol's is where it projects its handle), and
+		// the package's internal name for it after, as every member's
+		// declaration has (ProtocolProjection, ProtocolPrefix).
+		path := projectionPackage(tree, decl.Name)
+		if _, written := protocolPackage(decl); decl.Name != nil {
+			decl.Name.Value = written
+		}
+		// The package holds what the protocol projects where the module
+		// pass could read the declaration among the package's own text
+		// (projectedMembers). One it could not read there, a protocol
+		// whose step carries a refinement of another package, keeps the
+		// names of the whole build, as every protocol had.
+		if path != "" {
+			if _, held := tree.Modules.Exports[path][decl.Name.Value+"State"]; !held {
+				path = ""
+			}
+		}
+		if path != "" {
+			ownWords(decl, path)
+		}
 		machine, ok := analyzeProtocolDecls(decl, ProtocolDeclarationsOf(program), report)
 		if !ok {
 			continue
 		}
-		machine.typestate = map[string]bool{}
-		for _, r := range decl.Resources {
-			// A record template with one type parameter per index — the
-			// state, then one per `fact` clause — carries the protocol in
-			// its type (section 5a). Any other parameter count (region
-			// parameters, ordinary generics) leaves the resource ungoverned
-			// by type, as before.
-			if r != nil && templates[r.Value] == 1+len(decl.Facts) {
-				machine.typestate[r.Value] = true
+		projected, byState, staticFacts, hasStatic := machine.projections(templates)
+		if path != "" {
+			// The projection takes the package's names, and each function
+			// of it a second name under which the readers that make a
+			// projection's name from the protocol's find it (projections.go).
+			names := inPackage(path, tree.Modules.Exports[path], projected, byState, &staticFacts)
+			// The record of the lowering names the protocol for the
+			// backends, which make the state type's name from it.
+			for _, stmt := range projected {
+				if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Lowering != nil {
+					fn.Lowering.Protocol = modules.Mangle(path, machine.name)
+				}
 			}
-		}
-		projected := machine.project()
-		if len(machine.typestate) > 0 {
-			projected = append(projected, machine.stateMarkers()...)
-		}
-		// The machine in the handle's type (section 2b), for a protocol that
-		// governs no resource: its own handle is the resource.
-		var staticFacts typechecker.ResourceProtocolDeclaration
-		hasStatic := false
-		if len(decl.Resources) == 0 {
-			var staticDecls []ast.Statement
-			staticDecls, staticFacts = machine.staticProjection()
-			projected = append(projected, staticDecls...)
-			hasStatic = true
-		}
-		if decl.Data != nil {
-			projected = append(projected, machine.quantifierHelpers(snakeCase(machine.name), machine.name+"Data")...)
+			second := newSynth(helperContext(decl.Name.Token.SemanticContext, machine.name+"SecondNames"), generatedFor(decl.Name, "protocol %s", machine.name))
+			projected = append(projected, secondNames(second, path, projected, names)...)
 		}
 		for _, generated := range projected {
 			name := declarationName(generated)
@@ -1164,6 +1234,9 @@ func lowerProtocols(tree *SyntaxTree) ([]typechecker.ResourceProtocolDeclaration
 		}
 		if facts, has := machine.resourceFacts(functions, report); has {
 			resources = append(resources, facts)
+		}
+		if path != "" {
+			decl.Name.Value = modules.Mangle(path, machine.name)
 		}
 	}
 	if len(diags) != 0 {
@@ -1483,13 +1556,13 @@ func (m *protocolMachine) project() []ast.Statement {
 		var next *ast.FunctionStatement
 		if anyGuarded {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.decl("oak_result", s.id(stateType), s.id("state")),
 				s.decl("oak_done", s.id("Bool"), s.boolean(false)),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		} else {
 			next = s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id(stateType),
-				s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.id("step")))),
+				s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.id("step")))),
 				s.expr(s.match(s.id("step"), nextArms...)))
 		}
 		legal.Exported, next.Exported = exported, exported
@@ -1529,8 +1602,8 @@ func (m *protocolMachine) project() []ast.Statement {
 				run := s.fn(prefix+"_run", []*ast.FunctionParameter{stateParam(), s.param("bytes", s.view(s.id("u8")))}, s.id(stateType),
 					s.decl("current", s.id(stateType), s.id("state")),
 					s.decl("i", s.id("u32"), s.u32(0)),
-					s.loop(s.lt(s.id("i"), s.call("len", s.id("bytes"))),
-						s.assign("current", s.call(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
+					s.loop(s.lt(s.id("i"), s.callOfBuiltin("len", s.id("bytes"))),
+						s.assign("current", s.callOfHelper(prefix+"_next", s.id("current"), s.variant(variantName(step.name), s.index(s.id("bytes"), s.id("i"))))),
 						s.assign("i", s.add(s.id("i"), s.u32(1)))),
 					s.expr(s.id("current")))
 				run.Exported = exported
@@ -1611,7 +1684,7 @@ func (m *protocolMachine) project() []ast.Statement {
 		nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.block(body...)))
 	}
 	next := s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), s.param("data", s.span(s.id(dataType))), stepParam()}, s.id(stateType),
-		s.expr(s.call("assert", s.call(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
+		s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
 		s.decl(local, s.id(dataType), s.index(s.id("data"), s.intLit(0))),
 		s.decl("oak_result", s.id(stateType), s.id("state")),
 		s.decl("oak_done", s.id("Bool"), s.boolean(false)),
@@ -1638,7 +1711,7 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	record := s.recordType(monitorType, nil, s.set("state", s.id(stateType)), s.set("violations", s.id("u32")))
 	record.Exported = exported
 	initial := s.fnExpr(prefix+"_monitor", nil, s.id(monitorType),
-		s.record(monitorType, s.set("state", s.call(prefix+"_initial")), s.set("violations", s.u32(0))))
+		s.record(monitorType, s.set("state", s.callOfHelper(prefix+"_initial")), s.set("violations", s.u32(0))))
 	initial.Exported = exported
 
 	monitorState := func() *ast.IndexExpression { return s.field(s.index(s.id("m"), s.u32(0)), "state") }
@@ -1655,8 +1728,8 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	legalArgs = append(legalArgs, s.id("step"))
 	nextArgs = append(nextArgs, s.id("step"))
 	observe := s.fnExpr(prefix+"_observe", params, s.id("Bool"),
-		s.cond(s.call(prefix+"_legal", legalArgs...),
-			s.block(s.store(monitorState(), s.call(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
+		s.cond(s.callOfHelper(prefix+"_legal", legalArgs...),
+			s.block(s.store(monitorState(), s.callOfHelper(prefix+"_next", nextArgs...)), s.expr(s.boolean(true))),
 			s.block(s.expr(s.cond(s.lt(violations(), s.u32(4294967295)),
 				s.block(s.store(violations(), s.add(violations(), s.u32(1))), s.expr(s.boolean(false))),
 				s.block(s.expr(s.boolean(false))))))))
@@ -1830,12 +1903,11 @@ func (m *protocolMachine) stateMarkers() []ast.Statement {
 	}
 	for _, state := range names {
 		src := fmt.Sprintf("%s: type = struct { %s_: u8 }\n", state, snakeCase(state))
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	return out
 }
@@ -1908,7 +1980,15 @@ func (m *protocolMachine) checkFactIndices(t *ast.ProtocolTransition, fn *ast.Fu
 
 // typestateResult reads a fallible transition's result type,
 // `Result[Handle[To], Handle[From]]` (docs/spec/112-protocols.md section
-// 5a): the template, the Ok arm's state and the Err arm's state.
+// 5a): the template, the Ok arm's state and the Err arm's state. The name
+// at its head is read as the lowering of `try` reads it, by the
+// declaration it names and not by the identifier's text (declaredName,
+// compiler/try.go): the Result of a package that is not the root stands
+// under an internal name, and a transition over it was read as no
+// fallible one, so the handle that an arm of its result binds had no
+// provenance for the next transition (OAK-B0112, "requires consuming
+// authority, but its resource provenance is not traceable") where the
+// same text builds in the root (library request D86).
 func typestateResult(typ ast.Expression) (template, okState, errState string, ok bool) {
 	// The parser spells `Result[A, B]` as `(Result[A])[B]`: the outer index
 	// is the Err arm, the inner one the Ok arm.
@@ -1921,7 +2001,7 @@ func typestateResult(typ ast.Expression) (template, okState, errState string, ok
 		return "", "", "", false
 	}
 	result, isIdent := inner.Left.(*ast.Identifier)
-	if !isIdent || result == nil || result.Value != "Result" {
+	if !isIdent || result == nil || declaredName(result.Value) != "Result" {
 		return "", "", "", false
 	}
 	okTemplate, okState, okIndexed := typestateIndex(inner.Index)

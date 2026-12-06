@@ -3,7 +3,6 @@ package typechecker
 import (
 	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -43,22 +42,103 @@ type refinementTemplateSet struct {
 	// checking (late).
 	live bool
 	late []ast.Statement
+	// handedOn marks the set of a check that reads a program another
+	// check has changed (checked_program.go): the instances it knows are
+	// declared by statements of that program.
+	handedOn bool
+	// declarations holds, by name, the declaration of each instance
+	// whose statement stands in the program: the ones the initial pass
+	// found, put where the generic refinement stood, and the ones a check
+	// was handed. named are those of them the check has declared where
+	// an application named them, before it reached their statements
+	// (declareWhereNamed).
+	declarations map[string]*ast.ADTType
+	named        map[string]bool
+}
+
+// refinementTemplateOf is the generic refinement that an application
+// spelled with name is an application of, under the name the set holds
+// it by, and whether there is one: the declaration under the spelling of
+// the application, or, where there is none and the name is a
+// reinterpreting cast's or a layout query's, the declaration that the
+// package the application stands in gave that name up for (gaveUp).
+//
+// The root holds a type it declares under `view_as`, `span_as`,
+// `size_of`, `align_of` or `offset_of` under an internal spelling
+// (ast.GivenUpName), and its own text keeps the language's spelling for
+// the callee of the cast and of the query, `view_as[U](v)` and
+// `size_of[T]()` (compiler/builtin_shadow.go). Which of the two a called
+// `view_as[...]`
+// is depends on its bracket, and this pass is what reads the bracket:
+// with integer literals it is the refinement's and is given its
+// instance, with a name it is left to the checker, which reads the cast,
+// and with any other expression it is diagnosed and left
+// (refinementApplication). So the pass finds the template under the name
+// the program wrote, as it did when the declaration stood under it, and
+// the three outcomes stay this pass's own.
+//
+// The second look-up is made only where the first misses, and the two
+// cannot both hit: a package declares one thing under a name, which
+// stands under the name or under the spelling it was given up for.
+// ast.GivenUpName spells any name, so the look-up asks what the package
+// of the application's head gave up, and for a name its package did not
+// give up it finds nothing. It is asked for those five names and no other:
+// the pass reads the whole program by spelling and takes `[4]u8` for an
+// application of `u8`, so a look-up for every name would hand the array
+// types of the library and of every package to a generic refinement the
+// root declares under `u8`. Under any other name it gave up, the root's
+// own text names the declaration by the internal spelling wherever it
+// applies it, and the first look-up hits.
+func (tc *TypeChecker) refinementTemplateOf(set *refinementTemplateSet, node *ast.IndexExpression, name string) (string, *ast.ADTType, bool) {
+	if template, isTemplate := set.templates[name]; isTemplate {
+		return name, template, true
+	}
+	head := typeApplicationHead(node)
+	if head == nil || !(ReinterpretingCastName(name) || LayoutQueryName(name)) {
+		return name, nil, false
+	}
+	site := tc.packageOf(head.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// root's (uniformCallee).
+		site = tc.rootPackage
+	}
+	internal, givenUp := tc.gaveUp(site, name)
+	if !givenUp {
+		return name, nil, false
+	}
+	template, isTemplate := set.templates[internal]
+	return internal, template, isTemplate
 }
 
 // specializeRefinementTemplates rewrites every application of a generic
 // refinement in the program and replaces the templates by their
 // instantiations.
 func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
-	set := &refinementTemplateSet{
-		templates: map[string]*ast.ADTType{},
-		instances: map[string][]*ast.ADTType{},
-		seen:      map[string]bool{},
+	// A check of a program another check has changed starts from the
+	// generic refinements that check took out of it (checked_program.go).
+	set := tc.refinementTemplateSet
+	if set == nil {
+		set = &refinementTemplateSet{
+			templates:    map[string]*ast.ADTType{},
+			instances:    map[string][]*ast.ADTType{},
+			seen:         map[string]bool{},
+			declarations: map[string]*ast.ADTType{},
+			named:        map[string]bool{},
+		}
 	}
+	declared := 0
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)
+		if isADT && set.handedOn && adt.Refinement != nil && len(adt.TypeParams) == 0 && adt.Name != nil && set.seen[adt.Name.Value] {
+			// An instance the other check made: its declaration stands
+			// in the program, wherever that check put it.
+			set.declarations[adt.Name.Value] = adt
+		}
 		if !isADT || adt.Refinement == nil || len(adt.TypeParams) == 0 || adt.Name == nil {
 			continue
 		}
+		declared++
 		set.templates[adt.Name.Value] = adt
 		for _, param := range adt.TypeParams {
 			if param == nil || param.Name == nil || !isConstParameter(param) {
@@ -74,10 +154,13 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 			set.templates[adt.Name.Value] = nil
 		}
 	}
-	if len(set.templates) == 0 {
+	if declared == 0 {
+		// The program declares none: there is nothing to replace, and
+		// what the check was handed stays as it was handed.
 		return
 	}
 	tc.refinementTemplateSet = set
+	set.live = false
 	tc.rewriteRefinementApplications(reflect.ValueOf(program), set)
 	kept := make([]ast.Statement, 0, len(program.Statements))
 	for _, stmt := range program.Statements {
@@ -96,12 +179,16 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 	tc.noteRefinementInstances(set)
 }
 
-// noteRefinementInstances records every specialization for `oak vet`.
+// noteRefinementInstances records every specialization for `oak vet`,
+// each generic refinement under the name the program gave it: one the
+// root declares under a name it gives up stands in the set under an
+// internal spelling (ast.GivenUpName), which no line of a command says.
 func (tc *TypeChecker) noteRefinementInstances(set *refinementTemplateSet) {
 	tc.refinementTemplates = map[string][]string{}
 	for name, instances := range set.instances {
+		written := WrittenTypeName(name)
 		for _, instance := range instances {
-			tc.refinementTemplates[name] = append(tc.refinementTemplates[name], instance.Name.Value)
+			tc.refinementTemplates[written] = append(tc.refinementTemplates[written], instance.Name.Value)
 		}
 	}
 }
@@ -147,9 +234,11 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 	if !ok || len(args) == 0 {
 		return "", false
 	}
-	template, isTemplate := set.templates[name]
+	// Two look-ups, as refinementApplication makes them.
+	written := name
+	name, template, isTemplate := tc.refinementTemplateOf(set, index, written)
 	if !isTemplate {
-		name, template, isTemplate = tc.templateOfKeptCallee(index, name, set)
+		name, template, isTemplate = tc.templateOfKeptCallee(index, written, set)
 	}
 	if !isTemplate || template == nil || len(args) != len(template.TypeParams) {
 		return "", false
@@ -160,7 +249,7 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 		if !isLiteral {
 			return "", false
 		}
-		atoms = append(atoms, strconv.FormatInt(literal.Value, 10))
+		atoms = append(atoms, ValueArgumentAtom(literal))
 	}
 	mangled, cached := tc.specializationName(Instantiation{ADT: name, Args: atoms})
 	return mangled, cached && set.seen[mangled]
@@ -240,10 +329,12 @@ func (tc *TypeChecker) rewriteRefinementApplications(value reflect.Value, set *r
 // (compiler/builtin_shadow.go, ownReading), and this pass asks what that
 // spelling means in the package of the callee's token
 // (SetPackageRenames): a declaration of the package or one it imports by
-// name, and of the root the declaration it gave the name up for. One file
-// compiled alone reads the same text by the spelling, which the
-// declaration keeps there, and a package reads what one file reads
-// (docs/spec/83-modules.md section 7).
+// name. The root's own declaration, which gave the name up, is found
+// before this is asked (refinementTemplateOf), and the root's table
+// answers here too where a callee of the root's text names what the root
+// imports by name. One file compiled alone reads the same text by the
+// spelling, which the declaration keeps there, and a package reads what
+// one file reads (docs/spec/83-modules.md section 7).
 //
 // Under any other name the elaborator says what a head means before this
 // pass runs: it gives the head the declaration's name or leaves it the
@@ -280,9 +371,17 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 	if !ok || len(args) == 0 {
 		return nil
 	}
-	template, isTemplate := set.templates[name]
+	// Two look-ups, the second where the first misses, and each asked
+	// with the spelling the program wrote. The first finds the
+	// declaration under that spelling, and for the root the declaration
+	// that gave the name up (refinementTemplateOf). The second finds what
+	// the callee of a query or of a cast means in a package that is not
+	// the root: the package's own declaration, a nested module's, or one
+	// imported by name or opened (templateOfKeptCallee).
+	written := name
+	name, template, isTemplate := tc.refinementTemplateOf(set, node, written)
 	if !isTemplate {
-		name, template, isTemplate = tc.templateOfKeptCallee(node, name, set)
+		name, template, isTemplate = tc.templateOfKeptCallee(node, written, set)
 	}
 	if !isTemplate {
 		return nil
@@ -351,15 +450,23 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 				"refinement %s: argument %s for %s must be an integer literal", name, arg.String(), param.Name.Value)
 			return nil
 		}
+		// The judgment is the one every value argument has
+		// (valueArgumentFits, value_arguments.go): the constant is the
+		// number the program wrote, and `u64` holds 2^64-1. The report is
+		// the refinement's own (docs/spec/20-types.md section 12.1).
 		kind := constParameterKind(param)
-		if literal.Wide || literal.Value < 0 || !tc.literalFitsInType(literal.Value, kind) {
+		constant := valueArgumentOf(literal)
+		if (!constant.Wide && constant.Value < 0) || !tc.valueArgumentFits(constant, kind) {
+			written := literal.String()
+			if written == "" {
+				written = constant.String()
+			}
 			tc.addTypeDiagnostic(node, CodeRefinementShape,
-				fmt.Sprintf("refinement %s: literal %s does not fit in type %s (const parameter %s)", name, literal.String(), kind, param.Name.Value))
+				fmt.Sprintf("refinement %s: literal %s does not fit in type %s (const parameter %s)", name, written, kind, param.Name.Value))
 			return nil
 		}
-		digits := strconv.FormatInt(literal.Value, 10)
-		atoms = append(atoms, digits)
-		bindings[param.Name.Value] = &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: literal.Value}
+		atoms = append(atoms, constant.String())
+		bindings[param.Name.Value] = constant.Literal()
 	}
 	inst := Instantiation{ADT: name, Args: atoms}
 	mangled, allocated := tc.specializationName(inst)
@@ -393,6 +500,13 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 		}
 		set.seen[mangled] = true
 		set.instances[name] = append(set.instances[name], specialized)
+		if !set.live {
+			// Found by the initial pass: its statement stands in the
+			// program where the generic refinement stood, and is checked
+			// there, or where an application names it first
+			// (declareWhereNamed).
+			set.declarations[mangled] = specialized
+		}
 		if set.live {
 			// Found after the initial pass: register the declaration now,
 			// under the global scope, and append it to the program later.
@@ -405,7 +519,50 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 			set.late = append(set.late, specialized)
 		}
 	}
+	tc.declareWhereNamed(mangled, set)
 	return &ast.Identifier{Token: node.Token, Value: mangled}
+}
+
+// declareWhereNamed checks the declaration of an instance where an
+// application names it, when the check has not reached that declaration.
+//
+// The order of a package's declarations is free
+// (docs/spec/83-modules.md section 2), and an instance is declared by a
+// statement that stands somewhere in the program: where the generic
+// refinement stood, for an instance the initial pass found, and at the
+// end, for one a check made after it and a later check was handed
+// (checked_program.go). Type declarations are checked in the order of the
+// declared names they write (orderTypeDeclarations), and the field of a
+// generic record, `slot: Under[M]`, writes none: nothing puts the
+// statement of `Under_41` before a declaration that stores `Table[41]`.
+// A record or a sum whose field, payload or element is such an instance,
+// `Holder: type = struct { inner: Table[41] }`, instantiates the record
+// where it is checked, and reads `Under[41]` there.
+//
+// Read by its name alone there, the instance was a type that nothing had
+// declared yet, and stayed one in the field for the rest of the check: a
+// name kept that way is resolved later for a record alone
+// (forward_records.go). Every use of the field was then refused, in a
+// program that is accepted with the refinement declared first, and a
+// package was accepted or refused by the names of its files. An instance
+// the check makes itself after the initial pass it declares at once
+// (refinementApplication); this is the same step for an instance whose
+// statement it has not reached.
+func (tc *TypeChecker) declareWhereNamed(mangled string, set *refinementTemplateSet) {
+	if !set.live || set.named[mangled] || tc.refinements[mangled] != nil {
+		return
+	}
+	declaration := set.declarations[mangled]
+	if declaration == nil {
+		return
+	}
+	set.named[mangled] = true
+	outer := tc.env
+	if tc.globalEnv != nil {
+		tc.env = tc.globalEnv
+	}
+	tc.checkRefinementType(declaration)
+	tc.env = outer
 }
 
 // RefinementTemplates reports each generic refinement with the names of

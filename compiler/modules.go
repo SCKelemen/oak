@@ -1981,6 +1981,36 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 			}
 		}
 	}
+	// What a protocol and a `literals` declaration project are members of
+	// the package too, exported as the declaration is (docs/spec/
+	// 112-protocols.md section 2, docs/spec/113-literals.md section 2;
+	// compiler/projections.go). A name the package declares itself stays
+	// that declaration's: the lowering refuses the projection there. And
+	// a concurrent test is declared once in a package, under its own name.
+	var statements []ast.Statement
+	for _, file := range pkg.Files {
+		statements = append(statements, file.Root.Statements...)
+	}
+	tests := declaredNames{}
+	for _, file := range pkg.Files {
+		for _, stmt := range file.Root.Statements {
+			if test, concurrent := stmt.(*ast.ConcurrentDeclaration); concurrent && test.Name != nil {
+				if prior, redeclared := tests.declare(test.Name.Value, modules.KindType, file.Path); redeclared {
+					l.diagnostics = append(l.diagnostics, redeclaration(stmt, file.Path, test.Name.Value, prior))
+				}
+				continue
+			}
+			for _, member := range projectedMembers(stmt, statements) {
+				if _, declared := pkg.Exports[member.Name]; declared {
+					continue
+				}
+				pkg.Exports[member.Name] = member
+				if !pkg.IsRoot {
+					pkg.Renames[member.Name] = modules.Mangle(pkg.Path, member.Name)
+				}
+			}
+		}
+	}
 }
 
 // declarationMember classifies a top-level statement. Methods and tag
@@ -2311,6 +2341,15 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 			}
 		}
+		// A label of the root's own text is no name: the field an
+		// offset_of query names and the names of a protocol's own
+		// vocabulary keep the spelling the program wrote beside a
+		// declaration of the root that took an internal name
+		// (compiler/builtin_shadow.go, labelsOf).
+		var rootLabels map[*ast.Identifier]bool
+		if pkg.IsRoot && len(pkg.Renames) != 0 {
+			rootLabels = labelsOf(reflect.ValueOf(file.Root))
+		}
 		if places != nil {
 			places.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
 		}
@@ -2441,8 +2480,11 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier), and an
-				// identifier that is no name in scope is nobody's.
-				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] {
+				// identifier that is no name in scope is nobody's: a
+				// label of the root's own text (labelsOf), and in every
+				// package the subject of a predicate and the data of a
+				// protocol.
+				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] || rootLabels[id] {
 					return
 				}
 				// A builtin type's name where a type stands is the

@@ -401,7 +401,13 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 		return false
 	}
 	id, ok := v.Payload.(*ast.Identifier)
-	return ok && id.Value == decl.Name.Value
+	// The payload names the declaration as the program wrote it. A
+	// declaration of the root under a builtin type's name stands under an
+	// internal spelling (ast.GivenUpName), and its payload, written where
+	// a type stands, keeps the builtin's: `u8: type = u8` is the spelling
+	// it was, and is refused where it was, for the lanes that lay a type
+	// out and in their words.
+	return ok && (id.Value == decl.Name.Value || id.Value == WrittenTypeName(decl.Name.Value))
 }
 
 // VariantNamesDeclaration reports whether a variant stands under the name

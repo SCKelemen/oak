@@ -1,0 +1,42 @@
+// A type the root declares under the name of a builtin that is called is
+// the declaration wherever the root's own text writes the name but in a
+// call (docs/spec/83-modules.md section 3.4): the receiver of a method,
+// the bracket of a layout query, where the name of such a builtin is no
+// type of the language, and an argument of a generic. A type parameter of
+// the name is the parameter in its function. Found after the review,
+// beside the request, by renaming the first type of every case of this
+// corpus to `len`: with the root's declaration under a name of its own
+// in the compiler the method was refused as declared for no type
+// (OAK-C0304), `size_of[len]()` as an unknown type (OAK-T1002), and
+// `keep[len]: (v: len): len` because the parameter kept its spelling and
+// its uses did not. The program is one with the type under any other
+// name, and was accepted before.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+len: type = | Short | Long: u32
+
+fn (v: len) width() -> u32 = v ?
+  | .Short => u32(2)
+  | .Long(n) => n
+
+static_assert(size_of[len]() >= u32(4))
+
+keep[len]: (v: len): len = v
+
+Box[T]: type = struct { held: T }
+
+boxed: (v: len): Box[len] = Box { held: v }
+
+run: (): u32 {
+  b := boxed(.Long(38))
+  b.held.width() + keep(u32(2)) + (size_of[len]() >= u32(4) ? u32(2) | u32(0))
+}
+
+gives: theorem () { run() == 42 }
+
+main: (): i32 = i32_bits_u32(run())

@@ -212,7 +212,22 @@ With `data`, the record joins the signatures:
 | `name_legal` | `(state: NameState, data: NameData, step: NameStep): Bool`: some line of the step leaves `state` and its guard holds on `data` |
 | `name_next` | `(state: NameState, data: [*]NameData, step: NameStep): NameState`: asserts legality on `data[0]`, copies the record out, applies the first matching line's effects to the copy, writes it back through the span, returns its target |
 
-`pub` on the declaration exports every projection. The projections are the
+`pub` on the declaration exports every projection. The projections are
+members of the declaring package (`83-modules.md` §6.1): private to it
+without `pub`; named by an importer through the import's alias
+(`m.name_legal`, `m.NameState`) or bound by a selective or an open import;
+and two packages may each declare a protocol of one name. In a package that
+is not the root they stand in the program under the package's internal names
+(§7 there). One function says where a projection stands in the elaborated
+program, `compiler.ProtocolProjection`: a tool asks it and does not make the
+name from the protocol's. For the tools that still do, each function that a
+package's protocol projects has a second name the program cannot write,
+`__oak_protocol__<path>__<name>`, that calls it, and the declaration of a
+package's protocol carries the package's name for it. `oak protocol --tla
+m.Name` projects a protocol of the package the program's root binds `m`
+to, a module nested in it or a package it imports, with its invariants
+(§4). The
+projections are the
 executable state-machine scaffolding: a scenario keeps a `NameState` (and a
 one-element `NameData` array it spans), asks `name_legal` before acting, and
 moves with `name_next`; an illegal step is a bug in the caller and traps like
@@ -224,6 +239,16 @@ The projections' parameters are `state`, `step` and `data` (`handle` in
 take (§1), so a guard that names its payload always reads the argument and
 never a generated binder. Every projected name of every protocol in the
 program is collected before any is appended (§1).
+
+The projections call builtins of their own: `u32(n)` for a typed constant
+and an index, `assert` for the legality of a step in `name_next`, `len`
+in `name_run`, and `u8(0)` for the handle of a static projection without
+data (§2b). Each is the builtin's call whatever the program declares under
+the name (`83-modules.md` §3.4): a protocol beside
+`u32: type = u8 where value > 5` or beside a refinement under `assert` is
+the protocol it is without them. A guard, an effect and an initial value
+are the program's text, carried into the projections as written, and a
+call in them means what it means where the program wrote it.
 
 ### 2c. The conformance monitor
 
@@ -419,10 +444,11 @@ generated histories against a hand-written oracle of the same table.
 ## 4. Model-checker module
 
 ```text
-oak protocol --tla Name [-o out.tla] file.oak
+oak protocol --tla Name [-o out.tla] dir|file.oak
 ```
 
-renders a TLA+ module from the parsed declaration alone: one `VARIABLE` per
+renders a TLA+ module from the declaration alone, as the program its
+argument names holds it ("The theorems the command reads", below): one `VARIABLE` per
 data field plus `state`, `vars`, `States`, `Init` from `initial` and `init`,
 one action per step name — the disjunction of its lines, each
 `state = "From" /\ guard /\ state' = "To" /\ field' = value ... /\ UNCHANGED
@@ -446,7 +472,7 @@ forms (`Cardinality({k \in 0..N-1 : f[k]})` with `EXTENDS FiniteSets`,
 function `[0..N-1 -> T]`, initialized as one arrow when every element
 agrees and as a `CASE` otherwise, and an element record `R` is the record
 set `[f1: D1, f2: D2]` from the program's declaration (`oak protocol --tla`
-reads it from the same file; `ProtocolTLAWithRecords` takes it);
+reads it in the program, whichever file or package declares it; `ProtocolTLAWithRecords` takes it);
 anything else stops the export naming the line. The module is complete for what the declaration says and
 checkable as is (TLC checks the modules of both examples above). Declared
 fairness joins `Spec` — `Spec == Init /\ [][Next]_vars /\ WF_vars(Tick) /\
@@ -501,10 +527,82 @@ both. A theorem outside the subset (a call, an `if`, a store) is left to
 the prover, and the module says so in a comment. Conformance (§4a)
 compares the `Invariant_*` definitions by their canonical text.
 
+**The theorems the command reads.** The command reads the program that
+`oak prove` reads for the same argument, and checks it as the prover
+does: a file is the root package of one file with the packages it imports
+(`115-tooling.md` §1), and a directory is the package with its test files
+(`125-verification.md` §4.2). The protocol is `Name` in the root package;
+`q.Name` in the package the root binds `q` to, a module nested in it
+(`83-modules.md` §3.5) or a package it imports under that name, and so on
+through the packages a longer name passes; and `path.Name` in a package
+of the program by its import path (`example.com/app/m.Name`), for one the
+root binds no name to. Its invariants are found in one place, the
+elaborated program, by the one function that says which theorems are a
+protocol's (`compiler.InvariantTheorems`): a theorem over its state and
+data is its invariant wherever it stands, as it is to the prover. That is
+beside the protocol; in another file or a test file of its package; in the
+package that encloses or imports its own, which writes the types through
+the name of the module or of the import (`m.NameState`, `m.NameData`), or
+with no qualifier under a selective or an open import; and in any other
+package of the program. Each is stated in the module under the name its
+source gives it and listed in the configuration, so a model checker given
+the two is asked every invariant the prover decides for the same argument,
+and refutes one exactly where the prover does.
+
+The command read the parsed file it was given, and for `m.Name` the
+declarations of the module `m` alone. A theorem that stood anywhere else
+was in neither the module nor the configuration, with exit status 0 and
+no word, and a check of the module passed an invariant the prover
+refutes; one that stood elsewhere in the same file was refused by name
+(requests note, D89 and D105).
+
+**The reach is the program the argument names.** A file given alone is
+the root package of one file: `oak protocol --tla Gate m/m.oak` reads
+neither another file of the package `m` nor the package's importer, as
+`oak prove m/m.oak` reads neither. The package's directory names the
+package (`--tla Gate m`), and the root the program that imports it
+(`--tla m.Gate .`).
+
+Two things are said and not left out. Two packages may each state an
+invariant of one name over one protocol, and a module holds one
+definition of a name; the command names both and writes nothing,
+
+```text
+oak protocol: two invariants of m.Gate are named bounded (example.com/held/m.bounded and bounded): the module would state both as Invariant_bounded
+```
+
+with exit status 1 under `--tla` and 2 under `--conform` (§4a), which
+compares the same theorems. How two such invariants would be told apart in
+a module is not settled. And a file whose program does not check has no
+elaborated program: the prover reads nothing of it, and the command writes
+its module from the parsed declaration, as it always has, with the
+invariants that stand beside the declaration. One line on standard error
+names the program's first error and says what was not read,
+
+```text
+oak protocol: main.oak does not check (OAK-T1001 at main.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one
+```
+
+and the exit status is that of the module written. A protocol the
+command refuses says its refusal alone. A directory that does not check
+names no one file to read in the program's place, and is refused with the
+program's errors. The module's header names the argument it was generated
+from, a directory with `/` after it.
+
+The language server's lens over a protocol counts the verdicts of the same
+theorems, found by the same function in the program of the document's own
+package: at the document's top and in a module nested in it. **The lens's
+reach is that package**, as `oak prove` of the package: an invariant that
+the package's importer states is no part of that program, and is said
+where it is stated, at the theorem in the importer's file. A property
+that has no verdict yet, after a call that proved one theorem alone, is
+not counted with the decided: the lens then says how many of the
+protocol's properties are decided, and not that the protocol is.
+
 ## 4a. Conformance of a hand-written module
 
 ```text
-oak protocol --conform Name --against Custody.tla [--json] file.oak
+oak protocol --conform Name --against Custody.tla [--json] dir|file.oak
 ```
 
 A module written before the declaration, or kept beside it for the
@@ -885,7 +983,17 @@ The rules:
    re-raise a handle in a state the function's failure type does not name
    is an ordinary type error — the failure type must say which state the
    resource is left in, a sum over those states when several are possible,
-   never a flag (`compiler/e2e_typestate_fallible_test.go`).
+   never a flag (`compiler/e2e_typestate_fallible_test.go`). The `Result`
+   is read as a `try` reads it (`10-syntax.md` §2d), by the declaration at
+   the head of the type: the library's, or a program's own under the name,
+   in the package that declares it or in one that imports it. The reading
+   took the text of the identifier, which names a member of a package that
+   is not the root by an internal name, so a transition over such a
+   package's own `Result` was read as one that cannot fail: the handle an
+   arm of its result binds had no provenance for the next transition
+   (`OAK-B0112`, "requires consuming authority, but its resource
+   provenance is not traceable"), where the same declarations in the
+   root build (requests note, D86).
 
 6. A handle may carry **fact indices** beyond its state: a `fact F = A | B`
    clause names a further type parameter of the resource template and the

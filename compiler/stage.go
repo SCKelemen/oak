@@ -56,10 +56,10 @@ func (stage Stage[T]) Map[U any](fn func(T) U) Stage[U] {
 
 // Get unwraps the stage at an API boundary.
 func (stage Stage[T]) Get() (T, error) {
-	return stage.value, stage.err
+	return stage.value, asWritten(stage.err)
 }
 
 // Err returns the first pipeline error, if any.
 func (stage Stage[T]) Err() error {
-	return stage.err
+	return asWritten(stage.err)
 }

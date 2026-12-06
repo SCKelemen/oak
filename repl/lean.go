@@ -30,7 +30,6 @@ import (
 	leancg "github.com/SCKelemen/oak/codegen/lean"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/discipline"
-	"github.com/SCKelemen/oak/modules"
 )
 
 // LeanObligations renders every open obligation of the session as a Lean
@@ -90,7 +89,7 @@ func (s *Session) LeanObligations() (string, error) {
 		name := fmt.Sprintf("cycle_%d", index+1)
 		legend := make([]string, 0, len(cycle.Members))
 		for i, member := range cycle.Members {
-			legend = append(legend, fmt.Sprintf("%d ↦ `%s`", i, modules.DemangleText(member)))
+			legend = append(legend, fmt.Sprintf("%d ↦ `%s`", i, writtenName(member)))
 		}
 		fmt.Fprintf(&out, "/-- OAK-D0102: tail recursion through %s relies on tail-call elimination.\nFunctions: %s. Every internal call is a tail call, so the constant rank\ncertificate the compiler computed satisfies Oak.Discipline.Ranked. -/\n", strings.Join(demangleAll(cycle.Members), ", "), strings.Join(legend, ", "))
 		fmt.Fprintf(&out, "theorem %s_ranked : ∃ rank : Nat → Nat, Oak.Discipline.Ranked [] [%s] rank :=\n  ⟨fun _ => 0, by simp [Oak.Discipline.Ranked]⟩\n\n", name, strings.Join(edges, ", "))
@@ -174,8 +173,8 @@ func writeOperatorLaws(out *strings.Builder, model *compiler.SemanticModel) int 
 	}
 	stated := 0
 	for _, law := range laws {
-		fn := identifierPart(modules.DemangleText(law.Function))
-		typ := identifierPart(modules.DemangleText(law.Type))
+		fn := identifierPart(writtenName(law.Function))
+		typ := identifierPart(writtenName(law.Type))
 		name := fmt.Sprintf("law_%s_%s", fn, law.Law)
 		declared := law.Law
 		if law.Argument != nil {
@@ -241,10 +240,10 @@ func writeOperatorLaws(out *strings.Builder, model *compiler.SemanticModel) int 
 func leanElement(e ast.Expression) (string, bool) {
 	switch n := e.(type) {
 	case *ast.Identifier:
-		return identifierPart(modules.DemangleText(n.Value)), true
+		return identifierPart(writtenName(n.Value)), true
 	case *ast.InvocationExpression:
 		if fn, ok := n.Function.(*ast.Identifier); ok && len(n.Arguments) == 0 {
-			return identifierPart(modules.DemangleText(fn.Value)), true
+			return identifierPart(writtenName(fn.Value)), true
 		}
 	}
 	return "", false
@@ -275,7 +274,7 @@ func factHypotheses(data borrowchecker.UnsafeAssumptionData) string {
 func demangleAll(names []string) []string {
 	out := make([]string, 0, len(names))
 	for _, name := range names {
-		out = append(out, "`"+modules.DemangleText(name)+"`")
+		out = append(out, "`"+writtenName(name)+"`")
 	}
 	return out
 }
@@ -285,7 +284,7 @@ func identifierPart(name string) string {
 		return "toplevel"
 	}
 	var b strings.Builder
-	for _, r := range modules.DemangleText(name) {
+	for _, r := range writtenName(name) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 			b.WriteRune(r)
@@ -309,7 +308,7 @@ type loopTranslation struct {
 func legend(names []string) string {
 	parts := make([]string, 0, len(names))
 	for i, name := range names {
-		parts = append(parts, fmt.Sprintf("%d ↦ `%s`", i, modules.DemangleText(name)))
+		parts = append(parts, fmt.Sprintf("%d ↦ `%s`", i, writtenName(name)))
 	}
 	return strings.Join(parts, ", ")
 }

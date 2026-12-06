@@ -1,0 +1,31 @@
+// A program that holds an instance of a generic record whose field hands
+// the record's value parameter to a generic refinement builds on every
+// lane, whatever else stands in it: `Table[41]` holds an `Under_41`
+// (docs/spec/20-types.md section 12.1), and the check a build makes of the
+// program after a rewrite reads the instance as the first check read it
+// (docs/spec/90-backend.md section 16a). Found after the review: `oak vet`
+// accepted the program, and `oak build` at every level, `oak build
+// --native` and `oak run` stopped with an internal error of the
+// optimization phase as soon as one identity stood anywhere in the
+// program. The first check had taken the declaration of the refinement out
+// of the tree for its instances, and the check after the rewrite was told
+// nothing of it.
+// finding: library-language-requests-2026-11 D104
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/cause/plain.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open kept
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+
+grow: (cap: u32): u32 {
+  scratch: Table[41]
+  cap * u32(1) + u32(scratch.n)
+}
+
+kept: theorem () { grow(42) == 42 }
+
+main: (): i32 = i32(u8_trunc_u32(grow(42)))

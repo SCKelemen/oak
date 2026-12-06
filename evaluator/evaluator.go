@@ -394,7 +394,7 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
 	// The checker resolves a package's types before checking its initializers.
-	bindRefinements(program, env, nil)
+	BindTypes(program, env)
 	// It declares a package's functions before it checks any body, so they
 	// do not depend on their order, and it appends the instances of a
 	// generic function after the statements that call them. The functions
@@ -414,7 +414,7 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 		case *ast.REPLCommand:
 			continue // handled by the REPL
 		case *ast.ADTType:
-			if decl.Refinement != nil {
+			if decl.Name != nil {
 				result = NULL // already bound above
 				continue
 			}
@@ -538,7 +538,24 @@ func mapBooleans(val bool) *object.Boolean {
 // scope distance and inline slot where the name was found last time,
 // rechecked by name, so a hit is one walk of `hops` pointers and one
 // string comparison instead of a search of every scope.
+//
+// This is the read of a name's value: an identifier that is evaluated
+// goes through it, whatever it is evaluated for (an operand, an argument,
+// the storage a field or an element is stored into, the operand of a
+// borrow). So it is where a global that waits for its type gets its zero
+// value (deferredZero): the caller is given the value, never the wait.
 func lookupCached(node *ast.Identifier, env *object.Environment) (object.Object, bool) {
+	value, ok := lookupBound(node, env)
+	if !ok {
+		return nil, false
+	}
+	return readBound(value), true
+}
+
+// lookupBound is the lookup itself, and gives what the name is bound to as
+// it stands. A caller that does not read the value asks here: whether the
+// name is bound at all, and what a store is about to replace.
+func lookupBound(node *ast.Identifier, env *object.Environment) (object.Object, bool) {
 	if cache := atomic.LoadUint32(&node.Cache); cache != 0 {
 		if value, ok := env.At(int(cache>>16), int(cache&0xFFFF)-1, node.Value); ok {
 			return value, true
@@ -573,7 +590,7 @@ func notTypeCached(node *ast.Identifier, env *object.Environment) bool {
 // lookupExists is lookupCached's answer to "is this name bound", for the
 // declaration that may be an assignment.
 func lookupExists(node *ast.Identifier, env *object.Environment) bool {
-	_, ok := lookupCached(node, env)
+	_, ok := lookupBound(node, env)
 	return ok
 }
 
@@ -1315,7 +1332,10 @@ func applyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 			result = NULL
 		}
 	}
+	// The name is read here, as lookupCached reads one: the callee's own
+	// local where it has one, which is what a caller asks for.
 	captured, _ := extendedEnv.Get(localName)
+	captured = readBound(captured)
 	object.ReleaseEnvironment(extendedEnv)
 	return unwrapReturnValue(result), captured
 }
@@ -1638,6 +1658,39 @@ func NewConstantEnvironment(program *ast.Program, tc *typechecker.TypeChecker) *
 	return env
 }
 
+// BindTypes tells env every type the program declares at its top level,
+// before any statement of the program is evaluated. The checker resolves a
+// package's types before it checks an initializer, so a program may
+// declare storage above the type it is of:
+//
+//	x: Color
+//	Color: type = | Red | Green
+//
+// The interpreter learns a type where its declaration is evaluated, and
+// until it has, the storage has no zero value (evaluator/zero.go). So a
+// load that evaluates a package's statements itself calls this first, as
+// evalProgram does; it may then evaluate the type declarations again where
+// they stand, which changes nothing.
+//
+// The order is free because a type declaration reads no value of the
+// program and no other type: it registers the type's shape as it is
+// written, and a refinement binds the function that constructs it, whose
+// predicate runs when a value is constructed (evalADTType).
+// TestATypeDeclarationReadsNoValueOfTheProgram holds that.
+func BindTypes(program *ast.Program, env *object.Environment) {
+	if program == nil {
+		return
+	}
+	for _, stmt := range program.Statements {
+		if decl, isType := stmt.(*ast.ADTType); isType && decl.Name != nil {
+			evalADTType(decl, env)
+		}
+	}
+}
+
+// bindRefinements binds the refinements of the program that admit takes,
+// for an environment that evaluates static initializers and nothing else
+// (NewConstantEnvironment).
 func bindRefinements(program *ast.Program, env *object.Environment, admit func(ast.Expression) bool) {
 	for _, stmt := range program.Statements {
 		if decl, ok := stmt.(*ast.ADTType); ok && decl.Refinement != nil && (admit == nil || admit(decl.Refinement)) {
@@ -1717,6 +1770,16 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 					}
 					env.SetRecordTemplate(adt.Name.Value, params, recordLit)
 				}
+			} else if operands, composed := variant.Literal.(*ast.InfixExpression); composed && operands.Operator == "&" {
+				// A composition, `Wide: type = Narrow & { z: u32 }`, is
+				// a record type of the fields of its operands
+				// (docs/spec/40-records.md section 10). The operands are
+				// types and are kept as they are written: nothing of
+				// them is evaluated as a value, and the zero value of
+				// storage declared at the type is made from them when it
+				// is asked for, whatever order the types are declared in
+				// (evaluator/zero.go).
+				variantDef.Literal = &composition{operands: operands}
 			} else {
 				// Regular literal (for ADT variants with literal tags)
 				variantDef.Literal = Eval(variant.Literal, env)
@@ -1870,18 +1933,14 @@ func evalUnsafeBlock(ub *ast.UnsafeBlock, env *object.Environment) object.Object
 
 // Evaluate variable declaration: a: type = value or a: type
 func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environment) object.Object {
-	if isAtomicTypeExpression(vd.Type) {
-		if vd.Value != nil {
-			return newError("Atomic[T] cells are zero-initialized in v1; initialize with atomic_store_*")
-		}
-		cell := newAtomicCell(vd.Type)
-		env.Set(vd.Name.Value, cell)
-		return cell
+	if vd.Value != nil && isAtomicTypeExpression(vd.Type) {
+		return newError("Atomic[T] cells are zero-initialized in v1; initialize with atomic_store_*")
 	}
 	// Value-less typed declarations are zero-initialized storage, as in
-	// the backend (evaluator/zero.go). Atomic-bearing storage (records with
-	// cell fields, arrays of cells) is built by the same routine, one cell
-	// object per cell, so storage paths resolve to identities.
+	// the backend (evaluator/zero.go). Atomic-bearing storage (a cell,
+	// records with cell fields, arrays of cells) is built by the same
+	// routine, one cell object per cell, so storage paths resolve to
+	// identities.
 	if vd.Value == nil && vd.Type != nil {
 		// A zero value is the one allocation a type sizes, and it has a
 		// bound (ZeroValueLeaves). A local over it stops the evaluation
@@ -1891,16 +1950,25 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		// the prover carries package state it cannot quantify
 		// (prove.proofEnvironment).
 		if tooLarge := zeroValueTooLarge(vd.Type, env); tooLarge != nil {
-			if env.IsRoot() {
-				env.Set(vd.Name.Value, tooLarge)
-				return NULL
+			return storageWithoutValue(vd, env, tooLarge)
+		}
+		// zeroValue is the one maker of the value, and a type it has no
+		// zero value for is an error in the same two ways: the storage is
+		// never bound to a value that stands for the missing one.
+		var why noZero
+		zero, known := zeroValue(vd.Type, env, &why)
+		if !known {
+			if why.undeclared != "" && env.IsRoot() {
+				// A global above the declaration of its type, in a load
+				// that evaluates a package's statements in the file's
+				// order: the zero value is made at the first read, when
+				// the type has been declared (deferredZero).
+				return deferStorage(vd, env)
 			}
-			return tooLarge
+			return storageWithoutValue(vd, env, why.problem(vd.Type))
 		}
-		if zero, known := zeroValue(vd.Type, env); known {
-			env.Set(vd.Name.Value, zero)
-			return zero
-		}
+		env.Set(vd.Name.Value, zero)
+		return zero
 	}
 	// Check if variable already exists - if so, treat as assignment. Only
 	// an untyped declaration can be one, so a typed declaration — the
@@ -1919,39 +1987,60 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		return newError("assignment requires a value")
 	}
 
-	// New variable declaration
-	if vd.Value != nil {
-		// Declaration with initialization: a: type = value or a = value (type inference)
-		val := Eval(vd.Value, env)
+	// New variable declaration. A declaration without a value has a type,
+	// and was given its zero value above.
+	if vd.Value == nil {
+		return newError("variable %s: no type annotation and no initializer", vd.Name.Value)
+	}
+	// Declaration with initialization: a: type = value or a = value (type inference)
+	val := Eval(vd.Value, env)
+	if isAbrupt(val) {
+		return val
+	}
+	val = narrowInferredInt(val, vd, env)
+	if vd.Measured != nil {
+		// A measured constant (docs/spec/60-effects-allocation.md
+		// section 10b) takes the environment's value when one is set,
+		// as the compiled program's hosted hook does, and stops on a
+		// value outside its range.
+		val = measuredValue(vd, val)
 		if isAbrupt(val) {
 			return val
 		}
-		val = narrowInferredInt(val, vd, env)
-		if vd.Measured != nil {
-			// A measured constant (docs/spec/60-effects-allocation.md
-			// section 10b) takes the environment's value when one is set,
-			// as the compiled program's hosted hook does, and stops on a
-			// value outside its range.
-			val = measuredValue(vd, val)
-			if isAbrupt(val) {
-				return val
-			}
-		}
-		val = copyValue(val) // records and owned arrays are values
-		env.Set(vd.Name.Value, val)
-		return val
-	} else {
-		// Declaration without initialization: a: type
-		// Initialize to NULL for now (in a real implementation, this might be an error)
-		env.Set(vd.Name.Value, NULL)
+	}
+	val = copyValue(val) // records and owned arrays are values
+	env.Set(vd.Name.Value, val)
+	return val
+}
+
+// deferStorage is the result of a global's declaration without a value
+// whose type the environment has not been told yet. The name holds the
+// wait for the zero value, which lookupCached turns into the value at the
+// first read, and the declaration is no failure.
+func deferStorage(vd *ast.VariableDeclaration, env *object.Environment) object.Object {
+	env.Set(vd.Name.Value, &deferredZero{typ: vd.Type, scope: env})
+	return NULL
+}
+
+// storageWithoutValue is the result of a declaration whose storage the
+// interpreter has no value for, with the reason. A local stops the
+// evaluation with it. A global is a name that holds it, and the
+// declaration itself is no failure: what reads the global fails with the
+// reason, and the rest of the package is evaluated.
+func storageWithoutValue(vd *ast.VariableDeclaration, env *object.Environment, reason *object.Error) object.Object {
+	if env.IsRoot() {
+		env.Set(vd.Name.Value, reason)
 		return NULL
 	}
+	return reason
 }
 
 // Evaluate assignment statement: a = b
 func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environment) object.Object {
 	// Check if variable exists
-	existing, ok := lookupCached(as.Name, env)
+	// What the store replaces is not read: a global that waits for its
+	// type is replaced as any other is.
+	existing, ok := lookupBound(as.Name, env)
 	if !ok {
 		return newError("variable not declared: %s", as.Name.Value)
 	}
@@ -2065,8 +2154,9 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 		// (typechecker.checkRecordLiteral). An identifier spelled like a
 		// primitive type that no binding of the scope holds is left out,
 		// as it was: the field of a record type that is evaluated where
-		// it stands, an operand of a composition
-		// (`Wide: type = Narrow & { z: u32 }`, evalADTType), names a type.
+		// it stands names a type. (An operand of a composition,
+		// `Wide: type = Narrow & { z: u32 }`, was evaluated so; a
+		// composition now keeps its operands as written, evalADTType.)
 		if ident, ok := fieldExpr.(*ast.Identifier); ok && fieldTypeNames[ident.Value] {
 			if _, bound := env.Get(ident.Value); !bound {
 				continue
@@ -2351,7 +2441,7 @@ func evalRawAccessor(adtValue *object.ADTValue, env *object.Environment) object.
 	// Find the variant and its literal
 	for _, variant := range adtType.Variants {
 		if variant.Name == adtValue.Variant {
-			if variant.Literal != nil {
+			if _, composed := variant.Literal.(*composition); variant.Literal != nil && !composed {
 				// Return the literal value
 				return variant.Literal
 			}
@@ -2422,6 +2512,10 @@ func measuredValue(vd *ast.VariableDeclaration, pinned object.Object) object.Obj
 	name := vd.Name.Value
 	if _, declared, ok := modules.Demangle(name); ok {
 		name = declared
+	} else if written, givenUp := ast.GivenUp(name); givenUp {
+		// A constant the root declares under a builtin type's name
+		// (ast.GivenUpName) is asked for by the name the program gave it.
+		name = written
 	}
 	text := os.Getenv("OAK_MEASURED_" + name)
 	if text == "" {

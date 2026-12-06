@@ -121,6 +121,83 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 	}
 }
 
+// holdTemplateToItsScope applies the rule against shadowing to a template
+// where it is declared (docs/spec/83-modules.md section 3.4): a parameter
+// of it, and a local its body declares, repeats no name that is in scope
+// there, nor the template's own name, and a local repeats no parameter of
+// the template.
+//
+// A template is registered and not checked: each instance is, at the types
+// it is made at. The instance is checked where its call stands, in a scope
+// of its own (instanceScope), and the rule is not asked of its parameters
+// there, since what the program declares between the template and the call
+// is no part of the template's scope. So nothing held a template to the
+// scope it is written in. `g[T]: (p: T, n: u32)` in a function with a
+// parameter `n`, or at package level beside a binding `n`, was accepted,
+// where the same function without the type parameter, and the one with a
+// constraint, are OAK-T1003; a local of it could repeat a parameter or a
+// local of the function around it; and a template that nothing calls was
+// held to no name at all.
+//
+// The binders are read off the syntax, since the body of a template is
+// typed only as an instance, and they are the ones the check of a function
+// holds (checkFunctionStatement, checkVariableDeclaration): a parameter, a
+// receiver and a declared variable, of the template and of what its body
+// declares. A binder the language lets repeat a name (the binder of an
+// arm, a parameter of a literal) is not read. The words are the ones a
+// function that is not generic is refused with.
+func (tc *TypeChecker) holdTemplateToItsScope(stmt *ast.FunctionStatement) {
+	if stmt == nil || stmt.Name == nil || stmt.Body == nil || tc.checkingSpecialization {
+		return
+	}
+	own := make(map[string]bool, len(stmt.Parameters))
+	repeats := func(name *ast.Identifier, inBody bool) bool {
+		if name == nil {
+			return false
+		}
+		return tc.shadowsVisibleBinding(name.Value, name.Token) || tc.respelledOverBinding(name) ||
+			name.Value == stmt.Name.Value || inBody && own[name.Value]
+	}
+	parameter := func(name *ast.Identifier, inBody bool) bool {
+		if !repeats(name, inBody) {
+			return false
+		}
+		tc.addCodedError(name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", writtenName(name))
+		return true
+	}
+	for _, param := range stmt.Parameters {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		if parameter(param.Name, false) {
+			return
+		}
+		own[param.Name.Value] = true
+	}
+	walkTemplateSyntax(reflect.ValueOf(stmt.Body), func(node any) {
+		switch n := node.(type) {
+		case *ast.VariableDeclaration:
+			if !repeats(n.Name, true) {
+				return
+			}
+			if n.Type != nil {
+				tc.addCodedError(n.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", writtenName(n.Name))
+			} else {
+				tc.addCodedError(n.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", writtenName(n.Name))
+			}
+		case *ast.FunctionStatement:
+			if n.Receiver != nil && repeats(n.Receiver.Name, true) {
+				tc.addCodedError(n.Receiver.Name, CodeRedeclared, "receiver '%s' already declared in outer scope; Oak does not allow shadowing", n.Receiver.Name.Value)
+			}
+			for _, param := range n.Parameters {
+				if param != nil && parameter(param.Name, true) {
+					break
+				}
+			}
+		}
+	})
+}
+
 // templateDeclared is the template the checker keeps for a generic
 // function it meets: the declaration itself for a function of the package,
 // and for one declared inside a body the declaration under a name of its
@@ -573,7 +650,9 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 
 // checkConstArguments validates type arguments against the template's
 // parameter kinds: a const parameter takes an integer constant within its
-// declared kind, a type parameter takes a type.
+// declared kind, a type parameter takes a type. Whether a constant is
+// within the kind is the one judgment every value argument has
+// (holdValueArgument, value_arguments.go).
 func (tc *TypeChecker) checkConstArguments(expr *ast.InvocationExpression, template *ast.FunctionStatement, args []Type) bool {
 	if len(args) != len(template.TypeParams) {
 		return true // arity is reported by the caller
@@ -586,8 +665,7 @@ func (tc *TypeChecker) checkConstArguments(expr *ast.InvocationExpression, templ
 				tc.addError(expr, "%s: const parameter %s takes an integer constant of kind %s, got type %s", template.Name.Value, param.Name.Value, kind, args[i])
 				return false
 			}
-			if !tc.literalFitsInType(constant.Value, kind) {
-				tc.addCodedError(expr, CodeLiteralRange, "%s: literal %d does not fit in type %s (const parameter %s)", template.Name.Value, constant.Value, kind, param.Name.Value)
+			if !tc.holdValueArgument(expr, template.Name.Value, param, constant) {
 				return false
 			}
 			continue
@@ -753,6 +831,18 @@ func (tc *TypeChecker) checkGenericFunctionValue(ident *ast.Identifier, expected
 			what = "they are"
 		}
 		return undetermined(missing, fmt.Sprintf("the type the position gives, %s, does not say what %s", tc.SourceSpelling(wanted), what))
+	}
+	// The position's type gave each value parameter its argument, a
+	// length or the argument of an instance, and it is held to the
+	// parameter's kind as a call's is (docs/spec/20-types.md section
+	// 11.0). A call asked; the name as a value did not, and a function
+	// over `Buf[N]` with `N: u8` read 300 through it.
+	for index, parameter := range template.TypeParams {
+		if constant, isConstant := args[index].(*ConstIntType); isConstant && isConstParameter(parameter) {
+			if !tc.holdValueArgument(ident, name, parameter, constant) {
+				return nil, true
+			}
+		}
 	}
 	var mangled string
 	var ok bool
@@ -2423,6 +2513,16 @@ func (tc *TypeChecker) specializeConstrainedCall(expr *ast.InvocationExpression,
 			return
 		}
 		args = append(args, concrete)
+	}
+	// A value parameter's argument is held to its kind at every site
+	// that gives one (holdValueArgument, value_arguments.go), this one
+	// too, though no program reaches it with a value parameter today.
+	for index, parameter := range template.TypeParams {
+		if constant, isConstant := args[index].(*ConstIntType); isConstant && isConstParameter(parameter) {
+			if !tc.holdValueArgument(expr, template.Name.Value, parameter, constant) {
+				return
+			}
+		}
 	}
 	// As for an unconstrained template (invokeInstantiated).
 	for index, arg := range args {

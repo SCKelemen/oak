@@ -65,8 +65,15 @@ func (t *PrimitiveType) String() string {
 // carries. The checker asks it where it writes an annotation for the
 // lowering (typeExpressionFor, LoweredDeclarationAnnotation), and the C
 // backend where it spells a recorded type (codegen.checkedTypeExpression).
+//
+// The refinement's name is read as the program wrote it. A refinement the
+// root declares under a builtin type's name stands under an internal
+// spelling (ast.GivenUpName), and its value is stored as its base where
+// it was: spelled by the internal name, an inferred local, a global and a
+// temporary of it were declared with the refinement's own C type, other
+// emitted text than the same program had, with the same width.
 func (t *PrimitiveType) StorageSpelling() string {
-	if t.Refinement != "" && !namesWithoutDeclaration[t.Refinement] {
+	if t.Refinement != "" && !namesWithoutDeclaration[WrittenTypeName(t.Refinement)] {
 		return t.Refinement
 	}
 	return t.Name
@@ -3343,6 +3350,28 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	}
 }
 
+// writtenBindingName names a binding for the internal error of a call the
+// compiler wrote.
+func writtenBindingName(binding ast.CallBinding) string {
+	switch binding {
+	case ast.CallUnresolved:
+		return "nothing"
+	case ast.CallIntrinsic:
+		return "a builtin"
+	case ast.CallPackageBinding:
+		return "a function of the package"
+	case ast.CallValue:
+		return "a value in scope"
+	case ast.CallRefinement:
+		return "a refinement's construction"
+	case ast.CallSelf:
+		return "the function it stands in"
+	case ast.CallLibrary:
+		return "a member of a compiler-known library"
+	}
+	return fmt.Sprintf("binding %d", binding)
+}
+
 // recordDeclaredCallee writes on a call by name that its callee is a
 // declaration (ast.CallBinding), given the scheme the nearest binding of
 // the name holds: a declaration of the package, where that binding is the
@@ -3376,6 +3405,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// Named intrinsics are handled before ordinary value lookup below.
 		// Generic and uniform-call rewrites re-enter with the resolved callee.
 		expr.CheckedBinding = ast.CallIntrinsic
+	}
+	if expr.Written == ast.CallIntrinsic {
+		// A call the compiler wrote as a builtin's (ast.InvocationExpression
+		// .Written; docs/spec/83-modules.md section 3.4). It is checked as
+		// any call but for one question, which is not asked of it below;
+		// and what it was checked as is held to what it was written as. A
+		// difference is the compiler's mistake, in the generator or here,
+		// and the program it would build is not the one that was meant.
+		defer func() {
+			if result != nil && expr.CheckedBinding != ast.CallIntrinsic {
+				panic(fmt.Sprintf("the compiler wrote a call of the builtin %s and the checker bound it to %s", expr.Function.String(), writtenBindingName(expr.CheckedBinding)))
+			}
+		}()
 	}
 	beforeInvocation := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
@@ -3449,12 +3491,19 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		forms := len(tc.Diagnostics())
 		refused := func() bool { return tc.hasErrorsSince(forms) }
 		// A refinement's checked construction: Small(v)
-		// (typechecker/refinements.go).
-		if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
-			return refinedType
-		}
-		if refused() {
-			return nil
+		// (typechecker/refinements.go). It is asked of any spelling, before
+		// every builtin form below, so a refinement the program declares
+		// under a builtin's name answers for the builtin where the program
+		// writes the call (docs/spec/20-types.md section 12). A call the
+		// compiler wrote as the builtin's is not the program's to answer
+		// for: the question is not asked of it.
+		if expr.Written != ast.CallIntrinsic {
+			if refinedType := tc.checkRefinementConstruction(ident.Value, expr); refinedType != nil {
+				return refinedType
+			}
+			if refused() {
+				return nil
+			}
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
 			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
@@ -3499,6 +3548,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 
 	if ident, ok := expr.Function.(*ast.Identifier); ok {
 		if ident.Value == "view_as" || ident.Value == "span_as" {
+			// The plain spelling a check left behind, with the target
+			// type kept at this position: a check of that tree reads the
+			// call under the type the program wrote (checked_program.go).
+			if cast, recorded := tc.reinterpretFactors[positionKey(expr.Token)]; recorded && cast.target != nil {
+				return tc.checkReinterpretCast(ident, cast.target, expr)
+			}
 			tc.addError(expr, "%s takes its target type: %s[f32](rows) views a view of records as their scalar storage (docs/spec/50-borrowing.md section 8d)", ident.Value, ident.Value)
 			return nil
 		}
@@ -4078,7 +4133,7 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name, target: targetSyntax}
 	// The call is the builtin's under its plain name too: the callee was
 	// the name applied to a type when the binding was reset, and every
 	// stage behind the checker reads the binding and not the spelling.
@@ -4093,6 +4148,10 @@ type Reinterpretation struct {
 	Factor  int64
 	Element string // underlying Oak scalar name
 	Record  string
+	// target is the target type as the program wrote it. The call is
+	// respelled without it, so a check of the tree this check leaves is
+	// handed it here (checked_program.go).
+	target ast.Expression
 }
 
 // ReinterpretationAt reports the reinterpretation recorded for the
@@ -4860,9 +4919,12 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 			// A declaration that gave the name up is called by it only
 			// where it is a refinement, whose construction a call of
 			// the name is (ast.GivenUpName): beside any other the call is
-			// the builtin's, after a dot as before one.
+			// the builtin's, after a dot as before one. A layout query
+			// is no plain call, so under its name there is no builtin's
+			// to be: the call after a dot is the plain call of the name,
+			// which names the declaration, as it does before the dot.
 			if _, givenUp := ast.GivenUp(internal); givenUp {
-				if _, constructed := tc.refinements[internal]; !constructed {
+				if _, constructed := tc.refinements[internal]; !constructed && !LayoutQueryName(name) {
 					return name
 				}
 			}
@@ -5443,6 +5505,9 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 		// Literal-tag ADTs may still narrow primitive scrutinees.
 		if tc.isNumericType(expectedType) || expectedType.Equals(&StringType{}) {
 			for adtName, adtDef := range tc.adtTypes {
+				if tc.writtenOutInstance(adtName) {
+					continue // as for a constructor (checkVariantExpression)
+				}
 				for _, variant := range adtDef.Variants {
 					if variant.Name == p.Variant.Value && variant.Literal != nil {
 						litType := tc.getLiteralType(variant.Literal)
@@ -5473,7 +5538,10 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		adtTypeName = name
 	} else {
 		for name, adtDef := range tc.adtTypes {
-			if !tc.labelNamesSum(name, expr.Token) {
+			// An instance written out as a declaration is no sum of its
+			// own: the constructor names a variant of the declaration it
+			// is an instance of (checked_program.go).
+			if !tc.labelNamesSum(name, expr.Token) || tc.writtenOutInstance(name) {
 				continue
 			}
 			for _, variant := range adtDef.Variants {
@@ -6557,6 +6625,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// concrete call-site specialization through the ordinary safety gates.
 	if stmt.Receiver == nil && hasOpenRowParameters(stmt) {
 		tc.registerRowFunctionTemplate(stmt)
+		// A template is held to the scope it is declared in, as the
+		// function it is at a type is (typechecker/genericfn.go).
+		tc.holdTemplateToItsScope(stmt)
 		// A template declared inside a body may not read a binding of the
 		// function around it, where code is generated: as the function it
 		// is at a type (typechecker/closures.go).
@@ -6590,6 +6661,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// monomorphization is the recorded next step.
 	if len(stmt.TypeParams) > 0 && stmt.Receiver == nil && !typeParamsConstrained(stmt.TypeParams) {
 		tc.registerFunctionTemplate(stmt)
+		// Its binders are held to the scope it stands in, here, where
+		// that scope is (holdTemplateToItsScope).
+		tc.holdTemplateToItsScope(stmt)
 		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
@@ -7567,8 +7641,16 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			return nil
 		}
 
-		// Check that the number of elements matches the array size
-		if !expectedArray.IsSlice && int64(len(expr.Elements)) != expectedArray.Length {
+		// Check that the number of elements matches the array size. A
+		// view has none, and neither has a span. The type of a span on a
+		// list literal is one a check wrote there (below): the syntax has
+		// no form `[*]T{ ... }`, and a span over a list literal is the
+		// literal read where a span is expected (docs/spec/10-syntax.md
+		// section 2c). A check of the tree that check left reads the
+		// literal as it was read, under the span. Held to a count, the
+		// literal of `t: [*]u8 = [1, 2, 3]` was refused there for having
+		// three elements and not -1 (checked_program.go).
+		if !expectedArray.IsSlice && !expectedArray.IsSpan && int64(len(expr.Elements)) != expectedArray.Length {
 			tc.addCodedError(expr, CodeArrayLength, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
 			return nil
 		}
@@ -7885,7 +7967,7 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Const parameters: integer literals appear as type arguments
 	// (Ring[u8, 16] — docs/spec/20-types.md).
 	if intLit, ok := expr.(*ast.IntegerLiteral); ok {
-		return &ConstIntType{Value: intLit.Value}
+		return valueArgumentOf(intLit)
 	}
 
 	if ident, ok := expr.(*ast.Identifier); ok {

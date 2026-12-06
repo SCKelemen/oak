@@ -9,6 +9,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
@@ -45,10 +46,16 @@ func lowerLiterals(tree *SyntaxTree) error {
 		diags = append(diags, diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, modules.DemangleText(fmt.Sprintf(format, args...))))
 	}
 	declared := map[string]bool{}
+	// declaredBy is the program's first declaration of each name, for the
+	// note of a diagnostic about a name the kernel declares too.
+	declaredBy := map[string]ast.Statement{}
 	found := false
 	for _, stmt := range program.Statements {
 		if name := declarationName(stmt); name != "" {
 			declared[name] = true
+			if _, again := declaredBy[name]; !again {
+				declaredBy[name] = stmt
+			}
 		}
 		if _, isLiterals := stmt.(*ast.LiteralsDeclaration); isLiterals {
 			found = true
@@ -60,18 +67,41 @@ func lowerLiterals(tree *SyntaxTree) error {
 	var out []ast.Statement
 	var kernelContext string
 	var kernelOwner *ast.Identifier
+	// first is the first literals declaration of the program: the place of
+	// a diagnostic about the kernel, which every one of them brings in.
+	var first *ast.Identifier
 	for _, stmt := range program.Statements {
 		decl, isLiterals := stmt.(*ast.LiteralsDeclaration)
 		if !isLiterals {
 			out = append(out, stmt)
 			continue
 		}
+		if first == nil {
+			first = decl.Name
+		}
 		if kernelContext == "" && decl.Name != nil {
 			kernelContext = decl.Name.Token.SemanticContext
 			kernelOwner = decl.Name
 		}
-		projected, ok := projectLiterals(decl, declared, report)
+		// What the declaration projects are members of its package
+		// (projections.go): a name the package already declares is what
+		// it may not project, and in a package that is not the root the
+		// projection takes the package's names.
+		path := projectionPackage(tree, decl.Name)
+		taken := declared
+		if path != "" {
+			taken = map[string]bool{}
+			for name := range declared {
+				if owner, member, internal := modules.Demangle(name); internal && owner == path {
+					taken[member] = true
+				}
+			}
+		}
+		projected, ok := projectLiterals(decl, taken, report)
 		if ok {
+			if path != "" {
+				inPackage(path, tree.Modules.Exports[path], projected, nil, nil)
+			}
 			out = append(out, projected...)
 		}
 	}
@@ -80,9 +110,23 @@ func lowerLiterals(tree *SyntaxTree) error {
 		if err != nil {
 			return err
 		}
+		// The kernel is text the compiler generates, with no place of its
+		// own in the program, so a diagnostic about it stands at the
+		// declaration that asked for it (docs/spec/15-diagnostics.md
+		// section 10): the first literals declaration, which brings the
+		// kernel in for every one of the program. It was reported at the
+		// program, which has no place, and so named no file, line or
+		// column.
+		var owner ast.Node = program
+		if first != nil {
+			owner = first
+		}
 		for _, stmt := range kernel {
 			if name := declarationName(stmt); declared[name] {
-				report(CodeLiteralsShape, program, "the literals kernel declares %s, which the program already declares", name)
+				report(CodeLiteralsShape, owner, "the literals kernel declares %s, which the program already declares", name)
+				if at := declarationPlace(declaredBy[name]); at != "" {
+					diags[len(diags)-1].AddNote(fmt.Sprintf("the program declares %s at %s", name, at))
+				}
 			}
 		}
 		out = append(out, kernel...)
@@ -92,6 +136,25 @@ func lowerLiterals(tree *SyntaxTree) error {
 	}
 	program.Statements = out
 	return nil
+}
+
+// declarationPlace spells where a declaration of the program stands, as a
+// diagnostic's note names a second place: the file when the declaration has
+// one, the line and the column. It is empty for a declaration without a
+// place.
+func declarationPlace(stmt ast.Statement) string {
+	if stmt == nil {
+		return ""
+	}
+	at := diagnostic.NodeToRange(stmt)
+	if at == (lsp.Range{}) {
+		return ""
+	}
+	place := fmt.Sprintf("%d:%d", at.Start.Line+1, at.Start.Character+1)
+	if _, file := diagnostic.NodeOrigin(stmt); file != "" {
+		place = file + ":" + place
+	}
+	return place
 }
 
 // literalsTables computes the nibble tables (stdlib/literals.oak `build`)
@@ -225,6 +288,11 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 		report(CodeLiteralsShape, decl.Name, "literals %s: %v", name, err)
 		return nil, false
 	}
+	// The lines above are the compiler's own text: the builtins they call
+	// (`view`, `len`, `u32`) are the builtins, whatever the program
+	// declares under those names. So are those of the kernel they call
+	// (literalsKernel).
+	markWrittenBuiltins(statements...)
 	return statements, true
 }
 
@@ -243,6 +311,15 @@ func literalsKernel(context string, owner *ast.Identifier) ([]ast.Statement, err
 	if err != nil {
 		return nil, fmt.Errorf("compiler: literals kernel: %w", err)
 	}
+	// The kernel is the library's text, and it is the compiler that puts
+	// it into the program: a program with a literal set imports nothing
+	// for it. So the builtins it calls are the builtins, like those of
+	// the lines above it (markWrittenBuiltins): beside
+	// `u32: type = u8 where value > 5` a program that declared a literal
+	// set and nothing else was refused at a line of stdlib/literals.oak.
+	// A package the program imports is another matter, and its text is
+	// not marked anywhere.
+	markWrittenBuiltins(statements...)
 	var functions []ast.Statement
 	renames := map[string]string{}
 	for _, stmt := range statements {

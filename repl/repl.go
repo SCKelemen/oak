@@ -333,7 +333,7 @@ func (c *console) execute(input string) (exit bool) {
 	case outcome.Value != nil && outcome.Value.Type() != object.NULL_OBJ:
 		io.WriteString(out, outcome.Text+"\n")
 	case outcome.Committed && outcome.Type != nil:
-		fmt.Fprintf(out, ": %s\n", modules.DemangleText(outcome.Type.String()))
+		fmt.Fprintf(out, ": %s\n", writtenName(outcome.Type.String()))
 	}
 	return false
 }
@@ -345,7 +345,7 @@ func (c *console) typeOf(text string) {
 	case err != nil:
 		c.fail("Type errors:\n  " + strings.ReplaceAll(err.Error(), "\n", "\n  "))
 	case exprType != nil:
-		fmt.Fprintf(c.out, "%s\n", modules.DemangleText(exprType.String()))
+		fmt.Fprintf(c.out, "%s\n", writtenName(exprType.String()))
 	default:
 		c.fail("unknown type")
 	}

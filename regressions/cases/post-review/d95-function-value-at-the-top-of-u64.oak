@@ -1,0 +1,28 @@
+// The name of a generic function as a value, where the type of its
+// position gives a `u64` parameter the top of its kind, is the instance
+// at that number (docs/spec/20-types.md sections 11.0 and 11.2). Found
+// after the review: the position's type was an instance at -1, the
+// literal's low 64 bits read as signed, and the function's body was
+// refused for a literal -1 where a `u64` stands.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_the_top
+// prove: refuted|open is_below_half
+Tag[N: u64]: type = struct { x: u8 }
+tag_of[N: u64]: (t: Tag[N]): u64 = N
+
+probe: (): u64 {
+  f: (Tag[18446744073709551615]) -> u64 = tag_of
+  t: Tag[18446744073709551615]
+  f(t)
+}
+
+is_the_top: theorem () { probe() == u64(18446744073709551615) }
+
+is_below_half: theorem () { probe() < u64(9223372036854775808) }
+
+main: (): i32 = probe() == u64(18446744073709551615) ? 42 | 7

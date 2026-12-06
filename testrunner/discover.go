@@ -86,6 +86,20 @@ func (p Package) Compilation() (compiler.Compilation, error) {
 	return p.compilation(), nil
 }
 
+// ProofCompilation is the program `oak prove` reads for the package
+// (docs/spec/125-verification.md section 4.2): the test build where the
+// package has test files (Compilation), and the package as `oak build`
+// loads it, through the module loader, where it has none. It is the one
+// place that says so: `oak prove <dir>` asks it, and so does a command
+// that reads the theorems the prover reads, the model checker's module of
+// `oak protocol` (docs/spec/112-protocols.md section 4).
+func (p Package) ProofCompilation() (compiler.Compilation, error) {
+	if len(p.TestFiles) == 0 {
+		return compiler.New().WithPackageDir(p.Dir), nil
+	}
+	return p.Compilation()
+}
+
 // compilation is Compilation for a package Discover has accepted.
 func (p Package) compilation() compiler.Compilation {
 	if p.Module {

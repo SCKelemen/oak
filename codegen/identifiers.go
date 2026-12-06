@@ -911,10 +911,18 @@ func typeSymbols(cName string, shape *ast.ADTType) []string {
 // of the tag enumeration. The variant is a part of both names and is
 // spelled as one (cSpelling); every site that writes either name asks
 // here, so the definition and its uses agree.
+//
+// The variant is the label the program wrote (programName). The one
+// variant of a type that has no label of its own, a composed record
+// `len: type = Named & Aged`, shares its declaration's identifier, and
+// with it the internal spelling a declaration of the root takes for a
+// name it gives up (ast.GivenUpName): the two names were
+// `oak_len_0own_len` and `oak_len_tag_0own_len`, where the same program
+// had `oak_len_len` and `oak_len_tag_len`.
 func variantConstructor(cName, variant string) string {
-	return cName + "_" + cSpelling(variant)
+	return cName + "_" + cSpelling(programName(variant))
 }
 
 func variantTag(cName, variant string) string {
-	return cName + "_tag_" + cSpelling(variant)
+	return cName + "_tag_" + cSpelling(programName(variant))
 }

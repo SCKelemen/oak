@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
@@ -96,18 +97,18 @@ func vetOne(stdout, stderr io.Writer, target, profile string) int {
 			if law.Argument != nil {
 				declared = fmt.Sprintf("%s(%s)", law.Law, law.Argument.String())
 			}
-			who := modules.DemangleText(law.Function)
+			who := written(law.Function)
 			if law.Symbol != "" {
 				who = fmt.Sprintf("operator(%s) %s", law.Symbol, who)
 			}
-			fmt.Fprintf(stdout, "law: %s on %s declares %s — declared, not checked; the REPL's :lean states it and oak prove decides it over small domains\n", who, modules.DemangleText(law.Type), declared)
+			fmt.Fprintf(stdout, "law: %s on %s declares %s — declared, not checked; the REPL's :lean states it and oak prove decides it over small domains\n", who, written(law.Type), declared)
 		}
 		// Measured constants (docs/spec/60-effects-allocation.md section
 		// 10b) are the knobs a load may turn: list each with its range and
 		// pinned value beside the assumptions, so nothing that changes a
 		// run's constants goes unseen.
 		for _, m := range model.TypeChecker.MeasuredConstants() {
-			fmt.Fprintf(stdout, "measured: %s: %s within %d..%d, pinned %d — supplied at load through OAK_MEASURED_%s or the oak_measured_value hook, checked against the range\n", modules.DemangleText(m.Name), m.Type, m.Lo, m.Hi, m.Pinned, measuredHookName(m.Name))
+			fmt.Fprintf(stdout, "measured: %s: %s within %d..%d, pinned %d — supplied at load through OAK_MEASURED_%s or the oak_measured_value hook, checked against the range\n", written(m.Name), written(m.Type), m.Lo, m.Hi, m.Pinned, measuredHookName(m.Name))
 		}
 		// Refinement constructions are proof status made explicit
 		// (docs/spec/20-types.md section 12): a guard that stayed is a
@@ -141,10 +142,20 @@ func vetOne(stdout, stderr io.Writer, target, profile string) int {
 }
 
 // measuredHookName is a measured constant's name at the load-time hook:
-// the Oak name without its package prefix (codegen.measuredHookName).
+// the Oak name without its package prefix, and for a constant the root
+// declares under a builtin type's name the name the program gave it
+// (codegen.measuredHookName).
 func measuredHookName(name string) string {
 	if i := strings.LastIndex(name, "__"); i >= 0 {
 		return name[i+2:]
 	}
-	return name
+	return ast.SourceSpelling(name)
+}
+
+// written is a name of the compiled program as the program wrote it: a
+// member of a package without its internal name, and a declaration the
+// compiler holds under a spelling of its own (ast.SourceSpelling) under
+// the name it was given.
+func written(name string) string {
+	return ast.SourceSpelling(modules.DemangleText(name))
 }

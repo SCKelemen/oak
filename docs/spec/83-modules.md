@@ -245,6 +245,16 @@ imports it. Consequently:
 - adding an export to a package cannot change the meaning of, or break, a
   program that imports it qualified.
 
+The rule is asked where a declaration stands, and of every function in
+the same way. A parameter or a local that repeats a name in scope is
+`OAK-T1003` in a function, in a generic function with a constraint or
+without one and in a function with an extensible-record parameter, at
+package level and in a body, whether or not anything calls the function
+(`20-types.md` §11.2). A generic function without a constraint is checked
+as its instances and was held to the rule by none of them: its parameter
+could repeat a parameter or a local of the function around it, a function
+of that body, or a binding or a function of its package.
+
 **A builtin's name is not reserved.** A compiler builtin is named in call
 position: `len(v)`, `assert(ok)`, `u8_trunc_u32(x)`,
 `atomic_load_relaxed(p)`. The order above makes a declaration of that name
@@ -366,6 +376,36 @@ constructs, and the name is the builtin where a type is written
 u8 = u8(x)` the name is the parameter, which is its argument at each
 instance, in the annotations and in the call.
 
+**A call the compiler writes is the builtin's.** A derived body, a codec,
+the projections of a protocol and the functions of a literal set are text
+the compiler writes into the package that asked for it (section 6.6,
+`112-protocols.md` §2), and a callee in that text is a spelling like any
+other. Where the text calls a builtin, `u8(0)` for the zero of a reserved
+field, `u32(n)` for a typed constant, `len`, `assert`, a named conversion,
+the call is the builtin's whatever the program declares under the name:
+the generator says on the call what it wrote, and the checker does not ask
+of such a call whether it constructs a refinement of the program, which is
+the one declaration that answers for a builtin's name before the builtin
+does. So `derive.reserved_zero` over a field `reserved: u8` is the same
+function with and without `u8: type = u16 where value > 5` beside it. The
+kernel of a literal set is held to the same: it is the library's text, and
+it is the compiler that puts it into a program, which imports nothing for
+it. A floating-point intrinsic and a layout query cannot be written so,
+because each steps aside for a declaration of the program by design, and
+no generator calls one. The theorem decider of the default `oak prove`
+follows the checker here, as `oak prove --solver go` does: a call the
+checker bound to the builtin is the builtin's, whatever the program
+declares under the name (`asm/verify.go` `guardOf`; the `prove` lanes of
+the two D77 cases).
+
+What a call that the program writes means is not changed by this: beside
+`u32: type = u8 where value > 5` the program's own `u32(1)` constructs the
+refinement, also where the program wrote it in a guard or an effect that
+a projection carries. Nor is the text of a package the program imports
+the compiler's in this sense. What a declaration of the program under a
+builtin's name does to an imported package's own calls, and whether a
+declaration may take such a name at all, is road map decision Q74.
+
 **Every stage reads the binding.** What a call is a call of is decided
 once, by the type checker, which has the scope the call is written in,
 and is written on the call (`ast.CallBinding`: a builtin, a function of
@@ -470,10 +510,11 @@ refused for what the library wrote, nor in the library's file.
 
 **A declaration of the root under a name the language means.** A
 builtin's name is not reserved (above), so the root may declare a type
-under the name of a builtin type or of a builtin that is called, and a
-value under a builtin type's name. Whether a declaration may take a
-builtin type's name at all is road map decision Q74, and this paragraph
-settles nothing of it. Every text of the program but the root's writes
+under the name of a builtin type, of a builtin that is called or of a
+layout query, and a value under a builtin type's name. Whether a
+declaration may take a builtin type's name at all is road map decision
+Q74, and this paragraph settles nothing of it. Every text of the
+program but the root's writes
 such a name for the language's: in a package, a nested module, an
 instance of a generic package and the standard library, `u8(x)` is the
 constructor, `u8_trunc_u32(x)` the conversion and `len(v)` the builtin,
@@ -500,17 +541,113 @@ own text that means the declaration: the flat program then holds no
 declaration under the builtin's spelling. What the root's own text means
 by the name is what one file means (`20-types.md` §11.0c). Where a type
 stands, in the bracket of a layout query or of `view_as` and `span_as`,
-and as the type argument of a generic function, the name is the builtin
-type. Called, it is the declaration where that is a refinement, whose
+and as the type argument of a generic function, a builtin type's name is
+the builtin type; the name of a builtin that is called is no type of the
+language, and is the declaration there (`size_of[len]()` beside a type
+`len` of the root asks the size of that type). A query and a cast are
+calls, `size_of[T]()` and `view_as[U](v)`: the name before the bracket of
+the call is the query's and the cast's whatever the root declares under
+it, and the same spelling without a call is an index expression like any
+other, the subscript of a value and the application of a type
+(`size_of[u8]` beside a value `size_of` and a binding `u8` of the root
+reads the binding). The bracket of `c.own`, `c.borrow` and `c.borrow_mut`
+holds the element's type (`92-ffi.md` §2.7), and there too the name is
+the builtin type: `c.own[u8](p, n)` beside a record `u8` of the root owns
+a buffer of bytes. Called, it is the
+declaration where that is a refinement, whose
 construction a call is, and the builtin's beside any other declaration.
+A refinement written over its own name, `u8: type = u8 where value >=
+u8(1)`, is refused where it stands (`OAK-T0902`) and constructs nothing:
+a call of the name beside it is the builtin's.
 The name of a record literal, of a variant's type and of a pattern's
 type, the base of an application, a subscript and the name read as a
 value are the declaration. A type parameter under the name is the
-parameter in its function, and a binder of the root's own text under
+parameter in every use inside the declaration that has it
+(`20-types.md` §11.0b), a callee, a value and the name of a record
+literal among them, and none of those names the root's declaration: in
+`g[len]: (x: len): u32 { len(xs) }` beside a record `len` of the root,
+the instance at `u16` calls `u16`. The declaration's own name is the
+declaration, whatever its parameters are called: in
+`u8[u8, B]: type = | Hold: u8 | Other: B` the first `u8` is the type the
+root declares and every other the parameter. A binder of the root's own
+text under
 the name is what it was: refused beside a record, a refinement or a
 binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
 the declaration as the program does.
+
+An identifier that is a label and no name in scope keeps the spelling
+the program wrote, beside every declaration of the root that stands
+under an internal name: one that gave its name up, and a function, a
+binder that holds a function or a function declared in a body under a
+builtin's name (above). Such are the field an `offset_of` query names,
+and the names a protocol gives its own vocabulary, a transition with the
+step of a fairness assumption, a state, a fact and its markers
+(`112-protocols.md` §1): `offset_of[Rec](u8)` beside `u8: u32 = 7` asks
+the offset of the field `u8` of `Rec`, and `u8(to: u16): Idle -> Idle`
+is the step `U8` of its protocol, as each is beside
+`len: (x: u32): u32` where it is spelled `len`. The query is the name
+before one bracket; after two the call is a call of an element, and its
+argument is a value (`offset_of[0][0](u8)`, of a local `offset_of` that
+has elements, passes the binding). The custody state of an owned buffer,
+`S` in `Buffer[T, S]`, is a marker of another kind: the checker looks it
+up among the declarations in scope and refuses a state that names a
+record or a refinement (`92-ffi.md` §2.8.5). It keeps its spelling as
+a label does, and the look-up asks for the root's declaration of the
+spelling under its internal name as well, under a builtin type's name
+too, where the state stands as an argument of a type application:
+`Buffer[f32, u8]` beside a record `u8` of the root is refused for the
+state.
+
+A generic refinement (`20-types.md` §12.1) is found by the spelling of
+its applications before any call is read, and that pass reads the
+bracket: integer literals name an instance of the refinement, a name is
+left to the checker, and any other expression is refused as an argument
+of the refinement (`OAK-T0602`) and then left. Beside a generic
+refinement of the root under a cast's or a layout query's name
+(`view_as`, `span_as`, `size_of`, `align_of`, `offset_of`), the callee
+of a called `view_as[...]` in the root's own text keeps the cast's
+spelling,
+and the pass finds the root's refinement under the name the program
+wrote: `view_as[50](42)` constructs the refinement, `view_as[u16](v)` is
+the cast, and `view_as[25 + 25](42)` is refused as the refinement's and
+then as the cast's, as each was when the declaration stood under its
+name. A package that declares nothing under the name writes the
+language's: `size_of[50](x)` in a package beside the root's
+`size_of[N: u32]: type = u32 where value < N` is the package's own
+query, refused as it is in the package's one file, where it constructed
+the root's refinement while the root kept a type's spelling under a
+layout query's name. A call after a dot of a layout query's name,
+`xs.size_of()`, is the plain call of the name, which no query is, and
+names the root's declaration. The pass asks that for the text of the
+package that gave the name up and for those five names alone: it takes
+`[4]u8` for an application of
+`u8`, and beside a generic refinement of the root under `u8` the arrays
+of every other text are arrays of the builtin type. So are the root's
+own, and the bare name where a type stands (`20-types.md` §11.0c): while
+the declaration stood under `u8`, `x: u8 = 7` was refused in the root's
+own text (`OAK-T0602`) and `xs: [4]u8` was the application `u8[4]`, an
+instance of the program's refinement and no array.
+
+A name the compiler makes from a declaration's name is made from the
+name the program gave: the symbol of an instance of a generic type or
+function, of its declaration and of each argument (`20-types.md` §11.2),
+a derived helper's (section 6.6) and a codec's (`71-codecs.md`), a
+method's (`90-backend.md` §13), and the path of an instance of a generic
+package (section 6.7). Beside a record of the root under `len`,
+`Pair[len]` is `Pair_len` in the emitted C, in the header and in the Lean
+extraction, as it was before the root gave the name up, and a
+declaration `Pair_len` of the program owns that spelling as it did. One instance has no such spelling: an argument that is a type
+of the root under a builtin type's name. `Pair[u8]` is `Pair_u8`, and
+that is the instance at the builtin type in every program, since a
+builtin type's name written where a type stands is the builtin type. The
+root's type is an argument only where the argument is inferred, as in
+`wrap(u8(257))` beside `wrap[T]: (x: T): Pair[T]`; that instance is
+another than the one at the builtin type, and takes the generated
+spelling with the argument written as no program writes a type,
+`__oak_spec__Pair__root_du8__`, which a message spells `Pair[root.u8]`.
+Where a type's name is data of the program, the text a derived formatter
+writes (section 6.6), it is the name the program gave too.
 
 Two kinds of name are not given up, because the checker asks its scope
 what a call of one means and the syntax does not say what the answer is
@@ -883,6 +1020,24 @@ schema — is **exported** when prefixed with `pub`; otherwise it is private to
 its package. A qualified reference to a private member is rejected
 (`OAK-M0106`); to a non-existent member, `OAK-M0105`.
 
+What a protocol and a `literals` declaration project are declarations of
+the package too (`112-protocols.md` §2, `113-literals.md` §2): each projected
+function, value and type is a member of it, exported when the declaration is
+`pub` and private otherwise, given the package's internal name (section 7),
+and named by an importer as any member is: through the import's alias
+(`m.name_legal`, `m.NameState`), or with no qualifier where a selective or an
+open import binds it (section 3.2). No package writes a projection of another
+with no qualifier that it has not bound, and none writes what the root
+projects (section 7). Two packages may each declare a protocol, a `literals`
+declaration or a concurrent test (`110-testing.md`) of one name. One kind of
+projection keeps its name in every package: the marker types of a resource
+that carries its protocol's state in its type are named by the states
+(`112-protocols.md` §5a), and two packages whose protocols over such
+resources share a state's name are refused (`OAK-M0301`). And the pass reads
+what a protocol projects among the package's own declarations: a protocol
+whose step carries a refinement that another package declares is projected
+under names of the whole build, as every protocol was.
+
 ```oak
 pub make: (x: i32, y: i32): Point = Point { x: x, y: y }
 abs: (v: i32): i32 = v < 0 ? 0 - v | v        // private helper
@@ -1016,11 +1171,27 @@ point_hash: (v: Point): u64 = derive.hash
   lexicographically by field and ADTs by variant index then payload. The core
   prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
   standard library package, or `import(std)`, has it in scope and must not
-  declare its own; a program that imports none declares it.
+  declare its own; a program that imports none declares it. The `Ordering`
+  of a request is the declaration its result names where the request is
+  written (section 3.4): the package's own, one that it imports by name, by
+  opening a package or through an alias (`a.Ordering`), or the library's.
+  The request is held to that declaration, a sum type of the three variants
+  without payloads whose own name is `Ordering`, and the derived function
+  returns it. What another package declares under the name, and how the
+  packages' paths sort, is nothing to the request: a package with an
+  `Ordering` of its own derives under it beside a root, or beside any
+  other package, that declares one too. A package may order one type under
+  two such declarations, by a request for each.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
   bounds-checked writes, no allocation, decimal integers, `true`/`false`.
+  The function returns what the library's builder returns, so the
+  `TextError` its result names must be the library's: that of the text
+  `import(std)` splices, or that of the `strings` package, written through
+  the alias or imported by name. A request whose result names a `TextError`
+  that the program declares is rejected where it is written (`OAK-M0202`),
+  in the root, in a nested module and in a package alike.
 - `derive.reserved_zero` requires `(v: T): Bool` over a record and returns
   whether every field named `reserved` or `reserved_*` is zero — a
   fixed-width integer against its typed zero, a `Bool` as `false`, a fixed
@@ -1036,7 +1207,11 @@ point_hash: (v: Point): u64 = derive.hash
   derive a test-command sum type's tape generator, `TestCommand` packing, and
   range-checked decoder (`110-testing.md`, "Typed commands"); the type is the
   return type, the parameter, or `Option`'s argument respectively, and they
-  require `import(testing)` (and `import(std)` for `Option`).
+  require `import(testing)` (and `import(std)` for `Option`). The `Option`
+  of a decoder is the declaration its result names where the request is
+  written, as the `Ordering` of a comparison is, and the decoder returns
+  it: the library's, or one that the program declares or imports, in any
+  package.
 - Members may be fixed-width integers, `Bool`, declared records or ADTs, and
   concrete instantiations of generic ones (`Pair[u8]`, `Wrap[u16]`),
   recursively; helpers are generated once per type or instantiation, the
@@ -1072,13 +1247,24 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers. A helper's
+the reserved `__`, so they cannot collide with user identifiers. The helper
+of a comparison and of a decoder writes the declaration its request's
+result names, so a type has one for each such declaration: the first keeps
+the name of the type's helper, and one for a second declaration takes that
+name and a number (`__derive_compare_Point__2`). A helper's
 own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
 names, and a helper is a function of the package, where a parameter may
 not be spelled like a declaration in scope (`OAK-T1003`): one that the
 program declares a function or a binding under takes the reserved
 `__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
 it reads as (`90-backend.md` §17).
+
+A call of a builtin in a generated body is the builtin's, whatever the
+program declares under its name (section 3.4): the builder that makes the
+body has one function for a builtin's call, one for a library member's,
+one for a helper's and one for a refinement the generator means, and none
+that writes a call by a bare spelling.
+
 ### 6.7 Generic packages
 
 A package may declare parameters after its name and is then a template that
