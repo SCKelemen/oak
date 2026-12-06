@@ -455,7 +455,7 @@ func mutatedGlobalBindings(program *ast.Program) map[string]bool {
 			}
 			for i := 0; i < value.NumField(); i++ {
 				field := value.Field(i)
-				if field.CanInterface() {
+				if field.CanInterface() && !ast.MapRepeatsOrder(value, i) {
 					walk(field)
 				}
 			}

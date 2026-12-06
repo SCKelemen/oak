@@ -245,6 +245,12 @@ func (tc *TypeChecker) checkSealedResourceConstruction(program *ast.Program, mod
 				return
 			}
 			for i := 0; i < value.NumField(); i++ {
+				if places, ordered := ast.OrderedPlaces(value, i); ordered {
+					for place := range places {
+						visit(place, fn, false)
+					}
+					continue
+				}
 				if value.Type().Field(i).IsExported() {
 					field := value.Type().Field(i).Name
 					childTail := false
