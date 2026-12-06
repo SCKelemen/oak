@@ -22,14 +22,18 @@ import (
 // uses its author wrote. What the language has besides them, a method, a
 // derivation, a layout query, a type parameter, a protocol, an asm unit,
 // the corpus writes: every case of regressions/cases is a root's own
-// text. This test renames the first type a case declares to the name of
-// a builtin that is called by its name, wherever the case writes it, and
-// holds the renamed case to the case. Under such a name every use of the
-// name is the declaration (docs/spec/83-modules.md section 3.4), so the
-// two are one program but for the name: one verdict, the same words, and
-// the same emitted C. The first top-level value of a case is renamed to
-// a builtin type's name the same way; a value's name stands where no type
-// is written.
+// text. This test renames each type a case declares, one at a time, to
+// the name of a builtin that is called by its name, wherever the case
+// writes it, and holds the renamed case to the case. Under such a name
+// every use of the name is the declaration (docs/spec/83-modules.md
+// section 3.4), so the two are one program but for the name: one verdict,
+// the same words, the same warnings and the same emitted C. Each
+// top-level value of a case is renamed to a builtin type's name the same
+// way; a value's name stands where no type is written.
+//
+// It renamed the first type and the first value of a case and no other,
+// and a composed record that was a case's third type was written into the
+// C under the internal spelling (`oak_len_tag_0own_len`).
 //
 // A type under a builtin TYPE's name is not held so: written where a type
 // stands, the name is the builtin type (docs/spec/20-types.md section
@@ -47,23 +51,23 @@ const (
 	// envMutation set to "cases" runs the cases of regressions/cases
 	// under the first name of mutationNames and no other, which takes a
 	// tenth of the whole: every case, every fixture of the differential
-	// and every example, under each name, and the first value of each
-	// under mutationValueName (2,726 renamed sources, half a minute).
+	// and every example, each of its types under each name and each of
+	// its values under each of mutationValueNames.
 	envMutation = "OAK_ROOTNAMES_MUTATION"
 )
 
-// mutationNames are the names a case's first type is renamed to: a
-// builtin with a fixed name, a statement, the three layout queries and a
+// mutationNames are the names a type of a case is renamed to: a builtin
+// with a fixed name, a statement, the three layout queries and a
 // conversion.
 var mutationNames = []string{"len", "assert", "size_of", "align_of", "offset_of", "u8_trunc_u32"}
 
-// mutationValueName is the name a case's first top-level value is renamed
-// to.
-const mutationValueName = "i16"
+// mutationValueNames are the names a top-level value of a case is renamed
+// to: two builtin types.
+var mutationValueNames = []string{"i16", "u8"}
 
 var (
-	firstType  = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]\n]*\])?: type =`)
-	firstValue = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?: :=|: [^=\n(]*= )`)
+	declaredType  = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]\n]*\])?: type =`)
+	declaredValue = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?: :=|: [^=\n(]*= )`)
 	// notAValue are the words that follow a name's colon in a declaration
 	// that is no binding.
 	notAValue = regexp.MustCompile(`^(?:pub )?[A-Za-z_][A-Za-z0-9_]*: (?:type|theorem|protocol|literals|interface|extern|fn)\b`)
@@ -186,6 +190,18 @@ var notOneProgram = map[string]string{
 	"post-review/d34-a-name-that-reads-like-an-escape.oak":      "the case is about the C spelling of its value's own name",
 	"post-review/d41-derived-helper-beside-a-binding.oak":       "a derived helper renames its parameter out of the way of a declaration of the parameter's name, which the renamed case does not have",
 	"verify-backends/cp/u3.oak":                                 "the type's name is the customary spelling of an instance, which the case is about",
+	// Cases about two instances whose customary spellings are one
+	// (`Wrap[A, B_C]` beside `Wrap[A_B, C]`): which spelling an instance
+	// takes is decided by the names of the case's types, and with one of
+	// them under another name the two are no longer one.
+	"compiler-pipeline/f01-generic-type-instances-distinct.oak":                           "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"redteam-memory-safety/ms13-generic-instances-distinct.oak":                           "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"verify-backends/cp/m2v.oak":                                                          "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"verify-backends/cp/m3.oak":                                                           "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"verify-redteam/p/x02.oak":                                                            "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"verify-redteam/p/x08.oak":                                                            "the case is about instances whose customary spellings are one, which the names of its types decide",
+	"post-review/d94-instance-named-from-the-roots-type-under-a-called-builtins-name.oak": "the case declares a type under the customary spelling of an instance at its other type, which the names decide",
+	"verify-language/adt/p/m9.oak":                                                        "the case calls a type that is no refinement by its name: an undefined name under a name of its own, and the builtin's call under a called builtin's (docs/spec/83-modules.md section 3.4)",
 
 	"post-review/d93-name-of-the-literals-kernel-declared-by-the-program.oak": "the type's name is one the kernel of a literals declaration declares (docs/spec/113-literals.md section 1), and the case is refused for it (OAK-M0304); under any other name the program declares nothing the kernel does",
 }
@@ -273,8 +289,9 @@ func (m mutation) label() string {
 }
 
 // TestACorpusCaseMeansWhatItMeansUnderAGivenUpName holds each case of the
-// corpus that declares a type, with the type under the name of a builtin
-// that is called, to the case itself.
+// corpus, with each of its types in turn under the name of a builtin that
+// is called and each of its top-level values under a builtin type's
+// name, to the case itself.
 func TestACorpusCaseMeansWhatItMeansUnderAGivenUpName(t *testing.T) {
 	whole := os.Getenv(envMutation) != "cases"
 	roots := []string{"../../regressions/cases"}
@@ -323,30 +340,44 @@ func TestACorpusCaseMeansWhatItMeansUnderAGivenUpName(t *testing.T) {
 		for suffix := range notOneProgram {
 			excused = excused || strings.HasSuffix(filepath.ToSlash(file), suffix)
 		}
-		// A case that declares another name made of the type's name and an
-		// underscore is about the spellings of instances, which the name
-		// decides (`Wrap[A, B_C]` beside `Wrap[A_B, C]`).
-		if found := firstType.FindStringSubmatch(text); found != nil && !excused && !meansTheLanguage(found[1]) && !languageKnows[found[1]] && !beginsAName(text, found[1]+"_") {
+		if excused {
+			continue
+		}
+		// Every type the case declares, one at a time. A case that
+		// declares another name made of the type's name and an underscore
+		// is about the spellings of instances, which the name decides
+		// (`Wrap[A, B_C]` beside `Wrap[A_B, C]`).
+		renamedOnce := map[string]bool{}
+		for _, found := range declaredType.FindAllStringSubmatch(text, -1) {
+			declared := found[1]
+			if renamedOnce[declared] || meansTheLanguage(declared) || languageKnows[declared] || beginsAName(text, declared+"_") {
+				continue
+			}
+			renamedOnce[declared] = true
 			for _, name := range names {
 				if !writes(text, name) {
-					mutations = append(mutations, mutation{file: file, declared: found[1], name: name})
+					mutations = append(mutations, mutation{file: file, declared: declared, name: name})
 				}
 			}
 		}
-		if !whole || excused {
+		if !whole {
 			continue
 		}
-		for _, found := range firstValue.FindAllStringSubmatch(text, -1) {
-			if notAValue.MatchString(found[0]) || meansTheLanguage(found[1]) {
+		// And every top-level value.
+		for _, found := range declaredValue.FindAllStringSubmatch(text, -1) {
+			declared := found[1]
+			if notAValue.MatchString(found[0]) || renamedOnce[declared] || meansTheLanguage(declared) {
 				continue
 			}
-			if !writes(text, mutationValueName) {
-				mutations = append(mutations, mutation{file: file, declared: found[1], name: mutationValueName, value: true})
+			renamedOnce[declared] = true
+			for _, name := range mutationValueNames {
+				if !writes(text, name) {
+					mutations = append(mutations, mutation{file: file, declared: declared, name: name, value: true})
+				}
 			}
-			break
 		}
 	}
-	if floor := map[bool]int{true: 2500, false: 250}[whole]; len(mutations) < floor {
+	if floor := map[bool]int{true: 6000, false: 250}[whole]; len(mutations) < floor {
 		t.Fatalf("%d renamed cases: the corpus lost some", len(mutations))
 	}
 
@@ -417,8 +448,12 @@ func TestACorpusCaseMeansWhatItMeansUnderAGivenUpName(t *testing.T) {
 			continue
 		}
 		failed++
+		// The first forty fail the test; the rest are lines of its log,
+		// so that a run with -v lists every one.
 		if failed <= 40 {
 			t.Errorf("%s: %s", mutations[i].label(), problem)
+		} else {
+			t.Logf("%s: %s", mutations[i].label(), problem)
 		}
 	}
 	t.Logf("%d renamed cases of %d files; %d are not their case's", len(mutations), len(files), failed)
