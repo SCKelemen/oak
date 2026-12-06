@@ -66,6 +66,10 @@ const (
 	effectTwo         = "two: (p: [*]u32): u32 { p[0] = 2; 0 }\n"
 	effectSpanned     = "pos: u32, other: u32, cells: [4]u32, more: [3]u32"
 	effectSpannedInit = "pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }"
+	// effectFirst reads through a view, and effectSpannedOut is the
+	// record with a first cell that is no index of `more`.
+	effectFirst      = "first: (cells: []u32): u32 = cells[0]\n"
+	effectSpannedOut = "pos: 1, other: 0, cells: [4]u32{ 5, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }"
 )
 
 type effectRow struct {
@@ -834,6 +838,149 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle then { data.more[to - 1] = 1; data.other = swap(span(&data.cells), to) }"},
 			main:  effectStep("data[0].more[2] == 1 && data[0].cells[0] == 3 && data[0].other == 2", ".Set(3)")},
 
+		// A view of a place, the builtin's `view(&place)`: nothing is
+		// stored through one (the checker refuses a store through a view),
+		// so what a call does through it is read the place. The place
+		// stays said after it, and a text that is written again may hold
+		// it, as it may hold a read.
+		{name: "an index reads a field after a call read the field through a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = first(view(&data.cells)); data.more[data.cells[0]] = 1 }"},
+			main:  effectStep("data[0].more[2] == 1 && data[0].other == 2", ".Set(3)")},
+		{name: "an index reads a field after a call read the field through a view, past the array", before: effectFirst, data: effectSpanned, init: effectSpannedOut,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = first(view(&data.cells)); data.more[data.cells[0]] = 1 }"},
+			main:  effectEdge(out)},
+		{name: "an index reads another field after a call read the record through a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.pos < 4 then { data.other = first(view(&data.cells)); data.cells[data.pos] = to }"},
+			main:  effectStep("data[0].cells[1] == 3 && data[0].other == 2", ".Set(3)")},
+		{name: "an index reads through a view of the record", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.more[first(view(&data.cells))] = to }"},
+			main:  effectStep("data[0].more[2] == 3", ".Set(3)")},
+		{name: "an index reads through a view of the record, past the array", before: effectFirst, data: effectSpanned, init: effectSpannedOut,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.more[first(view(&data.cells))] = to }"},
+			main:  effectEdge(out)},
+		{name: "an index of the guard reads through a view of the record", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.more[first(view(&data.cells))] == 0 then { data.other = to }"},
+			main:  effectStep("data[0].other == 3", ".Set(3)")},
+		{name: "an index of the guard reads through a view of the record, past the array", before: effectFirst, data: effectSpanned, init: effectSpannedOut,
+			lines: []string{"set(to: u32): Idle -> Idle when data.more[first(view(&data.cells))] == 0 then { data.other = to }"},
+			main:  effectEdge(out)},
+		{name: "an index names a local given a number that a call read through a view, after a store into the place", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = first(view(&data.cells)); data.cells[0] = to; data.more[k] = 1 }"},
+			main:  effectStep("data[0].more[2] == 1 && data[0].cells[0] == 3", ".Set(3)")},
+		{name: "an index names a local given a number that a call read through a view, past the array", before: effectFirst, data: effectSpanned, init: effectSpannedOut,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = first(view(&data.cells)); data.cells[0] = to; data.more[k] = 1 }"},
+			main:  effectEdge(out)},
+
+		{name: "an index reads a view at an index of its own, which the guard protects", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when to < 4 then { data.more[view(&data.cells)[to]] = 1 }"},
+			main:  effectStep("data[0].more[2] == 1", ".Set(0)")},
+		{name: "an index reads a view at an index of its own, which the guard protects, past the view", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when to < 4 then { data.more[view(&data.cells)[to]] = 1 }"},
+			main:  effectEdge(out)},
+
+		// A view is its place where it is read: an alias, and no value. A
+		// name that is given one is not said, so an index that reads
+		// through the name is refused; the borrow checker refuses a store
+		// into the place while the name holds the view.
+		{name: "an index reads through a local that holds a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { v: []u32 = view(&data.cells); data.more[v[0]] = to }"},
+			main:    effectEdge(out),
+			refusal: "the index (v[0]) of the effect names v, which the effect gives a value that the line's guard cannot say: the value takes a view of a place, and a view is that place where it is read" + sayable},
+		{name: "an index reads through a local that holds a view, after a store into the place", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { v: []u32 = view(&data.cells); data.cells[0] = to; data.more[v[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index (v[0]) of the effect names v, which the effect gives a value that the line's guard cannot say: the value takes a view of a place, and a view is that place where it is read" + sayable},
+		{name: "an index reads through a local that is assigned a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { v: []u32 = view(&data.more); v = view(&data.cells); data.more[v[0]] = to }"},
+			main:    effectEdge(out),
+			refusal: "the index (v[0]) of the effect names v, which the effect gives a value that the line's guard cannot say: the value takes a view of a place, and a view is that place where it is read" + sayable},
+		{name: "a statement reads through a local that holds a view, after a store into the place", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { v: []u32 = view(&data.cells); data.cells[0] = to; data.other = v[0] }"},
+			main:  effectEdge(out), checker: "OAK-B0103"},
+		{name: "an index of the guard reads through a local of a block of the guard that holds a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { v: []u32 = view(&data.cells); data.more[v[0]] == 0 } | { false }) then { data.other = to }"},
+			main:  effectEdge(out), checker: "OAK-T1001"},
+		{name: "an index of the guard names a local of a block of the guard", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { j: u32 = data.cells[0]; data.more[j] == 0 } | { false }) then { data.other = to }"},
+			main:  effectEdge(out), checker: "OAK-T1001"},
+
+		// The place of a view is read as any path is: where a statement
+		// before the view gave the place its value the view is of no
+		// place the guard has, and an index in the place has its bound
+		// where the index of a plain read has it.
+		{name: "an index reads a field whose stored value a call read through a view of a place stored before", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.cells[0] = to; data.other = first(view(&data.cells)); data.more[data.other] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.other) of the effect reads data.other, which a statement before it gives a value that the line's guard cannot say: the value reads data.cells, which a statement before it stores a part of" + sayable},
+		{name: "an index reads through a view of a place stored before", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.cells[0] = to; data.more[first(view(&data.cells))] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index first(view((&(data.cells)))) of the effect reads data.cells, which a statement before it stores a part of" + sayable},
+		{name: "the place of a view holds an index that an arm of the effect binds", before: effectPick + effectFirst + "Row: type = { cells: [4]u32 }\n",
+			data: "other: u32, rows: [2]Row", init: "other: 0, rows: [2]Row{ { cells: [4]u32{ 2, 0, 0, 0 } }, { cells: [4]u32{ 1, 0, 0, 0 } } }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = (pick(to) ? | .Got(k) => first(view(&data.rows[k].cells)) | .Gone => u32(0)) }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which an arm of the effect binds" + sayable},
+		{name: "the place of a view holds an index that a quantifier of the guard binds", before: effectFirst + "Row: type = { cells: [4]u32 }\n",
+			data: "other: u32, rows: [2]Row", init: "other: 0, rows: [2]Row{ { cells: [4]u32{ 2, 0, 0, 0 } }, { cells: [4]u32{ 1, 0, 0, 0 } } }",
+			lines:   []string{"set(to: u32): Idle -> Idle when forall (q: u8) { u32(q) >= 2 || first(view(&data.rows[u32(q)].cells)) != 9 } then { data.other = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index u32(q) of the guard names q, which a quantifier of the guard binds" + inFront},
+		{name: "the place of a view holds an index that an arm of the guard binds", before: effectPick + effectFirst + "Row: type = { cells: [4]u32 }\n",
+			data: "other: u32, rows: [2]Row", init: "other: 0, rows: [2]Row{ { cells: [4]u32{ 2, 0, 0, 0 } }, { cells: [4]u32{ 1, 0, 0, 0 } } }",
+			lines: []string{"set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => first(view(&data.rows[k].cells)) == 1 | .Gone => false) then { data.other = 1 }"},
+			main:  effectEdge(out), checker: "OAK-B0000"},
+
+		// A call that is handed a view stores into the record by no road
+		// but a span of it, which is a reference; what it assigns of the
+		// program's own is a call's, as without a view.
+		{name: "a call is handed a view and a span of the same record", before: "mix: (c: []u32, m: [*]u32): u32 { m[0] = c[0] + 5; c[0] }\n", data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = mix(view(&data.cells), span(&data.more)); data.cells[data.more[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index ((data.more)[0]) of the effect reads data.more[], which a statement before it may store into through a reference to the record" + sayable},
+		{name: "an index calls a function that is handed a view and a span of the same record", before: "mix: (c: []u32, m: [*]u32): u32 { m[0] = c[0] + 5; c[0] }\n", data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.cells[mix(view(&data.cells), span(&data.more))] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index mix(view((&(data.cells))), span((&(data.more)))) of the effect takes a reference to the record, and what is done through a reference the line's guard cannot follow" + sayable},
+		{name: "an index names a global that a call before it assigns", before: "seen: u32 = 0\npeek: (c: [4]u32): u32 { seen = c[0] + 5; c[0] }\n", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = peek(data.cells); data.more[seen] = 1 }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "the bound reads the global before the effect, and a call of the effect assigns it before the index reads it: name_legal says yes and name_next indexes past the array", gives: "stopped: array index out of bounds: 7 (length: 3)"},
+		{name: "an index names a global that a call handed a view assigns", before: "seen: u32 = 0\npeek: (c: []u32): u32 { seen = c[0] + 5; c[0] }\n", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = peek(view(&data.cells)); data.more[seen] = 1 }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "as the row before: the view adds nothing, the call assigns the global", gives: "stopped: array index out of bounds: 7 (length: 3)"},
+
+		// The call is the builtin's by its binding. A declaration of the
+		// effect that a call of the name reaches takes it, and the
+		// reference is one that can be stored through; a local that holds
+		// no function does not, and neither does a global that holds none.
+		{name: "the effect declares a function named view, and a call hands it a reference", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { view: (c: [*]u32): u32 { c[0] = 5; 0 }; data.other = view(&data.cells); data.more[data.cells[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record" + sayable},
+		{name: "the root declares a function named view, and a call hands it a reference", before: "view: (c: [*]u32): u32 { c[0] = 5; 0 }\n", data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = view(&data.cells); data.more[data.cells[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record" + sayable},
+		{name: "a block declares a function named view under a local of the name, and a call hands it a reference", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { view: u32 = 3; data.other = (to != 9 ? { view: (c: [*]u32): u32 { c[0] = 5; 0 }; view(&data.cells) } | { u32(0) }); data.more[data.cells[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record" + sayable},
+		{name: "a local of the effect named view holds no function, and a call reads through a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { view: u32 = 3; data.other = first(view(&data.cells)) + view; data.more[data.cells[0]] = 1 }"},
+			main:  effectStep("data[0].other == 5 && data[0].more[2] == 1", ".Set(3)")},
+		{name: "a global named view holds no function, and a call reads through a view", before: effectFirst + "view: u32 = 3\n", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = first(view(&data.cells)) + view; data.more[data.cells[0]] = 1 }"},
+			main:  effectStep("data[0].other == 5 && data[0].more[2] == 1", ".Set(3)")},
+		{name: "an index of the guard declares a function named view in a block of its own, and a call hands it a reference", data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle when data.more[to != 9 ? { view: (c: []u32): u32 { c[0] }; view(&data.cells) } | { u32(0) }] == 0 then { data.other = to }"},
+			main:    effectEdge(out),
+			refusal: "of the guard takes a reference: its bound would take it before the guard takes it again, and what a call does through it would be done twice: write the call outside the index"},
+		{name: "an index of the guard declares a local named view that holds no function, and a call reads through a view", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.more[to != 9 ? { view: u32 = 0; first(view(&data.cells)) + view } | { u32(0) }] == 0 then { data.other = to }"},
+			main:  effectStep("data[0].other == 3", ".Set(3)")},
+
 		// A guard that stores, in a block or through a reference it hands
 		// to a call, is evaluated as it is written, and the bounds of its
 		// indexes stand in front of it: an index of the guard that reads
@@ -844,6 +991,10 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) && data.more[data.cells[0]] == 0 then { data.other = to }"},
 			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
 			open:  "the bound of the guard's index stands in front of the guard and reads the record before the guard's own store: name_legal indexes past the array", gives: "stopped: array index out of bounds: 6 (length: 3)"},
+		{name: "an index of the guard reads through a view a field that a block of the guard stores before it", before: effectFirst, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) && data.more[first(view(&data.cells))] == 0 then { data.other = to }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "as the row before, with the read written through a view: the bound of the guard's index stands in front of the guard and reads the record before the guard's own store", gives: "stopped: array index out of bounds: 6 (length: 3)"},
 		{name: "an index of the guard reads a field that a call of the guard stores before it, through a reference", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
 			lines: []string{"set(to: u32): Idle -> Idle when swap(span(&data.cells), to) == 2 && data.more[data.cells[0]] == 0 then { data.other = to }"},
 			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
@@ -1327,6 +1478,47 @@ func recordFieldsOfTwoNodes(node ast.Node) (fields []string, literals int) {
 		walk(reflect.ValueOf(node))
 	}
 	return fields, literals
+}
+
+// A call of `view` is the builtin's by its binding, not by its spelling: a
+// function of another package that the root imports under the name, by
+// name or by opening the package, is what `view(&place)` calls, and the
+// reference it is handed is one that a call may store through. The
+// elaborator gives a package's members their internal names before the
+// projection reads the tree, so the reader finds no callee spelled `view`
+// there. (A function of the root and what an effect declares are rows of
+// the table.)
+func TestACallOfViewIsTheBuiltinsByItsBinding(t *testing.T) {
+	const protocol = `
+Gate: protocol = {
+  data { pos: u32, other: u32, cells: [4]u32, more: [3]u32 }
+  init { pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.other = view(&data.cells); data.more[data.cells[0]] = 1 }
+}
+
+main: (): i32 = 0
+`
+	const want = "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record"
+	for _, form := range []struct{ name, imported string }{
+		{"imported by name", "{ view } := import(\"example.com/hello/util\")\n"},
+		{"opened", "open import(\"example.com/hello/util\")\n"},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			root := writeModule(t, map[string]string{
+				"oak.mod":       helloManifest,
+				"util/util.oak": "package util\n\npub view: (c: [*]u32): u32 { c[0] = 5; 0 }\n",
+				"main.oak":      "package main\n\n" + form.imported + protocol,
+			})
+			_, err := New().WithPackageDir(root).Check().Get()
+			if err == nil {
+				t.Fatal("accepted: the call hands a reference to a function that stores through it")
+			}
+			if !strings.Contains(err.Error(), "OAK-M0301") || !strings.Contains(err.Error(), want) {
+				t.Errorf("refused, and not at the clause as a reference that can be stored through:\n%s", firstLines(err.Error(), 6))
+			}
+		})
+	}
 }
 
 // An index that no bound can say is refused once. What runs more than

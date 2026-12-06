@@ -203,6 +203,14 @@ type effectReader struct {
 	// reads counts the reads the reader has written as something else:
 	// what a statement before them stored, or the value of a local.
 	reads int
+	// viewed is the `&place` that a call of the builtin `view` is handed,
+	// from where the call is read to where its argument is: nothing is
+	// stored through a view, so it is a read of the place (lends). lent
+	// counts the views the reader has read of a place that the text which
+	// takes them does not declare: a name that is given one is that place
+	// where the name is read, and no value (plainValue).
+	viewed *ast.PrefixExpression
+	lent   int
 	// cannot counts what the reader met outside an index and cannot say.
 	cannot int
 	// placed counts the values written where a read stood that have their
@@ -255,6 +263,9 @@ const (
 	effectWhole     = "a statement before it stores into, by assigning the record whole"
 	effectThrough   = "a statement before it stores into, through something that is no path of the record"
 	effectReference = "a statement before it may store into through a reference to the record"
+	// And of a name that is given a value which takes a view of a place,
+	// after "the value".
+	effectHeldView = "takes a view of a place, and a view is that place where it is read"
 	// And of what a function the effect declares reads, stores and
 	// assigns: its body runs when the function is called.
 	effectStoredAndCalled    = "a statement of the effect stores into, and the function it stands in reads it when the function is called"
@@ -345,8 +356,8 @@ var effectStatements = map[reflect.Type]effectStatementKind{
 var effectExpressions = map[reflect.Type]string{
 	reflect.TypeOf((*ast.Identifier)(nil)):              "a name: the payload, the record and a name of the program are themselves; a local of the effect is its value; a name the effect binds or declares otherwise is no name of the guard, unless the text the reader keeps binds it itself",
 	reflect.TypeOf((*ast.IndexExpression)(nil)):         "a path of the record (`data.f`, `data.f[i]`, `data.f[i].g`): its indexes are read from left to right, each is given its bound or refused, and the path is what the statements before it left in it. Anything else that is indexed or selected: its operands",
-	reflect.TypeOf((*ast.InvocationExpression)(nil)):    "a call: the callee, then the arguments in order; a call stores nothing of the effect's. A quantifier form of the projection (count, all, any, none over a field of the record) stays as written: it reads the field and what its predicate reads, and its binder is its own",
-	reflect.TypeOf((*ast.PrefixExpression)(nil)):        "`&place`: a reference, and from it on the place (the record, or the name) is not said; a text the reader keeps that takes one to what it does not declare itself is not said either. Any other operator: its operand",
+	reflect.TypeOf((*ast.InvocationExpression)(nil)):    "a call: the callee, then the arguments in order; a call stores nothing of the effect's. A quantifier form of the projection (count, all, any, none over a field of the record) stays as written: it reads the field and what its predicate reads, and its binder is its own. The builtin's `view(&place)` is a read of the place",
+	reflect.TypeOf((*ast.PrefixExpression)(nil)):        "`&place`: a reference that can be stored through, and from it on the place (the record, or the name) is not said; a text the reader keeps that takes one to what it does not declare itself is not said either. Under the builtin `view` it is a read of the place: the place stays said, and a name that is given the view is not. Any other operator: its operand",
 	reflect.TypeOf((*ast.InfixExpression)(nil)):         "the left operand, then the right",
 	reflect.TypeOf((*ast.MatchExpression)(nil)):         "a match, and a conditional, which is one: the scrutinee, then the arms as alternatives, each a branch in which the names of its pattern are the arm's",
 	reflect.TypeOf((*ast.BlockExpression)(nil)):         "a block that is a value: a branch, as a block that is a statement",
@@ -694,9 +705,13 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 	if n.Value == nil {
 		r.notSayable(n)
 	}
+	lent := r.lent
 	value, unsayable := r.value(n.Value)
 	n.Value = value
 	name := nameOf(n.Name)
+	if value != nil && unsayable == "" && r.lent > lent && !plainValue(n.Type) {
+		unsayable = effectHeldView
+	}
 	switch {
 	case name == "":
 	case value == nil:
@@ -718,9 +733,13 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 // name that is no local of the effect is read by the guard before the
 // effect assigns it.
 func (r *effectReader) assignment(n *ast.AssignmentStatement) {
+	lent := r.lent
 	value, unsayable := r.value(n.Value)
 	n.Value = value
 	name := nameOf(n.Name)
+	if unsayable == "" && r.lent > lent && !plainValue(r.localTypes[name]) {
+		unsayable = effectHeldView
+	}
 	scope, declared := r.declaredIn[name]
 	switch {
 	case name == "":
@@ -948,6 +967,70 @@ func (r *effectReader) refer(depth int, what string) {
 	}
 }
 
+// lends is the `&place` that a call hands the builtin `view`, or nil:
+// `view(&place)` lends the place for reading. Nothing is stored through a
+// view (docs/spec/50-borrowing.md section 7: the checker refuses a store
+// through one), so what a call does through it is read the place: the
+// place stays said after it, and a text that is written again may hold
+// it, as it may hold a read. `span(&place)`, and `&place` under anything
+// else, is a reference that can be stored through.
+//
+// The call is the builtin's by its binding, not by its spelling. A
+// function of the root, or of a package, that is spelled `view` has an
+// internal name before the projection reads the tree, at its declaration
+// and at every use (compiler/builtin_shadow.go, docs/spec/83-modules.md
+// section 3.4), so a callee spelled `view` is none of them. What the
+// effect declares the reader knows itself: where a declaration of the
+// effect is in scope under the name, the call is the builtin's only if
+// that declaration is a local of a type whose values are no function (a
+// binding that holds no function is never called, and the builtin keeps
+// its calls); under a function of the effect, a parameter, a binder or a
+// local of any other type it stays a reference.
+func (r *effectReader) lends(n *ast.InvocationExpression) *ast.PrefixExpression {
+	lent := viewOperand(n)
+	if lent == nil {
+		return nil
+	}
+	if _, declared := r.declaredIn[viewBuiltin]; declared && !plainValue(r.localTypes[viewBuiltin]) {
+		return nil
+	}
+	return lent
+}
+
+// viewBuiltin is the builtin that lends a place for reading.
+const viewBuiltin = "view"
+
+// viewOperand is the `&place` that a call spelled `view` is handed as its
+// one argument, or nil.
+func viewOperand(n *ast.InvocationExpression) *ast.PrefixExpression {
+	callee, named := n.Function.(*ast.Identifier)
+	if !named || callee.Value != viewBuiltin || len(n.Arguments) != 1 {
+		return nil
+	}
+	lent, isPrefix := n.Arguments[0].(*ast.PrefixExpression)
+	if !isPrefix || lent.Operator != "&" {
+		return nil
+	}
+	return lent
+}
+
+// plainValue reports a type whose values hold no place and are no
+// function: a number or a Bool, the builtin's whatever the program
+// declares under the name (docs/spec/20-types.md section 11.0c). A view
+// is its place where it is read, and so is what holds one: a name of any
+// other type that is given a value which takes a view is not said.
+func plainValue(typ ast.Expression) bool {
+	name, named := typ.(*ast.Identifier)
+	if !named {
+		return false
+	}
+	switch name.Value {
+	case "string", "ptr", "uptr":
+		return false
+	}
+	return name.Value == "Bool" || typechecker.ConstructorTypeName(name.Value)
+}
+
 // inBranch reads what f reads as a branch of the effect, in a scope of
 // its own.
 func (r *effectReader) inBranch(f func()) {
@@ -992,6 +1075,7 @@ func (r *effectReader) bind(name, why string) {
 		})
 	}
 	delete(r.locals, name)
+	delete(r.localTypes, name)
 	delete(r.unsaid, name)
 	r.declaredIn[name] = scope
 	if why != "" {
@@ -1183,7 +1267,9 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		// A call of a function of the program stores nothing of the
 		// effect's: the record and the locals are values, and a reference
-		// to one is seen where it is taken.
+		// to one is seen where it is taken. The builtin `view` is handed
+		// one that nothing is stored through (lends).
+		r.viewed = r.lends(n)
 		for i := range n.Arguments {
 			n.Arguments[i] = r.visit(n.Arguments[i])
 		}
@@ -1198,7 +1284,11 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		// reader keeps cannot take one to what is not its own (refer). The
 		// reference itself stores nothing, and it is one to the place of
 		// the record before the effect only where no statement before it
-		// gave the place its value.
+		// gave the place its value. Under the builtin `view` nothing is
+		// done through it but reads (lends): the place stays said, and
+		// the text may be kept.
+		readOnly := r.viewed == n
+		r.viewed = nil
 		root := rootName(n.Right)
 		_, hidden := r.declaredIn["data"]
 		ofRecord := root == "data" && !hidden
@@ -1219,12 +1309,16 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 			// The place is one the reader could not say already.
 		case r.reads > reads:
 			r.cannotSay("takes a reference to a place that the statements before it give its value")
+		case readOnly:
+			// A view of a place that is what the guard has of it.
+			r.lent++
 		case ofRecord:
 			r.refer(0, "the record")
 		case root != "":
 			r.refer(r.depthOf(root), root)
 		}
 		switch {
+		case readOnly:
 		case ofRecord:
 			r.unfollow(effectReference)
 		case root != "":
@@ -1724,10 +1818,14 @@ const guardRefers = "a reference"
 // index is the index's text written again: `when data.more[swap(span(
 // &data.cells), to)] == 0` made the call in the bound and again in the
 // guard, on the same record, and the second call read what the first had
-// stored.
+// stored. The place that the builtin `view` is handed is read twice and
+// nothing else (lends), unless the expression declares a `view` of its
+// own that a call may reach.
 func takesAReference(e ast.Expression) bool {
 	own := map[string]bool{}
-	var referred []string
+	var referred, viewed []string
+	lent := map[*ast.PrefixExpression]bool{}
+	declaresView := false
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
 		switch v.Kind() {
@@ -1739,9 +1837,24 @@ func takesAReference(e ast.Expression) bool {
 				switch n := v.Interface().(type) {
 				case *ast.VariableDeclaration:
 					own[nameOf(n.Name)] = true
+					if nameOf(n.Name) == viewBuiltin && !plainValue(n.Type) {
+						declaresView = true
+					}
+				case *ast.FunctionStatement:
+					if nameOf(n.Name) == viewBuiltin {
+						declaresView = true
+					}
+				case *ast.InvocationExpression:
+					if operand := viewOperand(n); operand != nil {
+						lent[operand] = true
+					}
 				case *ast.PrefixExpression:
 					if root := rootName(n.Right); n.Operator == "&" && root != "" {
-						referred = append(referred, root)
+						if lent[n] {
+							viewed = append(viewed, root)
+						} else {
+							referred = append(referred, root)
+						}
 					}
 				}
 			}
@@ -1759,6 +1872,9 @@ func takesAReference(e ast.Expression) bool {
 		}
 	}
 	walk(reflect.ValueOf(e))
+	if declaresView {
+		referred = append(referred, viewed...)
+	}
 	for _, name := range referred {
 		if !own[name] {
 			return true
