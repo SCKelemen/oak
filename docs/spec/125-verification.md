@@ -1490,6 +1490,7 @@ a session, in `oak test`'s model checker and in both provers.
 | A view `[]T`, a span `[*]T` | The empty window: no element, and `len` 0, which is what a compiled lane reads from the zeroed pair of a base and a length. |
 | A vector of the `simd` library, the active extent, a scalable vector | Sixteen zero bytes under the type's kind: every lane zero, and an extent of no lane (`93-simd.md`). |
 | A type of the `c` library | The zero of the Oak type it converts from (`92-ffi.md` §2.2); `c.Long` and `c.ULong` are the integer 0 and `c.Bool` is false; `c.Ptr` and `c.String` are the null pointer (`92-ffi.md` §4). |
+| The type of a sealed import, `h.Key` under `h: { Key: type, ... } = import(...)` | The zero value of the record or the sum the import seals (`83-modules.md` §6.3). The fresh type has no declaration, and a compiled lane writes it as another name of the sealed type. The interpreter asks the checker which type that is (`object.Environment.SealedTypeUnderlying`) and makes the value from that type's declaration: what the package's own functions are handed, since the interpreter crosses the sealed boundary as an identity. |
 
 **No zero value, no value.** An aggregate has a zero value only if every
 part of it has one, and a sum only if the payload of its first variant has
@@ -1542,6 +1543,47 @@ as a global, passed, returned, nested, an instance of a generic sum), and
 in forty-two more both provers left the theorem `open` where the same
 storage with its value written out is decided.
 
+**The type of a sealed import** was not in the table until 2026-12-06.
+The fresh type has no declaration the interpreter is told, so storage of
+it declared without a value was the error of storage declared above its
+type, below, with the fresh type's internal name in it:
+
+```oak
+module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  pub probe: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+}
+
+probe: (): u32 = user.probe()
+
+is_zero: theorem () { probe() == u32(0) }
+```
+
+Both provers left `is_zero` `open`, where the built program gives 0 and
+the same program through an import without a signature (`h :=
+import("main/fnv")`) was decided: for a local, a local of a loop, a
+parameter, a result and an element of an array, where the sealed type is
+a record and where it is a sum. So for a global, which no build took at
+the time: the C backend wrote `= 0` for a struct. No verdict was wrong.
+
+Two more programs have their zero value in the interpreter and wait on
+something else, and the table marks both rows. A record of the importing
+package with a field of the sealed type is refused by the layout
+(`OAK-R0305`), and whether such a record may be declared is not settled
+(`83-modules.md` §6.3 says only that the fresh type is opaque in the
+importer). A sum of the importing package whose variant carries the
+sealed type is accepted by `oak vet` and stopped by the C compiler, which
+writes the sum above the name of the sealed type: a defect of the C
+backend, recorded apart.
+
 **The order of a package's declarations.** The checker resolves a
 package's types before it checks an initializer, so a program may declare
 storage above the type it is of:
@@ -1592,14 +1634,17 @@ storage of type Color is declared above the declaration of Color, and the interp
 A local with such a type is that error at its declaration: a body runs
 after the package is loaded.
 
-Pinned: `internal/zerovalues` (the table as a test: 201 programs that
+Pinned: `internal/zerovalues` (the table as a test: 210 programs that
 declare storage without a value, each beside its twin with the value
-written out or the type declared first, on the checks, on the session's
+written out, the type declared first or, for the type of a sealed import,
+the package imported without a signature, on the checks, on the session's
 road and on the Go ladder), `evaluator/zero_value_storage_test.go`,
+`evaluator/zero_value_sealed_test.go`,
 `evaluator/zero_value_maker_source_test.go` (reads the evaluator's
 source: one maker, one read of a name, and no binding to the unit value),
-`object/refinement_instance_test.go`, `zero_value_storage_cli_test.go`
-(both provers and a session), and the corpus cases `post-review/d99-*`.
+`object/refinement_instance_test.go`, `object/sealed_type_test.go`,
+`zero_value_storage_cli_test.go` (both provers and a session), and the
+corpus cases `post-review/d99-*` and `post-review/d113-*`.
 
 ## 5. The Lean projection
 
