@@ -1,0 +1,33 @@
+// A list literal where a span is expected is storage of its own that the
+// span selects (docs/spec/10-syntax.md section 2c), bound to a name and
+// handed to a parameter alike, and a program that holds one builds beside
+// a rewrite: here the standard library's own identities. Found after the
+// review, by checking every program of the corpus again as a build does
+// after a rewrite: the first check stamps the span's type on the literal,
+// the syntax has no such form, and the check after the rewrite refused the
+// literal for having three elements and not -1. Every build of such a
+// program beside one identity stopped with an internal error of the
+// optimization phase.
+// finding: library-language-requests-2026-11 D104
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/other-causes/hand-probes/literal-span-argument.with-a-rewrite.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+import(std)
+
+put: (s: [*]u8): u8 {
+  s[1] = s[0] + s[2]
+  s[1]
+}
+
+total: (): u32 {
+  t: [*]u8 = [7, 9, 0]
+  t[2] = t[0] + t[1]
+  u32(t[2]) + u32(put([20, 0, 6]))
+}
+
+kept: theorem () { total() == 42 }
+
+main: (): i32 = i32_bits_u32(total())

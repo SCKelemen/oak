@@ -42,22 +42,43 @@ type refinementTemplateSet struct {
 	// checking (late).
 	live bool
 	late []ast.Statement
+	// handedOn marks the set of a check that reads a program another
+	// check has changed (checked_program.go): the instances it knows are
+	// declared by statements of that program, which declarations holds
+	// by name. named are the ones this check has declared where an
+	// application named them, before it reached their statements
+	// (declareWhereNamed).
+	handedOn     bool
+	declarations map[string]*ast.ADTType
+	named        map[string]bool
 }
 
 // specializeRefinementTemplates rewrites every application of a generic
 // refinement in the program and replaces the templates by their
 // instantiations.
 func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
-	set := &refinementTemplateSet{
-		templates: map[string]*ast.ADTType{},
-		instances: map[string][]*ast.ADTType{},
-		seen:      map[string]bool{},
+	// A check of a program another check has changed starts from the
+	// generic refinements that check took out of it (checked_program.go).
+	set := tc.refinementTemplateSet
+	if set == nil {
+		set = &refinementTemplateSet{
+			templates: map[string]*ast.ADTType{},
+			instances: map[string][]*ast.ADTType{},
+			seen:      map[string]bool{},
+		}
 	}
+	declared := 0
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)
+		if isADT && set.handedOn && adt.Refinement != nil && len(adt.TypeParams) == 0 && adt.Name != nil && set.seen[adt.Name.Value] {
+			// An instance the other check made: its declaration stands
+			// in the program, wherever that check put it.
+			set.declarations[adt.Name.Value] = adt
+		}
 		if !isADT || adt.Refinement == nil || len(adt.TypeParams) == 0 || adt.Name == nil {
 			continue
 		}
+		declared++
 		set.templates[adt.Name.Value] = adt
 		for _, param := range adt.TypeParams {
 			if param == nil || param.Name == nil || !isConstParameter(param) {
@@ -73,10 +94,13 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 			set.templates[adt.Name.Value] = nil
 		}
 	}
-	if len(set.templates) == 0 {
+	if declared == 0 {
+		// The program declares none: there is nothing to replace, and
+		// what the check was handed stays as it was handed.
 		return
 	}
 	tc.refinementTemplateSet = set
+	set.live = false
 	tc.rewriteRefinementApplications(reflect.ValueOf(program), set)
 	kept := make([]ast.Statement, 0, len(program.Statements))
 	for _, stmt := range program.Statements {
@@ -355,7 +379,40 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 			set.late = append(set.late, specialized)
 		}
 	}
+	tc.declareWhereNamed(mangled, set)
 	return &ast.Identifier{Token: node.Token, Value: mangled}
+}
+
+// declareWhereNamed checks the declaration of an instance where an
+// application names it, when the check has not reached that declaration.
+//
+// A check that makes an instance after its first pass declares it at
+// once, where the application stands, and appends the declaration to the
+// program when it is done (refinementApplication). A check of the tree
+// that check left is handed the instance as made (checked_program.go) and
+// finds its declaration among the statements, at the end: below every
+// declaration of a type that names it. A record or a sum whose field or
+// payload is an instance of a generic record, `Holder: type = struct {
+// inner: Table[41] }`, is instantiated where it is declared, and its
+// `Under[41]` is read before the statement that declares `Under_41` is
+// reached. Read by its name alone there, the instance was a type that
+// nothing had declared yet, and a read of the field, `u64(h.inner.slot)`,
+// was refused by the second check in a program the first accepts.
+func (tc *TypeChecker) declareWhereNamed(mangled string, set *refinementTemplateSet) {
+	if !set.handedOn || set.named[mangled] || tc.refinements[mangled] != nil {
+		return
+	}
+	declaration := set.declarations[mangled]
+	if declaration == nil {
+		return
+	}
+	set.named[mangled] = true
+	outer := tc.env
+	if tc.globalEnv != nil {
+		tc.env = tc.globalEnv
+	}
+	tc.checkRefinementType(declaration)
+	tc.env = outer
 }
 
 // RefinementTemplates reports each generic refinement with the names of
