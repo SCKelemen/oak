@@ -186,6 +186,13 @@ const (
 	// the inputs that name another memory (docs/spec/94-assembler.md,
 	// The leaves of a record on a witness).
 	//
+	// 48: the lane names an instance by the checker's spelling of its
+	// value argument, so a function that names a type at a value from
+	// 2^63 to 2^64-1 is a unit of the lane where it was left to the C
+	// backend (docs/spec/94-assembler.md, The name of an instance at a
+	// wide value). Numbered past the three witness layers in the same
+	// chains (45, 46, 47).
+	//
 	// 49: the unit verifier reads a refinement's construction (its
 	// argument at the base's width, and a trap where the predicate
 	// fails), and a trap witness gives the register bits above a narrow

@@ -9159,6 +9159,29 @@ named input still carries no element, so an obligation refuted at one
 particular element value is decided only if a memory holds it; a leaf's
 constants are four.
 
+**The name of an instance at a wide value (2026-12-05).** A generic
+declaration instantiated at a value (`Tag[41]`) is a declaration under a
+name the checker makes from the argument (`Tag_41`), and the lane and the
+verifier find it by making the same name from the type expression
+(`asm.TypeApplicationName`). The lane spelled an integer argument itself,
+by printing the literal's signed field. A literal from 2^63 to 2^64-1
+holds its bit pattern there (`ast.IntegerLiteral.Wide`), so for
+`Tag[18446744073709551615]` the lane asked for `Tag_-1`, where the
+checker's name is `Tag_18446744073709551615`. No declaration has the
+first name, so the lane failed closed: the function that names such a
+type in a local, a field, a parameter or an argument of another
+application was left to the C backend ("a local of type
+Tag[18446744073709551615]", "the record Holder (field t: ...)"), where
+the same program at 41 was a proven unit. No wrong value came of it. The
+lane now asks the checker for the spelling
+(`typechecker.ValueArgumentAtom`) and holds no copy. Measured on the
+nineteen pairs of programs of the change that admitted such arguments
+(D95): eight places and three programs written by hand were left to C at
+2^64-1 and proven at 41; all nineteen now have the same lines of the lane
+at both, and give 42. The census read a number in brackets as an array's
+length and left six such cases out; it now takes a number for a length
+only where the brackets open a type or follow another pair.
+
 **A refinement's construction in a unit (2026-12-05).** The unit
 verifier did not read a construction of a refinement: an Oak body
 `Small(n)` beside `Small: type = u16 where value < 300` was "a call to
