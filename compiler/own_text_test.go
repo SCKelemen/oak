@@ -229,6 +229,25 @@ func ownTextRows() []ownTextRow {
 			"LIMIT: u32 = 50\nrun: (): u32 {\n  x := view_as[1, LIMIT](42)\n  u32(x)\n}\n", "OAK-T0602"},
 		{"generic-refinement-of-two-parameters-at-one-argument", "offset_of[A: u32, B: u32]: type = u32 where value < A + B\n", []string{"offset_of"},
 			"run: (): u32 {\n  x := offset_of[50](42)\n  u32(x)\n}\n", "OAK-T0602"},
+		// A query is written with ONE bracket, and the checker reads
+		// none through two: under a query's or a cast's name a call
+		// through two brackets is the declaration's, a generic function
+		// of two parameters called with both and an element of a local
+		// of two dimensions, as an application of a generic type of two
+		// parameters is where a type stands. With one bracket the same
+		// function under a query's name is not called: the query is.
+		{"generic-function-of-two-types-under-a-query", "size_of[X, Y]: (a: X, b: Y): Y = b\n", []string{"size_of"},
+			"run: (): u32 = size_of[u8, u32](u8(1), u32(42))\n", ""},
+		{"generic-function-of-two-types-under-a-cast", "span_as[X, Y]: (a: X, b: Y): Y = b\n", []string{"span_as"},
+			"run: (): u32 = span_as[u8, u32](u8(1), u32(42))\n", ""},
+		{"generic-function-of-a-type-and-a-value-under-a-query", "align_of[X, K: u32]: (a: X): u32 = u32(a) + K\n", []string{"align_of"},
+			"run: (): u32 = align_of[u8, 3](u8(39))\n", ""},
+		{"element-of-a-local-of-two-dimensions-under-a-query", "inc: (x: u32): u32 = x + 35\n", []string{"inc"},
+			"run: (): u32 {\n  offset_of: [1][1](u32) -> u32 = [[inc]]\n  offset_of[0][0](u32(7))\n}\n", ""},
+		{"generic-sum-of-two-types-under-a-cast-where-a-type-stands", "view_as[X, Y]: type =\n  | Left: X\n  | Right: Y\n", []string{"view_as"},
+			"pick: (x: u32): view_as[u8, u32] = .Right(x)\nrun: (): u32 = pick(42) ?\n  | .Left(a) => u32(a)\n  | .Right(b) => b\n", ""},
+		{"generic-function-of-two-types-under-a-query-at-one", "size_of[X, Y]: (a: X, b: Y): Y = b\n", []string{"size_of"},
+			"run: (): u32 = size_of[u8](u8(1), u32(42))\n", "OAK-T0000"},
 		// The subject of a refinement's predicate, `value`, is no name
 		// in scope: the checker binds it for the predicate
 		// (typechecker.RefinementSubject). Beside a member of the package
