@@ -1,0 +1,28 @@
+// An instance is a distinct nominal type named by its arguments
+// (docs/spec/20-types.md section 11.0), so two numbers are two instances,
+// each with a name of its own that a C compiler takes. Found after the
+// review: an instance at a literal of 2^63 and above was named by the
+// literal's low 64 bits read as signed, `Tag_-1` and
+// `Tag_-9223372036854775808`, and every build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd-after/pair-02.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided each_is_its_own
+Tag[N: u64]: type = struct { x: u8 }
+
+first: (t: Tag[18446744073709551615]): u8 = t.x
+second: (t: Tag[9223372036854775808]): u8 = t.x
+
+probe: (): u8 {
+  a: Tag[18446744073709551615] = Tag { x: 40 }
+  b: Tag[9223372036854775808] = Tag { x: 2 }
+  first(a) + second(b)
+}
+
+each_is_its_own: theorem () { probe() == u8(42) }
+
+main: (): i32 = i32(probe())

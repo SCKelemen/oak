@@ -1478,6 +1478,139 @@ Pinned: `evaluator/zero_bound_test.go`, `asm/zero_value_bound_test.go`, `asm/who
 ladder and the default solver, and the REPL), and the corpus cases
 `post-review/d26-*`.
 
+### 4.4 Storage declared without a value, in the interpreter
+
+A declaration with a type and no initializer is zeroed storage
+(`10-syntax.md` §2), and on a compiled lane every byte of it is zero. The
+interpreter has no bytes. It makes the value that zeroed storage reads as,
+from the type, in one routine (`evaluator.zeroValue`), and that routine is
+the only place such storage gets a value: for a local and for a global, in
+a session, in `oak test`'s model checker and in both provers.
+
+| The type | Its zero value in the interpreter |
+| --- | --- |
+| An integer, a float of any format, `Bool`, `()` | 0, 0.0, `false`, the unit value. |
+| A refinement | The zero of its base. The checker admits the declaration only where the predicate holds at zero (`20-types.md` §12.2). |
+| An application of a generic refinement, `Under[41]` | The zero of the base of the instance the checker declared for it. A field `slot: Under[M]` of a generic record reaches the interpreter with its argument substituted, an application the program never wrote: the interpreter asks the checker which instance that is and what it refines (`object.Environment.RefinementInstanceBase`), and spells no instance name of its own. |
+| A record, an instance of a generic record | The record of its fields' zero values. |
+| A record type written in place, `x: { a: u8, b: u8 }`, and one declared as a composition, `Point3: type = Point2 & { z: i32 }` | The record of the fields, for a composition those of its operands in the order written: what a literal of the type makes. No compiled lane has a layout for either, and what one would lay out is not settled (`20-types.md` §3.2). |
+| An owned array | Its length times the zero value of an element. |
+| A sum type, an instance of a generic one | Its first variant, carrying the zero value of that variant's payload (`30-adts-patterns.md` §2): tag zero. |
+| `Atomic[T]` | A new cell that holds zero. |
+| A view `[]T`, a span `[*]T` | The empty window: no element, and `len` 0, which is what a compiled lane reads from the zeroed pair of a base and a length. |
+| A vector of the `simd` library, the active extent, a scalable vector | Sixteen zero bytes under the type's kind: every lane zero, and an extent of no lane (`93-simd.md`). |
+| A type of the `c` library | The zero of the Oak type it converts from (`92-ffi.md` §2.2); `c.Long` and `c.ULong` are the integer 0 and `c.Bool` is false; `c.Ptr` and `c.String` are the null pointer (`92-ffi.md` §4). |
+
+**No zero value, no value.** An aggregate has a zero value only if every
+part of it has one, and a sum only if the payload of its first variant has
+one, however the payload is written. Where the routine has none, the
+declaration is an error:
+
+```text
+storage of type string is declared without a value, and the interpreter has no zero value for string
+```
+
+It is an error in the two ways of §4.3. A local stops the evaluation, and
+a theorem whose evaluation reaches the declaration is `open` with that
+sentence. A global is a name that holds the error: what reads it fails
+with the sentence, and the rest of the package is evaluated. No name is
+bound to a value that stands in for the missing one. Every type the
+checker accepts in such a declaration is in the table, so the error is
+what is left for a tree no checker accepted: a string, a function.
+
+Before 2026-12-05 the interpreter bound such a name to the unit value and
+went on. A wildcard arm and a binding arm matched that value, `==`
+compared it (equal to itself and to nothing else), and `!` and a
+condition read it as false. For six kinds of type that the checker
+accepts it had no zero value: the application of a generic refinement
+that an instance hands its parameter to, a view or a span, a vector, a
+type of the `c` library, a record type written in place and a
+composition. So **both provers refuted a theorem that the built program
+satisfies**:
+
+```oak
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Holder: type = struct { t: Table[41], n: u8 }
+Either: type =
+  | Left: Holder
+  | Right
+
+probe: (): u32 {
+  x: Either
+  x ? | .Left(h) => u32(0) | _ => u32(1)
+}
+
+is_zero: theorem () { probe() == u32(0) }
+```
+
+`oak vet` accepted the program, the built program gave 0, `oak prove`
+and `oak prove --solver go` said `refuted is_zero`, and a session printed
+1. Eight rows of the table were refuted so (a sum whose first variant
+carries such a type, matched with a wildcard arm: declared as a local or
+as a global, passed, returned, nested, an instance of a generic sum), and
+in forty-two more both provers left the theorem `open` where the same
+storage with its value written out is decided.
+
+**The order of a package's declarations.** The checker resolves a
+package's types before it checks an initializer, so a program may declare
+storage above the type it is of:
+
+```oak
+x: Color
+
+Color: type =
+  | Red
+  | Green
+
+probe: (): u32 = x == .Red ? u32(0) | u32(1)
+```
+
+The interpreter learns a type where its declaration is evaluated, and
+`x` was declared where it had no `Color` yet: both provers refuted
+`probe() == u32(0)`, a concurrent test whose check reads such a global
+failed under `oak test`, and a session given the two declarations in one
+input printed 1. Two things close it.
+
+- A program evaluated whole is told every type of its top level before
+  its first statement (`evaluator.BindTypes`): a session, the model
+  checker. The order is free because a type declaration reads no value of
+  the program and no other type: it registers the shape as written, a
+  composition keeps its operands as written, and a refinement binds its
+  constructor, whose predicate runs when a value is constructed.
+- A load that evaluates a package's statements itself, one at a time in
+  the file's order, reaches the storage first: `oak prove` loads so
+  (`prove/environment.go`, `prove/explore/domains.go`). There the name
+  waits. The zero value does not depend on when it is made, so it is
+  made at the first read of the name, by which time the package is
+  loaded, and every read is given the same storage; a store to the name
+  replaces the wait as it replaces any value. Every evaluated identifier
+  is read in one function (`lookupCached`), so no operation is handed
+  the wait. Theorems are decided on several goroutines over one
+  environment (§4): the first read is under a lock and writes no binding
+  of the environment. Only a global waits, and only where its declared
+  type names a type the interpreter has not been told.
+
+A name read while its type is still not declared is an error, each time:
+an initializer that stands between the storage and the type reads it so,
+in a load in the file's order.
+
+```text
+storage of type Color is declared above the declaration of Color, and the interpreter evaluates a package's statements in order
+```
+
+A local with such a type is that error at its declaration: a body runs
+after the package is loaded.
+
+Pinned: `internal/zerovalues` (the table as a test: 201 programs that
+declare storage without a value, each beside its twin with the value
+written out or the type declared first, on the checks, on the session's
+road and on the Go ladder), `evaluator/zero_value_storage_test.go`,
+`evaluator/zero_value_maker_source_test.go` (reads the evaluator's
+source: one maker, one read of a name, and no binding to the unit value),
+`object/refinement_instance_test.go`, `zero_value_storage_cli_test.go`
+(both provers and a session), and the corpus cases `post-review/d99-*`.
+
 ## 5. The Lean projection
 
 A theorem extracts like the function it is (`95-extraction.md`), followed

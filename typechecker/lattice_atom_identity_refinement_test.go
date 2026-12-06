@@ -74,7 +74,10 @@ var latticeAtomConstructorFields = map[string][]string{
 	"BufferType":             {"Element", "Custody"},
 	"AtomicType":             {"Element"},
 	"CFnType":                {"Parameters", "ReturnType", "Expr"},
-	"ConstIntType":           {"Value"},
+	// Value and Wide are one integer: the constant is the number the
+	// program wrote, and Wide says that Value holds the bit pattern of a
+	// number of 2^63 and above (mono.go).
+	"ConstIntType": {"Value", "Wide"},
 }
 
 func TestLatticeAtomIdentityConstructorAndFieldCoverage(t *testing.T) {
@@ -672,6 +675,11 @@ func (renderer *latticeIdentityLeanRenderer) checkerType(t *testing.T, typ Type)
 		}
 		return fmt.Sprintf(".cFn %s %s %d", keys(typ.Parameters), key(typ.ReturnType), expr)
 	case *ConstIntType:
+		// The model's constant is an integer, and the checker's is the
+		// number its two fields spell.
+		if typ.Wide {
+			return fmt.Sprintf(".constInt (%s : Int)", typ)
+		}
 		return fmt.Sprintf(".constInt %s", integer(typ.Value))
 	default:
 		t.Fatalf("no closed-universe Lean renderer for %T", typ)

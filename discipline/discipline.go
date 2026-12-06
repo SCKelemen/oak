@@ -307,24 +307,20 @@ var inlineShapeWork atomic.Uint64
 // size bound this is the shape the backend emits as a forced-inline helper,
 // so composing small named operations costs nothing at any optimization level.
 //
-// fn is a function of the checked program. A template its body declares is
-// no part of its shape (templateOfBody): the loop of a generic function
-// that nothing instantiates kept the function around it from being a
-// helper, where the same generic function at package level did not.
+// The judgment is of the function's own statements. A template its body
+// declares is no part of its shape (templateOfBody): the loop of a
+// generic function that nothing instantiates kept the function around it
+// from being a helper, where the same generic function at package level
+// did not. And what a function declared in the body calls is not read:
+// that function is a node of the call graph by itself.
+//
+// Two stages ask. The C backend asks it of a function of the checked
+// program, for the forced-inline mark. The source inliner asks it of a
+// function no checker has specialized, before it copies the function's
+// body into a caller (compiler/inline.go), and copies no body that
+// declares a function: of such a body the judgment would not be of all
+// that is copied.
 func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
-	return inlineHelperShape(fn, functions, walkSyntax)
-}
-
-// DeclaredHelperShape is InlineHelperShape for a function of a program no
-// checker has specialized, which the source inliner asks before it copies
-// the function's body into a caller (compiler/inline.go). What is copied
-// is the body as it is declared, the templates it declares among the rest,
-// so the judgment is of all of it.
-func DeclaredHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
-	return inlineHelperShape(fn, functions, walkDeclared)
-}
-
-func inlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
 	if fn == nil || fn.Body == nil {
 		return false
 	}
@@ -333,7 +329,7 @@ func inlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 			return false
 		}
 	}
-	if bodyHasLoopOrIndirectCall(fn, walk) {
+	if bodyHasLoopOrIndirectCall(fn) {
 		return false
 	}
 	return len(collectCallEdges(fn, functions)) == 0
@@ -341,10 +337,8 @@ func inlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 
 // bodyHasLoopOrIndirectCall reports whether fn's body contains a while loop
 // or invokes a method, function literal, or function value (anything other
-// than a direct identifier call or field accessor). walk is the walk of the
-// body: walkSyntax for the checked program, walkDeclared for a program no
-// checker has specialized.
-func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
+// than a direct identifier call or field accessor).
+func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 	found := false
 	var localBuf [8]string
 	locals := localBuf[:0]
@@ -373,7 +367,7 @@ func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement, walk func(ast.Node, fu
 		}
 	}
 	var visited uint64
-	walk(fn.Body, func(node ast.Node) bool {
+	walkSyntax(fn.Body, func(node ast.Node) bool {
 		if found {
 			return false
 		}

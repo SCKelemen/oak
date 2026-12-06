@@ -59,6 +59,19 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		return Failure[WasmEmission](err)
 	}
 	return comp.Check().Then(func(model *SemanticModel) (WasmEmission, error) {
+		emission, err := comp.emitWasm(description, model)
+		if err != nil {
+			return WasmEmission{}, wasmRefusal(model, err)
+		}
+		return emission, nil
+	})
+}
+
+// emitWasm lowers the checked program and emits the module. What it says
+// of a program the lane does not lower is the lane's own error, which
+// EmitWasmWithReport turns into a diagnostic (wasmRefusal).
+func (comp Compilation) emitWasm(description target.Description, model *SemanticModel) (WasmEmission, error) {
+	{
 		ice.Enter(ice.Codegen)
 		if model.Tree.EntryFunction != "" {
 			return WasmEmission{}, fmt.Errorf("wasm: a core Wasm module has no process entry")
@@ -87,7 +100,7 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 			return WasmEmission{}, err
 		}
 		return emitStructuredWasmGraph(context.Background(), description, inputs)
-	})
+	}
 }
 
 // Follow calls in the checked projection, including calls introduced by
@@ -112,11 +125,15 @@ func lowerWasmFunctions(planner *optIRCallEffectPlanner, roots []string) ([]wasm
 		name := pending[i]
 		fn := planner.functions[name]
 		if fn == nil || fn.Body == nil || fn.ExternSymbol != "" || fn.AsmBacked || len(fn.TypeParams) != 0 || fn.Receiver != nil || len(fn.Dispatch) != 0 {
-			return nil, fmt.Errorf("wasm: %s requires concrete, non-extern, non-dispatched functions", name)
+			err := fmt.Errorf("wasm: %s requires concrete, non-extern, non-dispatched functions", name)
+			if fn != nil && fn.Name != nil {
+				return nil, &wasmPlaced{node: fn.Name, err: err}
+			}
+			return nil, err
 		}
 		checked, err := planner.lowerRoot(fn)
 		if err != nil {
-			return nil, fmt.Errorf("wasm: %s: %w", name, err)
+			return nil, &wasmPlaced{node: fn.Name, err: fmt.Errorf("wasm: %s: %w", name, err)}
 		}
 		inputs = append(inputs, wasm.FunctionInput{Structured: checked.structured, CFG: checked.cfg, Internal: !exported[name]})
 		for _, block := range checked.cfg.Blocks {

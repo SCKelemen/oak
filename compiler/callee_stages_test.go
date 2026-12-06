@@ -93,7 +93,7 @@ func stageException(row calleebinding.Row, reading string) string {
 	case reading == "builtin" && (row.Kind == calleebinding.LocalScalar || row.Kind == calleebinding.ParamScalar):
 		// The source inliner runs before any checker, and takes no
 		// function that calls a name it binds for a helper, whatever the
-		// binding holds (discipline.DeclaredHelperShape): the row's
+		// binding holds (discipline.InlineHelperShape): the row's
 		// function is called where its twin's is copied into the caller.
 		// Both give the value the other table holds.
 		return "the inliner's"
