@@ -1,0 +1,29 @@
+// The predicate of a quantifier form binds a name to each element, and
+// the name may be spelled as the payload is. An index of the guard that
+// reads the binder has no bound in front of the guard, where the name is
+// the payload's: the line is refused where it is written
+// (docs/spec/112-protocols.md section 1).
+// Found after the review: the bound `r.pos < 4` read the payload, so
+// `gate_legal` indexed by the second element's position, 7, and
+// trapped on every lane.
+// finding: library-language-requests-2026-11 D102
+// roadmap: A22
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/kinds/p6-predicate-binder-reuses-the-payload-in-the-guard.oak
+// frontend: reject OAK-M0301
+Rep: type = { pos: u32 }
+
+Gate: protocol = {
+  data { other: u32, cells: [4]u32, reps: [2]Rep }
+  init { other: 0, cells: [4]u32{ 0, 0, 0, 0 }, reps: [2]Rep{ { pos: 1 }, { pos: 7 } } }
+  initial Idle
+  set(r: Rep): Idle -> Idle when any(data.reps, r, data.cells[r.pos] == 9) then { data.other = 1 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set({ pos: 1 })) ? { s = gate_next(s, data, .Set({ pos: 1 })) }
+  42
+}

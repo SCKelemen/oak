@@ -1,0 +1,42 @@
+// An index of a guard that reads a name an arm of the guard binds has
+// its bound at the head of that arm (docs/spec/112-protocols.md section
+// 1). The arm here stands in a field of a record literal: the step to 6
+// is illegal, and main gives 42.
+// Found after the review: without the reading of arms the bound `k < 4`
+// stood in front of the guard, where `k` is the program's global, and
+// `gate_legal` trapped on cell 6. With it the bound was written into one
+// of the two nodes a copy of a record literal holds for a field, and the
+// checker reads the other.
+// finding: library-language-requests-2026-11 D102
+// roadmap: A22
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/kinds/m5-an-arm-in-a-record-literal-of-the-guard-beside-a-global.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+k: u32 = 0
+
+Flag: type = struct { on: Bool, y: u32 }
+
+isOn: (f: Flag): Bool = f.on
+
+Pick: type = Got: u32 | Gone
+
+pick: (n: u32): Pick = n < 10 ? .Got(n) | .Gone
+
+Gate: protocol = {
+  data { pos: u32, other: u32, cells: [4]u32 }
+  init { pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle when isOn(Flag{ on: (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false), y: 0 }) then { data.other = to }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(3)) ? { s = gate_next(s, data, .Set(3)) }
+  gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)); return 60 }
+  data[0].other == 3 ? 42 | 7
+}

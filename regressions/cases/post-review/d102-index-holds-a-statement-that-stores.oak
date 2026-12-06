@@ -1,0 +1,26 @@
+// The bound of an index is the index written again in the line's guard,
+// and `gate_next` evaluates the guard on the record its effect runs on.
+// An index whose own text holds a statement that stores would have the
+// store in its bound, made before the effect makes it again, so the line
+// is refused where it is written (docs/spec/112-protocols.md section 1).
+// Found after the review: the program was accepted, one step added two
+// to `other`, and main gave 7 on every lane with no diagnostic.
+// finding: library-language-requests-2026-11 D102
+// roadmap: D3
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/twice/t1-an-index-of-the-effect-holds-a-store.oak
+// frontend: reject OAK-M0301
+Gate: protocol = {
+  data { pos: u32, other: u32, cells: [4]u32 }
+  init { pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.cells[to != 9 ? { data.other = data.other + 1; u32(2) } | { to }] = 5 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }
+  data[0].other == 1 && data[0].cells[2] == 5 ? 42 | 7
+}

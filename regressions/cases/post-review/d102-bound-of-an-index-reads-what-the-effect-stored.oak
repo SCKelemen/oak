@@ -1,0 +1,34 @@
+// A line of a protocol bounds its indexes in its guard, which is evaluated
+// before the effect, and the statements of an effect run one after the
+// other (docs/spec/112-protocols.md section 1). The second statement of
+// `put` stores at the position the first one moved, so the bound of its
+// index reads the moved position: after three steps the fourth is
+// illegal, and main gives 42.
+// Found after the review: the bound was written over the record before
+// the effect, `data.pos < 4`, so `gate_legal` admitted the fourth step and
+// `gate_next` trapped on the store past the array.
+// finding: library-language-requests-2026-11 D102
+// roadmap: D3
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/table/rows/order-bound.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Gate: protocol = {
+  data { pos: u32, cells: [4]u32 }
+  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  s = gate_next(s, data, .Put(7))
+  s = gate_next(s, data, .Put(8))
+  s = gate_next(s, data, .Put(9))
+  gate_legal(s, data[0], .Put(1)) ? { s = gate_next(s, data, .Put(1)); return 60 }
+  data[0].cells[1] == 8 && data[0].cells[2] == 9 && data[0].cells[3] == 10 ? 42 | 7
+}

@@ -103,15 +103,160 @@ sequence of entries separated by newlines or commas:
   fields are 8- or 16-bit. A field outside the command scalars is a shape
   error naming it. An index into an `[N]T` path is **bounded by its
   line**: for every non-constant index `i` the line's guard or effects
-  use, `i < u32(N)` is conjoined to the line's guard before it, inner
-  indexes before the paths that use them, and every reading takes its
-  guard from there — `name_legal` and `name_next`, the static projection
+  use, `i < u32(N)` is conjoined to the line's guard, inner indexes
+  before the paths that use them: the bound of an index of the guard in
+  front of the guard, and the bound of an index of the effect behind
+  it. Every reading takes its guard from there — `name_legal` and
+  `name_next`, the static projection
   (§2b), the exclusivity theorems, the model-checker module (§4), the
   monitor (§2c) — so a step whose index is out of range is illegal
   everywhere, never a trap in one reading and an evaluation error in
   another. A guard may still spell the bound (`u32(who) < u32(2) &&
   data.parked[u32(who)]`); it is then stated twice. A constant index out
   of range is a shape error.
+
+  A bound says what the line will index, and the guard is evaluated
+  before the effect, so the bound of an index is written for where the
+  index is read:
+
+  - **An index of the effect is evaluated under the guard, and so is
+    its bound.** The bounds of the effect's indexes stand behind the
+    guard, in the order of the statements, so a guard that keeps a
+    statement from trapping keeps its bound from it: with `when data.d
+    != 0 then { data.cells[n / data.d] = v }`, `name_legal` says no at
+    `d == 0` and divides nothing. Where nothing traps the conjunction
+    is the same either way. A bound that an index of the guard already
+    states, in front, is not stated again.
+  - An index of the guard that reads a name an arm of the guard binds,
+    `pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false`, has
+    its bound at the head of that arm, where `k` is the arm's. An arm
+    whose body is no Bool by its form (a call, a nested match) cannot
+    take the bound: `OAK-M0301`, write the comparison inside the arm.
+  - An index of the guard that reads a name a quantifier of the guard
+    binds, a binder of `forall` or `exists` or the binder of a
+    quantifier form's predicate, is refused (`OAK-M0301`):
+    `forall (i: u8) { u32(i) >= 4 || data.cells[u32(i)] == 0 }`. The
+    binder may be spelled as an outer name is, so in front of the guard
+    the index would read another binding; where the bound of such an
+    index should stand is not decided (requests note, D102). An index
+    in a quantifier's body that reads no binder has its bound in front,
+    and so has an index that binds a name itself, as one that is a match
+    or a quantifier does.
+  - **An effect is read in order.** The projection runs the statements
+    of an effect one after the other, and a statement reads what the
+    earlier ones stored; a bound reads the same. After `data.pos =
+    data.pos + 1`, the bound of `data.cells[data.pos]` is `data.pos + 1 <
+    u32(N)` over the record before the step. A read of an element after
+    a store of one is the stored value where the two indexes are equal
+    and the element otherwise; a field stored twice is read as its last
+    value; a local of the effect is its value. The value is written
+    with the type its place gave it, as the construction of that type
+    (`u32(1)` for a literal stored in a `u32` field). A constant that
+    the reading makes of an index is held to the range as a written one
+    is.
+  - **A statement is read where it stands and as the effect runs it**:
+    at the top of the effect, in a branch, or in a block that a value
+    holds. A bound is an expression over the payload and the record
+    before the effect, and what a statement leaves is said or not said
+    by its kind:
+    - *A store*, `p = v` or `p[i] = v`. The indexes of `p` are read from
+      left to right, then `v` (`10-syntax.md` §3d). At the top of the
+      effect and with a value a bound can say, the path is that value
+      from there on. In a branch, in a loop or in a block of a value, or
+      with another value, the path is not said from there on, until a
+      store at the top says it again. A store of a whole leaves its
+      parts unsaid, and a store of a part leaves the whole unsaid.
+    - *A local.* It is its value until its block ends; with no value, or
+      with one no bound can say, it is not said.
+    - *An assignment.* A local assigned in the block that declares it is
+      its new value. A local assigned in a branch or a loop, a name that
+      is no local of the effect (the guard reads a global before the
+      effect assigns it) and the record assigned whole are not said from
+      there on.
+    - *A conditional and a match.* The arms are alternatives: what one
+      stores or assigns is not stored or assigned for another, and after
+      them what any of them stored or assigned is not said. The names
+      the pattern of an arm binds are the arm's.
+    - *A loop*, and the body of `forall` and `exists`. The body runs
+      again, so what it stores and assigns (and what a loop's condition
+      does) is not said in the body, in the condition and after it.
+      Nothing else is unsaid by a loop. A `break` stores nothing.
+    - *A function the effect declares*, as a statement or written in an
+      expression. Its name and its parameters are no names of the guard.
+      Its body runs when the function is called, after any statement
+      that follows the declaration: in it a path that some statement of
+      the effect stores, and a local that some statement assigns, are
+      not said, and any other is what it was before the effect. What the
+      body stores into or assigns outside itself is not said from the
+      declaration on, and no later store says it again. A function that
+      no expression of the effect names is not called. (The compiled
+      lanes refuse a function that captures the record or a local,
+      `OAK-T0401`; the checker does not, and `oak prove` runs one.)
+    - *A declaration*: a type, an interface, an import, a tag schema, a
+      set of literals. It stores nothing, and its name is no name of the
+      guard. A module, a protocol and a concurrent test in a body are
+      the checker's to refuse.
+    - *A reference* `&place` that can be stored through, as
+      `span(&place)` is. What is done through it is not followed: from
+      it on the place, the whole record or the name, is not said.
+    - *A view* of a place, the builtin's `view(&place)`. Nothing is
+      stored through a view (`50-borrowing.md` §7), so it is a read of
+      the place, and the place stays said after it. A view is its place
+      where it is read, and no value: a name that is given a value
+      which takes one is not said, unless the name's type is a number
+      or a Bool. The call is the builtin's by its binding
+      (`83-modules.md` §3.4): where the effect declares a `view` that a
+      call reaches, the reference is one that can be stored through.
+    - *A quantifier form*, `count`, `all`, `any` or `none` over a field.
+      It is evaluated over the record whole, so it is said where no
+      statement before it stored the field or what its predicate reads.
+      Its binder is its own.
+    - *Any other kind* of statement or expression is one the projection
+      does not read: nothing is said after it, an index in it is
+      refused, and the refusal names the kind.
+
+    A text that is written again, an index (in its bound) and the value
+    a statement gives a place (where a later statement reads it), may
+    bind names of its own: an arm of a match in it, a binder of a
+    quantifier, a parameter of a function, a local of a block. They stay
+    as written there. Such a text is not said where it holds a statement
+    that stores into the record or assigns a name that is not its own,
+    or takes a reference that can be stored through (`span(&place)`) to
+    the record or to such a name: the guard is evaluated by `name_legal`
+    on a copy of the record and by `name_next` on the record the effect
+    runs on, so a bound that held the statement would make the store
+    before the effect makes it again, and one that took the reference
+    would hand it to a call there, before the effect's own call. A
+    reference to a local the text declares itself stays as written, and
+    a view of a place is read in both. The same holds for an index of
+    the guard, whose bound stands in front of it: one whose text holds
+    such a statement or takes such a reference is refused.
+
+    An index of a line is so written twice, in its bound and where it
+    stands, and a call in it is made each time. What a function of the
+    program stores when it is called the projection does not follow: an
+    index that calls a function which assigns a global is bounded by one
+    call and indexes by another (requests note, D102).
+  - What no bound can say is refused at the clause (`OAK-M0301`), with
+    what left it unsaid and what to write instead: the index over the
+    payload and data, or a line of its own for the case with the case's
+    condition as its guard. An index is refused where it reads a name or
+    a path that the list above leaves unsaid, and where it reads a value
+    whose type is given by the place it was stored at and that has no
+    construction to say it, unless the index is that constant (a variant
+    in a field of a declared type; a literal in a field of `int`,
+    `uint`, `ptr` or `uptr`, whose constructions the compiled lanes do
+    not lower, `90-backend.md` §5b; a literal in a local declared with
+    no type). An index that reads the payload and the record before the
+    effect alone has its bound wherever it stands in the effect, in a
+    branch or a loop as at the top.
+
+  The projection reads an effect in order because the program does:
+  `name_next` runs the statements as written, the exploration and the
+  scalar induction of `oak prove` follow it, and two protocols of the
+  prover's tests hold theorems that are true in order and false at once.
+  Whether the statements of an effect mean in order or at once is not
+  decided by that (requests note, D102).
 
 - `fair step` and `strongly fair step` — a fairness assumption on one step
   name: every line of the step, its payload quantified. The model-checker
@@ -468,7 +613,18 @@ forms (`Cardinality({k \in 0..N-1 : f[k]})` with `EXTENDS FiniteSets`,
 `\A k \in 0..N-1 : f[k]`, `\E`, and `~f[k]` under `\A` for `none`),
 `data.field = expr`, `data.field[i] = expr` and `data.field[i].sub = expr`
 (element and element-field stores on one array fold into one
-`[field EXCEPT ![i] = v, ![j].sub = w, ...]`); an `[N]T` field is a
+`[field EXCEPT ![i] = v, ![j].sub = w, ...]`), a local of the effect
+that such a store reads, and the conditional `c ? a | b` (`IF c THEN a
+ELSE b`). The step is what the statements leave, read in order as the
+projection into Oak reads them (§1): every right-hand side and every
+index is written over the record before the step, with what the
+statements before it stored, so after `data.pos = data.pos + 1` the
+store `data.cells[data.pos] = v` is `cells' = [cells EXCEPT ![(pos + 1)]
+= v]`, and `data.a = data.a + 1; data.b = data.a` is `a' = (a + 1) /\
+b' = (a + 1)`; a field stored twice takes its last value, and the
+stores below a field fold in order onto what the field holds before
+them. A statement that reads a path stored both as a whole and in part
+stops the export; an `[N]T` field is a
 function `[0..N-1 -> T]`, initialized as one arrow when every element
 agrees and as a `CASE` otherwise, and an element record `R` is the record
 set `[f1: D1, f2: D2]` from the program's declaration (`oak protocol --tla`
