@@ -214,6 +214,11 @@ type Compilation struct {
 	// runs. A test changes the tree there to learn what those stages read
 	// of it (compiler/templates_of_bodies_test.go). No command sets it.
 	typedObserver func(*ast.Program, *typechecker.TypeChecker)
+	// stageObserver is handed the tree a stage has left, with the stage's
+	// name, for each stage that writes a tree another stage or a lane
+	// reads (compiler/stages.go). A test holds what every stage leaves to
+	// a rule of the tree with it. No command sets it.
+	stageObserver func(stage string, root *ast.Program)
 	// names finishes the diagnostics of the check that is running: how each
 	// names an instance of a generic declaration and where it places a
 	// cause in the spliced library (compiler/diagnostic_names.go). A check
@@ -683,6 +688,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		comp.names = &diagnosticNames{}
 		defer func() { comp.names.finishResult(model, err) }()
 		ice.Enter(ice.Elaborate)
+		comp.afterStage(stageParse, tree.Root)
 		tree.EntryFunction = comp.options.EntryFunction
 		if tree.Modules == nil {
 			// A bare source has no loader (WithSource): the files `oak test`
@@ -718,6 +724,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				return nil, err
 			}
 		}
+		comp.afterStage(stageDriverRewrites, tree.Root)
 		issues := tree.returnSourceDiagnostics
 		if len(issues) == 0 {
 			issues = reservedIdentifierDiagnostics(tree.Root, "", false)
@@ -734,6 +741,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				return nil, err
 			}
 		}
+		comp.afterStage(stageBuiltinNames, tree.Root)
 		publicSource := tree.Root
 		if tree.Modules != nil && tree.Modules.Public != nil {
 			publicSource = tree.Modules.Public
@@ -742,9 +750,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if !ok || publicRoot == nil {
 			return nil, fmt.Errorf("compiler: cannot preserve public syntax surface")
 		}
+		comp.afterStage(stagePublicSurface, publicRoot)
 		if err := loadStandardLibrary(tree); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageStandardLibrary, tree.Root)
 		comp.names.library = tree.library
 		// Effect names are resolved on the program as written, where a
 		// generic function still carries its clauses whether or not it is
@@ -758,14 +768,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageProtocols, tree.Root)
 		// Literals declarations (compiler/literals.go) project into the
 		// scanner's tables and functions over the standard library kernel.
 		if err := lowerLiterals(tree); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageLiterals, tree.Root)
 		// Concurrent tests (compiler/concurrent.go) become one function per
 		// setup, thread and check block.
 		lowerConcurrent(tree)
+		comp.afterStage(stageConcurrent, tree.Root)
 		// Declared layout claims (compiler/layout_claims.go): a record that
 		// says struct(no_padding) is measured now, so the diagnostic names
 		// the padded field instead of the backend failing closed.
@@ -781,9 +794,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerDerived(tree, comp); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageDerived, tree.Root)
 		if err := lowerLibrarySugar(tree); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageLibrarySugar, tree.Root)
 		// A qualified import binds only its alias (docs/spec/83-modules.md
 		// section 3.2): a type position naming an imported package's type
 		// without the qualifier names nothing (compiler/unqualified.go).
@@ -793,12 +808,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerQualifiedVariants(tree.Root); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageQualifiedVariants, tree.Root)
 		// The propagation form (compiler/try.go): `x: T = try e` becomes
 		// the match the library writes by hand, so the checker, the borrow
 		// checker, both backends, and the interpreter see one form.
 		if err := lowerTry(tree.Root); err != nil {
 			return nil, err
 		}
+		comp.afterStage(stageTry, tree.Root)
 		// A pass that writes a name or moves syntax that holds one says
 		// what the name must mean where it lands, and the compilation holds
 		// the tree every lane shares to it (compiler/moved_names.go). The
@@ -816,10 +833,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// What that pass wrote is held to what it meant before the inliner
 		// can consume a call it misdirected (compiler/moved_names.go).
 		checkMovedNames(moved.touchedFunctions(), moved)
+		comp.afterStage(stageCapturingLiterals, tree.Root)
 		// A binder spelled like a function an operator is bound to is out
 		// of the operator's way before anything is typed
 		// (compiler/operators.go), where the literals now stand.
 		unhideOperatorFunctions(tree.Root, moved)
+		comp.afterStage(stageOperatorBinders, tree.Root)
 		if comp.simulation {
 			if err := checkSimulation(tree.Root, comp.simulationBindings); err != nil {
 				return nil, err
@@ -834,6 +853,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			stitcher.options.AsmUnits = append(append([]SourceText(nil), comp.options.AsmUnits...), tree.Modules.AsmUnits...)
 		}
 		asmFunctions, asmVerdicts, asmDiagnostics := stitcher.stitchAsmUnits(tree.Root)
+		comp.afterStage(stageAsmUnits, tree.Root)
 		var native nativeLowering
 		if err := comp.gate("asm", asmDiagnostics, tree.Modules); err != nil {
 			return nil, err
@@ -887,6 +907,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if err != nil {
 				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
+			comp.afterStage(stageInline, tree.Root)
+			if sourceCheck.unchanged != nil {
+				comp.afterStage(stageSourceCheck, sourceCheck.unchanged.Tree.Root)
+			}
 		}
 		ice.Enter(ice.TypeCheck)
 		var tc *typechecker.TypeChecker
@@ -920,6 +944,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (compiler/inline_validation.go).
 			checkInlineSeams(tc, sourceCheck.seams)
 		}
+		comp.afterStage(stageTypeCheck, tree.Root)
 		if comp.typedObserver != nil {
 			comp.typedObserver(tree.Root, tc)
 		}
@@ -939,6 +964,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Optimize)
 			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld)
+			comp.afterStage(stageOptimize, tree.Root)
 			if len(post.Remarks) != 0 {
 				// A canonical rewrite also requires fresh loan checking.
 				sourceCheck.unchanged = nil
@@ -954,6 +980,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				checked.AdoptLayoutQueries(tc)
 				checked.AdoptSpecializationNames(tc)
 				checkTypes(checked, candidate)
+				comp.afterStage(stageSecondCheck, candidate)
 				// The program was accepted before the rewrites: a check
 				// that refuses the rewritten one, or types a rewritten
 				// declaration otherwise, has found the compiler wrong, and
@@ -970,6 +997,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if sourceCheck.unchanged == nil {
 			rewriteOperatorCalls(tree.Root, tc, moved)
 		}
+		comp.afterStage(stageOperatorCalls, tree.Root)
 		// The last pass that writes a name has run, and every lane reads
 		// this tree: each name a pass wrote means what the pass meant, or
 		// the compiler stops here (compiler/moved_names.go). The checker
@@ -1040,6 +1068,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the C backend.
 			ice.Enter(ice.NativeLower)
 			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName(), utf8Validator(tree.Modules))
+			comp.afterStage(stageNativeBodies, tree.Root)
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
@@ -1121,6 +1150,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			}
 		}
 
+		comp.afterStage(stageChecked, tree.Root)
 		// What the model keeps is what a command lists for a program it
 		// accepts (`oak vet`, the REPL's :obligations): each thing once
 		// there too, as the gates say it (compiler/diagnostic_once.go).
@@ -1247,10 +1277,12 @@ func (comp Compilation) Lower() Stage[*LoweredProgram] {
 	comp.codegenChecks = true
 	return comp.Check().Map(func(model *SemanticModel) *LoweredProgram {
 		ice.Enter(ice.Lower)
-		return &LoweredProgram{
+		lowered := &LoweredProgram{
 			Model: model,
 			Root:  lowering.LowerProgram(model.Tree.Root, model.TypeChecker),
 		}
+		comp.afterStage(stageLowered, lowered.Root)
+		return lowered
 	})
 }
 
@@ -1353,6 +1385,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if err != nil {
 			return CBuildOutput{}, err
 		}
+		comp.afterStage(stageEmittedC, lowered.Root)
 		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return CBuildOutput{}, err
 		}
