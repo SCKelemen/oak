@@ -485,10 +485,14 @@ func variantProgram(kind, declaration, typeName string) (string, []string) {
 // The kernels of the place Kernel (docs/spec/56-kernels.md section 2a).
 // The host runs a kernel that uses lanes in a form of its own, which the
 // interpreter writes where it evaluates the kernel: a local that lives
-// across a barrier is an array `oak_priv_<name>` indexed by the lane
-// counter, the temporary of a shuffle is `oak_sh<n>`, and `lane(G)` in the
-// brackets of an array of the kernel is the counter's name. {T} is the
-// name of a type the program declares.
+// across a barrier is an array indexed by the lane counter, so is the
+// temporary of a shuffle, and `lane(G)` in the brackets of an array of
+// the kernel is the counter's name. {T} is the name of a type the program
+// declares. For the first and the third kernel it is the spelling the
+// host form's array had when the table was made, `oak_priv_<name>` and
+// `oak_sh<n>`: the arrays are spelled as no declaration can be since
+// (ast.CompilerBinder), so in those two the type meets nothing, and the
+// rows stay as programs that declare a type under the old spelling.
 var kernels = []struct {
 	kind, typeName, text string
 }{

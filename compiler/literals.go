@@ -293,6 +293,7 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 	// declares under those names. So are those of the kernel they call
 	// (literalsKernel).
 	markWrittenBuiltins(statements...)
+	ownBindersOfText(statements)
 	return statements, true
 }
 
@@ -320,6 +321,7 @@ func literalsKernel(context string, owner *ast.Identifier) ([]ast.Statement, err
 	// A package the program imports is another matter, and its text is
 	// not marked anywhere.
 	markWrittenBuiltins(statements...)
+	ownBindersOfText(statements)
 	var functions []ast.Statement
 	renames := map[string]string{}
 	for _, stmt := range statements {

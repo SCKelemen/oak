@@ -25,9 +25,18 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// resultBinding is the top-level binding the session wraps an expression in
-// so the checker types it and the evaluator produces it.
-const resultBinding = "oak_repl_value"
+// The session wraps an expression in a top-level binding so the checker
+// types it and the evaluator produces it. The wrapper is text, and text can
+// spell only a name that an input can spell too, so sessionValueText is the
+// name in the text alone: the session says where it wrote it
+// (compiler.WithSessionValue), and the compilation declares the binding as
+// compiler.SessionValueName, which no input can hold. A session that
+// declares `oak_repl_value` itself is then a session like any other, and
+// an expression reads what the session declared (library request D83).
+const (
+	sessionValueText = "oak_repl_value"
+	sessionFile      = "repl.oak"
+)
 
 // Session accumulates imports and declarations and evaluates expressions
 // against them.
@@ -147,11 +156,11 @@ func (s *Session) Submit(input string) (Outcome, error) {
 			declarations = append(declarations, text)
 		}
 	}
-	source := s.compose(imports, declarations, expression)
+	source, valueAt := s.compose(imports, declarations, expression)
 	// The strict profile judges declarations; an expression's wrapper
 	// binding is runtime-initialized by construction and is checked in the
 	// default profile.
-	model, err := s.compileWith(source, s.Strict && expression == "")
+	model, err := s.compileWith(source, valueAt, s.Strict && expression == "")
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -167,7 +176,7 @@ func (s *Session) Submit(input string) (Outcome, error) {
 		}
 		return outcome, nil
 	}
-	if scheme, ok := model.TypeChecker.Env().Get(resultBinding); ok && scheme != nil {
+	if scheme, ok := model.TypeChecker.Env().Get(compiler.SessionValueName()); ok && scheme != nil {
 		outcome.Type = scheme.Type
 	}
 	env := object.NewEnvironment()
@@ -183,7 +192,7 @@ func (s *Session) Submit(input string) (Outcome, error) {
 	if result != nil && result.Type() == object.ERROR_OBJ {
 		return outcome, fmt.Errorf("%s", result.Inspect())
 	}
-	if value, ok := env.Get(resultBinding); ok {
+	if value, ok := env.Get(compiler.SessionValueName()); ok {
 		outcome.Value = value
 		outcome.Text = display(value, outcome.Type, model.TypeChecker, s.IntSize, s.PtrSize)
 	}
@@ -192,11 +201,12 @@ func (s *Session) Submit(input string) (Outcome, error) {
 
 // TypeOf checks an expression or type expression against the session.
 func (s *Session) TypeOf(text string) (typechecker.Type, error) {
-	model, err := s.compile(s.compose(nil, nil, text))
+	source, valueAt := s.compose(nil, nil, text)
+	model, err := s.compileWith(source, valueAt, false)
 	if err != nil {
 		return nil, err
 	}
-	if scheme, ok := model.TypeChecker.Env().Get(resultBinding); ok && scheme != nil {
+	if scheme, ok := model.TypeChecker.Env().Get(compiler.SessionValueName()); ok && scheme != nil {
 		return scheme.Type, nil
 	}
 	return nil, fmt.Errorf("unknown type")
@@ -204,10 +214,14 @@ func (s *Session) TypeOf(text string) (typechecker.Type, error) {
 
 // Source is the session as a package file: imports first, then declarations.
 func (s *Session) Source() string {
-	return s.compose(nil, nil, "")
+	source, _ := s.compose(nil, nil, "")
+	return source
 }
 
-func (s *Session) compose(imports, declarations []string, expression string) string {
+// compose writes the session's source with the inputs given, and the
+// expression, if there is one, as the initial value of a binding at its
+// end. valueAt is the byte offset of that binding's name, or -1.
+func (s *Session) compose(imports, declarations []string, expression string) (source string, valueAt int) {
 	var out strings.Builder
 	all := append(append([]string(nil), s.imports...), imports...)
 	for _, imp := range all {
@@ -222,10 +236,12 @@ func (s *Session) compose(imports, declarations []string, expression string) str
 		out.WriteString(decl)
 		out.WriteString("\n\n")
 	}
+	valueAt = -1
 	if expression != "" {
-		fmt.Fprintf(&out, "%s := %s\n", resultBinding, expression)
+		valueAt = out.Len()
+		fmt.Fprintf(&out, "%s := %s\n", sessionValueText, expression)
 	}
-	return out.String()
+	return out.String(), valueAt
 }
 
 // parseSource parses an input as Oak source: a directive is not source.
@@ -258,10 +274,6 @@ func declarationBinding(stmt ast.Statement) string {
 	return ""
 }
 
-func (s *Session) compile(source string) (*compiler.SemanticModel, error) {
-	return s.compileWith(source, false)
-}
-
 // compilation is the session's source as an in-memory root package. A
 // session keeps the statements it was given, an assignment or a loop, among
 // its declarations, and the evaluator runs them in order each time an
@@ -272,14 +284,19 @@ func (s *Session) compile(source string) (*compiler.SemanticModel, error) {
 // session's own source (sections 3.3 and 10).
 func (s *Session) compilation(source string) compiler.Compilation {
 	return compiler.New().
-		WithSessionSources(s.ModuleDir, map[string]string{"repl.oak": source}).
+		WithSessionSources(s.ModuleDir, map[string]string{sessionFile: source}).
 		WithTopLevelStatements().
 		WithImportsBeforeUse().
 		WithPlatformSizes(s.IntSize, s.PtrSize)
 }
 
-func (s *Session) compileWith(source string, strict bool) (*compiler.SemanticModel, error) {
+// compileWith compiles the session's source. valueAt is where compose
+// wrote the binding of an expression, or -1.
+func (s *Session) compileWith(source string, valueAt int, strict bool) (*compiler.SemanticModel, error) {
 	comp := s.compilation(source)
+	if valueAt >= 0 {
+		comp = comp.WithSessionValue(sessionFile, valueAt)
+	}
 	if strict {
 		comp = comp.WithProfile("strict")
 	}

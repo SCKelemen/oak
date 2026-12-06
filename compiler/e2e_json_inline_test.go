@@ -33,6 +33,13 @@ func TestE2EDerivedJsonReaderDecodesScalarsInline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
+	// The reader's parameters are binders the compiler declared, written
+	// in C under the spelling it has for them (docs/spec/83-modules.md
+	// section 7). The fragments below name them as the generator does.
+	if !strings.Contains(output, "oak___oak_json_read_Bench( oak_view_u8 oak_0gen_src, u32 oak_0gen_offset ) {") {
+		t.Fatalf("the record reader does not declare its parameters under the compiler's spelling:\n%s", firstLines(output[strings.Index(output, "oak___oak_json_read_Bench("):], 3))
+	}
+	output = generatedC(output)
 	reader := output[strings.Index(output, "oak___oak_json_read_Bench( oak_view_u8 src, u32 offset ) {"):]
 	reader = reader[:strings.Index(reader, "\n}\n")]
 	for _, want := range []string{
@@ -109,4 +116,14 @@ func TestE2EDerivedJsonReaderDecodesScalarsInline(t *testing.T) {
 	if abnormal || code != 42 {
 		t.Fatalf("exit=(%d,%v), want 42", code, abnormal)
 	}
+}
+
+// generatedC is emitted C with the binders of generated text written as
+// their generator names them: in the C a parameter or a local that the
+// compiler declared is `oak_0gen_<name>`, a spelling no name of a program
+// has (codegen, cVariable). A test that holds the shape of generated code
+// reads it this way, so that a fragment it must not find is one it could
+// find.
+func generatedC(c string) string {
+	return strings.ReplaceAll(c, "oak_0gen_", "")
 }

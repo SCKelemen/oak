@@ -1098,12 +1098,13 @@ of a comparison and of a decoder writes the declaration its request's
 result names, so a type has one for each such declaration: the first keeps
 the name of the type's helper, and one for a second declaration takes that
 name and a number (`__derive_compare_Point__2`). A helper's
-own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
-names, and a helper is a function of the package, where a parameter may
-not be spelled like a declaration in scope (`OAK-T1003`): one that the
-program declares a function or a binding under takes the reserved
-`__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
-it reads as (`90-backend.md` §17).
+own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are binders the
+compiler declares, and a helper is a function of the package, where a
+parameter may not be spelled like a declaration in scope (`OAK-T1003`). So
+each takes the compiler's spelling for such a binder (section 7), whatever
+the program declares and whichever of a type's helpers it is: `v: u32 = 7`
+beside a `derive.hash` is the program it reads as, and so is a function
+`dst` beside a codec.
 
 A call of a builtin in a generated body is the builtin's, whatever the
 program declares under its name (section 3.4): the builder that makes the
@@ -1346,7 +1347,8 @@ name nor a package member's; so does `0in<n>_<name>`, the name the checker
 keeps a generic function declared inside a body under, and
 `0spec_<spelling>`, the name it keeps an instance of a generic function
 under where the instance's spelling holds no package's `__`
-(`20-types.md` §11.2). The suffix reservation likewise
+(`20-types.md` §11.2), and the three spellings of a binder the compiler
+declares, below. The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
@@ -1376,6 +1378,67 @@ standard library is told which function that is by the build, from the
 packages the loader took in, and does not find it by a spelling
 (`70-strings.md` §8), so a function of such a file that is spelled like an
 internal name is the file's own.
+
+**Binders the compiler declares.** Three passes declare a parameter, a
+local or the binder of an arm where the names of a program stand, and a
+name is looked up by its spelling. Each such binder has a spelling no
+program can write, made in one place (`ast.CompilerBinder`):
+
+| Pass | Its binders | Spelling |
+| --- | --- | --- |
+| The text generated for a derive, a codec, the projections of a protocol and a literal set (section 6.6, `71-codecs.md`, `112-protocols.md` §2, `113-literals.md`) | the parameters, locals and arm binders of the generated functions | `0gen_<name>`, with the name the generator has for it: `0gen_src`, `0gen_oak_done` |
+| The host form of a kernel (`56-kernels.md` §2a) | the lane counter, the per-lane copy of a local, the per-lane temporary of a shuffle | `0host_lane`, `0host_priv_<name>`, `0host_sh<n>` |
+| A session (section 10) | the binding it gives an expression to | `0repl_value` |
+
+A declaration of the program under the name a pass has for a binder is
+therefore a declaration like any other: a global `src` beside a codec, a
+function `state` beside a protocol, a local `oak_lane` in a kernel, a
+session's own `oak_repl_value`. Before the binders had these spellings the
+first two were refused in text no reader can open, the third was a program
+that did not end, and after the fourth a session evaluated nothing.
+
+A binder takes the spelling together with every identifier the compiler
+wrote that means it, and an identifier of the program is never respelled.
+A guard, an effect, an initial value and a predicate of a protocol are the
+program's text, spliced into the projections: what they name is looked up
+as the program wrote it, among the names the program can see, which a
+binder under the compiler's spelling is not. (With every identifier that
+resolved to a binder respelled, a guard that reads a global `oak_done` was
+written to read the projection's local, and a program that the rule above
+accepts gave another value.) A binder is the compiler's when the compiler
+wrote the identifier that declares it. A clause may declare binders of
+its own, the arm of a match, a local of an effect's block or a function
+declared in one, and those are the program's: they keep their spelling
+like the identifiers that read them, under the rules the language has
+for a second declaration of a name. What an identifier of the compiler's
+means is found among the binders the compiler declared, so a local of an
+effect that is spelled like a local of the projection does not stand
+between the projection and its own. The names such text is meant to read
+keep their spelling, and the generator says which they are: the payload
+of a step, the element a quantifier form binds, and `data`
+(`112-protocols.md` §1). The element is named on its declaration after
+the locals of the form's helper have their spelling, so a program may
+call it `i` as the helper calls its index. `data` in a clause is the
+record where it is read as a name: a field `data` of another record,
+after a dot, is a label, and an arm of the clause may bind `data` for its
+own body. Nor does an identifier the compiler wrote follow
+a binder where it names a declaration of the program: the type before
+the dot of a variant the generated text constructs, a refinement it
+constructs, a function it calls. A program may call the type of its test
+commands `field0`, which is the generator's name for a local of the text
+it writes for that type, and `field0.Put(...)` there is the type's
+variant as it is in the program.
+
+A message names a binder of generated text by the name its generator has
+for it, and the emitted C writes such a variable after `oak_`
+(`90-backend.md`, "C identifier mangling"). Two names of generated code
+keep a spelling a program can write, each held by a test of its own and
+by what makes it safe: the binder of the propagation form,
+`oak_try_<role>_<n>` (`10-syntax.md` §2d), which is an arm's and is read
+only by the arm that declares it, and the name of a generated helper,
+which holds `__`. `OAK-M0108` is not applied to the name of a variant or
+of a method, so a program can declare those with `__`; neither is found
+by the call of a helper, which names a function of the package.
 
 **Scope is per package.** The flattened program is an implementation device,
 not a scoping rule. The names legal inside a package — its locals,
@@ -1617,7 +1680,12 @@ without either, and its directory with both.
   be a statement, such as an assignment or a loop, which a source file
   cannot hold (section 2): the session keeps it in its source
   (`Compilation.WithTopLevelStatements`), and the evaluator runs that
-  source in order each time an expression is evaluated. The packages a
+  source in order each time an expression is evaluated. An expression is
+  checked and evaluated as the initial value of a binding at the end of
+  that source, which is the compilation's and not the session's: the
+  session says where it stands (`Compilation.WithSessionValue`), and the
+  binding has a spelling no input can hold (section 7), so a session may
+  declare any name. The packages a
   session imports are files, under the file's
   rule. The session's machine-sized types have the
   host target's data model (`90-backend.md` §2a), so an expression

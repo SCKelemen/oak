@@ -20,8 +20,18 @@ import (
 	"github.com/SCKelemen/oak/token"
 )
 
+// The names the host form declares in a kernel's body: the lane counter,
+// the per-lane copy of a local that lives across a barrier, and the
+// per-lane temporary a shuffle reads into. They stand among the kernel's
+// own locals, so each has a spelling no program can write
+// (ast.CompilerBinder): under `oak_priv_v`, `oak_lane` and `oak_sh1`, a
+// local of the kernel so named was the host form's. A kernel with a
+// private `v` and a local array `oak_priv_v` stored another value on the
+// host than on the device, and one whose first statement declared
+// `oak_lane` did not end (library request D83).
+
 // LaneVar is the host form's lane counter.
-const LaneVar = "oak_lane"
+var LaneVar = ast.CompilerBinder(ast.BinderOfTheHostForm, "lane")
 
 // Uses reports whether a kernel body mentions lanes, barriers, or
 // threadgroup memory, so an ordinary kernel is left untouched.
@@ -304,7 +314,7 @@ func plan(fn *ast.FunctionStatement, size int64) (*hostPlan, error) {
 			var reads []ast.Statement
 			for _, call := range shuffles {
 				src := call.Arguments[0].(*ast.Identifier)
-				p.shuffles = append(p.shuffles, shuffle{call: call, source: src.Value, temp: fmt.Sprintf("oak_sh%d", len(p.shuffles)+1)})
+				p.shuffles = append(p.shuffles, shuffle{call: call, source: src.Value, temp: shuffleName(len(p.shuffles) + 1)})
 				// The read is spelled as the shuffle call in statement
 				// position; the rewriter turns it into temp[lane] = source[lane ^ off].
 				reads = append(reads, &ast.ExpressionStatement{Token: call.Token, Expression: call})
@@ -363,7 +373,15 @@ func plan(fn *ast.FunctionStatement, size int64) (*hostPlan, error) {
 	return p, nil
 }
 
-func privateName(name string) string { return "oak_priv_" + name }
+// privateName is the per-lane copy of the kernel's local name.
+func privateName(name string) string {
+	return ast.CompilerBinder(ast.BinderOfTheHostForm, "priv_"+name)
+}
+
+// shuffleName is the per-lane temporary of the n-th shuffle of a kernel.
+func shuffleName(n int) string {
+	return ast.CompilerBinder(ast.BinderOfTheHostForm, fmt.Sprintf("sh%d", n))
+}
 
 // rewriter substitutes lane(G) by the lane counter and privatized locals
 // by their lane's slot, copying the statements it changes.

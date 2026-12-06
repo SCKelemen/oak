@@ -633,6 +633,10 @@ cases/post-review/d82-parameter-of-a-function-over-an-extensible-record-repeats-
 cases/post-review/d82-parameter-of-a-generic-function-repeats-a-binding-of-the-package.oak	refused-oak	-	-
 cases/post-review/d82-parameter-of-a-generic-function-repeats-a-parameter.oak	refused-oak	-	-
 cases/post-review/d82-parameter-spelled-like-its-generic-function.oak	refused-oak	-	-
+cases/post-review/d83-declarations-under-the-names-of-generated-variables.oak	built	42	e3b0c44298
+cases/post-review/d83-guard-reads-a-global-under-a-projections-local.oak	built	42	e3b0c44298
+cases/post-review/d83-kernel-local-under-the-name-of-a-private-copy.oak	built	42	e3b0c44298
+cases/post-review/d83-kernel-local-under-the-name-of-the-lane-counter.oak	built	42	e3b0c44298
 cases/post-review/d84-element-called-by-a-name-spelled-raw.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-local-under-a-library-types-name.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-parameter-under-a-types-name.oak	built	42	e3b0c44298

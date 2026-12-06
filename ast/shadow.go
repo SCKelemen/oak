@@ -84,12 +84,71 @@ func localTemplateSpelled(text string) int {
 	return at + 1
 }
 
+// A binder the compiler declares in a program (docs/spec/83-modules.md
+// section 7): a parameter, a local or an arm's binder of the text it
+// generates for a derive, a codec, a protocol or a literal set, the names
+// the host form of a kernel adds to the kernel's body, and the binding a
+// session wraps an expression in. Such a binder stands where the program's
+// names stand, in the package or in a body of the program, and a name is
+// looked up there by its spelling. Under a spelling a program can write, a
+// declaration of the program met it: a kernel's local `oak_priv_v` beside
+// a private `v` was the host form's copy, and the kernel stored another
+// value; a global `src` beside a codec was refused in text no reader can
+// open. So every such binder is known under a spelling no program can
+// write: it begins with a digit and has no `__`.
+const (
+	generatedBinderPrefix = "0gen_"
+	hostFormBinderPrefix  = "0host_"
+	sessionBinderPrefix   = "0repl_"
+)
+
+// BinderPass says which pass of the compiler declares a binder.
+type BinderPass int
+
+const (
+	// BinderOfGeneratedText is a parameter, a local or an arm's binder of
+	// generated text (compiler/own_binders.go).
+	BinderOfGeneratedText BinderPass = iota
+	// BinderOfTheHostForm is a name the host form of a kernel declares
+	// (hostform).
+	BinderOfTheHostForm
+	// BinderOfASession is the binding a session wraps an expression in
+	// (repl).
+	BinderOfASession
+)
+
+// CompilerBinder is the spelling of a binder that a pass of the compiler
+// declares, given the name the pass has for it. It is the one function
+// that makes such a spelling.
+func CompilerBinder(pass BinderPass, name string) string {
+	switch pass {
+	case BinderOfTheHostForm:
+		return hostFormBinderPrefix + name
+	case BinderOfASession:
+		return sessionBinderPrefix + name
+	}
+	return generatedBinderPrefix + name
+}
+
+// CompilerBinderNamed returns the name a pass has for a binder that
+// carries the compiler's spelling of one, and whether it carries one.
+func CompilerBinderNamed(internal string) (name string, isBinder bool) {
+	for _, prefix := range []string{generatedBinderPrefix, hostFormBinderPrefix, sessionBinderPrefix} {
+		if name, isBinder = strings.CutPrefix(internal, prefix); isBinder && name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // SourceSpelling writes text the way the program spelled it: each internal
 // spelling of BuiltinShadowName is replaced by the function's own name, so
 // a diagnostic about `assert` says assert, and so is each spelling of
-// LocalTemplateName and of InstanceName.
+// LocalTemplateName and of InstanceName. A binder of generated text
+// (CompilerBinder) is written by the name its generator has for it, the
+// one a reader of the generator or of a chapter knows.
 func SourceSpelling(text string) string {
-	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, localTemplatePrefix) && !strings.Contains(text, instancePrefix) {
+	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, localTemplatePrefix) && !strings.Contains(text, instancePrefix) && !strings.Contains(text, generatedBinderPrefix) {
 		return text
 	}
 	var out strings.Builder
@@ -105,6 +164,10 @@ func SourceSpelling(text string) string {
 			}
 			if strings.HasPrefix(text[at:], instancePrefix) {
 				at += len(instancePrefix)
+				continue
+			}
+			if strings.HasPrefix(text[at:], generatedBinderPrefix) {
+				at += len(generatedBinderPrefix)
 				continue
 			}
 			if skip := localTemplateSpelled(text[at:]); skip > 0 {

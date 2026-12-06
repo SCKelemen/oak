@@ -61,7 +61,7 @@ func TestE2EKernelSimdShuffle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"oak_sh1", "oak_sh3", "oak_priv_v"} {
+	for _, want := range []string{"oak_0host_sh1", "oak_0host_sh3", "oak_0host_priv_v"} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("missing %q in the C:\n%s", want, emitted)
 		}

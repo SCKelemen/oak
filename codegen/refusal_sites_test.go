@@ -114,7 +114,7 @@ var failClosedNames = map[string]refusalPlace{
 	"OAK_UNSUPPORTED_LEN_TARGET":                       {1, notReached, "a container is lowered by the type the checker recorded for it"},
 	"OAK_UNSUPPORTED_LVALUE":                           {3, refusedFirst, "OAK-T1106"},
 	"OAK_UNSUPPORTED_MATCH_SCRUTINEE":                  {2, notReached, "the checker records a resolution for every value a match on a sum type inspects"},
-	"OAK_UNSUPPORTED_PROTOCOL_LOWERING":                {1, notReached, "the compiler writes the kinds of a projected protocol function"},
+	"OAK_UNSUPPORTED_PROTOCOL_LOWERING":                {2, notReached, "the compiler writes the kinds of a projected protocol function, and each with the parameters the table form reads by position (compiler/protocols.go)"},
 	"OAK_UNSUPPORTED_RECEIVER_TYPE":                    {1, refusedFirst, "OAK-C0304: a method whose receiver type is not the name of a declared type (typechecker/method_lowering.go)"},
 	"OAK_UNSUPPORTED_RECORD_LAYOUT":                    {3, refusedFirst, "OAK-R0305"},
 	"OAK_UNSUPPORTED_REINTERPRET":                      {1, notReached, "the checker records the layout of every reinterpretation it accepts"},

@@ -28,6 +28,22 @@ type synth struct {
 	// the program; every token carries it, so a diagnostic about the
 	// syntax is placed at that clause (compiler/generated.go).
 	generated *token.Generated
+	// theirs are the binders the builder made under a name of the program
+	// or of the language: the payload of a protocol's step, and `data`
+	// (programParam, programArm). They keep their names; every other
+	// binder of a function the builder makes takes the compiler's
+	// spelling (own, compiler/own_binders.go).
+	theirs map[any]bool
+	// declared are the identifiers the builder wrote as the name of a
+	// declaration (name): the callee of a call, which is a builtin, a
+	// member of a library, a helper or a refinement of the program, and the
+	// type before the dot of a qualified variant. Each is held by the
+	// place of its token, which a copy of the node keeps. None of them
+	// names a binder, whatever the binders around it are spelled: a
+	// program may declare a type, a refinement or a function under any
+	// name a generator has for a local, and the generated text that names
+	// the declaration still means it.
+	declared map[int]bool
 }
 
 // newSynth is the builder of one generated function. The record says what
@@ -56,6 +72,23 @@ func (s *synth) tok(kind token.TokenKind, literal string) token.Token {
 
 func (s *synth) id(name string) *ast.Identifier {
 	return &ast.Identifier{Token: s.tok(token.IDENT, name), Value: name}
+}
+
+// name is an identifier that names a declaration and no binder: a
+// function to call, or a type. It is never respelled with a binder of
+// the function it stands in (own).
+func (s *synth) name(name string) *ast.Identifier {
+	id := s.id(name)
+	if s.declared == nil {
+		s.declared = map[int]bool{}
+	}
+	s.declared[id.Token.ByteStart] = true
+	return id
+}
+
+// names reports an identifier the builder wrote with name.
+func (s *synth) names(id *ast.Identifier) bool {
+	return id.Token.Synthetic && id.Token.SemanticContext == s.context && s.declared[id.Token.ByteStart]
 }
 
 func (s *synth) intLit(value int64) *ast.IntegerLiteral {
@@ -120,7 +153,7 @@ func (s *synth) constructionOf(name string, value ast.Expression) *ast.Invocatio
 
 // callOfName is a call of a name with nothing said about it.
 func (s *synth) callOfName(fn string, args ...ast.Expression) *ast.InvocationExpression {
-	return s.callExpr(s.id(fn), args...)
+	return s.callExpr(s.name(fn), args...)
 }
 
 func (s *synth) callExpr(fn ast.Expression, args ...ast.Expression) *ast.InvocationExpression {
@@ -131,7 +164,7 @@ func (s *synth) callExpr(fn ast.Expression, args ...ast.Expression) *ast.Invocat
 // index the parser produces; a payload makes it the constructor call
 // Type.Variant(payload).
 func (s *synth) qualified(typeName, variant string, payload ast.Expression) ast.Expression {
-	reference := s.field(s.id(typeName), variant)
+	reference := s.field(s.name(typeName), variant)
 	if payload == nil {
 		return reference
 	}
@@ -213,7 +246,7 @@ func (s *synth) record(typeName string, fields ...recordInit) *ast.RecordLiteral
 		Token:    s.tok(token.LBRACE, "{"),
 		EndToken: s.tok(token.RBRACE, "}"),
 		Fields:   map[string]ast.Expression{},
-		TypeName: s.id(typeName),
+		TypeName: s.name(typeName),
 	}
 	for _, field := range fields {
 		literal.Fields[field.name] = field.value
@@ -349,31 +382,77 @@ func (s *synth) param(name string, typ ast.Expression) *ast.FunctionParameter {
 	return &ast.FunctionParameter{Token: s.tok(token.IDENT, name), Name: s.id(name), Type: typ}
 }
 
+// programParam is a parameter under a name that text of the program
+// reads: the payload of a step, which a guard and an effect name, and
+// `data`, the language's name for the record of a protocol. It keeps its
+// name, where a parameter the generator made up does not (own).
+func (s *synth) programParam(name string, typ ast.Expression) *ast.FunctionParameter {
+	param := s.param(name, typ)
+	s.keep(param)
+	return param
+}
+
+// programArm is an arm whose binder is a name of the program: the payload
+// of a step, bound where a guard or an effect of the step reads it.
+func (s *synth) programArm(variant, binding string, body ast.Expression) *ast.MatchArm {
+	arm := s.arm(variant, binding, body)
+	if pattern, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant && pattern.Payload != nil {
+		s.keep(pattern.Payload)
+	}
+	return arm
+}
+
+func (s *synth) keep(binder any) {
+	if s.theirs == nil {
+		s.theirs = map[any]bool{}
+	}
+	s.theirs[binder] = true
+}
+
+// own gives the binders the builder made up in fn the compiler's spelling,
+// and with each the identifiers the builder wrote that mean it; what the
+// program wrote, spliced into fn, is not respelled
+// (compiler/own_binders.go has the rule and the row it comes from). An
+// identifier is the builder's by the mark tok puts on every token it
+// makes, which a clone of the program's syntax does not carry. The mark
+// is the token's own and not the record of what was generated, so a
+// builder that is given no record still tells the two apart. And an
+// identifier the builder wrote as the name of a declaration (name) is
+// not one that means a binder: `Cmd.Put(field0)` names the program's
+// type and the builder's local, also where the program calls its type
+// `field0`.
+func (s *synth) own(fn *ast.FunctionStatement) *ast.FunctionStatement {
+	ownBinders(fn,
+		func(binder any, _ string) bool { return s.theirs[binder] },
+		func(id *ast.Identifier) bool { return id.Token.Synthetic && !s.names(id) })
+	return fn
+}
+
 // fnExpr is a declaration-form function whose definition is one expression
 // (name: (params): T = body), the block form included: a block body is the
 // function body itself, not a statement inside another block.
 func (s *synth) fnExpr(name string, params []*ast.FunctionParameter, returns ast.Expression, body ast.Expression) *ast.FunctionStatement {
-	return &ast.FunctionStatement{
+	return s.own(&ast.FunctionStatement{
 		Token:      s.tok(token.IDENT, name),
 		EndToken:   s.tok(token.RBRACE, "}"),
 		Name:       s.id(name),
 		Parameters: params,
 		ReturnType: returns,
 		Body:       body,
-	}
+	})
 }
 
 // fn is a declaration-form function with a block body whose last statement
 // is its result.
 func (s *synth) fn(name string, params []*ast.FunctionParameter, returns ast.Expression, body ...ast.Statement) *ast.FunctionStatement {
-	return &ast.FunctionStatement{
+	return s.own(&ast.FunctionStatement{
 		Token:      s.tok(token.IDENT, name),
 		EndToken:   s.tok(token.RBRACE, "}"),
 		Name:       s.id(name),
 		Parameters: params,
 		ReturnType: returns,
 		Body:       s.block(body...),
-	}
+	})
 }
 
 // fnRegions is fn with region parameters (docs/spec/50-borrowing.md section

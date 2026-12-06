@@ -80,7 +80,9 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 	facts.Transitions = append(facts.Transitions, typechecker.ResourceTransitionDeclaration{
 		Name: "handle@" + m.initial, Callable: prefix + "_handle", From: marker(m.initial), To: marker(m.initial), ReturnsFresh: true,
 	})
-	const local = "oak_record"
+	// The copy of the record, under the compiler's spelling from the start
+	// (compiler/protocols.go, name_next).
+	local := ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_record")
 	for _, step := range m.steps {
 		// The lines of a step are grouped by source state: one function per
 		// group, trying the group's lines in declaration order as name_next
@@ -105,7 +107,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 			}
 			params := []*ast.FunctionParameter{s.param("handle", handleAt(from))}
 			if step.payload != nil {
-				params = append(params, s.param(step.payload.Name.Value, cloneExpression(step.payload.Type)))
+				params = append(params, s.programParam(step.payload.Name.Value, cloneExpression(step.payload.Type)))
 			}
 			// The lines that can apply: up to and including the first
 			// unguarded one.
@@ -133,7 +135,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 				if withData && line.Effects != nil {
 					cloned := cloneSyntax(reflect.ValueOf(line.Effects)).Interface().(*ast.BlockStatement)
 					m.rewriteQuantifiers(cloned, prefix, s)
-					effects := renameIdentifier(cloned, "data", local).(*ast.BlockStatement)
+					effects := recordAs(cloned, local).(*ast.BlockStatement)
 					body = append(body, effects.Statements...)
 				}
 				return body
@@ -182,7 +184,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 					}
 					guard := &ast.ExpressionStatement{Expression: effective}
 					m.rewriteQuantifiers(guard, prefix, s)
-					condition := renameIdentifier(guard.Expression, "data", local).(ast.Expression)
+					condition := recordAs(guard.Expression, local).(ast.Expression)
 					var otherwise ast.Expression = result
 					if block, isBlock := otherwise.(*ast.BlockExpression); isBlock {
 						result = s.cond(condition, arm, block)
