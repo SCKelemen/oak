@@ -362,6 +362,66 @@ func (rl *RecordLiteral) FieldValues(yield func(string, Expression) bool) {
 	}
 }
 
+// SplitField is a field of a record literal that the literal's two views,
+// FieldOrder and Fields, do not hold as one node.
+type SplitField struct {
+	Name string
+	// Ordered is the field's value in FieldOrder and Mapped its value in
+	// Fields: two nodes, or nil where that view does not have the field.
+	Ordered, Mapped Expression
+}
+
+// SplitFields returns the fields of the literal that its two views do not
+// hold as one node, in written order and then by name: a field whose value
+// in Fields is another node than its value in FieldOrder, and a field only
+// one of the two has. A literal that has no order at all, built with the
+// map alone, has one view and no field of it is split.
+//
+// A field has one value, and the tree holds it once: the parser gives both
+// views the node it parsed (AddField), and a pass that copies the literal
+// or puts another value in a field leaves both views with one node. Where
+// they hold two, a pass that changes one of them changes what some readers
+// see and not what the others do, and the program no longer means one
+// thing (docs/spec/90-backend.md section 17a).
+func (rl *RecordLiteral) SplitFields() []SplitField {
+	if len(rl.FieldOrder) == 0 {
+		return nil
+	}
+	var split []SplitField
+	// both counts the fields the two views have in common, each once: where
+	// that is every field of the map, the map holds none of its own.
+	both, repeated := 0, false
+	for i, field := range rl.FieldOrder {
+		mapped, present := rl.Fields[field.Name]
+		switch {
+		case !present:
+			split = append(split, SplitField{Name: field.Name, Ordered: field.Value})
+		case mapped != field.Value:
+			split = append(split, SplitField{Name: field.Name, Ordered: field.Value, Mapped: mapped})
+		}
+		if present {
+			both++
+			if i > 0 && !repeated {
+				for _, earlier := range rl.FieldOrder[:i] {
+					repeated = repeated || earlier.Name == field.Name
+				}
+			}
+		}
+	}
+	if both != len(rl.Fields) || repeated {
+		ordered := make(map[string]bool, len(rl.FieldOrder))
+		for _, field := range rl.FieldOrder {
+			ordered[field.Name] = true
+		}
+		for _, name := range slices.Sorted(maps.Keys(rl.Fields)) {
+			if !ordered[name] {
+				split = append(split, SplitField{Name: name, Mapped: rl.Fields[name]})
+			}
+		}
+	}
+	return split
+}
+
 func (rl *RecordLiteral) expressionNode()      {}
 func (rl *RecordLiteral) TokenLiteral() string { return rl.Token.Literal }
 func (rl *RecordLiteral) String() string {
