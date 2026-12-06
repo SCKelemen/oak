@@ -211,12 +211,16 @@ sequence of entries separated by newlines or commas:
     bind names of its own: an arm of a match in it, a binder of a
     quantifier, a parameter of a function, a local of a block. They stay
     as written there. Such a text is not said where it holds a statement
-    that stores into the record or assigns a name that is not its own:
-    the guard is evaluated by `name_legal` on a copy of the record and
-    by `name_next` on the record the effect runs on, so a bound that held
-    the statement would make the store before the effect makes it again.
-    The same holds for an index of the guard, whose bound stands in
-    front of it: one whose text holds such a statement is refused.
+    that stores into the record or assigns a name that is not its own,
+    or takes a reference (`&place`) to the record or to such a name: the
+    guard is evaluated by `name_legal` on a copy of the record and by
+    `name_next` on the record the effect runs on, so a bound that held
+    the statement would make the store before the effect makes it again,
+    and one that took the reference would hand it to a call there,
+    before the effect's own call. A reference to a local the text
+    declares itself stays as written. The same holds for an index of the
+    guard, whose bound stands in front of it: one whose text holds such
+    a statement or takes such a reference is refused.
 
     An index of a line is so written twice, in its bound and where it
     stands, and a call in it is made each time. What a function of the
