@@ -18,7 +18,9 @@ import (
 
 // Program returns a program whose one function holds a record literal
 // nested depth deep in others, each built as the parser builds one, and
-// the name that is the value of the innermost field.
+// the name that is the value of the innermost field. The program also
+// declares a binding of the package, for the walks that read a program
+// only where it has one.
 func Program(depth int) (*ast.Program, *ast.Identifier) {
 	innermost := &ast.Identifier{Value: "seed"}
 	var value ast.Expression = innermost
@@ -28,7 +30,8 @@ func Program(depth int) (*ast.Program, *ast.Identifier) {
 		value = literal
 	}
 	body := &ast.BlockExpression{Block: &ast.BlockStatement{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: value}}}}
-	return &ast.Program{Statements: []ast.Statement{&ast.FunctionStatement{Name: &ast.Identifier{Value: "main"}, Body: body}}}, innermost
+	global := &ast.VariableDeclaration{Name: &ast.Identifier{Value: "kept"}, Value: &ast.IntegerLiteral{Value: 1}}
+	return &ast.Program{Statements: []ast.Statement{global, &ast.FunctionStatement{Name: &ast.Identifier{Value: "main"}, Body: body}}}, innermost
 }
 
 // Deadline is how long a walk of the literal nested forty deep may take

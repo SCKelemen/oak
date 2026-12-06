@@ -8,7 +8,9 @@ import (
 )
 
 // The walk of the syntax the analyses share is at the value of a record
-// literal's field once, in the order the fields are written: it visits a
+// literal's field once, in the order the fields are written: it reads the
+// values of a literal by itself (syntaxWalk.value), where a walk by
+// reflection alone goes through both views of the literal. It visits a
 // value nested seventeen deep once, and ends on a literal nested forty
 // deep (library request D109, docs/spec/90-backend.md section 17a).
 func TestTheWalkOfSyntaxIsAtARecordFieldOnce(t *testing.T) {

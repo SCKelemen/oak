@@ -113,6 +113,16 @@ var recordWalks = []struct {
 	{"mentionsIdentifier", false, func(root *ast.Program, _ func(any)) { mentionsIdentifier(root, "no such name") }},
 	{"renameIdentifier", false, func(root *ast.Program, _ func(any)) { renameIdentifier(root, "seed", "sown") }},
 	{"cloneSyntax", false, func(root *ast.Program, _ func(any)) { cloneSyntax(reflect.ValueOf(root)) }},
+	{"nameWalk.expression", true, func(root *ast.Program, at func(any)) {
+		// The walk of names is no walk by reflection: it read both views
+		// of a literal on purpose, and reads a value both hold once.
+		walk := nameWalk{use: func(id *ast.Identifier, _ *nameScope, _ bool) { at(id) }}
+		for _, statement := range root.Statements {
+			if function, isFunction := statement.(*ast.FunctionStatement); isFunction {
+				walk.function(function, nil)
+			}
+		}
+	}},
 	{"checkedTypeSpelling", false, func(root *ast.Program, _ func(any)) { checkedTypeSpelling(nil, root) }},
 	{"staticAsserts.walk", false, func(root *ast.Program, _ func(any)) {
 		claims := &staticAsserts{root: root, reported: map[string]bool{}, bodies: map[*ast.BlockStatement]bool{}}
@@ -182,31 +192,26 @@ func TestALiteralNestedDeepIsCompiled(t *testing.T) {
 // ast.OrderedPlaces, or this package's own walk of a literal), each with
 // the reason.
 var walksNotHeldToOneVisit = map[string]string{
-	"compiler/syntax_walk.go cloneSyntaxGraph":    "the copier's entry: the copy of a literal is made by cloneSyntaxReferences, which copies a field's value once",
-	"compiler/inline.go syntaxHasReferences":      "reads the types of the tree's nodes, not a tree",
-	"compiler/modules.go typeCanReachToken":       "reads the types of the tree's nodes, not a tree",
-	"compiler/modules.go typeCanReachVisitorNode": "reads the types of the tree's nodes, not a tree",
-	"discipline/walk.go syntaxHasReferences":      "reads the types of the tree's nodes, not a tree",
-	"parser/return_paths.go count":                "the count that bounds what the lowering of returns may copy: a field counts in both views, as it did when each was copied, so that the conditionals that are joined are the ones that were",
-	"parser/return_depth.go enter":                "keeps a table of the nodes it has measured: a node reached a second time has the height measured before",
-	"prove/prove.go walkValue":                    "the prover's walk, for its owner: it goes through both views",
-	"nativegen/inline.go renameBound":             "the native lane's, for its owner",
-	"nativegen/inline.go substituteBound":         "the native lane's, for its owner",
-	"nativegen/inline.go cloneValue":              "the native lane's copier, for its owner: it copies the two views apart",
-	"nativegen/liveness.go mentionIdents":         "the native lane's, for its owner",
-	"asm/asmtest/asmtest.go MarkLibraryCalls":     "a helper of the assembler's tests, for its owner",
-}
-
-// walksThatAskElsewhere are the walks whose case for a struct hands the
-// fields to another function of their file, which is the one that asks.
-var walksThatAskElsewhere = map[string]string{
-	"discipline/walk.go value": "fields",
+	"compiler/syntax_walk.go cloneSyntaxGraph":                       "the copier's entry: the copy of a literal is made by cloneSyntaxReferences, which copies a field's value once",
+	"compiler/inline.go syntaxHasReferences":                         "reads the types of the tree's nodes, not a tree",
+	"compiler/modules.go typeCanReachToken":                          "reads the types of the tree's nodes, not a tree",
+	"compiler/modules.go typeCanReachVisitorNode":                    "reads the types of the tree's nodes, not a tree",
+	"discipline/walk.go syntaxHasReferences":                         "reads the types of the tree's nodes, not a tree",
+	"discipline/walk.go value":                                       "reads a record literal it reaches through a pointer by itself: the values the map holds, once, as they are written (FieldValues)",
+	"typechecker/resource_sealed.go checkSealedResourceConstruction": "keeps a table of the nodes it has visited in a function: a value reached a second time is not visited again; it reads a map in the order of its keys",
+	"parser/return_paths.go count":                                   "the count that bounds what the lowering of returns may copy: a field counts in both views, as it did when each was copied, so that the conditionals that are joined are the ones that were",
+	"parser/return_depth.go enter":                                   "keeps a table of the nodes it has measured: a node reached a second time has the height measured before",
+	"prove/prove.go walkValue":                                       "the prover's walk, for its owner: it goes through both views",
+	"nativegen/inline.go renameBound":                                "the native lane's, for its owner",
+	"nativegen/inline.go substituteBound":                            "the native lane's, for its owner",
+	"nativegen/inline.go cloneValue":                                 "the native lane's copier, for its owner: it copies the two views apart",
+	"nativegen/liveness.go mentionIdents":                            "the native lane's, for its owner",
+	"asm/asmtest/asmtest.go MarkLibraryCalls":                        "a helper of the assembler's tests, for its owner",
 }
 
 // walksByReflection reads the source of the module for the functions that
 // switch on the kind of a reflected value with a case for a map and one
-// for a struct, and reports for each whether its text names the rule, or
-// the text of the function it hands a struct's fields to.
+// for a struct, and reports for each whether its text names the rule.
 func walksByReflection(t *testing.T) map[string]bool {
 	t.Helper()
 	walks := map[string]bool{}
@@ -278,9 +283,6 @@ func walksByReflection(t *testing.T) map[string]bool {
 	}
 	for name := range walks {
 		walks[name] = asks[name]
-		if other, elsewhere := walksThatAskElsewhere[name]; elsewhere {
-			walks[name] = asks[name[:strings.LastIndex(name, " ")+1]+other]
-		}
 	}
 	if len(walks) < 30 {
 		t.Fatalf("read %d walks by reflection with a case for a map from the module's source", len(walks))
