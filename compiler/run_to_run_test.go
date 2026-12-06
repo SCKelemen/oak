@@ -17,7 +17,7 @@ import (
 // of a record literal in an order that is another on every run: Go starts
 // a map's iteration at a place it draws. Such a walk went through the
 // literal's map before it went through the written order, so whatever it
-// did at its first visit it did in that order. Three things followed, each
+// did at its first visit it did in that order. Four things followed, each
 // in a program whose record has six fields:
 //
 //   - The instances of a generic refinement were made, listed by `oak vet`
@@ -26,11 +26,14 @@ import (
 //   - Six refused claims were said in six orders.
 //   - A refusal of the effect analysis named the first call through a
 //     function value it met: one of six names, by the run.
+//   - The bounds a protocol's line takes from its effect's index
+//     expressions stood in the guard and in the step in the order a walk
+//     met them: eighteen different files of C in twenty runs.
 //
 // Each such walk goes through the written order now and leaves the map
 // out (ast.MapRepeatsOrder).
 
-// runToRunPrograms are the three programs.
+// runToRunPrograms are the four programs.
 var runToRunPrograms = []struct{ name, source string }{
 	{"six instances of a refinement under the fields of a record type", `Under[L: u8]: type = u64 where value != L
 Six: type = struct { f: Table[6], e: Table[5], d: Table[4], c2: Table[3], b: Table[2], a: Table[1] }
@@ -47,6 +50,23 @@ sum: (v: u32): u32 {
   s.f + s.e + s.d + s.c2 + s.b + s.a
 }
 main: (): i32 = sum(u32(7)) == u32(42) ? 42 | 7
+`},
+	{"six bounds of a protocol's effect in the fields of a literal", `Six: type = struct { f: u32, e: u32, d: u32, c2: u32, b: u32, a: u32 }
+sum: (s: Six): u32 = s.f + s.e + s.d + s.c2 + s.b + s.a
+Gate: protocol = {
+  data { p1: u32, p2: u32, p3: u32, p4: u32, p5: u32, p6: u32, total: u32, cells: [4]u32 }
+  init { p1: 0, p2: 0, p3: 0, p4: 0, p5: 0, p6: 0, total: 0, cells: [4]u32{ 7, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.total = sum(Six{ f: data.cells[data.p1], e: data.cells[data.p2], d: data.cells[data.p3], c2: data.cells[data.p4], b: data.cells[data.p5], a: data.cells[data.p6] }) }
+}
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }
+  data[0].total == 42 ? 42 | 7
+}
 `},
 	{"six calls through function values under a forbids clause", `Six: type = struct { f: i32, e: i32, d: i32, c2: i32, b: i32, a: i32 }
 hot: (g1: (i32) -> i32, g2: (i32) -> i32, g3: (i32) -> i32, g4: (i32) -> i32, g5: (i32) -> i32, g6: (i32) -> i32): i32 forbids { Os.Syscall } = {
@@ -127,7 +147,7 @@ func TestCompiledOnceInAProcessOfItsOwn(t *testing.T) {
 	fmt.Print(compiledOnceStart + saidAndWritten(New().WithSource("main.oak", runToRunPrograms[number].source)) + compiledOnceEnd)
 }
 
-// TestTheOutputIsAFunctionOfTheSource compiles each of the three programs
+// TestTheOutputIsAFunctionOfTheSource compiles each of the four programs
 // twelve times in this process and once in each of six processes: every
 // compilation says and writes the same text. Go draws the start of a
 // map's iteration anew each time, so one process shows a difference as
