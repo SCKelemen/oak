@@ -1252,7 +1252,13 @@ predicate (`20-types.md` §12). Taken for a name, it was given the name
 of a member `value` of its package, and stepped aside for a member
 `value` of the root, so that a root with any declaration under `value`
 refused every refinement of every package it imports (requests note,
-D103). So does the name of a builtin type or a
+D103). A fifth is the same: the data of a protocol in a transition's
+guard and effects, `data` in
+`when data.level < 9 then { data.level = to }`, which the protocol's
+lowering binds in the functions it writes (`112-protocols.md`); beside a
+member `data` of the root it had stepped aside, and such a root refused
+every protocol with data of every package it imports. So does the name
+of a builtin type or a
 compiler-known library, which means the language's in every package, and
 the name of a floating-point intrinsic; where the root declares a
 function or a binding under one of the last two, the root gives it up.

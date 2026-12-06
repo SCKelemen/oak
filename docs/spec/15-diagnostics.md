@@ -1322,6 +1322,7 @@ declaration by name or opens its package.
 | `OAK-T0000` (`static_assert condition must be a compile-time constant`) | `OAK-R0302`, as in one file | a static assertion over such a construction |
 | `OAK-T0000` (`returns [* align 16]u8, but the body yields [*]u8`) | accepted, as in one file | a window of an aligned span from a literal offset written through such a construction |
 | `OAK-T1001` (`undefined variable: value`) | accepted, as in one file | a refinement (`Small: type = u32 where value < 50`) beside a declaration under `value`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `value` |
+| `OAK-T1001` (`undefined variable: data`) | accepted | a protocol with data whose transition reads `data` in a guard or an effect, in a package or a module declared inside a file, beside a declaration of the root under `data` |
 
 ### 2026-12-05: a declaration of the root under a builtin's name is the root's
 
