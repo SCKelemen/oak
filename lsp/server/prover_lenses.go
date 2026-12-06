@@ -131,7 +131,12 @@ func (s *Server) snapshotPackage(dir string) (overlay map[string]string, open []
 }
 
 // checkPackageForProof compiles the package with prove.Obligations enabled
-// inside the same panic-recovery boundary as checkPackage.
+// inside the same panic-recovery boundary as checkPackage. It is the
+// package checkPackage reads, with its test files where it has some: a
+// theorem a test file declares is the package's, which `oak prove <dir>`
+// decides (docs/spec/125-verification.md section 4.2), and a package that
+// declares a protocol or a law, which is proved on this model, had no row
+// for one.
 func (s *Server) checkPackageForProof(dir string, overlay map[string]string) (model *compiler.SemanticModel, err error) {
 	outer := ice.Current()
 	defer func() {
@@ -139,7 +144,31 @@ func (s *Server) checkPackageForProof(dir string, overlay map[string]string) (mo
 			model, err = nil, s.recovered(value, outer)
 		}
 	}()
-	return compiler.New().WithPackageDir(dir).WithOverlay(overlay).WithSyntaxRewrite(prove.Obligations).SemanticModel().Get()
+	comp := compiler.New().WithPackageDir(dir).WithOverlay(overlay)
+	if dirHasTestFiles(dir, overlay) {
+		comp = comp.WithTestFiles(true)
+	}
+	return comp.WithSyntaxRewrite(prove.Obligations).SemanticModel().Get()
+}
+
+// generatedObligations names the theorems the prover generated for the
+// invariants of a model's protocols (prove.ProtocolObligations), each with
+// its invariant. The declaration's origin says so, which the generator
+// alone sets (ast.ProtocolProofOrigin). A row is not taken for one by the
+// end of its name: a theorem `step` of a package that is not the root has
+// that end too (`<path>__step`), and it is a theorem of the program like
+// any other.
+func generatedObligations(model *compiler.SemanticModel) map[string]string {
+	generated := map[string]string{}
+	if model == nil || model.Tree == nil || model.Tree.Root == nil {
+		return generated
+	}
+	for _, stmt := range model.Tree.Root.Statements {
+		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Theorem && fn.Name != nil && fn.ProtocolProof != nil && fn.ProtocolProof.Invariant != "" {
+			generated[fn.Name.Value] = fn.ProtocolProof.Invariant
+		}
+	}
+	return generated
 }
 
 // proveInProcess runs the in-process Go prover inside the panic boundary so an
@@ -324,6 +353,9 @@ func (s *Server) provePackage(dir string, overlay map[string]string, model *comp
 		missing = append(missing, targets...)
 	}
 
+	// An invariant's two obligations are reported through the invariant's
+	// own row: they are neither kept as verdicts nor listed.
+	generated := generatedObligations(proofModel)
 	var fresh []prove.Result
 	if len(missing) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), s.proofBudget())
@@ -343,7 +375,7 @@ func (s *Server) provePackage(dir string, overlay map[string]string, model *comp
 			if r.Advisory {
 				continue
 			}
-			if _, isObl := prove.IsObligation(r.Name); isObl {
+			if _, isObl := generated[r.Name]; isObl {
 				continue
 			}
 			ps.store(digests.keyFor(r.Name), r)
@@ -361,7 +393,7 @@ func (s *Server) provePackage(dir string, overlay map[string]string, model *comp
 		if targetSet[r.Name] {
 			freshByName[r.Name] = r
 		} else if !r.Advisory {
-			if _, isObl := prove.IsObligation(r.Name); !isObl {
+			if _, isObl := generated[r.Name]; !isObl {
 				extras = append(extras, r)
 			}
 		} else {
@@ -406,8 +438,55 @@ func (s *Server) cachedPackageResults(dir string, overlay map[string]string, mod
 	return out
 }
 
+// protocolProperties are the rows of a protocol the document declares: its
+// invariants and one for each `eventually` entry, named as the prover
+// names them.
+//
+// The invariants are the theorems the program of the document's package
+// states over the protocol's state and data, wherever they stand: beside
+// the protocol, in another file or a test file of the package, in a
+// module nested in it, in a package it imports. They are found in one
+// place, the elaborated program, by the function that says which theorems
+// are a protocol's (compiler.InvariantTheorems; docs/spec/112-protocols.md
+// section 4, library request D105). The lens paired them by a loop of its
+// own over the open document's top-level declarations: an invariant
+// stated in another file was not counted, and the lens said `decided`
+// over a protocol whose invariant the same call had refuted.
+//
+// qualified is the protocol's name from the root: `Name`, and `m.Name` in
+// the module `m` nested in the document. Where the package has no model,
+// one that does not check, there is no program and no row: the theorems
+// that stand beside the declaration are named, by the same function.
+func protocolProperties(model *compiler.SemanticModel, decl *ast.ProtocolDeclaration, beside []ast.Statement, qualified string) []string {
+	var rows []string
+	name := decl.Name.Value
+	built := (*ast.ProtocolDeclaration)(nil)
+	if model != nil && model.Tree != nil {
+		built = compiler.ProtocolNamed(model.Tree, qualified)
+	}
+	if built != nil {
+		// The rows of a package's protocol are named by the package's
+		// names, as the prover names them (compiler.ProtocolPrefix).
+		name = built.Name.Value
+		for _, theorem := range compiler.InvariantTheorems(model.Tree.Root, built) {
+			rows = append(rows, theorem.Name.Value)
+		}
+	} else {
+		for _, theorem := range compiler.InvariantTheorems(&ast.Program{Statements: beside}, decl) {
+			rows = append(rows, theorem.Name.Value)
+		}
+	}
+	prefix := compiler.ProtocolPrefix(name)
+	for k := range decl.Liveness {
+		rows = append(rows, fmt.Sprintf("%s_live%d", prefix, k+1))
+	}
+	return rows
+}
+
 // codeLenses returns CodeLens entries above every top-level theorem and every
-// protocol declaring invariants or liveness properties in path.
+// protocol declaring invariants or liveness properties in path: a protocol
+// the document declares at its top, and one of a module nested in it,
+// whose invariants are rows of the same call.
 func (s *Server) codeLenses(path string) []wireCodeLens {
 	text, ok := s.document(path)
 	if !ok {
@@ -427,76 +506,57 @@ func (s *Server) codeLenses(path string) []wireCodeLens {
 		return []wireCodeLens{}
 	}
 
-	protocols := map[string]*ast.ProtocolDeclaration{}
-	for _, stmt := range program.Statements {
-		if decl, ok := stmt.(*ast.ProtocolDeclaration); ok && decl.Name != nil {
-			protocols[decl.Name.Value] = decl
-		}
-	}
-	invariantsByProtocol := map[string][]string{}
-	for _, stmt := range program.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || !fn.Theorem || fn.Name == nil || len(fn.Parameters) == 0 {
-			continue
-		}
-		if fn.Parameters[0] == nil {
-			continue
-		}
-		if id, ok := fn.Parameters[0].Type.(*ast.Identifier); ok && strings.HasSuffix(id.Value, "State") {
-			protoName := strings.TrimSuffix(id.Value, "State")
-			if protocols[protoName] != nil {
-				invariantsByProtocol[protoName] = append(invariantsByProtocol[protoName], fn.Name.Value)
-			}
-		}
-	}
-
+	model := s.modelForFile(path)
 	ps := s.proverState()
 	uri := fileURI(path)
 	lenses := []wireCodeLens{}
 
-	for _, stmt := range program.Statements {
-		switch decl := stmt.(type) {
-		case *ast.FunctionStatement:
-			if !decl.Theorem || decl.Name == nil || decl.Name.Token.Line <= 0 {
-				continue
+	var declarations func(statements []ast.Statement, modules []string)
+	declarations = func(statements []ast.Statement, modules []string) {
+		for _, stmt := range statements {
+			switch decl := stmt.(type) {
+			case *ast.FunctionStatement:
+				if len(modules) != 0 || !decl.Theorem || decl.Name == nil || decl.Name.Token.Line <= 0 {
+					continue
+				}
+				name := decl.Name.Value
+				title := "▶ Prove theorem"
+				if verdict, cached := ps.lookup(digests.keyFor(name)); cached {
+					title = formatTheoremLensTitle(verdict)
+				}
+				lenses = append(lenses, wireCodeLens{
+					Range: wireRng(tokenRange(decl.Name.Token)),
+					Command: &wireCommand{
+						Title:     title,
+						Command:   cmdProveTheorem,
+						Arguments: []interface{}{uri, name},
+					},
+				})
+			case *ast.ProtocolDeclaration:
+				if decl.Name == nil || decl.Name.Token.Line <= 0 {
+					continue
+				}
+				props := protocolProperties(model, decl, statements, strings.Join(append(modules[:len(modules):len(modules)], decl.Name.Value), "."))
+				if len(props) == 0 {
+					continue
+				}
+				title := formatProtocolLensTitle(ps, digests, props)
+				lenses = append(lenses, wireCodeLens{
+					Range: wireRng(tokenRange(decl.Name.Token)),
+					Command: &wireCommand{
+						Title:     title,
+						Command:   cmdProveFile,
+						Arguments: []interface{}{uri},
+					},
+				})
+			case *ast.ModuleDeclaration:
+				if decl.Name != nil && decl.Body != nil {
+					declarations(decl.Body.Statements, append(modules[:len(modules):len(modules)], decl.Name.Value))
+				}
 			}
-			name := decl.Name.Value
-			title := "▶ Prove theorem"
-			if verdict, cached := ps.lookup(digests.keyFor(name)); cached {
-				title = formatTheoremLensTitle(verdict)
-			}
-			lenses = append(lenses, wireCodeLens{
-				Range: wireRng(tokenRange(decl.Name.Token)),
-				Command: &wireCommand{
-					Title:     title,
-					Command:   cmdProveTheorem,
-					Arguments: []interface{}{uri, name},
-				},
-			})
-		case *ast.ProtocolDeclaration:
-			if decl.Name == nil || decl.Name.Token.Line <= 0 {
-				continue
-			}
-			invs := invariantsByProtocol[decl.Name.Value]
-			if len(invs) == 0 && len(decl.Liveness) == 0 {
-				continue
-			}
-			props := append([]string(nil), invs...)
-			prefix := compiler.ProtocolPrefix(decl.Name.Value)
-			for k := range decl.Liveness {
-				props = append(props, fmt.Sprintf("%s_live%d", prefix, k+1))
-			}
-			title := formatProtocolLensTitle(ps, digests, props)
-			lenses = append(lenses, wireCodeLens{
-				Range: wireRng(tokenRange(decl.Name.Token)),
-				Command: &wireCommand{
-					Title:     title,
-					Command:   cmdProveFile,
-					Arguments: []interface{}{uri},
-				},
-			})
 		}
 	}
+	declarations(program.Statements, nil)
 	return lenses
 }
 
@@ -550,6 +610,12 @@ func formatProtocolLensTitle(ps *proverState, digests packageDigestInfo, props [
 	}
 	if open > 0 {
 		return fmt.Sprintf("○ open (%d open, %d decided)", open, decided)
+	}
+	// A property that has no verdict yet, one of another file after a
+	// call that proved one theorem alone, is not said decided with the
+	// rest.
+	if cached < len(props) {
+		return fmt.Sprintf("▶ Prove protocol (%d of %d properties decided)", decided, len(props))
 	}
 	return fmt.Sprintf("✓ decided (%d properties)", decided)
 }
@@ -686,13 +752,13 @@ func containsPath(paths []string, target string) bool {
 
 // proofDiagnostics converts refuted and open proof results belonging to path
 // into LSP Diagnostic entries. Decided and proved theorems emit no diagnostic.
+// The results are those provePackage and cachedPackageResults give: the
+// rows of the package's properties, with no obligation the prover
+// generated for an invariant among them (generatedObligations), so that
+// an invariant is said once, at its theorem.
 func proofDiagnostics(results []prove.Result, path, dir string, isFirstOpen bool) []map[string]interface{} {
 	if len(results) == 0 {
 		return nil
-	}
-	present := make(map[string]bool, len(results))
-	for _, r := range results {
-		present[r.Name] = true
 	}
 	var out []map[string]interface{}
 	seen := map[string]bool{}
@@ -701,9 +767,6 @@ func proofDiagnostics(results []prove.Result, path, dir string, isFirstOpen bool
 			continue
 		}
 		if r.Status != prove.Refuted && r.Status != prove.Open {
-			continue
-		}
-		if owner, isObl := prove.IsObligation(r.Name); isObl && present[owner] {
 			continue
 		}
 		file := resolveDiagnosticFile(r.File, dir)

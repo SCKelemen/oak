@@ -152,7 +152,9 @@ Steps that carry a payload enumerate it with the step (`program(compare:
 u8)` is 256 steps). A candidate in the invariant subset is also stated in
 the protocol's model-checker module as `Invariant_<name>` and listed in
 its configuration (`112-protocols.md` §4), so TLC checks the same
-statement. Nothing is added to the language: the generated
+statement: the command that writes the module reads the program the
+prover reads, and finds a candidate wherever in it the theorem stands.
+Nothing is added to the language: the generated
 theorems are the ones a programmer would write, produced so the
 preservation shape is never misspelled. The generation is a syntax
 rewrite on the parsed program (`Compilation.WithSyntaxRewrite`), so a

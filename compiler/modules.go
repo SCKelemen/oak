@@ -1918,6 +1918,36 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 			}
 		}
 	}
+	// What a protocol and a `literals` declaration project are members of
+	// the package too, exported as the declaration is (docs/spec/
+	// 112-protocols.md section 2, docs/spec/113-literals.md section 2;
+	// compiler/projections.go). A name the package declares itself stays
+	// that declaration's: the lowering refuses the projection there. And
+	// a concurrent test is declared once in a package, under its own name.
+	var statements []ast.Statement
+	for _, file := range pkg.Files {
+		statements = append(statements, file.Root.Statements...)
+	}
+	tests := declaredNames{}
+	for _, file := range pkg.Files {
+		for _, stmt := range file.Root.Statements {
+			if test, concurrent := stmt.(*ast.ConcurrentDeclaration); concurrent && test.Name != nil {
+				if prior, redeclared := tests.declare(test.Name.Value, modules.KindType, file.Path); redeclared {
+					l.diagnostics = append(l.diagnostics, redeclaration(stmt, file.Path, test.Name.Value, prior))
+				}
+				continue
+			}
+			for _, member := range projectedMembers(stmt, statements) {
+				if _, declared := pkg.Exports[member.Name]; declared {
+					continue
+				}
+				pkg.Exports[member.Name] = member
+				if !pkg.IsRoot {
+					pkg.Renames[member.Name] = modules.Mangle(pkg.Path, member.Name)
+				}
+			}
+		}
+	}
 }
 
 // declarationMember classifies a top-level statement. Methods and tag
