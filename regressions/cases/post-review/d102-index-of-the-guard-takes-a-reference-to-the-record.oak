@@ -1,0 +1,30 @@
+// The bound of an index of a guard stands in front of the guard, and is
+// the index written again. An index whose own text takes a reference to
+// the record would hand it to a call in its bound and again in the guard,
+// and the second call reads what the first did through the reference, so
+// the line is refused where it is written
+// (docs/spec/112-protocols.md section 1).
+// Found after the review: `swap` stores through the span and gives what
+// stood there. The bound's call gave 2, and the guard's own call gave 6:
+// `gate_legal` trapped on every lane.
+// finding: library-language-requests-2026-11 D102
+// roadmap: D3
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/reference/x5-an-index-of-the-guard-takes-a-reference-to-the-record.oak
+// frontend: reject OAK-M0301
+swap: (cells: [*]u32, to: u32): u32 { old: u32 = cells[0]; cells[0] = to; old }
+
+Gate: protocol = {
+  data { pos: u32, other: u32, cells: [4]u32, more: [3]u32 }
+  init { pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle when data.more[swap(span(&data.cells), to)] == 0 then { data.other = to }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }
+  data[0].cells[0] == 6 ? 42 | 7
+}
