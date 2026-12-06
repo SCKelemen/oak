@@ -112,6 +112,7 @@ cases/post-review/d102-index-made-a-constant-out-of-range.oak	refused-oak	-	-
 cases/post-review/d102-index-of-the-guard-holds-a-statement-that-stores.oak	refused-oak	-	-
 cases/post-review/d102-index-of-the-guard-takes-a-reference-to-the-record.oak	refused-oak	-	-
 cases/post-review/d102-index-reads-a-value-that-takes-a-reference.oak	refused-oak	-	-
+cases/post-review/d102-index-reads-the-record-after-a-view-of-it.oak	built	42	e3b0c44298
 cases/post-review/d102-index-takes-a-reference-to-the-record.oak	refused-oak	-	-
 cases/post-review/d102-index-through-a-local-of-the-effect.oak	built	42	e3b0c44298
 cases/post-review/d102-index-under-an-arm-of-the-guard-beside-a-global.oak	built	42	e3b0c44298

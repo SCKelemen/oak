@@ -1,0 +1,39 @@
+// A view of a place is read-only: nothing is stored through one, so what
+// a call does through `view(&data.cells)` is read the cells, and the
+// record after the call is the record before it (docs/spec/50-borrowing.md
+// section 7, docs/spec/112-protocols.md section 1). An index of the
+// effect that reads the record after the view has its bound over the
+// record before the effect: the first step sums the cells and stores at
+// the position, the second is illegal at the end of the array, and main
+// gives 42.
+// Found after the review: a reader of an effect that takes every `&place`
+// for a reference a call may store through refuses the line where it is
+// written (`reads data.pos, which a statement before it may store into
+// through a reference to the record`), and nothing can be stored through
+// this one.
+// finding: library-language-requests-2026-11 D102
+// roadmap: D3
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/view/s7-a-view-of-a-field-then-a-store-by-an-index-that-reads-another-field.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+total: (cells: []u32): u32 = cells[0] + cells[1] + cells[2] + cells[3]
+
+Gate: protocol = {
+  data { pos: u32, sum: u32, cells: [4]u32 }
+  init { pos: 3, sum: 0, cells: [4]u32{ 2, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.sum = total(view(&data.cells)); data.cells[data.pos] = to; data.pos = data.pos + 1 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  !gate_legal(s, data[0], .Set(6)) ? { return 61 }
+  s = gate_next(s, data, .Set(6))
+  gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)); return 60 }
+  data[0].sum == 2 && data[0].cells[3] == 6 && data[0].pos == 4 ? 42 | 7
+}
