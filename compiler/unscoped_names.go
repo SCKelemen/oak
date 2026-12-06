@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"reflect"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -22,7 +24,11 @@ import (
 //     offset_of[Rec](count), which is a field's label;
 //   - the custody state of an owned buffer, `Device` in
 //     Buffer[f32, Device], which is a marker and never a declaration
-//     (docs/spec/92-ffi.md section 2.8.5, typechecker.BufferCustodyState).
+//     (docs/spec/92-ffi.md section 2.8.5, typechecker.BufferCustodyState);
+//   - the subject of a refinement's predicate, `value` in
+//     `Small: type = u32 where value < 50`, which the checker binds for
+//     the predicate under that spelling (typechecker.RefinementSubject,
+//     docs/spec/20-types.md section 12).
 
 // unscopedForm is the form in which an identifier is no name in scope.
 type unscopedForm uint8
@@ -32,6 +38,8 @@ const (
 	offsetOfField unscopedForm = iota + 1
 	// custodyState is the custody state of an owned buffer.
 	custodyState
+	// refinementSubject is the subject of a refinement's predicate.
+	refinementSubject
 )
 
 // unscopedName is an identifier that is no name in scope, and its form.
@@ -48,12 +56,31 @@ type unscopedName struct {
 }
 
 // unscopedNames are the identifiers that are no name in scope among the
-// parts of expr: of the one expression, not of what stands inside its
-// parts. A pass asks it of every expression before it reaches the
-// identifiers inside, and leaves the ones it is given as they are
-// written.
-func unscopedNames(expr ast.Expression) []unscopedName {
+// parts of node, an expression or a declaration: of that one node, not of
+// what stands inside its parts, but for the predicate of a refinement,
+// which is read whole. A pass asks it of every expression before it
+// reaches the identifiers inside, and of every declaration of a type,
+// and leaves the ones it is given as they are written.
+func unscopedNames(node ast.Node) []unscopedName {
 	var names []unscopedName
+	if declaration, isType := node.(*ast.ADTType); isType {
+		// `Small: type = u32 where value < 50`: every `value` of the
+		// predicate is the value the refinement holds. A label of that
+		// spelling, `p.value`, is a label.
+		if declaration == nil || declaration.Refinement == nil {
+			return nil
+		}
+		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+			if !label && id.Value == typechecker.RefinementSubject {
+				names = append(names, unscopedName{id: id, form: refinementSubject})
+			}
+		}}).walk(reflect.ValueOf(declaration.Refinement), false)
+		return names
+	}
+	expr, isExpression := node.(ast.Expression)
+	if !isExpression {
+		return nil
+	}
 	if state := typechecker.BufferCustodyState(expr); state != nil {
 		names = append(names, unscopedName{id: state, form: custodyState})
 	}

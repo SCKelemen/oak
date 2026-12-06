@@ -43,6 +43,16 @@ type refinementInfo struct {
 	predicate ast.Expression
 }
 
+// RefinementSubject is the name by which a refinement's predicate reads
+// the value the refinement holds: `value` in
+// `Small: type = u32 where value < 50` (docs/spec/20-types.md section
+// 12). The checker binds it for the predicate, and it names nothing in
+// scope: beside a declaration of the program under the spelling the
+// predicate still reads its subject. A pass that gives declarations
+// another spelling asks here, so that it leaves the subject as it is
+// written (compiler/unscoped_names.go).
+const RefinementSubject = "value"
+
 // checkRefinementType registers `Name: type = Base where pred`.
 func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 	if len(stmt.TypeParams) != 0 || len(stmt.Variants) != 1 || stmt.Variants[0].Payload == nil {
@@ -59,7 +69,7 @@ func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 	}
 	// The predicate types with `value` at the base.
 	predicateEnv := NewEnclosedTypeEnvironment(tc.env)
-	predicateEnv.SetType("value", &PrimitiveType{Name: base.Name})
+	predicateEnv.SetType(RefinementSubject, &PrimitiveType{Name: base.Name})
 	outer := tc.env
 	tc.env = predicateEnv
 	predicateType := tc.checkExpression(stmt.Refinement, &BoolType{})

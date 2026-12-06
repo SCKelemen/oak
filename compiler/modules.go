@@ -2326,6 +2326,36 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			}
 			return pkg.own
 		}
+		// An identifier that is no name in scope keeps the spelling the
+		// program wrote, whatever the package declares or imports under
+		// it and whatever the root declares: it means no declaration
+		// (unscopedNames). Asked here of the subject of a refinement's
+		// predicate, which the checker binds for the predicate under a
+		// fixed spelling. Given the name of the package's own member
+		// `value`, or stepped aside for a member `value` of the root, the
+		// predicate read a name that nothing declares: a root with any
+		// declaration under `value` refused every refinement of every
+		// package it imports. A file is read for it only where one of
+		// the two would rename the spelling.
+		//
+		// Of the other forms the walk asks nothing here yet: the field
+		// an offset_of query names and the custody state of an owned
+		// buffer keep their spelling against the root's names alone
+		// (outOfPackage.note).
+		var unscoped map[*ast.Identifier]bool
+		if _, renamed := pkg.Renames[typechecker.RefinementSubject]; renamed || (outside != nil && outside.names[typechecker.RefinementSubject]) {
+			unscoped = map[*ast.Identifier]bool{}
+			syntaxStructs(reflect.ValueOf(file.Root), func(node reflect.Value) {
+				if node.Type() != adtTypeType || !node.CanAddr() {
+					return
+				}
+				for _, name := range unscopedNames(node.Addr().Interface().(*ast.ADTType)) {
+					if name.form == refinementSubject {
+						unscoped[name.id] = true
+					}
+				}
+			})
+		}
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
@@ -2393,8 +2423,9 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			},
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
-				// instance's to rename (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier {
+				// instance's to rename (ast.ResolvedIdentifier), and an
+				// identifier that is no name in scope is nobody's.
+				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] {
 					return
 				}
 				// A builtin type's name where a type stands is the
