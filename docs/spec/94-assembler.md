@@ -9182,6 +9182,44 @@ at both, and give 42. The census read a number in brackets as an array's
 length and left six such cases out; it now takes a number for a length
 only where the brackets open a type or follow another pair.
 
+**A refinement's construction in a unit (2026-12-05).** The unit
+verifier did not read a construction of a refinement: an Oak body
+`Small(n)` beside `Small: type = u16 where value < 300` was "a call to
+Small", the unit was "not verified … trusted per §5", and it was built
+whatever it computed. A unit that masks its argument to eight bits stood
+for the construction: 1 at 257, and no trap at 300. The verifier had the
+reading already, for the theorem decider. The unit verifier now uses it
+for a refinement the unit's program declares without type parameters:
+the construction is its argument at the base's width, and the input on
+which the predicate fails is one the Oak body traps on. In the value
+comparison it carries no trap, as an index or a shift count does not;
+in the trap-domain obligation the failed predicate is a source trap, and
+on a witness's input the run stops there. So the unit above is a
+mismatch ("disagrees with its Oak body"), the unit that returns its
+argument without the guard is a mismatch ("Oak traps where the machine
+yields a value"), and the unit that keeps the low sixteen bits and traps
+at 300 and above is proven. A call the checker bound to a builtin is
+not a construction, and a function of the program under the name is the
+function (`guardOf`). Still not read, and trusted as before: a
+construction of a refinement with type parameters, one whose base is not
+a scalar, and one whose predicate the verifier cannot lower. A parameter
+whose type is a refinement does not reach the verifier: the unit checker
+refuses it at the asm boundary, so no hypothesis is taken from a
+parameter's type. The guard for a refinement declared under a
+primitive's own spelling is unchanged: such a unit uses its Oak body.
+
+**The upper bits of a narrow argument on a trap witness (2026-12-05).**
+On AArch64 the register bits above an argument narrower than 32 bits are
+unspecified, and the machine's side has them as an input of its own. A
+trap witness named no value for them, so the machine's run on a witness
+input was not concrete: a compare of the register did not decide, the
+trap behind it was not seen, and a unit over a `u16` that traps at 299
+where its Oak body yields 299 was witness-checked and built. Every input
+of a trap witness now gives those bits the value zero, and the named
+input gives them the bits the refuted obligation chose. A unit whose
+trap depends on bits that are not zero is found by the named input
+alone; the grid and the edges do not vary them.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

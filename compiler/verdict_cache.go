@@ -192,7 +192,17 @@ const (
 	// backend (docs/spec/94-assembler.md, The name of an instance at a
 	// wide value). Numbered past the three witness layers in the same
 	// chains (45, 46, 47).
-	verdictCacheNamespace     = "verdict-cache-48-instance-value-argument"
+	//
+	// 49: the unit verifier reads a refinement's construction (its
+	// argument at the base's width, and a trap where the predicate
+	// fails), and a trap witness gives the register bits above a narrow
+	// argument a value, so a unit over a construction is proven or
+	// refused where it was trusted, and a unit over a narrow argument
+	// that traps where its Oak body yields is a mismatch where it was
+	// witness-checked (docs/spec/94-assembler.md, A refinement's
+	// construction in a unit). Numbered past the instance-name layer
+	// in the same chains (48).
+	verdictCacheNamespace     = "verdict-cache-49-unit-refinement-construction"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
