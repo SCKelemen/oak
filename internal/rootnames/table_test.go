@@ -2,6 +2,7 @@ package rootnames_test
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -19,6 +20,7 @@ import (
 
 	oakast "github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/internal/rootnames"
@@ -75,6 +77,57 @@ type outcome struct {
 	// module by what they hold (runWhole), so that the report of one
 	// compiler can be held to the report of another byte for byte.
 	bytes string
+	// said is the first line the module is told that holds the spelling
+	// a declaration of the root takes for a name it gives up, "" where
+	// none does (spellingSaid).
+	said string
+}
+
+// spellingSaid is the first line a program is told that holds the
+// spelling a declaration of the root takes for a name it gives up
+// (ast.GivenUpName): a line of a refusal, whichever, or of a diagnostic
+// of an accepted program, a warning with its notes. No text the compiler
+// hands a user holds it, whatever else a row is held to; the table held
+// an accepted row by its value, its theorem and its emitted text and
+// read no diagnostic of it, and of a refusal the first two lines, while
+// the warning of a loop in the reader of a record `len` of the root said
+// "loop in the JSON reader of 0own_len".
+func spellingSaid(model *compiler.SemanticModel, err error) string {
+	internal := oakast.GivenUpName("")
+	var texts []string
+	if err != nil {
+		texts = append(texts, err.Error())
+		var refused *compiler.DiagnosticError
+		if errors.As(err, &refused) && refused != nil {
+			for _, d := range refused.Diagnostics {
+				texts = append(texts, toldBy(d))
+			}
+		}
+	}
+	if model != nil {
+		for _, d := range model.Diagnostics {
+			texts = append(texts, toldBy(d))
+		}
+	}
+	for _, text := range texts {
+		if strings.Contains(text, internal) {
+			return lineWith(text, internal)
+		}
+	}
+	return ""
+}
+
+// toldBy is every text of a diagnostic: what it prints, and its message
+// and the messages of its related places, which a language server shows.
+func toldBy(d *diagnostic.Diagnostic) string {
+	if d == nil {
+		return ""
+	}
+	text := d.PlainText() + "\n" + d.Message
+	for _, related := range d.RelatedInformation {
+		text += "\n" + related.Message
+	}
+	return text
 }
 
 var codeOf = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
@@ -113,10 +166,11 @@ func vet(dir string) (out outcome) {
 			ice.Resume(outer)
 		}
 	}()
-	if _, err := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get(); err != nil {
-		return outcome{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
+	model, err := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get()
+	if err != nil {
+		return outcome{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error()), said: spellingSaid(nil, err)}
 	}
-	return outcome{verdict: "ok"}
+	return outcome{verdict: "ok", said: spellingSaid(model, nil)}
 }
 
 // run checks the module at dir as `oak vet` does, emits its C as a build
@@ -132,14 +186,15 @@ func run(dir string) (out outcome) {
 	}()
 	model, err := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get()
 	if err != nil {
-		return outcome{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
+		return outcome{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error()), said: spellingSaid(nil, err)}
 	}
 	c, err := compiler.New().WithPackageDir(dir).WithCodegenChecks().EmitC().Get()
 	if err != nil {
-		return outcome{verdict: "emit: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
+		return outcome{verdict: "emit: " + firstLines(err, dir), code: codeOf.FindString(err.Error()), said: spellingSaid(model, err)}
 	}
 	out.verdict = "ok"
 	out.c = c
+	out.said = spellingSaid(model, nil)
 	// The emitted C names a declaration as the program does: the spelling
 	// a declaration of the root takes for a builtin's name is no part of
 	// any C name (ast.GivenUpName).
@@ -201,6 +256,9 @@ func runWhole(dir string) (out outcome) {
 		text, err := emitted.emit()
 		if err != nil {
 			out.bytes += ", " + emitted.what + " none"
+			if out.said == "" {
+				out.said = spellingSaid(nil, err)
+			}
 			continue
 		}
 		if strings.Contains(text, internal) {
@@ -820,8 +878,10 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 	byPart := map[string]map[string]int{}
 	var lines []string
 	// otherC counts the rows that are accepted beside an accepted twin
-	// and whose emitted C is not the twin's (emitted).
-	otherC := 0
+	// and whose emitted C is not the twin's (emitted), and told the rows
+	// that are told the spelling of a name the root gave up
+	// (spellingSaid).
+	otherC, told := 0, 0
 	for _, r := range results {
 		counts[r.class]++
 		key := r.row.Part + " in " + r.row.Other
@@ -849,6 +909,10 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 		if r.got.bytes != "" {
 			line += "\tbytes: " + r.got.bytes
 		}
+		if r.got.said != "" || r.alone.said != "" {
+			told++
+			line += "\tsaid: " + r.got.said + r.alone.said
+		}
 		lines = append(lines, line)
 	}
 	var classes []string
@@ -860,7 +924,7 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 	for _, class := range classes {
 		summary += fmt.Sprintf("; %d %s", counts[class], class)
 	}
-	summary += fmt.Sprintf("; of the accepted beside an accepted twin, %d with other emitted C", otherC)
+	summary += fmt.Sprintf("; of the accepted beside an accepted twin, %d with other emitted C; %d told the internal spelling", otherC, told)
 	t.Log(summary)
 
 	if out := os.Getenv(envOut); out != "" {
@@ -886,6 +950,16 @@ func TestAPackageMeansWhatItMeansBesideAnyRoot(t *testing.T) {
 		return
 	}
 	for _, r := range results {
+		// Whatever class a row is counted in, no line it is told holds
+		// the spelling of a name the root gave up (spellingSaid).
+		for _, told := range []struct {
+			what string
+			out  outcome
+		}{{"the row", r.got}, {"the root's declaration alone", r.alone}} {
+			if told.out.said != "" {
+				t.Errorf("%s: %s is told the internal spelling: %s", r.row.Label(), told.what, told.out.said)
+			}
+		}
 		why := leftWhy(r.row.Label())
 		switch r.class {
 		case heldAccepted, heldRefused:

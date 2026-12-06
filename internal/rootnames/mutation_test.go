@@ -121,6 +121,14 @@ func writes(text, name string) bool {
 // source.
 type compiledSource struct {
 	verdict, code, c string
+	// told is every diagnostic of an accepted source as it is printed,
+	// a warning with its notes: the renamed case is warned of what the
+	// case is warned of.
+	told string
+	// said is the first line the source is told that holds the spelling
+	// a declaration of the root takes for a name it gives up, "" where
+	// none does (spellingSaid).
+	said string
 }
 
 func compileSource(path, text string) (out compiledSource) {
@@ -132,14 +140,34 @@ func compileSource(path, text string) (out compiledSource) {
 		}
 	}()
 	dir := filepath.Dir(path)
-	if _, err := compiler.New().WithSource(path, text).WithCodegenChecks().SemanticModel().Get(); err != nil {
-		return compiledSource{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
+	model, err := compiler.New().WithSource(path, text).WithCodegenChecks().SemanticModel().Get()
+	if err != nil {
+		return compiledSource{verdict: "refused: " + firstLines(err, dir), code: codeOf.FindString(err.Error()), said: spellingSaid(nil, err)}
+	}
+	var told []string
+	if model != nil {
+		for _, d := range model.Diagnostics {
+			if d != nil {
+				told = append(told, strings.ReplaceAll(d.PlainText(), dir+string(filepath.Separator), ""))
+			}
+		}
 	}
 	c, err := compiler.New().WithSource(path, text).WithCodegenChecks().EmitC().Get()
 	if err != nil {
-		return compiledSource{verdict: "emit: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
+		return compiledSource{verdict: "emit: " + firstLines(err, dir), code: codeOf.FindString(err.Error()), said: spellingSaid(model, err)}
 	}
-	return compiledSource{verdict: "ok", c: c}
+	return compiledSource{verdict: "ok", c: c, told: strings.Join(told, "\n"), said: spellingSaid(model, nil)}
+}
+
+// toldLines are the lines a source is told, in the order of their text:
+// two checks of one program need not tell them in one order.
+func toldLines(told string) []string {
+	if told == "" {
+		return nil
+	}
+	lines := strings.Split(told, "\n")
+	sort.Strings(lines)
+	return lines
 }
 
 // lengthBefore is the length a method's symbol holds before its type's
@@ -356,11 +384,20 @@ func TestACorpusCaseMeansWhatItMeansUnderAGivenUpName(t *testing.T) {
 				}
 				wasWords, isWords := both(was.verdict), both(is.verdict)
 				switch {
+				case is.said != "":
+					// Any line the renamed case is told, of a refusal
+					// or of a diagnostic of the accepted case.
+					problems[i] = fmt.Sprintf("the renamed case is told the internal spelling %s: %s", internal, is.said)
 				case strings.Contains(is.verdict, internal) || strings.Contains(is.c, internal):
 					problems[i] = fmt.Sprintf("the renamed case holds the internal spelling %s: %s", internal, lineWith(is.verdict+"\n"+is.c, internal))
 				case was.code != is.code || wasWords != isWords:
 					problems[i] = fmt.Sprintf("the case: %s\n  renamed:  %s", was.verdict, is.verdict)
 				case was.verdict == "ok":
+					wasTold, isTold := toldLines(both(was.told)), toldLines(both(is.told))
+					if strings.Join(wasTold, "\n") != strings.Join(isTold, "\n") {
+						problems[i] = "the renamed case is warned of another thing: " + firstOtherLine(wasTold, isTold)
+						break
+					}
 					wasOnly, isOnly := otherLines(was.c, is.c, m.declared, m.name)
 					if strings.Join(wasOnly, "\n") != strings.Join(isOnly, "\n") {
 						problems[i] = "the emitted C is another: " + firstOtherLine(wasOnly, isOnly)

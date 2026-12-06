@@ -240,8 +240,9 @@ func TestTheRootIsRefusedForItsOwnDeclarationAsItWas(t *testing.T) {
 // A declaration the root gave up stands under a spelling of the
 // compiler's (ast.GivenUpName), and no text the compiler hands a user
 // holds it: the emitted C and its header, the Lean extraction, the API
-// snapshot, the provers' rows, the native lane's report and the words of
-// a refusal name the declaration as the program wrote it.
+// snapshot, the provers' rows, the native lane's report, the words of a
+// refusal and every diagnostic of an accepted program, a warning with
+// its notes, name the declaration as the program wrote it.
 var rootNamesPrinted = []struct {
 	name, source string
 }{
@@ -260,6 +261,62 @@ var rootNamesPrinted = []struct {
 	{"an argument of a generic record in an exported signature", "pub len: type = struct { v: u32 }\n\npub Pair[T]: type = struct { a: T, b: T }\n\npub mk: (x: u32): Pair[len] = Pair { a: len { v: x }, b: len { v: x + 1 } }\n\npub run: (): u32 {\n  p := mk(41)\n  p.b.v\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 	{"a derived equality and a method", "len: type = struct { v: u32 }\n\nalike: (a: len, b: len): Bool = derive.equal\n\npub assert: type = | A | B: u32\n\nfn (s: assert) held() -> u32 = u32(42)\n\npub run: (): u32 {\n  p := len { v: 42 }\n  s: assert = .A\n  alike(p, p) ? s.held() | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 	{"an instance at the root's refinement and at the builtin type", "u8: type = u16 where value < 300\n\nBox[T]: type = struct { held: T }\n\nwrap[T]: (x: T): Box[T] = Box { held: x }\n\npub run: (): u32 {\n  a: Box[u8] = Box { held: 200 }\n  b := wrap(u8(257))\n  (u16(b.held) == 257 && a.held == 200) ? 42 | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+}
+
+// rootNamesWarned are programs the compiler accepts with a warning that
+// names what a generator made for a declaration the root gave up, each
+// with the line it is told. The text a generator gives the syntax it
+// makes ("the JSON reader of len") is put into a message in place of the
+// generated function's name after the message was spelled, and the
+// warning of the reader's loop said "loop in the JSON reader of
+// 0own_len" (compiler/generated.go, generatedFor).
+var rootNamesWarned = []struct {
+	name, source, warned string
+}{
+	{"a JSON reader of a record", "import(std)\n\nlen: type = struct { v: Bool }\n\nread: (src: []u8): Result[len, JsonDecodeError] = decode[len, Json](src)\n\npub run: (): u32 = 42\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n", "loop in the JSON reader of len has no statically evident bound"},
+	{"a JSON reader of a record under a layout query's name", "import(std)\n\nsize_of: type = struct { v: Bool }\n\nread: (src: []u8): Result[size_of, JsonDecodeError] = decode[size_of, Json](src)\n\npub run: (): u32 = 42\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n", "loop in the JSON reader of size_of has no statically evident bound"},
+}
+
+// TestAnAcceptedProgramIsWarnedInTheWordsItWrote holds each of them, as a
+// module and as a source compiled without the loader, to its line, and
+// every diagnostic of it to the names the program wrote. It asks the
+// front end alone: the programs import the standard library, and the
+// lanes of TestAGivenUpNameIsPrintedAsTheProgramWroteIt would each read
+// the whole of it.
+func TestAnAcceptedProgramIsWarnedInTheWordsItWrote(t *testing.T) {
+	internal := ast.GivenUpName("")
+	for _, program := range rootNamesWarned {
+		program := program
+		t.Run(strings.ReplaceAll(program.name, " ", "_"), func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + program.source} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for form, compilation := range map[string]compiler.Compilation{
+				"a module":       compiler.New().WithPackageDir(dir),
+				"a source alone": compiler.New().WithSource("main.oak", program.source),
+			} {
+				model, err := compilation.WithCodegenChecks().SemanticModel().Get()
+				if err != nil {
+					t.Fatalf("%s: refused, and the program is one the compiler accepts\n%v", form, err)
+				}
+				warned := false
+				for _, d := range model.Diagnostics {
+					text := d.Code + ": " + d.PlainText() + "\n" + d.Message
+					if at := strings.Index(text, internal); at >= 0 {
+						from, to := max(at-60, 0), min(at+60, len(text))
+						t.Errorf("%s: the internal spelling %s is printed: ...%s...", form, internal, strings.Join(strings.Fields(text[from:to]), " "))
+					}
+					warned = warned || strings.Contains(d.PlainText(), program.warned)
+				}
+				if !warned {
+					t.Errorf("%s: the program is not told %q", form, program.warned)
+				}
+			}
+		})
+	}
 }
 
 // TestAGivenUpNameIsPrintedAsTheProgramWroteIt holds each program, as a
@@ -308,6 +365,12 @@ func TestAGivenUpNameIsPrintedAsTheProgramWroteIt(t *testing.T) {
 				}
 				if model == nil {
 					t.Fatalf("%s: no model and no error", form)
+				}
+				// Every diagnostic of the accepted program, a warning
+				// with its notes: what the model keeps, where the sink
+				// above reads what passes the gate.
+				for _, d := range model.Diagnostics {
+					holds("a diagnostic of the accepted program", d.Code+": "+d.PlainText()+"\n"+d.Message)
 				}
 				// What the language server, a layout note and a report ask
 				// the checker for: the spelling of a declared type's name.
