@@ -104,6 +104,7 @@ cases/post-review/d07-signed-atomic-i16-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i32-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i8-widening.oak	built	42	e3b0c44298
 cases/post-review/d11-zero-length-array-field.oak	refused-oak	-	-
+cases/post-review/d113-storage-of-a-sealed-imports-type.oak	built	42	e3b0c44298
 cases/post-review/d18-global-named-like-callee-parameter.oak	built	42	e3b0c44298
 cases/post-review/d19-language-effect-names-are-declared.oak	built	42	e3b0c44298
 cases/post-review/d20-generic-deferred-tail.oak	built	23	e3b0c44298
