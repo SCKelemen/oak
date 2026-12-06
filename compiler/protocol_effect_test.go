@@ -58,6 +58,16 @@ const (
 	effectFlag = "Flag: type = struct { on: Bool, y: u32 }\nisOn: (f: Flag): Bool = f.on\n"
 )
 
+// effectSwap stores through a span and gives what stood there, and
+// effectTwo stores 2 through one: what a call does through a reference.
+// effectSpanned is a record for them, with its initial value.
+const (
+	effectSwap        = "swap: (cells: [*]u32, to: u32): u32 { old: u32 = cells[0]; cells[0] = to; old }\n"
+	effectTwo         = "two: (p: [*]u32): u32 { p[0] = 2; 0 }\n"
+	effectSpanned     = "pos: u32, other: u32, cells: [4]u32, more: [3]u32"
+	effectSpannedInit = "pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }"
+)
+
 type effectRow struct {
 	name string
 	// before is what stands before the protocol; data and init are the
@@ -788,10 +798,41 @@ func effectRows() []effectRow {
 		// it the reader does not follow, so the place is not said after
 		// it.
 		{name: "an index reads a field that a call may store into through a span of it", before: "poke: (cells: [*]u32, to: u32): u32 { cells[0] = to; 0 }\n",
-			data: "pos: u32, other: u32, cells: [4]u32, more: [3]u32", init: "pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }",
+			data: effectSpanned, init: effectSpannedInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = poke(span(&data.cells), to); data.more[data.cells[0]] = 1 }"},
 			main:    effectEdge(out),
 			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record" + sayable},
+
+		// A text the guard keeps (an index, and a value that a later index
+		// reads) is evaluated by the guard too, on the record the effect
+		// then runs on. One that takes a reference to what is not its own
+		// would hand it to a call there, and the effect's own call would
+		// read what that one stored.
+		{name: "an index takes a reference to the record", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.more[swap(span(&data.cells), to)] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index swap(span((&(data.cells))), to) of the effect takes a reference to the record, and what is done through a reference the line's guard cannot follow" + sayable},
+		{name: "an index reads a field whose stored value takes a reference to the record", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = swap(span(&data.cells), to); data.more[data.other] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.other) of the effect reads data.other, which a statement before it gives a value that the line's guard cannot say: the value takes a reference to the record, and what is done through a reference the line's guard cannot follow" + sayable},
+		{name: "an index names a local whose value takes a reference to the record", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = swap(span(&data.cells), to); data.more[k] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which the effect gives a value that the line's guard cannot say: the value takes a reference to the record, and what is done through a reference the line's guard cannot follow" + sayable},
+		{name: "an index of the guard takes a reference to the record", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle when data.more[swap(span(&data.cells), to)] == 0 then { data.other = to }"},
+			main:    effectEdge(out),
+			refusal: "the index swap(span((&(data.cells))), to) of the guard takes a reference: its bound would take it before the guard takes it again, and what a call does through it would be done twice: write the call outside the index"},
+		{name: "an index takes a reference to a local of its own", before: effectTwo, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.more[to < 9 ? { box: [1]u32 = [1]u32{ 0 }; two(span(&box)); box[0] } | { u32(0) }] = 1 }"},
+			main:  effectStep("data[0].more[2] == 1", ".Set(3)")},
+		{name: "an index of the guard takes a reference to a local of its own", before: effectTwo, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.more[to < 9 ? { box: [1]u32 = [1]u32{ 0 }; two(span(&box)); box[0] } | { u32(0) }] == 0 then { data.other = to }"},
+			main:  effectStep("data[0].other == 3", ".Set(3)")},
+		{name: "a call takes a reference to the record where no index reads the record after", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.more[to - 1] = 1; data.other = swap(span(&data.cells), to) }"},
+			main:  effectStep("data[0].more[2] == 1 && data[0].cells[0] == 3 && data[0].other == 2", ".Set(3)")},
 
 		// A name is what it was when the scope that binds it again has
 		// ended. The binder of an arm and of a quantifier may be spelled
@@ -1256,14 +1297,17 @@ func recordFieldsOfTwoNodes(node ast.Node) (fields []string, literals int) {
 	return fields, literals
 }
 
-// What runs more than once is read twice, and an index in it that no
-// bound can say is refused once: the first reading is for what a turn
-// stores and assigns, and what else it finds is the second's to say
-// (effectReader.twice).
-func TestAnIndexThatIsReadTwiceIsRefusedOnce(t *testing.T) {
+// An index that no bound can say is refused once. What runs more than
+// once is read twice: the first reading is for what a turn stores and
+// assigns, and what else it finds is the second's to say
+// (effectReader.twice). And an index that takes a reference to a place
+// the reader could not say already is told of the place, and not of the
+// reference as well.
+func TestAnIndexIsRefusedOnce(t *testing.T) {
 	for _, line := range []string{
 		"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.pos = 3; data.cells[data.pos] = 1; i = i + 1 } }",
 		"set(to: u32): Idle -> Idle then { data.pos = forall (k: u8) { data.cells[u32(k)] == 0 } ? 1 | 0 }",
+		"set(to: u32): Idle -> Idle then { k: [1]u32; data.cells[two(span(&k))] = 1 }",
 	} {
 		source := "Gate: protocol = {\n  data { pos: u32, cells: [4]u32 }\n  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }\n  initial Idle\n  " + line + "\n}\n"
 		tree, err := New().WithSource("p.oak", source).Parse().Get()

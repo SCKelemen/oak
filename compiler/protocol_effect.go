@@ -125,11 +125,11 @@ type effectPart struct {
 // (in a branch or a loop, or a name that is no local of the effect); a
 // path that a statement in a branch or a loop may have stored, or one
 // stored as a whole and read in part; and the record as a whole after a
-// store into it. Whatever holds one
-// of these is not said either: a local that is given it is unsaid, a
-// store of it is a part with no value, and an index that holds it is
-// refused. Every statement is walked for its indexes, so an index that
-// reads the payload alone has its bound wherever it stands.
+// store into it. Whatever holds one of these is not said either: a local
+// that is given it is unsaid, a store of it is a part with no value, and
+// an index that holds it is refused. Every statement is walked for its
+// indexes, so an index that reads the payload alone has its bound
+// wherever it stands.
 type effectReader struct {
 	m   *protocolMachine
 	s   *synth
@@ -187,7 +187,7 @@ type effectReader struct {
 	assigned map[string]bool
 	named    map[string]bool
 	ever     *effectEver
-	// ahead marks the reader that reads the effect for ever: it keeps
+	// aheadOnly marks the reader that reads the effect for ever: it keeps
 	// what the body of every function stores, called or not.
 	aheadOnly bool
 	// ahead marks a first reading of what runs more than once (twice):
@@ -346,7 +346,7 @@ var effectExpressions = map[reflect.Type]string{
 	reflect.TypeOf((*ast.Identifier)(nil)):              "a name: the payload, the record and a name of the program are themselves; a local of the effect is its value; a name the effect binds or declares otherwise is no name of the guard, unless the text the reader keeps binds it itself",
 	reflect.TypeOf((*ast.IndexExpression)(nil)):         "a path of the record (`data.f`, `data.f[i]`, `data.f[i].g`): its indexes are read from left to right, each is given its bound or refused, and the path is what the statements before it left in it. Anything else that is indexed or selected: its operands",
 	reflect.TypeOf((*ast.InvocationExpression)(nil)):    "a call: the callee, then the arguments in order; a call stores nothing of the effect's. A quantifier form of the projection (count, all, any, none over a field of the record) stays as written: it reads the field and what its predicate reads, and its binder is its own",
-	reflect.TypeOf((*ast.PrefixExpression)(nil)):        "`&place`: a reference, and from it on the place (the record, or the name) is not said. Any other operator: its operand",
+	reflect.TypeOf((*ast.PrefixExpression)(nil)):        "`&place`: a reference, and from it on the place (the record, or the name) is not said; a text the reader keeps that takes one to what it does not declare itself is not said either. Any other operator: its operand",
 	reflect.TypeOf((*ast.InfixExpression)(nil)):         "the left operand, then the right",
 	reflect.TypeOf((*ast.MatchExpression)(nil)):         "a match, and a conditional, which is one: the scrutinee, then the arms as alternatives, each a branch in which the names of its pattern are the arm's",
 	reflect.TypeOf((*ast.BlockExpression)(nil)):         "a block that is a value: a branch, as a block that is a statement",
@@ -932,6 +932,22 @@ func (r *effectReader) touch(depth int) {
 	}
 }
 
+// refer says that the expression the reader stands in takes a reference
+// to something: the record (depth 0), a name the effect does not declare
+// (0), or a name the effect declares, by the depth of its scope. What a
+// call does through a reference the reader does not follow, and a kept
+// text is evaluated by the line's guard too: `data.other = swap(span(
+// &data.cells), to); data.more[data.other] = 1` made the call in its
+// bound, on the record the effect then runs on, and the effect's own call
+// read what the first had stored. So a kept text that takes a reference
+// to what is not its own is refused in an index, and not said outside
+// one.
+func (r *effectReader) refer(depth int, what string) {
+	if r.kept != noDepth && depth <= r.kept {
+		r.cannotSay("takes a reference to %s, and what is done through a reference the line's guard cannot follow", what)
+	}
+}
+
 // inBranch reads what f reads as a branch of the effect, in a scope of
 // its own.
 func (r *effectReader) inBranch(f func()) {
@@ -1178,19 +1194,38 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 			return n
 		}
 		// A reference to a place. What is done through it the reader does
-		// not follow: the place is not said from here on. The reference
-		// itself stores nothing, and it is one to the place of the record
-		// before the effect only where no statement before it gave the
-		// place its value.
+		// not follow: the place is not said from here on, and a text the
+		// reader keeps cannot take one to what is not its own (refer). The
+		// reference itself stores nothing, and it is one to the place of
+		// the record before the effect only where no statement before it
+		// gave the place its value.
 		root := rootName(n.Right)
-		reads := r.reads
-		n.Right = r.visit(n.Right)
-		if r.reads > reads {
-			r.cannotSay("takes a reference to a place that the statements before it give its value")
-		}
 		_, hidden := r.declaredIn["data"]
+		ofRecord := root == "data" && !hidden
+		if !ofRecord && root != "" && r.kept != noDepth && r.depthOf(root) > r.kept {
+			// A name the kept text declares itself: the reference is to
+			// its storage, so the name stays as written, here and from
+			// here on, and is not the value it was given.
+			delete(r.locals, root)
+			r.unsaid[root] = effectReferred
+			r.assigned[root] = true
+			n.Right = r.visit(n.Right)
+			return n
+		}
+		reads, cannot, refused := r.reads, r.cannot, len(r.out.refusals)
+		n.Right = r.visit(n.Right)
 		switch {
-		case root == "data" && !hidden:
+		case r.cannot > cannot || len(r.out.refusals) > refused:
+			// The place is one the reader could not say already.
+		case r.reads > reads:
+			r.cannotSay("takes a reference to a place that the statements before it give its value")
+		case ofRecord:
+			r.refer(0, "the record")
+		case root != "":
+			r.refer(r.depthOf(root), root)
+		}
+		switch {
+		case ofRecord:
 			r.unfollow(effectReference)
 		case root != "":
 			delete(r.locals, root)
@@ -1671,6 +1706,60 @@ func holdsAStore(e ast.Expression) bool {
 	}
 	walk(reflect.ValueOf(e))
 	for _, name := range touched {
+		if !own[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// guardRefers is what guardBounds tells of an index of a guard whose text
+// takes a reference to what it does not declare itself (takesAReference).
+const guardRefers = "a reference"
+
+// takesAReference reports an expression that takes a reference, `&place`,
+// to something it does not declare itself: the record, a name of the
+// program, a name the guard binds around it. What a call does through a
+// reference is done where the reference is taken, and the bound of an
+// index is the index's text written again: `when data.more[swap(span(
+// &data.cells), to)] == 0` made the call in the bound and again in the
+// guard, on the same record, and the second call read what the first had
+// stored.
+func takesAReference(e ast.Expression) bool {
+	own := map[string]bool{}
+	var referred []string
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			if v.Kind() == reflect.Pointer {
+				switch n := v.Interface().(type) {
+				case *ast.VariableDeclaration:
+					own[nameOf(n.Name)] = true
+				case *ast.PrefixExpression:
+					if root := rootName(n.Right); n.Operator == "&" && root != "" {
+						referred = append(referred, root)
+					}
+				}
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(e))
+	for _, name := range referred {
 		if !own[name] {
 			return true
 		}

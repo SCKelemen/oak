@@ -873,6 +873,8 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 			m.guardBounds(reader, cloneExpression(t.Guard), func(index ast.Expression, name string) {
 				if name == guardStores {
 					report(CodeProtocolShape, index, "transition %s: the index %s of the guard holds a statement that stores or assigns: its bound would make it before the guard makes it again: write the statement outside the index", t.Name.Value, index.String())
+				} else if name == guardRefers {
+					report(CodeProtocolShape, index, "transition %s: the index %s of the guard takes a reference: its bound would take it before the guard takes it again, and what a call does through it would be done twice: write the call outside the index", t.Name.Value, index.String())
 				} else if name != "" {
 					report(CodeProtocolShape, index, "transition %s: the index %s of the guard names %s, which a quantifier of the guard binds; a line bounds its indexes in front of its guard, where the name is not the quantifier's: write the index over the payload and data", t.Name.Value, index.String(), name)
 				} else {
@@ -1176,7 +1178,8 @@ func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.
 // arm, in the guard given (a copy of the line's). unbounded, when not
 // nil, is told an index whose bound has no place: one under an arm whose
 // body the bound cannot be conjoined to (with no name), one whose text
-// holds a statement that stores or assigns (with guardStores), and one
+// holds a statement that stores or assigns (with guardStores) or takes a
+// reference to what it does not declare itself (with guardRefers), and one
 // that reads a name a quantifier of the guard binds (with the name). A
 // quantifier's binder may be spelled as an outer name is, so in front of
 // the guard the index would read another binding; where the bound of such
@@ -1276,6 +1279,13 @@ func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded 
 				// the store before the guard makes it.
 				if unbounded != nil {
 					unbounded(n.Index, guardStores)
+				}
+				return
+			}
+			if takesAReference(n.Index) {
+				// And would take the reference before the guard takes it.
+				if unbounded != nil {
+					unbounded(n.Index, guardRefers)
 				}
 				return
 			}
