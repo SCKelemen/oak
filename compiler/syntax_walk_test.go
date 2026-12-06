@@ -234,7 +234,10 @@ func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) 
 		r := cloned.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.RecordLiteral)
 		first := r.Fields["value"].(*ast.InvocationExpression)
 		ordered := r.FieldOrder[0].Value.(*ast.InvocationExpression)
-		if first == call || first.Function == call.Function || (first == ordered) != graph {
+		// The copy holds the field's value once, with a table of copies
+		// and without one (record_fields.go): the copy without a table
+		// made a node for each of the literal's two views.
+		if first == call || first.Function == call.Function || first != ordered {
 			t.Fatalf("graph=%t: incorrect identity for a shared call", graph)
 		}
 		if graph && copies[call].Interface() != first {
