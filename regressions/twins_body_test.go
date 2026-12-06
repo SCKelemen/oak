@@ -302,6 +302,23 @@ func (s *twinSource) evaluatedFirst(root ast.Expression) (call *ast.InvocationEx
 			if !ordinary {
 				return call, result, nil
 			}
+			// A program may declare a type under a number's name, and
+			// "written alone where a type stands, the name is then read
+			// as the builtin type, whatever the program declares under
+			// it", while the declaration is "what its own constructors
+			// make" (docs/spec/20-types.md section 11.0c). So a call of
+			// the name is the declaration's construction where that is a
+			// refinement, no conversion to the number, and the type of
+			// its result cannot be written: bound to a local
+			// `twin_hoisted_1: u8 = u8(293)` beside `u8: type = u16 where
+			// value < 300` the twin was another program, refused
+			// (OAK-T1101), where its original builds. The call is still
+			// one whose arguments are evaluated in order before it, and
+			// its result a number: it is not bound first, and that is
+			// all (planInlines and parenthesize read it as before).
+			if twinNumbers[callee.Value] && s.types[callee.Value] {
+				gives = ""
+			}
 			if call == nil && depth > 0 && gives != "" {
 				call, result = e, gives
 			}
