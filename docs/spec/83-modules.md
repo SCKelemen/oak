@@ -550,9 +550,15 @@ the call is the query's and the cast's whatever the root declares under
 it, and the same spelling without a call is an index expression like any
 other, the subscript of a value and the application of a type
 (`size_of[u8]` beside a value `size_of` and a binding `u8` of the root
-reads the binding). Called, it is the
+reads the binding). The bracket of `c.own`, `c.borrow` and `c.borrow_mut`
+holds the element's type (`92-ffi.md` §2.7), and there too the name is
+the builtin type: `c.own[u8](p, n)` beside a record `u8` of the root owns
+a buffer of bytes. Called, it is the
 declaration where that is a refinement, whose
 construction a call is, and the builtin's beside any other declaration.
+A refinement written over its own name, `u8: type = u8 where value >=
+u8(1)`, is refused where it stands (`OAK-T0902`) and constructs nothing:
+a call of the name beside it is the builtin's.
 The name of a record literal, of a variant's type and of a pattern's
 type, the base of an application, a subscript and the name read as a
 value are the declaration. A type parameter under the name is the
@@ -560,7 +566,11 @@ parameter in every use inside the declaration that has it
 (`20-types.md` §11.0b), a callee, a value and the name of a record
 literal among them, and none of those names the root's declaration: in
 `g[len]: (x: len): u32 { len(xs) }` beside a record `len` of the root,
-the instance at `u16` calls `u16`. A binder of the root's own text under
+the instance at `u16` calls `u16`. The declaration's own name is the
+declaration, whatever its parameters are called: in
+`u8[u8, B]: type = | Hold: u8 | Other: B` the first `u8` is the type the
+root declares and every other the parameter. A binder of the root's own
+text under
 the name is what it was: refused beside a record, a refinement or a
 binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
