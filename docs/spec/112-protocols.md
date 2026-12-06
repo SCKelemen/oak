@@ -196,8 +196,17 @@ sequence of entries separated by newlines or commas:
       set of literals. It stores nothing, and its name is no name of the
       guard. A module, a protocol and a concurrent test in a body are
       the checker's to refuse.
-    - *A reference* `&place`. What is done through it is not followed:
-      from it on the place, the whole record or the name, is not said.
+    - *A reference* `&place` that can be stored through, as
+      `span(&place)` is. What is done through it is not followed: from
+      it on the place, the whole record or the name, is not said.
+    - *A view* of a place, the builtin's `view(&place)`. Nothing is
+      stored through a view (`50-borrowing.md` §7), so it is a read of
+      the place, and the place stays said after it. A view is its place
+      where it is read, and no value: a name that is given a value
+      which takes one is not said, unless the name's type is a number
+      or a Bool. The call is the builtin's by its binding
+      (`83-modules.md` §3.4): where the effect declares a `view` that a
+      call reaches, the reference is one that can be stored through.
     - *A quantifier form*, `count`, `all`, `any` or `none` over a field.
       It is evaluated over the record whole, so it is said where no
       statement before it stored the field or what its predicate reads.
@@ -212,15 +221,16 @@ sequence of entries separated by newlines or commas:
     quantifier, a parameter of a function, a local of a block. They stay
     as written there. Such a text is not said where it holds a statement
     that stores into the record or assigns a name that is not its own,
-    or takes a reference (`&place`) to the record or to such a name: the
-    guard is evaluated by `name_legal` on a copy of the record and by
-    `name_next` on the record the effect runs on, so a bound that held
-    the statement would make the store before the effect makes it again,
-    and one that took the reference would hand it to a call there,
-    before the effect's own call. A reference to a local the text
-    declares itself stays as written. The same holds for an index of the
-    guard, whose bound stands in front of it: one whose text holds such
-    a statement or takes such a reference is refused.
+    or takes a reference that can be stored through (`span(&place)`) to
+    the record or to such a name: the guard is evaluated by `name_legal`
+    on a copy of the record and by `name_next` on the record the effect
+    runs on, so a bound that held the statement would make the store
+    before the effect makes it again, and one that took the reference
+    would hand it to a call there, before the effect's own call. A
+    reference to a local the text declares itself stays as written, and
+    a view of a place is read in both. The same holds for an index of
+    the guard, whose bound stands in front of it: one whose text holds
+    such a statement or takes such a reference is refused.
 
     An index of a line is so written twice, in its bound and where it
     stands, and a call in it is made each time. What a function of the
