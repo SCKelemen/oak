@@ -743,6 +743,47 @@ func effectRows() []effectRow {
 			main:    effectEdge(out),
 			refusal: "the index (data.pos) of the effect reads data.pos, which a function the effect declares stores into when it is called" + sayable},
 
+		// A function the effect declares with a type parameter is read as
+		// one without. Its parameters and its locals repeat no name in
+		// scope where it is declared, the payload's and a local's of the
+		// effect among them, which is the checker's to say (OAK-T1003,
+		// docs/spec/83-modules.md section 3.4).
+		{name: "a generic function the effect declares has names of its own", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { id[T]: (p: T): T = p; data.other = id(to); data.cells[to] = 7 }"},
+			main:  effectEdge(out)},
+		{name: "a generic function the effect declares has names of its own, and the step is taken", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { id[T]: (p: T): T = p; data.other = id(to); data.cells[to] = 7 }"},
+			main:  effectStep("data[0].cells[3] == 7 && data[0].other == 3", ".Set(3)")},
+		{name: "the index calls a generic function the effect declares", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { id[T]: (p: T): T = p; data.cells[id(to)] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index id(to) of the effect calls id, which the effect declares" + sayable},
+		{name: "an index in a generic function the effect declares names the function's parameter", data: other, init: "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 9 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { at[T]: (j: u32, x: T): u32 = data.cells[j]; data.other = at(3, to) }"},
+			main:    effectEdge(out),
+			refusal: "the index j of the effect names j, which a function declared in the effect takes as a parameter" + sayable},
+		{name: "a parameter of a generic function the effect declares is not spelled as the payload", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { id[T]: (to: T): T = to; data.other = id(u32(1)); data.cells[to] = 7 }"},
+			main:  effectEdge(out), checker: "OAK-T1003"},
+		{name: "a local of a generic function the effect declares is not spelled as a local of the effect", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; id[T]: (p: T): T { k: T = p; k }; data.other = id(u32(1)); data.cells[k] = 7 }"},
+			main:  effectEdge(out), checker: "OAK-T1003"},
+
+		// A local the effect declares with no value is zeroed storage
+		// (docs/spec/10-syntax.md section 2). The reader does not say it;
+		// a statement at the top that assigns it gives it a value the
+		// reader says.
+		{name: "an index names a local the effect declares with no value", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32; data.cells[k] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which the effect declares with no value" + sayable},
+		{name: "an index names a local the effect declares with no value and assigns", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32; k = to; data.cells[k] = 5 }"},
+			main:  effectEdge(out)},
+		{name: "an index names a local the effect declares with no value and assigns, and the step is taken", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32; k = to; data.cells[k] = 5 }"},
+			main:  effectStep("data[0].cells[3] == 5", ".Set(3)")},
+
 		// A reference to a place of the record: what a call does through
 		// it the reader does not follow, so the place is not said after
 		// it.
