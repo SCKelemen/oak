@@ -229,6 +229,12 @@ func rewriteValue(v reflect.Value, f func(ast.Expression) ast.Expression) {
 		}
 		rewriteValue(v.Elem(), f)
 	case reflect.Struct:
+		// A replacement of a record literal's field is made once, and
+		// stands in both views (compiler/record_fields.go).
+		if literal, isLiteral := recordLiteralAt(v); isLiteral {
+			rewriteRecordLiteral(literal, v, f)
+			return
+		}
 		for i := 0; i < v.NumField(); i++ {
 			if v.Field(i).CanSet() {
 				rewriteValue(v.Field(i), f)

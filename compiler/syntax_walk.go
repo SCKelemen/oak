@@ -65,8 +65,17 @@ func cloneSyntaxReferences(dst reflect.Value, copies map[any]reflect.Value) {
 	case reflect.Pointer:
 		dst.Set(cloneSyntaxPointer(dst, copies))
 	case reflect.Struct:
+		// A record literal's two views of a field's value take one copy
+		// of it (compiler/record_fields.go).
+		literal, isLiteral := recordLiteralAt(dst)
 		for _, i := range syntaxFields(dst.Type()) {
+			if isLiteral && (i == recordFieldsIndex || i == recordOrderIndex) {
+				continue
+			}
 			cloneSyntaxReferences(dst.Field(i), copies)
+		}
+		if isLiteral {
+			cloneRecordFields(literal, copies)
 		}
 	case reflect.Slice:
 		if dst.IsNil() {
@@ -131,6 +140,11 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 		}
 		return transformSyntax(v.Elem(), visit)
 	case reflect.Struct:
+		// A replacement of a record literal's field is made once, and
+		// stands in both views (compiler/record_fields.go).
+		if literal, isLiteral := recordLiteralAt(v); isLiteral {
+			return transformRecordLiteral(literal, v, visit)
+		}
 		for _, i := range syntaxFields(v.Type()) {
 			if err := transformSyntax(v.Field(i), visit); err != nil {
 				return err
