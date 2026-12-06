@@ -31,8 +31,9 @@ const (
 )
 
 // protocolDataName is the name by which a transition's guard and effects
-// read the protocol's data record: `data` in
-// `when data.level < 9 then { data.level = to }` (docs/spec/112-protocols.md).
+// and a side of a liveness property read the protocol's data record:
+// `data` in `when data.level < 9 then { data.level = to }` and in
+// `eventually Idle -> data.level == 9` (docs/spec/112-protocols.md).
 // The lowering binds it for them, in the functions it writes, and it
 // names nothing in scope: beside a declaration of the program under the
 // spelling a guard still reads the protocol's data. A pass that gives

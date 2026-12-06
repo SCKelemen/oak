@@ -44,9 +44,11 @@ import (
 //     `Small: type = u32 where value < 50`, which the checker binds for
 //     the predicate under that spelling (typechecker.RefinementSubject,
 //     docs/spec/20-types.md section 12);
-//   - the data of a protocol in a transition's guard and effects, `data`
-//     in `when data.level < 9 then { data.level = to }`, which the
-//     lowering of the protocol binds under that spelling
+//   - the data of a protocol in a transition's guard and effects and in
+//     a side of a liveness property that is no state's name, `data` in
+//     `when data.level < 9 then { data.level = to }` and in
+//     `eventually Idle -> data.level == 9`, which the lowering of the
+//     protocol binds under that spelling in the functions it writes
 //     (protocolDataName, docs/spec/112-protocols.md).
 //
 // What a pass does with an identifier it is given is the pass's to say,
@@ -98,7 +100,8 @@ const (
 	protocolQuantifierField
 	// refinementSubject is the subject of a refinement's predicate.
 	refinementSubject
-	// protocolData is the data of a protocol in a guard and in an effect.
+	// protocolData is the data of a protocol in a guard, in an effect and
+	// in a side of a liveness property.
 	protocolData
 )
 
@@ -117,11 +120,11 @@ type unscopedName struct {
 
 // unscopedNames are the identifiers that are no name in scope among the
 // parts of node: of the one expression or declaration, not of what stands
-// inside its parts, but for the predicate of a refinement and the guards
-// and effects of a protocol, which are read whole. A pass asks it of
-// every expression, and of every declaration of a protocol and of a type,
-// before it reaches the identifiers inside, and treats the ones it is
-// given by their form.
+// inside its parts, but for the predicate of a refinement and the
+// guards, the effects and the liveness sides of a protocol, which are
+// read whole. A pass asks it of every expression, and of every
+// declaration of a protocol and of a type, before it reaches the
+// identifiers inside, and treats the ones it is given by their form.
 func unscopedNames(node ast.Node) []unscopedName {
 	var names []unscopedName
 	add := func(id *ast.Identifier, form unscopedForm) {
@@ -205,8 +208,12 @@ func unscopedNames(node ast.Node) []unscopedName {
 			}
 		}
 		// `set(to: u16): Idle -> Idle when data.level < 9 then { data.level = to }`:
-		// every `data` of a guard and of an effect is the protocol's data.
-		// A label of that spelling, `cell.data`, is a label.
+		// every `data` of a guard and of an effect is the protocol's data,
+		// and so is every one of a side of a liveness property that is no
+		// state's name, `eventually Idle -> data.level == 9`, which the
+		// lowering writes as a function of the state and the data
+		// (livenessPredicates). A label of that spelling, `cell.data`, is
+		// a label.
 		data := &syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
 			if !label && id.Value == protocolDataName {
 				add(id, protocolData)
@@ -221,6 +228,19 @@ func unscopedNames(node ast.Node) []unscopedName {
 			}
 			if transition.Effects != nil {
 				data.walk(reflect.ValueOf(transition.Effects), false)
+			}
+		}
+		for _, liveness := range n.Liveness {
+			if liveness == nil {
+				continue
+			}
+			for _, side := range []ast.Expression{liveness.From, liveness.Target} {
+				if side == nil {
+					continue
+				}
+				if _, isState := livenessState(side); !isState {
+					data.walk(reflect.ValueOf(side), false)
+				}
 			}
 		}
 		return names

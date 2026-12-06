@@ -45,8 +45,9 @@ main: (): i32 = 0
 		protocolQuantifierField: "acked",
 		protocolTransition:      "back go go",
 		protocolState:           "Held Held Held Idle Idle Idle Idle",
-		// The data of the protocol in the guards and in the effect.
-		protocolData: "data data data data data",
+		// The data of the protocol in the guards, in the effect and in
+		// the side of the liveness property.
+		protocolData: "data data data data data data",
 	} {
 		sort.Strings(told[form])
 		if got := strings.Join(told[form], " "); got != want {
