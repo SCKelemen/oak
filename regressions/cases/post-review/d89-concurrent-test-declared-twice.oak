@@ -1,0 +1,28 @@
+// A package declares a name once (docs/spec/83-modules.md section 2). A
+// concurrent test is a declaration of its package under its own name
+// (docs/spec/110-testing.md, "Concurrent tests"), and a second one of
+// the name is refused where it is written, with the name the program
+// gave it and the place of the first (OAK-M0103).
+// Found after the review: the two were refused only when the functions
+// the compiler makes of a test met, and in its words: "[type error]
+// __oak_concurrent_Race__thread0 already declared in this package"
+// (OAK-T1003), a name the program does not hold.
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/hand/concurrent-twice-in-one
+// frontend: reject OAK-M0103
+seen: [1]u32
+
+note: (): () { seen[0] = seen[0] + u32(1) }
+
+Race: concurrent {
+  thread { note() }
+  thread { note() }
+}
+
+Race: concurrent {
+  thread { note() }
+  thread { note() }
+}
+
+main: (): i32 = 42

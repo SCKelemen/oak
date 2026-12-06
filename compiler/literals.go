@@ -83,8 +83,25 @@ func lowerLiterals(tree *SyntaxTree) error {
 			kernelContext = decl.Name.Token.SemanticContext
 			kernelOwner = decl.Name
 		}
-		projected, ok := projectLiterals(decl, declared, report)
+		// What the declaration projects are members of its package
+		// (projections.go): a name the package already declares is what
+		// it may not project, and in a package that is not the root the
+		// projection takes the package's names.
+		path := projectionPackage(tree, decl.Name)
+		taken := declared
+		if path != "" {
+			taken = map[string]bool{}
+			for name := range declared {
+				if owner, member, internal := modules.Demangle(name); internal && owner == path {
+					taken[member] = true
+				}
+			}
+		}
+		projected, ok := projectLiterals(decl, taken, report)
 		if ok {
+			if path != "" {
+				inPackage(path, tree.Modules.Exports[path], projected, nil, nil)
+			}
 			out = append(out, projected...)
 		}
 	}
