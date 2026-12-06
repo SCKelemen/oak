@@ -322,6 +322,12 @@ func ownTextRows() []ownTextRow {
 			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]u8 = c.borrow_mut[u8](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + u8 - 4\n}\n", ""},
 		{"foreign-borrow-mut-beside-a-binding-under-i64", "i64: u32 = 4\n", []string{"i64"},
 			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]i64 = c.borrow_mut[i64](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + i64 - 4\n}\n", ""},
+		// The binder of a quantifier's predicate form binds its uses in
+		// the predicate, and is a binder like any other: beside a
+		// declaration of its spelling one file refuses the function the
+		// lowering writes with it, and so does every placement.
+		{"binder-of-a-quantifiers-predicate-beside-a-value", "p: u32 = 7\n", []string{"p"},
+			"Peer: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [3]Peer }\n  init { peers: [3]Peer{ Peer { acked: true }, Peer { acked: true }, Peer { acked: true } } }\n  initial Idle\n  go: Idle -> Idle when count(data.peers, p, p.acked) >= u32(2)\n}\nrun: (): u32 {\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + p - 7\n}\n", "OAK-T1003"},
 	}
 }
 
@@ -574,11 +580,13 @@ func ownTextSubjectShapes() map[string]map[string]string {
 
 // ownTextDataShapes are programs of more than one package in which one
 // package declares something under `data` and ANOTHER holds a protocol
-// with data: the spelling of the member is @M@, and the data a guard and
-// an effect read is no declaration of any package. Each gives 42.
+// with data: the spelling of the member is @M@, and the data a guard, an
+// effect and a side of a liveness property read is no declaration of any
+// package. Each gives 42.
 func ownTextDataShapes() map[string]map[string]string {
 	const protocol = "Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n" +
-		"  set(to: u16): Idle -> Idle when data.level < u16(100) then { data.level = to }\n}\n"
+		"  set(to: u16): Idle -> Idle when data.level < u16(100) then { data.level = to }\n" +
+		"  rest: Idle -> Idle when data.level < u16(100)\n  fair rest\n  eventually Idle -> data.level == u16(9)\n}\n"
 	const run = "run: (): u32 {\n  store: [1]GateData\n  cells: [*]GateData = span(&store)\n  cells[0] = gate_initial_data()\n" +
 		"  s: GateState = gate_initial()\n  s = gate_next(s, cells, .Set(u16(42)))\n  u32(cells[0].level)\n}\n"
 	module := "module " + ownTextPath + "\noak 0.1.0\n"
@@ -688,8 +696,218 @@ func TestTheSubjectOfAPredicateIsNoDeclaration(t *testing.T) {
 // package it imports (OAK-T1001, `undefined variable: data`). The data
 // keeps its spelling (compiler/unscoped_names.go).
 //
+// A side of a liveness property that is no state's name reads the data
+// too (`eventually Idle -> data.level == u16(9)`), and the lowering
+// writes it as a function of the state and the data: the first form of
+// this repair kept the data of a guard and of an effect and left that
+// side, so a root with a value `data` still refused a package's protocol
+// that has such a property.
+//
 // Each shape is checked with the declaration under `data` and under a
 // name nothing else spells, and both are accepted.
 func TestTheDataOfAProtocolIsNoDeclaration(t *testing.T) {
 	ownTextShapesAccepted(t, ownTextDataShapes(), protocolDataName)
+}
+
+// ownTextLabelShapes are programs of more than one package in which one
+// package declares something under the spelling of a label of ANOTHER
+// package's text: the field an offset_of query names, a state of a
+// protocol and a transition of one. The spelling of the member is @M@,
+// and the label is written `count`, `Held` and `held`. Each is accepted.
+func ownTextLabelShapes() map[string]map[string]string {
+	const text = "Rec: type = struct { a: u32, count: u32 }\n" +
+		"Gate: protocol = {\n  initial Idle\n  held: Idle -> Held\n  back: Held -> Idle\n}\n"
+	const run = "run: (): u32 {\n  s: GateState = gate_next(gate_initial(), .Held)\n" +
+		"  gate_legal(s, .Back) && offset_of[Rec](count) == 4 ? 42 | 7\n}\n"
+	module := "module " + ownTextPath + "\noak 0.1.0\n"
+	library := "package p\n\n" + text + "pub " + run
+	imports := func(pkg string) string { return "import(\"" + ownTextPath + "/" + pkg + "\")\n\n" }
+	indented := func(text string) string {
+		var out []string
+		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			out = append(out, "  "+line)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	return map[string]map[string]string{
+		"root-value-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@ - 7)\n",
+		},
+		"root-function-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: (): u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@() - 7)\n",
+		},
+		"root-value-beside-a-nested-module": {
+			"oak.mod":  module,
+			"main.oak": "package main\n\n@M@: u32 = 7\n\nmodule m {\n" + indented(text) + indented("pub "+run) + "}\n\nmain: (): i32 = i32_bits_u32(m.run() + @M@ - 7)\n",
+		},
+		"package-value-beside-another-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "@M@: u32 = 7\npub run: (): u32 = p.run() + @M@ - 7\n",
+			"main.oak": "package main\n\n" + imports("q") + "main: (): i32 = i32_bits_u32(q.run())\n",
+		},
+	}
+}
+
+// TestALabelIsNoDeclarationOfAnotherPackage holds a label across
+// packages (library request D103): the field an offset_of query names
+// and the names a protocol gives its own states and transitions name
+// nothing in scope, and keep the spelling the program wrote beside a
+// declaration of the root, or of a package the label's own does not
+// import, under that spelling (compiler/unscoped_names.go). Stepped aside
+// for a member `Held` of the root, the state of every other package's
+// protocol was no state ("states are spelled like variants"), and a
+// transition `held` was a step under another name. The rows of
+// TestAPackagesOwnTextIsReadAsOneFile hold the same beside a member of
+// the label's own package, in the five placements.
+func TestALabelIsNoDeclarationOfAnotherPackage(t *testing.T) {
+	for _, label := range []string{"count", "Held", "held"} {
+		ownTextShapesAccepted(t, ownTextLabelShapes(), label)
+	}
+}
+
+// ownTextQuantifierRows are texts whose protocol reads a quantifier form
+// (`count`, `all`, `any`, `none` over an array of its data,
+// docs/spec/112-protocols.md section 1) beside a declaration of the
+// form's spelling, or names the element's Bool field beside a declaration
+// of the field's spelling. run() gives 42 where the line is read as the
+// form.
+func ownTextQuantifierRows() []ownTextRow {
+	return []ownTextRow{
+		// The callee of a form in a guard, beside a function of the form's
+		// spelling that a call of the form's shape fits and that answers what
+		// the form does not: called, it gives 7.
+		{"quantifier-count-in-a-guard-beside-a-function", "count: (a: [3]Bool): u32 = u32(0)\n", []string{"count"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when count(data.acks) >= u32(2)\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + count(held)\n}\n", ""},
+		{"quantifier-any-in-a-guard-beside-a-function", "any: (a: [3]Bool): Bool = false\n", []string{"any"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when any(data.acks)\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  extra: u32 = any(held) ? 1 | 0\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + extra\n}\n", ""},
+		{"quantifier-all-in-a-guard-beside-a-function", "all: (a: [3]Bool): Bool = false\n", []string{"all"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when all(data.acks)\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  extra: u32 = all(held) ? 1 | 0\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + extra\n}\n", ""},
+		{"quantifier-none-in-a-guard-beside-a-function", "none: (a: [3]Bool): Bool = true\n", []string{"none"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when !none(data.acks)\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  extra: u32 = none(held) ? 0 | 1\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + extra\n}\n", ""},
+		// Beside a value and beside a record, which a call does not fit.
+		{"quantifier-in-a-guard-beside-a-value", "count: u32 = 7\n", []string{"count"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when count(data.acks) >= u32(2)\n}\nrun: (): u32 {\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + count - 7\n}\n", ""},
+		{"quantifier-in-a-guard-beside-a-record", "count: type = struct { v: u32 }\n", []string{"count"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle when count(data.acks) >= u32(2)\n}\nrun: (): u32 {\n  w: count = count { v: 0 }\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + w.v\n}\n", ""},
+		// In an effect, and in a side of a liveness property.
+		{"quantifier-count-in-an-effect-beside-a-function", "count: (a: [3]Bool): u32 = u32(0)\n", []string{"count"},
+			"Gate: protocol = {\n  data { acks: [3]Bool, n: u32, ok: Bool }\n  init { acks: [3]Bool{ true, true, true }, n: u32(0), ok: false }\n  initial Idle\n  tally: Idle -> Idle then { data.n = count(data.acks) }\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  store: [1]GateData\n  cells: [*]GateData = span(&store)\n  cells[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, cells, .Tally)\n  base: u32 = cells[0].n == 3 ? 42 | 7\n  base + count(held)\n}\n", ""},
+		{"quantifier-any-in-an-effect-beside-a-function", "any: (a: [3]Bool): Bool = false\n", []string{"any"},
+			"Gate: protocol = {\n  data { acks: [3]Bool, n: u32, ok: Bool }\n  init { acks: [3]Bool{ true, true, true }, n: u32(0), ok: false }\n  initial Idle\n  tally: Idle -> Idle then { data.ok = any(data.acks) }\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  extra: u32 = any(held) ? 1 | 0\n  store: [1]GateData\n  cells: [*]GateData = span(&store)\n  cells[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, cells, .Tally)\n  base: u32 = cells[0].ok ? 42 | 7\n  base + extra\n}\n", ""},
+		{"quantifier-in-a-liveness-side-beside-a-function", "count: (a: [3]Bool): u32 = u32(0)\n", []string{"count"},
+			"Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  go: Idle -> Idle\n  fair go\n  eventually Idle -> count(data.acks) >= u32(2)\n}\nrun: (): u32 {\n  held: [3]Bool = [true, true, true]\n  base: u32 = gate_live1_to(gate_initial(), gate_initial_data()) ? 42 | 7\n  base + count(held)\n}\n", ""},
+		// The second argument of the two-argument form names a Bool field of
+		// the element: a field's label.
+		{"quantifier-field-beside-a-value", "acked: u32 = 7\n", []string{"acked"},
+			"Peer: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [3]Peer }\n  init { peers: [3]Peer{ Peer { acked: true }, Peer { acked: true }, Peer { acked: true } } }\n  initial Idle\n  go: Idle -> Idle when any(data.peers, acked)\n}\nrun: (): u32 {\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + acked - 7\n}\n", ""},
+		{"quantifier-field-beside-a-function", "acked: (): u32 = 7\n", []string{"acked"},
+			"Peer: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [3]Peer }\n  init { peers: [3]Peer{ Peer { acked: true }, Peer { acked: true }, Peer { acked: true } } }\n  initial Idle\n  go: Idle -> Idle when any(data.peers, acked)\n}\nrun: (): u32 {\n  base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n  base + acked() - 7\n}\n", ""},
+	}
+}
+
+// ownTextQuantifierShapes are programs of more than one package in which
+// one package declares something under the spelling of a quantifier form
+// and ANOTHER holds a protocol that reads the form in a guard, in an
+// effect and in a side of a liveness property: the spelling of the
+// member is @M@. Each is accepted.
+func ownTextQuantifierShapes(form string) map[string]map[string]string {
+	read := map[string]string{
+		"count": "count(data.acks) >= u32(2)", "all": "all(data.acks)", "any": "any(data.acks)", "none": "!none(data.acks)",
+	}[form]
+	protocol := "Gate: protocol = {\n  data { acks: [3]Bool, ok: Bool }\n  init { acks: [3]Bool{ true, true, true }, ok: false }\n  initial Idle\n" +
+		"  go: Idle -> Idle when " + read + " then { data.ok = " + read + " }\n  fair go\n  eventually Idle -> " + read + "\n}\n"
+	const run = "run: (): u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n"
+	module := "module " + ownTextPath + "\noak 0.1.0\n"
+	library := "package p\n\n" + protocol + "pub " + run
+	imports := func(pkg string) string { return "import(\"" + ownTextPath + "/" + pkg + "\")\n\n" }
+	indented := func(text string) string {
+		var out []string
+		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			out = append(out, "  "+line)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	return map[string]map[string]string{
+		// A root that declares a value and a function under the
+		// spelling, beside a package with the protocol.
+		"root-value-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@ - 7)\n",
+		},
+		"root-function-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: (x: u32): u32 = x\nmain: (): i32 = i32_bits_u32(p.run() + @M@(7) - 7)\n",
+		},
+		// The protocol in a module declared inside the root's file.
+		"root-value-beside-a-nested-module": {
+			"oak.mod":  module,
+			"main.oak": "package main\n\n@M@: u32 = 7\n\nmodule m {\n" + indented(protocol) + indented("pub "+run) + "}\n\nmain: (): i32 = i32_bits_u32(m.run() + @M@ - 7)\n",
+		},
+		// The protocol two imports away from the root.
+		"root-value-two-imports-away": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "pub run: (): u32 = p.run()\n",
+			"main.oak": "package main\n\n" + imports("q") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(q.run() + @M@ - 7)\n",
+		},
+		// A package that is not the root declares the value; another
+		// holds the protocol.
+		"package-value-beside-another-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "@M@: u32 = 7\npub run: (): u32 = p.run() + @M@ - 7\n",
+			"main.oak": "package main\n\n" + imports("q") + "main: (): i32 = i32_bits_u32(q.run())\n",
+		},
+	}
+}
+
+// TestAQuantifierFormOfAProtocolIsNoDeclaration holds the quantifier
+// forms of a protocol's line in a package (library request D103). The
+// lowering of a protocol reads a call of `count`, `all`, `any` or `none`
+// in a guard, in an effect and in a side of a liveness property by the
+// callee's spelling, whatever the program declares under it, and writes a
+// call of a function it projects in its place (quantifierForms); in the
+// two-argument form the second argument names a Bool field of the
+// element. Neither is a name in scope. The walk that gives a package's
+// declarations their internal names took both for names: beside a
+// function `count` of the package the guard
+// `count(data.acks) >= u32(2)` called that function, and the program
+// built to another value than the same text in one file, on every lane;
+// beside a value or a type of the spelling it was refused; and beside a
+// declaration of the root every other package's form stepped aside for
+// it and named nothing. Both keep their spelling
+// (compiler/unscoped_names.go).
+//
+// A row is accepted in each of the five placements and its program gives
+// 42 there, which the interpreter says: the reading that calls the
+// function is accepted too, and gives 7. A shape is a program of more
+// than one package, checked with the declaration under each form's
+// spelling and under a name nothing else spells.
+func TestAQuantifierFormOfAProtocolIsNoDeclaration(t *testing.T) {
+	rows := ownTextQuantifierRows()
+	for _, row := range rows {
+		for _, placement := range ownTextPlacements() {
+			dir := t.TempDir()
+			for name, text := range ownTextModule(placement, row) {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if verdict := ownTextCheck(dir); verdict != "ok" {
+				t.Errorf("%s, %s: %s\n\tand the same text as one file is accepted", row.name, placement, verdict)
+				continue
+			}
+			if value := interpretCheckedCompilation(t, New().WithPackageDir(dir)); value != 42 {
+				t.Errorf("%s, %s: the program gives %d, and the same text as one file gives 42", row.name, placement, value)
+			}
+		}
+	}
+	t.Logf("%d rows in %d placements: each accepted, and 42", len(rows), len(ownTextPlacements()))
+	for _, form := range []string{"count", "all", "any", "none"} {
+		ownTextShapesAccepted(t, ownTextQuantifierShapes(form), form)
+	}
 }
