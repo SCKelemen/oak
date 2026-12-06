@@ -712,6 +712,10 @@ func effectRows() []effectRow {
 			main: effectStep("data[0].other == 9", ".Set(3)")},
 		{name: "an index in a function the effect declares reads the payload, past the array", data: other, init: otherInit, lines: []string{calledPayload},
 			main: effectEdge(out)},
+		{name: "an index in a function the effect declares names the function's parameter", data: other, init: "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 9 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { at: (j: u32): u32 = data.cells[j]; data.other = at(3) }"},
+			main:    effectEdge(out),
+			refusal: "the index j of the effect names j, which a function declared in the effect takes as a parameter" + sayable},
 		{name: "an index in a function the effect never names reads a field a later statement stores", data: other, init: "pos: 3, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines: []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[data.pos] }; data.pos = 7; data.other = to }"},
 			main:  effectStep("data[0].pos == 7 && data[0].other == 1", ".Set(1)")},
@@ -738,6 +742,38 @@ func effectRows() []effectRow {
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = call(fn(j: u32): u32 { data.pos = 7; j }, to); data.pos = 1; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
 			refusal: "the index (data.pos) of the effect reads data.pos, which a function the effect declares stores into when it is called" + sayable},
+
+		// A reference to a place of the record: what a call does through
+		// it the reader does not follow, so the place is not said after
+		// it.
+		{name: "an index reads a field that a call may store into through a span of it", before: "poke: (cells: [*]u32, to: u32): u32 { cells[0] = to; 0 }\n",
+			data: "pos: u32, other: u32, cells: [4]u32, more: [3]u32", init: "pos: 1, other: 0, cells: [4]u32{ 2, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }",
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = poke(span(&data.cells), to); data.more[data.cells[0]] = 1 }"},
+			main:    effectEdge(out),
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it may store into through a reference to the record" + sayable},
+
+		// A name is what it was when the scope that binds it again has
+		// ended. The binder of an arm and of a quantifier may be spelled
+		// as a name around it (docs/spec/90-backend.md section 17,
+		// docs/spec/10-syntax.md section 3e).
+		{name: "the payload is itself after an arm that binds its name", before: effectPick, data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = pick(to) ? | .Got(to) => to + 1 | .Gone => 0; data.cells[to] = 7 }"},
+			main:  effectEdge(out)},
+		{name: "the payload is itself after an arm that binds its name, and the step is taken", before: effectPick, data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.other = pick(to) ? | .Got(to) => to + 1 | .Gone => 0; data.cells[to] = 7 }"},
+			main:  effectStep("data[0].cells[3] == 7 && data[0].other == 4", ".Set(3)")},
+		{name: "the payload is itself after a quantifier that binds its name", data: flagged, init: flaggedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.flag = forall (to: u8) { to < 200 || to >= 200 }; data.cells[to] = 7 }"},
+			main:  effectEdge(out)},
+		{name: "a local is its value after an arm that binds its name", before: effectPick, data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; data.other = pick(to) ? | .Got(k) => k + 1 | .Gone => 0; data.cells[k] = 7 }"},
+			main:  effectEdge(out)},
+		{name: "a local is its value after an arm that binds its name, and the step is taken", before: effectPick, data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; data.other = pick(to) ? | .Got(k) => k + 1 | .Gone => 0; data.cells[k] = 7 }"},
+			main:  effectStep("data[0].cells[3] == 7 && data[0].other == 4", ".Set(3)")},
+		{name: "a local is its value after a quantifier that binds its name", data: flagged, init: flaggedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; data.flag = exists (k: u8) { k == 3 }; data.cells[k] = 7 }"},
+			main:  effectEdge(out)},
 
 		// What the checker holds, and the reader of an effect was read
 		// with: a local is spelled as no name around it. A program that
@@ -1117,6 +1153,90 @@ func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
 	if len(seen) == 0 {
 		t.Error("the guard holds no token of the builder")
 	}
+
+	// An index holds a record literal. The bound is a copy of the index,
+	// and a copy of a record literal holds two nodes for the value of a
+	// field, one in the order of the fields and one in the map by name:
+	// the tokens are minted in the first, and the checker reads the
+	// second, so the builder gives the map the node it wrote.
+	s, guard = guardOf("set(to: u32): Idle -> Idle then { data.pos = to; data.cells[first(Slot{ x: data.pos, y: 0 })] = 1 }")
+	if guard == nil {
+		t.Fatal("the line has no guard")
+	}
+	if got, want := guard.String(), "(first({x: u32(to), y: 0}) < u32(4))"; got != want {
+		t.Errorf("the guard is\n    %s\nwant\n    %s", got, want)
+	}
+	seen = map[int]bool{}
+	walk(reflect.ValueOf(guard))
+	fields, literals := recordFieldsOfTwoNodes(guard)
+	if literals == 0 || s.next == 0 {
+		t.Errorf("the guard holds %d record literals and the builder has minted %d tokens, want the index's literal in tokens of the builder", literals, s.next)
+	}
+	for _, field := range fields {
+		t.Errorf("a record literal of the guard holds two nodes for its field %s: the checker reads the one the builder did not write", field)
+	}
+}
+
+// recordFieldsOfTwoNodes are the fields of the record literals under a
+// node whose value is one node in the order of the fields and another in
+// the map by name, and the number of record literals it found.
+func recordFieldsOfTwoNodes(node ast.Node) (fields []string, literals int) {
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			if literal, isRecord := v.Interface().(*ast.RecordLiteral); isRecord {
+				literals++
+				for _, field := range literal.FieldOrder {
+					if mapped, held := literal.Fields[field.Name]; held && mapped != field.Value {
+						fields = append(fields, field.Name)
+					}
+				}
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	if node != nil {
+		walk(reflect.ValueOf(node))
+	}
+	return fields, literals
+}
+
+// What runs more than once is read twice, and an index in it that no
+// bound can say is refused once: the first reading is for what a turn
+// stores and assigns, and what else it finds is the second's to say
+// (effectReader.twice).
+func TestAnIndexThatIsReadTwiceIsRefusedOnce(t *testing.T) {
+	for _, line := range []string{
+		"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.pos = 3; data.cells[data.pos] = 1; i = i + 1 } }",
+		"set(to: u32): Idle -> Idle then { data.pos = forall (k: u8) { data.cells[u32(k)] == 0 } ? 1 | 0 }",
+	} {
+		source := "Gate: protocol = {\n  data { pos: u32, cells: [4]u32 }\n  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }\n  initial Idle\n  " + line + "\n}\n"
+		tree, err := New().WithSource("p.oak", source).Parse().Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var told []string
+		analyzeProtocolDecls(Protocols(tree)[0], ProtocolDeclarationsOf(tree.Root), func(code string, node ast.Node, format string, args ...interface{}) {
+			told = append(told, fmt.Sprintf(format, args...))
+		})
+		if len(told) != 1 || !strings.Contains(told[0], "the index") {
+			t.Errorf("%s\nis refused %d times, want once, for its index:\n    %s", line, len(told), strings.Join(told, "\n    "))
+		}
+	}
 }
 
 // The reader of an effect reads every index of the effect: each index
@@ -1221,7 +1341,7 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 	} {
 		sources[name] = grid + line + "\n}\n"
 	}
-	effects, indexes, guards := 0, 0, 0
+	effects, indexes, guards, records := 0, 0, 0, 0
 	// held are the kinds of node the effects of the test hold.
 	held := map[reflect.Type]bool{}
 	for name, source := range sources {
@@ -1258,6 +1378,23 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 				effects++
 				effectKindsOf(reflect.ValueOf(line.Effects), held)
 				reading := m.readEffect(newSynth("reader", nil), line)
+				// What the reader hands on holds one node for the value
+				// of a record literal's field: a bound is written from an
+				// index, and the module from the value of a store.
+				handed := []ast.Expression{}
+				for _, use := range reading.indexes {
+					handed = append(handed, use.index)
+				}
+				for _, store := range reading.stores {
+					handed = append(handed, store.value)
+				}
+				for _, text := range handed {
+					fields, found := recordFieldsOfTwoNodes(text)
+					records += found
+					for _, field := range fields {
+						t.Errorf("%s: %s, which the reader of the effect of %s hands on, holds two nodes for the field %s of a record literal", name, text.String(), line.Name.Value, field)
+					}
+				}
 				for _, use := range m.dataIndexes(line.Effects) {
 					indexes++
 					if key := use.index.String() + "<" + strconv.FormatInt(use.length, 10); !reading.written[key] {
@@ -1267,8 +1404,8 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 			}
 		}
 	}
-	if effects < 80 || indexes < 100 || guards < 20 {
-		t.Errorf("%d effects with %d indexes and %d indexes of guards were read, want the table's and the places' own", effects, indexes, guards)
+	if effects < 80 || indexes < 100 || guards < 20 || records < 3 {
+		t.Errorf("%d effects with %d indexes and %d indexes of guards were read, and the reader handed on %d record literals, want the table's and the places' own", effects, indexes, guards, records)
 	}
 
 	// The lists against the kinds package ast declares, and against the
