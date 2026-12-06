@@ -102,10 +102,14 @@ func cloneRecordFields(literal *ast.RecordLiteral, copies map[any]reflect.Value)
 
 // replacedInTheMap makes the ordered place of a field hold the node the
 // map holds, where the map has the field and holds another node than the
-// order: the walk that calls it has been through the map and put another
-// value there. It reports whether it did, and the walk then leaves the
-// ordered place alone: the value that stands there now has been walked,
-// and the one that stood there is no longer the field's.
+// order. The walk that calls it has been through the map: it put another
+// value there, or the literal came to it with two nodes for the field, as
+// a copy made outside this package may leave one. Either way the node the
+// map holds is the field's, since the checker reads it, and it has been
+// walked. It reports whether it did, and the walk then leaves the ordered
+// place alone: the value that stood there is no longer the field's. So a
+// literal leaves each of these walks with one node for every field its
+// map has.
 func replacedInTheMap(literal *ast.RecordLiteral, field *ast.RecordField) bool {
 	mapped, held := literal.Fields[field.Name]
 	if !held || mapped == field.Value {
