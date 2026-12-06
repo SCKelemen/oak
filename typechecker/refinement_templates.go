@@ -44,11 +44,14 @@ type refinementTemplateSet struct {
 	late []ast.Statement
 	// handedOn marks the set of a check that reads a program another
 	// check has changed (checked_program.go): the instances it knows are
-	// declared by statements of that program, which declarations holds
-	// by name. named are the ones this check has declared where an
-	// application named them, before it reached their statements
+	// declared by statements of that program.
+	handedOn bool
+	// declarations holds, by name, the declaration of each instance
+	// whose statement stands in the program: the ones the initial pass
+	// found, put where the generic refinement stood, and the ones a check
+	// was handed. named are those of them the check has declared where
+	// an application named them, before it reached their statements
 	// (declareWhereNamed).
-	handedOn     bool
 	declarations map[string]*ast.ADTType
 	named        map[string]bool
 }
@@ -62,9 +65,11 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 	set := tc.refinementTemplateSet
 	if set == nil {
 		set = &refinementTemplateSet{
-			templates: map[string]*ast.ADTType{},
-			instances: map[string][]*ast.ADTType{},
-			seen:      map[string]bool{},
+			templates:    map[string]*ast.ADTType{},
+			instances:    map[string][]*ast.ADTType{},
+			seen:         map[string]bool{},
+			declarations: map[string]*ast.ADTType{},
+			named:        map[string]bool{},
 		}
 	}
 	declared := 0
@@ -367,6 +372,13 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 		}
 		set.seen[mangled] = true
 		set.instances[name] = append(set.instances[name], specialized)
+		if !set.live {
+			// Found by the initial pass: its statement stands in the
+			// program where the generic refinement stood, and is checked
+			// there, or where an application names it first
+			// (declareWhereNamed).
+			set.declarations[mangled] = specialized
+		}
 		if set.live {
 			// Found after the initial pass: register the declaration now,
 			// under the global scope, and append it to the program later.
@@ -386,20 +398,30 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 // declareWhereNamed checks the declaration of an instance where an
 // application names it, when the check has not reached that declaration.
 //
-// A check that makes an instance after its first pass declares it at
-// once, where the application stands, and appends the declaration to the
-// program when it is done (refinementApplication). A check of the tree
-// that check left is handed the instance as made (checked_program.go) and
-// finds its declaration among the statements, at the end: below every
-// declaration of a type that names it. A record or a sum whose field or
-// payload is an instance of a generic record, `Holder: type = struct {
-// inner: Table[41] }`, is instantiated where it is declared, and its
-// `Under[41]` is read before the statement that declares `Under_41` is
-// reached. Read by its name alone there, the instance was a type that
-// nothing had declared yet, and a read of the field, `u64(h.inner.slot)`,
-// was refused by the second check in a program the first accepts.
+// The order of a package's declarations is free
+// (docs/spec/83-modules.md section 2), and an instance is declared by a
+// statement that stands somewhere in the program: where the generic
+// refinement stood, for an instance the initial pass found, and at the
+// end, for one a check made after it and a later check was handed
+// (checked_program.go). Type declarations are checked in the order of the
+// declared names they write (orderTypeDeclarations), and the field of a
+// generic record, `slot: Under[M]`, writes none: nothing puts the
+// statement of `Under_41` before a declaration that stores `Table[41]`.
+// A record or a sum whose field, payload or element is such an instance,
+// `Holder: type = struct { inner: Table[41] }`, instantiates the record
+// where it is checked, and reads `Under[41]` there.
+//
+// Read by its name alone there, the instance was a type that nothing had
+// declared yet, and stayed one in the field for the rest of the check: a
+// name kept that way is resolved later for a record alone
+// (forward_records.go). Every use of the field was then refused, in a
+// program that is accepted with the refinement declared first, and a
+// package was accepted or refused by the names of its files. An instance
+// the check makes itself after the initial pass it declares at once
+// (refinementApplication); this is the same step for an instance whose
+// statement it has not reached.
 func (tc *TypeChecker) declareWhereNamed(mangled string, set *refinementTemplateSet) {
-	if !set.handedOn || set.named[mangled] || tc.refinements[mangled] != nil {
+	if !set.live || set.named[mangled] || tc.refinements[mangled] != nil {
 		return
 	}
 	declaration := set.declarations[mangled]
