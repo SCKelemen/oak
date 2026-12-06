@@ -158,6 +158,8 @@ var notOneProgram = map[string]string{
 	"post-review/d34-a-name-that-reads-like-an-escape.oak":      "the case is about the C spelling of its value's own name",
 	"post-review/d41-derived-helper-beside-a-binding.oak":       "a derived helper renames its parameter out of the way of a declaration of the parameter's name, which the renamed case does not have",
 	"verify-backends/cp/u3.oak":                                 "the type's name is the customary spelling of an instance, which the case is about",
+
+	"post-review/d93-name-of-the-literals-kernel-declared-by-the-program.oak": "the type's name is one the kernel of a literals declaration declares (docs/spec/113-literals.md section 1), and the case is refused for it (OAK-M0304); under any other name the program declares nothing the kernel does",
 }
 
 // languageKnows are the names of types the language itself asks for by
