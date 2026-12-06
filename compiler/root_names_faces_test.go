@@ -237,6 +237,70 @@ func TestTheRootIsRefusedForItsOwnDeclarationAsItWas(t *testing.T) {
 	}
 }
 
+// A diagnostic that prints two different types under one spelling says
+// which is which (typechecker, spellTypes), and it compares the spellings
+// as the program wrote them: a type the root declares under a name it
+// gives up stands under an internal spelling, and beside the builtin of
+// its name the two were printed alike. The comparison as written holds
+// for every name, and so one line is told to a program that declares no
+// name the language means: an identifier of a package that is spelled
+// like a member of the root stands under a spelling of the compiler's
+// too (compiler/modules.go, outOfPackageName), and where its type and
+// the root's are printed together the line says that the package's name
+// has no declaration. With the comparison on the names the compiler
+// holds, the line was "argument 1: expected Cmd, got Cmd".
+var rootNamesToldApart = []struct {
+	name, source, line string
+	// loaded says the program has a package besides the root, a module
+	// nested in its file: a source compiled without the loader has none
+	// (OAK-M0119), and the program is read as a module alone.
+	loaded bool
+}{
+	{
+		name:   "a nested module that writes the root's type without declaring it",
+		source: "module m {\n  pub first: (v: Cmd): u8 = v.slot\n}\nCmd: type = struct { slot: u8, on: Bool }\nmain: (): i32 = i32(m.first(Cmd { slot: u8(42), on: true }))\n",
+		line:   "argument 1: expected Cmd (Cmd is a type name with no declaration), got Cmd",
+		loaded: true,
+	},
+	{
+		name:   "a value of the root's refinement under a builtin type's name where the builtin is expected",
+		source: "u8: type = u16 where value < 300\n\ntake: (x: u8): u32 = u32(x)\n\nmain: (): i32 = i32_bits_u32(take(u8(257)))\n",
+		line:   "argument 1: expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)",
+	},
+}
+
+// TestTwoTypesUnderOneSpellingAreToldApart holds each program, as a
+// module and, where it has no other package, as a source compiled
+// without the loader, to its refusal and to the line that tells the two
+// types apart.
+func TestTwoTypesUnderOneSpellingAreToldApart(t *testing.T) {
+	for _, program := range rootNamesToldApart {
+		program := program
+		t.Run(strings.ReplaceAll(program.name, " ", "_"), func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + program.source} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			forms := map[string]compiler.Compilation{"a module": compiler.New().WithPackageDir(dir)}
+			if !program.loaded {
+				forms["a source alone"] = compiler.New().WithSource("main.oak", program.source)
+			}
+			for form, compilation := range forms {
+				_, err := compilation.WithCodegenChecks().SemanticModel().Get()
+				if err == nil {
+					t.Errorf("%s: accepted, and the program passes a value of one type where another of its spelling is expected", form)
+					continue
+				}
+				if !strings.Contains(err.Error(), program.line) {
+					t.Errorf("%s: the refusal does not say %q\n%v", form, program.line, err)
+				}
+			}
+		})
+	}
+}
+
 // A refinement written over the builtin type of its own name is refused
 // where it stands (OAK-T0902), and nothing is constructed under the
 // name: a call of it is the builtin's conversion, as beside any type
