@@ -198,6 +198,12 @@ type Compilation struct {
 	// (compiler/rewritten_types.go), so that a test can show what the
 	// check of the rewritten program then finds. Never set by a command.
 	rewritesUnheld bool
+	// checkedAgain makes a build check the program again, as it does
+	// after a rewrite, whether or not a rule rewrote anything, and is
+	// handed the tree and the two checkers once the second has accepted
+	// its copy. A test holds every program it has to that check with it
+	// (compiler/checked_again_test.go). Never set by a command.
+	checkedAgain func(program *ast.Program, first, second *typechecker.TypeChecker)
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -939,20 +945,23 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Optimize)
 			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld)
-			if len(post.Remarks) != 0 {
-				// A canonical rewrite also requires fresh loan checking.
-				sourceCheck.unchanged = nil
+			if len(post.Remarks) != 0 || comp.checkedAgain != nil {
+				if len(post.Remarks) != 0 {
+					// A canonical rewrite also requires fresh loan checking.
+					sourceCheck.unchanged = nil
+				}
 				candidate, ok := cloneSyntax(reflect.ValueOf(tree.Root)).Interface().(*ast.Program)
 				if !ok || candidate == nil {
 					return nil, fmt.Errorf("compiler: cannot clone the post-specialization optimization candidate")
 				}
 				addPostSpecializationValidationTypes(candidate, tc)
 				checked := newTypeChecker()
-				// The first checker rewrote size_of[T]() to its plain spelling
-				// with the query recorded by position; the validating checker
-				// reads the same positions.
-				checked.AdoptLayoutQueries(tc)
-				checked.AdoptSpecializationNames(tc)
+				// The first checker took declarations out of the tree and
+				// respelled nodes of it (size_of[T]() to its plain spelling,
+				// a generic refinement to its instances): the validating
+				// checker is told what the tree no longer says, in one
+				// place (typechecker/checked_program.go).
+				checked.AdoptCheckedProgram(tc)
 				checkTypes(checked, candidate)
 				// The program was accepted before the rewrites: a check
 				// that refuses the rewritten one, or types a rewritten
@@ -960,6 +969,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				// the compilation stops there as the compiler's own
 				// failure (compiler/rewritten_types.go).
 				rewritten.hold(tc, checked, comp.names)
+				if comp.checkedAgain != nil {
+					comp.checkedAgain(tree.Root, tc, checked)
+				}
 				optimizations = mergeOptimizationReports(optimizations, post)
 			}
 		}

@@ -70,7 +70,16 @@ func redeclarationDiagnostics(root *ast.Program, file string) []*diagnostic.Diag
 	}
 	var diagnostics []*diagnostic.Diagnostic
 	names := declaredNames{}
+	tests := declaredNames{}
 	for _, stmt := range root.Statements {
+		// A concurrent test is declared once in a package, under its own
+		// name (collectDeclarations).
+		if test, concurrent := stmt.(*ast.ConcurrentDeclaration); concurrent && test.Name != nil {
+			if prior, redeclared := tests.declare(test.Name.Value, modules.KindType, file); redeclared {
+				diagnostics = append(diagnostics, redeclaration(stmt, file, test.Name.Value, prior))
+			}
+			continue
+		}
 		name, kind, _, _, _ := declarationMember(stmt)
 		if name == "" {
 			continue
