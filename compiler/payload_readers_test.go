@@ -126,6 +126,7 @@ var payloadReaders = map[string]struct {
 
 	// What is handed the declaration of an instance and reads no other.
 	"nativegen: generator.adtLayoutOf": {readerPairsNothing, "refuses a declaration with parameters"},
+	"asm: oakLowering.unitGuard":       {readerPairsNothing, "a refinement's base and predicate in a unit; a declaration with parameters has no guard there"},
 	"prove: declarationsOf":            {readerPairsNothing, "skips a declaration with parameters; instances are ProofSpecializations'"},
 	"prove: enumDomains":               {readerPairsNothing, "skips a declaration with parameters"},
 

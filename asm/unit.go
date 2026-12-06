@@ -249,7 +249,13 @@ func TypeApplicationName(expr ast.Expression) (string, bool) {
 func typeArgumentAtom(expr ast.Expression) (string, bool) {
 	switch t := expr.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value), true
+		// The checker's spelling, not a copy of it: a literal from 2^63
+		// to 2^64-1 holds its bit pattern in a signed field (ast
+		// IntegerLiteral.Wide), and printed as that field
+		// `Tag[18446744073709551615]` was `Tag_-1`, a name no
+		// declaration has (docs/spec/94-assembler.md §9, "The name of
+		// an instance at a wide value").
+		return typechecker.ValueArgumentAtom(t), true
 	case *ast.Identifier:
 		if t.Value == "" || t.Value == "*" {
 			return "", false
