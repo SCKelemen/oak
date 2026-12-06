@@ -290,23 +290,25 @@ func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.I
 			// subscript of a value (`size_of[1]`). Read as a query's,
 			// each was refused in a package, and under a cast's name,
 			// which the root gives up, in one file too.
-			query, applied := calleeHead(node)
-			if !applied || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
+			//
+			// And a query is written with ONE bracket: the checker reads
+			// none through two, where `size_of[u8, i64](r, 0)` calls a
+			// generic function of two type parameters declared under the
+			// name and `size_of[0][0](x)` an element of a value. The
+			// root's own walk asks the same of its functions under a
+			// query's name (shadowLayoutNamedFunctions).
+			application, isApplication := node.Function.(*ast.IndexExpression)
+			if !isApplication || application == nil || application.Dot {
+				return
+			}
+			query, isName := application.Left.(*ast.Identifier)
+			if !isName || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
 				return
 			}
 			r.queries[query] = true
-			// The bracket that stands next to the name.
-			for head := node.Function; ; {
-				application, isApplication := head.(*ast.IndexExpression)
-				if !isApplication || application == nil || application.Dot {
-					break
-				}
-				if application.Left == ast.Expression(query) {
-					if argument, isArgument := application.Index.(*ast.Identifier); isArgument && argument != nil {
-						r.queried[argument] = true
-					}
-				}
-				head = application.Left
+			// The bracket holds a type.
+			if argument, isArgument := application.Index.(*ast.Identifier); isArgument && argument != nil {
+				r.queried[argument] = true
 			}
 		}
 	}}).walk(reflect.ValueOf(file), false)
