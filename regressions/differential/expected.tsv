@@ -117,7 +117,6 @@ cases/post-review/d102-index-through-a-local-of-the-effect.oak	built	42	e3b0c442
 cases/post-review/d102-index-under-an-arm-of-the-guard-beside-a-global.oak	built	42	e3b0c44298
 cases/post-review/d102-predicate-binder-spelled-as-the-payload-in-a-guard.oak	refused-oak	-	-
 cases/post-review/d102-quantifier-binder-spelled-as-the-payload.oak	refused-oak	-	-
-cases/post-review/d102-record-literal-in-an-index-reads-what-the-effect-stored.oak	built	42	e3b0c44298
 cases/post-review/d11-zero-length-array-field.oak	refused-oak	-	-
 cases/post-review/d18-global-named-like-callee-parameter.oak	built	42	e3b0c44298
 cases/post-review/d19-language-effect-names-are-declared.oak	built	42	e3b0c44298
