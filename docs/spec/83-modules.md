@@ -555,7 +555,11 @@ construction a call is, and the builtin's beside any other declaration.
 The name of a record literal, of a variant's type and of a pattern's
 type, the base of an application, a subscript and the name read as a
 value are the declaration. A type parameter under the name is the
-parameter in its function, and a binder of the root's own text under
+parameter in every use inside the declaration that has it
+(`20-types.md` §11.0b), a callee, a value and the name of a record
+literal among them, and none of those names the root's declaration: in
+`g[len]: (x: len): u32 { len(xs) }` beside a record `len` of the root,
+the instance at `u16` calls `u16`. A binder of the root's own text under
 the name is what it was: refused beside a record, a refinement or a
 binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
@@ -577,10 +581,12 @@ argument is a value (`offset_of[0][0](u8)`, of a local `offset_of` that
 has elements, passes the binding). The custody state of an owned buffer,
 `S` in `Buffer[T, S]`, is a marker of another kind: the checker looks it
 up among the declarations in scope and refuses a state that names a
-record or a refinement (`92-ffi.md` §2.8.5). It follows the root's
-declaration, under a builtin type's name too, where it stands as an
-argument of a type application: `Buffer[f32, u8]` beside a record `u8`
-of the root is refused for the state.
+record or a refinement (`92-ffi.md` §2.8.5). It keeps its spelling as
+a label does, and the look-up asks for the root's declaration of the
+spelling under its internal name as well, under a builtin type's name
+too, where the state stands as an argument of a type application:
+`Buffer[f32, u8]` beside a record `u8` of the root is refused for the
+state.
 
 A generic refinement (`20-types.md` §12.1) is found by the spelling of
 its applications before any call is read, and that pass reads the

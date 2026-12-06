@@ -1512,6 +1512,23 @@ func (in *inliner) resultName() string {
 	return inlinePrefix + strconv.Itoa(in.counter) + "_r"
 }
 
+// inlinedBinder is the name an expansion gives a binder of the helper: the
+// segment of the expansion (its prefix, then `l_` for a local and `q_` for
+// the binder of a quantifier) and the name the program wrote. A binder of
+// the root's own text that is spelled like a declaration the root gave up
+// carries that declaration's internal spelling (ast.GivenUpName,
+// compiler/builtin_shadow.go), which no emitted text holds: made from it,
+// the copied local of `len: u32 = 40` beside a sum type `len` of the root
+// was `__inl1_l_0own_len` in the C of a build, where the same program had
+// `__inl1_l_len`. One written name has one spelling in the root's text,
+// so the names of two binders stay apart.
+func inlinedBinder(segment, name string) string {
+	if written, givenUp := ast.GivenUp(name); givenUp {
+		name = written
+	}
+	return segment + name
+}
+
 // inlinePrefix begins every name an expansion makes: `__inl`, the number
 // of the expansion and `_`, then `l_` and the helper's name for one of its
 // locals, `q_` and the name for a binder of a quantifier, `arg` and an
@@ -1706,9 +1723,9 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		x.seams = append(x.seams, inlineSeam{param: i, node: arg, held: true})
 	}
 	for name := range cand.declared {
-		rename[name] = prefix + "l_" + name
+		rename[name] = inlinedBinder(prefix+"l_", name)
 		if typ := cand.types[name]; typ != nil {
-			scope.types[prefix+"l_"+name] = typ
+			scope.types[inlinedBinder(prefix+"l_", name)] = typ
 		}
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
@@ -1738,7 +1755,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	stmts = append(stmts, bodyStmts...)
 	for name := range cand.declared {
-		scope.declared[prefix+"l_"+name] = true
+		scope.declared[inlinedBinder(prefix+"l_", name)] = true
 	}
 	x.stmts, x.tail = stmts, tail
 	return x, true
@@ -2272,7 +2289,7 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, ke
 			nested := prefix + "q_"
 			for _, binder := range n.Binders {
 				from := binder.Name.Value
-				to := nested + from
+				to := inlinedBinder(nested, from)
 				inner[from] = to
 				binder.Name.Value, binder.Name.Token.Literal = to, to
 			}

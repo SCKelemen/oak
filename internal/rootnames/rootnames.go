@@ -587,8 +587,16 @@ func place(where, declared, text, argument string) map[string]string {
 const InRoot = "the-root-itself"
 
 // ownText is a root that declares something and whose own text writes a
-// name.
+// name. The function run is private there, a helper of main: a build
+// copies a private helper into its caller and names what it copies
+// (docs/spec/90-backend.md section 12), so the emitted C of the row is
+// what a build writes of the text, the names of an expansion among it. A
+// local of the root's text under a name the root gives up carries the
+// declaration's internal spelling, and the copy of it was
+// `__inl1_l_0own_len` in the C while every row called a function the
+// build does not copy.
 func ownText(declared, text string) map[string]string {
+	text = strings.Replace(text, "pub run: (): u32", "run: (): u32", 1)
 	return map[string]string{"oak.mod": Manifest, "main.oak": "package main\n\n" + declared + "\n" + text + "\n" + rootOf("run()")}
 }
 
@@ -1408,7 +1416,14 @@ func labelRows() []Row {
 				continue
 			}
 			own(name, d, "the-field-of-an-offset-query", field(name), field(name))
-			own(name, d, "the-custody-state-of-a-buffer", custody(name), custody(OwnName))
+			// A name the checker's first scope holds for itself (`byte`)
+			// is a declared type to the look-up whatever the root
+			// declares: the twin's state is spelled the same.
+			state := OwnName
+			if typechecker.ScopeAlias(name) {
+				state = name
+			}
+			own(name, d, "the-custody-state-of-a-buffer", custody(name), custody(state))
 			// A state is spelled with an initial capital, and a
 			// transition without one.
 			if first := name[0]; first >= 'A' && first <= 'Z' {
@@ -1423,6 +1438,59 @@ func labelRows() []Row {
 	}
 	for _, name := range CalledBuiltinNames() {
 		write(name, everyDeclaration())
+	}
+	// A type parameter of the name: inside the declaration that has it,
+	// the name is the parameter in every use (docs/spec/20-types.md
+	// section 11.0b), a callee, a value and the name of a record literal
+	// among them, and an instance replaces each with the argument. None
+	// of them names the root's declaration. The twin's parameter is
+	// spelled like the twin's declaration, as the row's is like the
+	// row's: before a dot and a variant of the root's sum type the form
+	// is read as that variant before any instance is made, and the
+	// instance then says that its argument is no sum type.
+	parameterUses := []struct{ use, text string }{
+		{"a-type-parameter-called", block("g[%N]: (x: u32): u32", "y := %N(x)", "u32(y) + 35") + "\npub run: (): u32 = g[u32](7)\n"},
+		{"a-type-parameter-called-with-what-the-builtin-takes", block("g[%N]: (x: %N): u32", "xs: [3]u32 = [40, 1, 1]", "%N(xs) + 39") + "\npub run: (): u32 = g[u32](7)\n"},
+		{"a-type-parameter-read-as-a-value", "g[%N]: (x: u32): u32 = %N + 35\npub run: (): u32 = g[u32](7)\n"},
+		{"a-type-parameter-in-a-record-literal", block("g[%N]: (x: u32): u32", "p := %N { v: true }", "42") + "\npub run: (): u32 = g[u32](7)\n"},
+		{"a-type-parameter-before-a-dot", block("g[%N]: (x: u32): u32", "f := %N.Left(x)", "42") + "\npub run: (): u32 = g[u32](7)\n"},
+		{"a-type-parameter-never-instantiated", block("g[%N]: (x: u32): u32", "y := %N(x)", "p := %N { v: true }", "%N + 35") + "\npub run: (): u32 = 42\n"},
+	}
+	// The payload of a sum type that applies a record to a parameter
+	// spelled like a type in scope is refused (section 11.0b): there the
+	// parameter is told from the root's type by nothing, and the twin's
+	// parameter is spelled like the twin's type.
+	ambiguous := "Box[T]: type = struct { held: T }\nPlain[%D, B]: type = Hold: Box[%D] | Other: B\npub run: (): u32 = 42\n"
+	for _, d := range append(append([]declaration{}, typeDeclarations...), valueDeclarations[0]) {
+		if d.guard {
+			continue
+		}
+		names := append(BuiltinNames(), CalledBuiltinNames()...)
+		for _, name := range names {
+			for _, u := range parameterUses {
+				own(name, d, u.use, strings.ReplaceAll(u.text, "%N", name), strings.ReplaceAll(u.text, "%N", OwnName))
+			}
+			if !typechecker.BuiltinType(name) && d.kind != "binding" {
+				own(name, d, "a-type-parameter-under-a-record-in-a-payload", strings.ReplaceAll(ambiguous, "%D", name), strings.ReplaceAll(ambiguous, "%D", OwnName))
+			}
+		}
+	}
+	// The declaration's own name after a dot, `%D.%D(42)`, is the variant
+	// of a type that is another type (ownVariant; the rows of Rows). The
+	// form is read as a variant beside every declaration whose one
+	// variant stands under its name, a record and a refinement among
+	// them, and is then refused, since such a type is no sum type: the
+	// twin is told the same of the name of its own.
+	for _, d := range append(append([]declaration{}, typeDeclarations...), genericRecord, genericRefinement) {
+		if d.guard || d.kind == anotherType.kind {
+			continue
+		}
+		for _, b := range builtins {
+			own(b.name, d, "its-own-name-after-a-dot", ownVariant(b.name), ownVariant(OwnName))
+		}
+		for _, name := range CalledBuiltinNames() {
+			own(name, d, "its-own-name-after-a-dot", ownVariant(name), ownVariant(OwnName))
+		}
 	}
 	return rows
 }

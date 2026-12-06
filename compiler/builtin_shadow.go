@@ -151,12 +151,10 @@ type rootReading struct {
 	// queries are the callees of a layout query and of a reinterpreting
 	// cast: the name before the bracket of the call.
 	queries map[*ast.Identifier]bool
-	// parameters are the identifiers that declare a type parameter.
+	// parameters are the identifiers that are a type parameter: the one
+	// that declares it, and every identifier of its spelling inside the
+	// declaration that has it.
 	parameters map[*ast.Identifier]bool
-	// states are the custody states of owned buffers, `S` in
-	// Buffer[T, S]: a marker that the checker looks up among the
-	// declarations in scope (unscopedNames, custodyState).
-	states map[*ast.Identifier]bool
 }
 
 // noteGivenUp records a declaration of the root that gave its name up.
@@ -197,35 +195,54 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 	r.queried, r.calledByName = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
 	r.queries = map[*ast.Identifier]bool{}
 	r.parameters = map[*ast.Identifier]bool{}
+	// Inside the declaration that has it, the name of a type parameter is
+	// the parameter in every use (docs/spec/20-types.md section 11.0b):
+	// where a type stands, and as a callee, a value, the name of a record
+	// literal, a variant's type and the base of an application. An
+	// instance is the declaration's syntax with each parameter replaced by
+	// its argument, and the replacement asks the parameter's name first:
+	// in `g[len]: (x: len): u32 { len(xs) }` at `u16` the callee is
+	// `u16`. So every identifier of the parameter's spelling inside the
+	// declaration keeps the spelling the program wrote, and none of them
+	// names the root's declaration. Read each by its own place, the
+	// callee kept the builtin's spelling beside a parameter that took
+	// the root's, the name of a record literal and a value took the
+	// root's beside a parameter that kept the builtin type's, and an
+	// instance read another program than one file: accepted where one
+	// file is refused, and refused where it builds.
+	//
+	// A value parameter is a value of its function (`[N: u32]`), and a
+	// binder like any other.
 	syntaxStructs(reflect.ValueOf(file), func(node reflect.Value) {
-		if node.Type() != typeParameterType {
+		switch node.Type() {
+		case functionStmtType, adtTypeType, interfaceDeclType:
+		default:
 			return
 		}
-		// A value parameter is a value of its function (`[N: u32]`), and
-		// a binder like any other.
-		if kind, isName := node.FieldByName("Constraint").Interface().(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
-			return
-		}
-		// Under a builtin type's name the parameter's uses stand where a
-		// type stands and keep their spelling, so its declaration keeps
-		// it. Under any other name the root gave up, the name of a
-		// builtin that is called, the uses are renamed with the root's
-		// declaration, and so is the parameter, like any binder of the
-		// name: `first[len]: (v: len): len` beside a type `len` of the
-		// root stays a function of its own parameter.
-		if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil && typechecker.BuiltinType(name.Value) {
-			r.parameters[name] = true
-		}
-	})
-	r.states = map[*ast.Identifier]bool{}
-	(&syntaxVisitor{expr: func(slot reflect.Value) {
-		if expression, isExpression := slot.Interface().(ast.Expression); isExpression {
-			for _, unscoped := range unscopedNames(expression) {
-				if unscoped.form == custodyState {
-					r.states[unscoped.id] = true
-				}
+		parameters, _ := node.FieldByName("TypeParams").Interface().([]*ast.TypeParameter)
+		var names map[string]bool
+		for _, parameter := range parameters {
+			if parameter == nil || parameter.Name == nil || !r.gaveUp(parameter.Name.Value) {
+				continue
 			}
+			if kind, isName := parameter.Constraint.(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
+				continue
+			}
+			if names == nil {
+				names = map[string]bool{}
+			}
+			names[parameter.Name.Value] = true
 		}
+		if names == nil || !node.CanAddr() {
+			return
+		}
+		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+			if !label && names[id.Value] {
+				r.parameters[id] = true
+			}
+		}}).walk(node.Addr(), false)
+	})
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
 		switch node := slot.Interface().(type) {
 		case *ast.InvocationExpression:
 			if node == nil {
@@ -291,15 +308,6 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 //     beside a value. A builtin type without a constructor (`Bool`,
 //     `never`, `any`) is not called: the name is looked up, and finds the
 //     declaration;
-//   - the custody state of an owned buffer, `S` in Buffer[T, S], is a
-//     marker that the checker looks up among the declarations in scope,
-//     to refuse a state that names one (docs/spec/92-ffi.md section
-//     2.8.5). So it is the declaration, under a builtin type's name
-//     too, where it stands as an argument of a type application: read
-//     as a type written alone it kept the builtin's spelling, the
-//     look-up missed the root's declaration, and `Buffer[f32, u8]`
-//     beside a record `u8` of the root was accepted where one file is
-//     refused;
 //   - everywhere else it is the declaration: the name of a record
 //     literal, of a variant's type and of a pattern's type, the base of
 //     an application, and the name read as a value. A binder of the
@@ -310,16 +318,11 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 // asked about: no walk gives it another spelling.
 func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 	name := id.Value
-	// A type parameter under the name is the parameter in its function,
-	// where a type stands and where the name is called: its declaration
-	// keeps the spelling those keep.
+	// A type parameter under the name is the parameter in every use
+	// inside the declaration that has it, and keeps the spelling the
+	// program wrote (read).
 	if r.parameters[id] {
 		return true
-	}
-	// The custody state of an owned buffer is looked up among the
-	// declarations, and names the root's.
-	if r.states[id] {
-		return false
 	}
 	// The callee of a layout query and of a reinterpreting cast, the
 	// name before the bracket of the call, is the query's and the cast's
@@ -360,6 +363,10 @@ func callReadAsTheBuiltins(name string) bool {
 	return typechecker.ConstructorTypeName(name) || typechecker.CallBuiltinName(name)
 }
 
+// interfaceDeclType is the node of an interface declaration, which may
+// have type parameters as a function and a type do.
+var interfaceDeclType = reflect.TypeOf(ast.InterfaceType{})
+
 // labelsOf are the identifiers under a syntax that are a label and no name
 // in scope (unscopedNames): the field an offset_of query names, and the
 // names a protocol declaration gives its own vocabulary, a transition, a
@@ -380,14 +387,22 @@ func callReadAsTheBuiltins(name string) bool {
 // `Bool` lost its capital. Each walk asks this set and leaves its
 // identifiers as they are written.
 //
-// The custody state of an owned buffer is not in the set: the checker
-// looks it up among the declarations (rootReading.meansTheLanguage).
+// The custody state of an owned buffer, `S` in Buffer[T, S], is a marker
+// and keeps its spelling too. The checker looks it up among the
+// declarations in scope, to refuse a state that names a record or a
+// refinement (docs/spec/92-ffi.md section 2.8.5), and asks for the root's
+// declaration of the spelling under its internal name as well
+// (typechecker, the resolver of Buffer). Renamed with a declaration under
+// a called builtin's name it found the declaration and nothing else; read
+// as a type written alone under a builtin type's name it missed the
+// root's, and `Buffer[f32, u8]` beside a record `u8` of the root was
+// accepted where one file is refused.
 func labelsOf(syntax reflect.Value) map[*ast.Identifier]bool {
 	labels := map[*ast.Identifier]bool{}
 	note := func(names []unscopedName) {
 		for _, unscoped := range names {
 			switch unscoped.form {
-			case offsetOfField, protocolTransition, protocolState, protocolFact:
+			case offsetOfField, custodyState, protocolTransition, protocolState, protocolFact:
 				labels[unscoped.id] = true
 			}
 		}

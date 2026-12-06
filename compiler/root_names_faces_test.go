@@ -635,6 +635,10 @@ var rootNamesLabels = []struct {
 		"u8: type = struct { v: Bool }\nsubmit: (b: Buffer[f32, Host]): Buffer[f32, u8] = c.extern(\"mlrt_submit\")\ncomplete: (b: Buffer[f32, u8]): Buffer[f32, Host] = c.extern(\"mlrt_complete\")\n\npub run: (): u32 = 42\n",
 		[]string{"OAK-T0000", "Buffer[T, u8]: the custody state names a state, not the declared type u8"},
 		"accepted, 42"},
+	{"the name of a record after a dot and itself, called",
+		"len: type = struct { v: Bool }\n\npub run: (): u32 {\n  f := len.len(42)\n  42\n}\n",
+		[]string{"OAK-T1002", "ADT type len not found"},
+		"OAK-T1001, undefined variable: len"},
 	// Open, and held as it is: a local whose type the checker infers to
 	// be a function's takes its internal name from the checker, which
 	// renames the local's scope itself (typechecker/called_binders.go,
@@ -664,8 +668,104 @@ func TestALabelOfTheRootsTextKeepsItsSpelling(t *testing.T) {
 			holdRootNamesFace(t, face.source, face.refused, face.was)
 		})
 	}
-	if len(rootNamesLabels) < 14 {
+	if len(rootNamesLabels) < 15 {
 		t.Fatalf("%d faces: the list lost some", len(rootNamesLabels))
+	}
+}
+
+// Inside the declaration that has it, the name of a type parameter is the
+// parameter in every use (docs/spec/20-types.md section 11.0b), and an
+// instance replaces each with the parameter's argument. Beside a
+// declaration of the root under the name, the root's reading took the
+// uses that are no type position one by one: a callee kept the builtin's
+// spelling beside a parameter that took the root's, and the name of a
+// record literal, of a variant's type and a value took the root's beside
+// a parameter that kept the builtin type's. An instance then read another
+// program than one file reads.
+var rootNamesParameters = []struct {
+	name, source string
+	refused      []string
+	was          string
+}{
+	{"the callee of a type parameter's spelling is replaced with the argument",
+		"len: type = struct { v: Bool }\ng[len]: (x: len): u32 {\n  xs: [3]u32 = [40, 1, 1]\n  len(xs) + 39\n}\n\npub run: (): u32 = g[u16](7)\n",
+		[]string{"OAK-T0000", "primitive constructor u16 requires a primitive integer argument"},
+		"accepted, 42: the callee stayed the builtin's"},
+	{"a call of a type parameter's name converts to the argument",
+		"len: type = struct { v: Bool }\ng[len]: (x: u32): u32 {\n  y := len(x)\n  u32(y) + 35\n}\n\npub run: (): u32 = g[u32](7)\n", nil,
+		"OAK-T0000: the builtin's call of a number"},
+	{"a call of a type parameter spelled Bool converts to the argument",
+		"Bool: type = Left: u32 | Right: u32\ng[Bool]: (x: u32): u32 {\n  y := Bool(x)\n  u32(y) + 35\n}\n\npub run: (): u32 = g[u32](7)\n", nil,
+		"OAK-T1001: the callee named the root's sum type"},
+	{"a value of a type parameter's spelling is the parameter",
+		"u8: u32 = 7\ng[u8]: (x: u32): u32 = u8 + 35\n\npub run: (): u32 = g[u32](7)\n",
+		[]string{"OAK-T1001", "undefined variable: u32"},
+		"accepted, 42: the value read the root's binding"},
+	{"the name of a record literal of a type parameter's spelling is the parameter",
+		"u8: type = struct { v: Bool }\ng[u8]: (x: u32): u32 {\n  p := u8 { v: true }\n  42\n}\n\npub run: (): u32 = g[u32](7)\n",
+		[]string{"OAK-T1002", "type u32 not found"},
+		"accepted, 42: the literal made the root's record"},
+	{"a record applied to a type parameter spelled like the root's type, in a payload",
+		"len: type = struct { v: Bool }\nBox[T]: type = struct { held: T }\nPlain[len, B]: type = Hold: Box[len] | Other: B\n\npub run: (): u32 = 42\n",
+		[]string{"OAK-T1003", "type parameter len cannot be told from the type len that the program declares where the record Box is applied to it"},
+		"the same"},
+	{"a function of its own type parameter beside the root's type of the name",
+		"len: type = struct { v: Bool }\nfirst[len]: (v: len): len = v\n\npub run: (): u32 {\n  p := len { v: true }\n  p.v ? first(u32(42)) | 1\n}\n", nil,
+		"the same"},
+}
+
+// TestATypeParameterIsTheParameterInEveryUse holds each of them, as a
+// module and as a source compiled without the loader.
+func TestATypeParameterIsTheParameterInEveryUse(t *testing.T) {
+	for _, face := range rootNamesParameters {
+		face := face
+		t.Run(strings.ReplaceAll(face.name, " ", "_"), func(t *testing.T) {
+			holdRootNamesFace(t, face.source, face.refused, face.was)
+		})
+	}
+	if len(rootNamesParameters) < 7 {
+		t.Fatalf("%d faces: the list lost some", len(rootNamesParameters))
+	}
+}
+
+// A build copies a private helper into its caller and names the helper's
+// locals in the copy, each from the local's own name
+// (docs/spec/90-backend.md section 12). A local of the root's text that is
+// spelled like a declaration the root gave up is renamed with that
+// declaration, and the copy of `len: u32 = 40` beside a sum type `len`
+// was `__inl1_l_0own_len` in the emitted C, where the same program had
+// `__inl1_l_len`: other bytes than before, and the compiler's spelling in
+// a text it hands out.
+func TestACopiedLocalIsNamedAsTheProgramWroteIt(t *testing.T) {
+	internal := ast.GivenUpName("")
+	for name, declared := range map[string]string{
+		"len":     "len: type = Left: u32 | Right: u32\n",
+		"view_as": "view_as: type = u64\n",
+		"u8":      "u8: type = Left: u32 | Right: u32\n",
+	} {
+		source := declared + "\nrun: (): u32 {\n  " + name + ": u32 = 40\n  " + name + " + 2\n}\n\nmain: (): i32 = i32_bits_u32(run())\n"
+		dir := t.TempDir()
+		for file, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for what, program := range map[string]func() compiler.Compilation{
+			"the module":       func() compiler.Compilation { return compiler.New().WithPackageDir(dir).WithCodegenChecks() },
+			"the source alone": func() compiler.Compilation { return compiler.New().WithSource("main.oak", source).WithCodegenChecks() },
+		} {
+			c, err := program().EmitC().Get()
+			if err != nil {
+				t.Fatalf("%s under %s: no C is emitted\n%v", what, name, err)
+			}
+			if !strings.Contains(c, "_l_"+name+" ") {
+				t.Errorf("%s under %s: the emitted C holds no copied local named from %s: the helper was not copied, or the copy is named otherwise", what, name, name)
+			}
+			if at := strings.Index(c, internal); at >= 0 {
+				from, to := max(at-60, 0), min(at+60, len(c))
+				t.Errorf("%s under %s: the emitted C holds the internal spelling %s: ...%s...", what, name, internal, strings.Join(strings.Fields(c[from:to]), " "))
+			}
+		}
 	}
 }
 
