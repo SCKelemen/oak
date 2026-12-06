@@ -49,7 +49,11 @@ import (
 //     `when data.level < 9 then { data.level = to }` and in
 //     `eventually Idle -> data.level == 9`, which the lowering of the
 //     protocol binds under that spelling in the functions it writes
-//     (protocolDataName, docs/spec/112-protocols.md).
+//     (protocolDataName, docs/spec/112-protocols.md);
+//   - the word `receiver` in the clause of the function a transition
+//     goes `via`, `via Handle.close(consumed receiver)`, which marks the
+//     receiver of a method and is no parameter's name
+//     (docs/spec/112-protocols.md section 5.1).
 //
 // What a pass does with an identifier it is given is the pass's to say,
 // by the form. A label is kept as written. A marker that the checker
@@ -57,7 +61,9 @@ import (
 // declaration, is the custody state: beside a declaration of its
 // spelling in the same package it names that declaration, as it does in
 // one file. The subject of a predicate and the data of a protocol are
-// bound by the compiler for the one declaration and are kept as written.
+// bound by the compiler for the one declaration and are kept as written,
+// and so is the word `receiver`, which the lowering reads by its
+// spelling.
 //
 // Given a declaration's spelling, the callee of a quantifier form is a
 // call of that declaration: a guard `count(data.acks) >= u32(2)` beside a
@@ -103,6 +109,9 @@ const (
 	// protocolData is the data of a protocol in a guard, in an effect and
 	// in a side of a liveness property.
 	protocolData
+	// protocolReceiver is the word `receiver` in the modes and in the
+	// result identity of the function a transition goes `via`.
+	protocolReceiver
 )
 
 // unscopedName is an identifier that is no name in scope, and its form.
@@ -240,6 +249,29 @@ func unscopedNames(node ast.Node) []unscopedName {
 				}
 				if _, isState := livenessState(side); !isState {
 					data.walk(reflect.ValueOf(side), false)
+				}
+			}
+		}
+		// `shut: Open -> Closed via Handle.close(consumed receiver)`: the
+		// word marks the receiver of the method, in a mode and in a
+		// result identity, where the lowering reads it by its spelling
+		// before it looks for a parameter of the name. Any other name
+		// there is a parameter of the function, a binder renamed with
+		// its uses.
+		for _, transition := range n.Transitions {
+			if transition == nil {
+				continue
+			}
+			for _, mode := range transition.Modes {
+				if mode != nil && mode.Name != nil && mode.Name.Value == protocolReceiverWord {
+					add(mode.Name, protocolReceiver)
+				}
+			}
+			if transition.Result != nil {
+				for _, name := range transition.Result.Names {
+					if name != nil && name.Value == protocolReceiverWord {
+						add(name, protocolReceiver)
+					}
 				}
 			}
 		}

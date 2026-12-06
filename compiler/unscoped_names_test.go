@@ -69,3 +69,44 @@ main: (): i32 = 0
 		t.Errorf("the guard after the reading: %s", after)
 	}
 }
+
+// The word `receiver` in the clause of the function a transition goes
+// `via` is told, in a mode and in a result identity; the name of a
+// parameter there is a name and is not.
+func TestTheReceiverOfAViaClauseIsTold(t *testing.T) {
+	const source = `
+Handle: type = Live: u32 | Dead
+fn (h: Handle) peek(): u32 = h ? | .Live(id) => id | .Dead => u32(0)
+fn (h: Handle) close(): () = {}
+merge: (kept: Handle, other: Handle): Handle = kept
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  look: Open -> Open via Handle.peek(borrowed receiver)
+  join: Open -> Open via merge(borrowed kept, consumed other): alias kept
+  shut: Open -> Closed via Handle.close(consumed receiver)
+}
+main: (): i32 = 0
+`
+	tree, err := New().WithSource("lifecycle.oak", source).Parse().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := Protocols(tree)
+	if len(declared) != 1 {
+		t.Fatalf("%d protocols, want 1", len(declared))
+	}
+	var told []string
+	for _, name := range unscopedNames(declared[0]) {
+		switch name.form {
+		case protocolReceiver:
+			told = append(told, name.id.Value)
+		case protocolTransition, protocolState:
+		default:
+			t.Errorf("form %d tells %s", name.form, name.id.Value)
+		}
+	}
+	if got := strings.Join(told, " "); got != "receiver receiver" {
+		t.Errorf("told %q, want the word of the two modes", got)
+	}
+}

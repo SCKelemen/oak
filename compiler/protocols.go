@@ -41,6 +41,16 @@ const (
 // (compiler/unscoped_names.go).
 const protocolDataName = "data"
 
+// protocolReceiverWord marks the receiver of a method in the clause of
+// the function a transition goes `via`, where every other name is a
+// parameter of that function: `via Handle.close(consumed receiver)`
+// (docs/spec/112-protocols.md section 5.1). It is read by its spelling
+// and names nothing in scope: beside a declaration of the program under
+// the spelling it still marks the receiver, and a pass that gives
+// declarations another spelling leaves it as it is written
+// (compiler/unscoped_names.go).
+const protocolReceiverWord = "receiver"
+
 // protocolStep is one step name: its payload (shared by every line naming
 // it) and its (from, to) pairs in declaration order.
 type protocolStep struct {
@@ -1343,7 +1353,7 @@ func (m *protocolMachine) resourceFacts(functions map[string]*ast.FunctionStatem
 				continue
 			}
 			seen[entry.Name.Value] = true
-			if entry.Name.Value == "receiver" {
+			if entry.Name.Value == protocolReceiverWord {
 				if entry.Contract != nil {
 					report(CodeProtocolShape, entry.Name, "transition %s: via %s gives the receiver a callable contract; a receiver carries a mode", t.Name.Value, spelled)
 					ok = false
@@ -1400,7 +1410,7 @@ func (m *protocolMachine) resourceFacts(functions map[string]*ast.FunctionStatem
 			resultOK := true
 			seenOrigin := map[string]bool{}
 			for _, name := range t.Result.Names {
-				if name.Value == "receiver" {
+				if name.Value == protocolReceiverWord {
 					report(CodeProtocolShape, name, "transition %s: via %s: a result identity names explicit parameters; identities over the receiver are not admitted yet", t.Name.Value, spelled)
 					resultOK = false
 					continue
