@@ -1344,9 +1344,12 @@ declaration by name or opens its package.
 | `OAK-T0000` (`static_assert condition must be a compile-time constant`) | `OAK-R0302`, as in one file | a static assertion over such a construction |
 | `OAK-T0000` (`returns [* align 16]u8, but the body yields [*]u8`) | accepted, as in one file | a window of an aligned span from a literal offset written through such a construction |
 | `OAK-T1001` (`undefined variable: value`) | accepted, as in one file | a refinement (`Small: type = u32 where value < 50`) beside a declaration under `value`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `value` |
-| `OAK-T1001` (`undefined variable: data`) | accepted | a protocol with data whose transition reads `data` in a guard or an effect, in a package or a module declared inside a file, beside a declaration of the root under `data` |
+| `OAK-T1001` (`undefined variable: data`) | accepted | a protocol with data whose line reads `data` in a guard, in an effect or in a side of a liveness property, in a package or a module declared inside a file, beside a declaration of the root under `data` |
 | `OAK-T0000` (`offset_of: Rec has no field`) | accepted, as in one file | `offset_of[Rec](count)` beside a declaration under `count`, of its own package or of a name its file imports |
 | `OAK-M0301` (`states are spelled like variants`), `OAK-T1401` (`variant Held not found in ADT GateStep`) | accepted, as in one file | a protocol whose state or transition is spelled like a declaration of its package or like a name its file imports |
+| accepted, with another value: the line calls the declaration | accepted, the quantifier form, as in one file | `count(data.acks) >= u32(2)` in a protocol's guard, effect or liveness side (`all`, `any` and `none` alike) beside a function of the form's spelling, of its own package or of a name its file imports |
+| `OAK-T1202` (`attempting to call non-function type`), `OAK-T1001` | accepted, the quantifier form, as in one file | the same beside a value or a type of the spelling; and, in every package and every module declared inside a file, beside a declaration of the root under it |
+| `OAK-M0301` (`has no Bool field`) | accepted, as in one file | the two-argument form `any(data.peers, acked)` beside a declaration under `acked` |
 
 ### 2026-12-05: a declaration of the root under a builtin's name is the root's
 

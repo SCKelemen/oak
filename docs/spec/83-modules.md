@@ -1431,26 +1431,35 @@ the root's names, because they name nothing in scope: the callee of a call
 the language defines (`len(v)`, a layout query `size_of[T]()`), and the
 custody state of an owned buffer (`92-ffi.md` §2.8.5), which beside a
 member of its own package under the spelling still takes the member's name
-(requests note, D110). Four more keep it beside every declaration, the
+(requests note, D110). Five more keep it beside every declaration, the
 package's own and one it imports by name as well as the root's, as a label
 does in the root's own text (section 3.4; requests note, D103): the field
 an `offset_of[T](field)` query names, where the query is the name before
 one bracket; the names a protocol gives its own vocabulary, a transition
 with the step of a fairness assumption, a state, a fact and its markers
-(`112-protocols.md` §1); the subject of a refinement's predicate, `value`
-in `Small: type = u32 where value < 50`, which the checker binds for the
-predicate (`20-types.md` §12); and the data of a protocol in a
-transition's guard and effects, `data` in
+(`112-protocols.md` §1); the callee of a quantifier form of a protocol's
+line, `count`, `all`, `any` or `none` in a guard, in an effect and in a
+side of a liveness property, which the protocol's lowering reads by its
+spelling, with the field the two-argument form names
+(`any(data.peers, acked)`); the subject of a refinement's predicate,
+`value` in `Small: type = u32 where value < 50`, which the checker binds
+for the predicate (`20-types.md` §12); and the data of a protocol in
+those three places of a line, `data` in
 `when data.level < 9 then { data.level = to }`, which the protocol's
 lowering binds in the functions it writes (`112-protocols.md`). Taken for
 a name, each was given the name of a member of its package under the
 spelling, and stepped aside for a member of the root:
 `offset_of[Rec](count)` beside a package's `count` asked for a field the
 record does not have, a transition `held` beside a member `held` was a
-step under another name, a root with any declaration under `value` refused
-every refinement of every package it imports, and one under `data` every
-protocol with data; given the name of a member `data` of its own package,
-a guard read that member. One file refuses a protocol with data beside a
+step under another name, a guard `count(data.acks) >= u32(2)` beside a
+function `count` of its package called that function, so that the
+program built to another value than the same text in one file, a root
+with any declaration under `value` refused every refinement of every
+package it imports, and one under `data` every protocol with data; given
+the name of a member `data` of its own package, a guard read that member.
+The binder of a quantifier's predicate form
+(`count(data.peers, p, p.acked)`) binds its uses and is renamed with
+them. One file refuses a protocol with data beside a
 declaration under `data`, `state` or `step`, the parameters of the
 functions the lowering writes (`OAK-T1003`); a package does not yet, and
 reads the protocol's data. The name of a builtin type or of a
