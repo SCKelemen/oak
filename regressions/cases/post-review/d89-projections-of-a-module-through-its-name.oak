@@ -1,0 +1,53 @@
+// What a protocol and a `literals` declaration project are members of
+// the package that declares them: "the declaration projects, in the
+// declaring package, with `pub` when the declaration has it"
+// (docs/spec/113-literals.md section 2), and "`pub` on the declaration
+// exports every projection" (docs/spec/112-protocols.md section 2). The
+// module `m` declares two protocols and a literals declaration, all
+// `pub`, and the file names what they project through the module's
+// name: a function, a type, and, in a theorem of its own, the state and
+// the data of a protocol, which makes the theorem an invariant of it
+// (section 4).
+// Found after the review: the projections were made after the module
+// pass under the declaration's source name, so they were members of no
+// package: `m.virtual_irq_legal` was refused, "package main/m has no
+// member virtual_irq_legal" (OAK-M0105), with `pub` as without, and the
+// only way to name a projection of another package was the one the rule
+// forbids, with no qualifier.
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/table/placed/protocol-function.qualified.pub.nested-module
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided bounded
+module m {
+  pub VirtualIrq: protocol = {
+    initial Idle
+    inject: Idle -> Pending
+    eoi: Pending -> Idle
+  }
+
+  pub Http: literals = {
+    "GET ", "PUT ",
+  }
+
+  pub Step: protocol = {
+    data { n: u8 }
+    init { n: u8(0) }
+    initial Run
+    inc: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
+  }
+}
+
+bounded: theorem (s: m.StepState, d: m.StepData) { d.n <= u8(3) }
+
+held: (s: m.VirtualIrqState): i32 = s ? | .Idle => 1 | .Pending => 19
+
+main: (): i32 {
+  text: [8]u8 = [71, 69, 84, 32, 80, 85, 84, 32]
+  moved: m.VirtualIrqState = m.virtual_irq_next(m.virtual_irq_initial(), .Inject)
+  legal: i32 = m.virtual_irq_legal(m.virtual_irq_initial(), .Inject) ? 21 | 7
+  legal + held(moved) + i32(u8_trunc_u32(m.http_count(view(&text))))
+}

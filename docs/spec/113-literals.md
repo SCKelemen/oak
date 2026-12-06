@@ -42,7 +42,10 @@ semantics is every occurrence of every literal.
 ## 2. Projection
 
 The declaration projects, in the declaring package, with `pub` when the
-declaration has it:
+declaration has it. What it projects are members of that package
+(`83-modules.md` §6.1): an importer names an exported one through the
+import's alias (`m.http_count`) or binds it by a selective or an open
+import, and two packages may each declare a set of one name:
 
 | Projected | Meaning |
 | --- | --- |
