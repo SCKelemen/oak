@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // ownTextPath is the module every row of the table below is written in.
@@ -227,6 +229,21 @@ func ownTextRows() []ownTextRow {
 			"LIMIT: u32 = 50\nrun: (): u32 {\n  x := view_as[1, LIMIT](42)\n  u32(x)\n}\n", "OAK-T0602"},
 		{"generic-refinement-of-two-parameters-at-one-argument", "offset_of[A: u32, B: u32]: type = u32 where value < A + B\n", []string{"offset_of"},
 			"run: (): u32 {\n  x := offset_of[50](42)\n  u32(x)\n}\n", "OAK-T0602"},
+		// The subject of a refinement's predicate, `value`, is no name
+		// in scope: the checker binds it for the predicate
+		// (typechecker.RefinementSubject). Beside a member of the package
+		// under that spelling the predicate reads its subject, and every
+		// other text the member (compiler/unscoped_names.go).
+		{"subject-of-a-predicate-beside-a-value", "value: u32 = 7\n", []string{"value"},
+			"Small: type = u32 where value < 50\nrun: (): u32 {\n  x := Small(42)\n  u32(x) + value - 7\n}\n", ""},
+		{"subject-of-a-predicate-beside-a-function", "value: (): u32 = 7\n", []string{"value"},
+			"Small: type = u32 where value < 50\nrun: (): u32 {\n  x := Small(42)\n  u32(x) + value() - 7\n}\n", ""},
+		{"subject-of-a-predicate-beside-a-record", "value: type = struct { v: u32 }\n", []string{"value"},
+			"Small: type = u32 where value < 50\nrun: (): u32 {\n  w: value = value { v: 0 }\n  x := Small(42)\n  u32(x) + w.v\n}\n", ""},
+		{"subject-of-a-predicate-written-twice-beside-a-value", "value: u32 = 7\n", []string{"value"},
+			"Small: type = u32 where value > 5 && value < 50\nrun: (): u32 {\n  x := Small(42)\n  u32(x) + value - 7\n}\n", ""},
+		{"subject-of-a-generic-refinements-predicate-beside-a-value", "value: u32 = 7\n", []string{"value"},
+			"Bounded[N: u32]: type = u32 where value < N\nrun: (): u32 {\n  x := Bounded[50](42)\n  u32(x) + value - 7\n}\n", ""},
 	}
 }
 
@@ -416,4 +433,107 @@ func TestAPackagesOwnTextIsReadAsOneFile(t *testing.T) {
 		}
 	}
 	t.Logf("%d rows in %d placements: %d accepted as one file and %d refused in its words", accepted+refused, len(ownTextPlacements()), accepted, refused)
+}
+
+// ownTextSubjectShapes are programs of more than one package in which one
+// package declares something under `value` and ANOTHER holds a
+// refinement: the spelling of the member is @M@, and the name of the
+// refinement's subject is no declaration of any package. Each gives 42.
+func ownTextSubjectShapes() map[string]map[string]string {
+	const refinement = "Small: type = u32 where value < 50\n"
+	const run = "run: (): u32 {\n  x := Small(42)\n  u32(x)\n}\n"
+	module := "module " + ownTextPath + "\noak 0.1.0\n"
+	library := "package p\n\n" + refinement + "pub " + run
+	imports := func(pkg string) string { return "import(\"" + ownTextPath + "/" + pkg + "\")\n\n" }
+	return map[string]map[string]string{
+		// A root that declares a value, a function and a record under
+		// the spelling, beside a package with a refinement.
+		"root-value-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@ - 7)\n",
+		},
+		"root-function-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: (): u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@() - 7)\n",
+		},
+		"root-record-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: type = struct { v: u32 }\nmain: (): i32 {\n  w: @M@ = @M@ { v: 0 }\n  i32_bits_u32(p.run() + w.v)\n}\n",
+		},
+		// The root's own refinement beside it, constructed from the
+		// root's value: the predicate reads its subject, the argument
+		// the value.
+		"root-value-and-refinement-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nTiny: type = u32 where value < 9\nmain: (): i32 {\n  t := Tiny(@M@)\n  i32_bits_u32(p.run() + u32(t) - 7)\n}\n",
+		},
+		// A generic refinement of the package.
+		"root-value-beside-a-packages-generic-refinement": {
+			"oak.mod":  module,
+			"p/p.oak":  "package p\n\nBounded[N: u32]: type = u32 where value < N\npub run: (): u32 {\n  x := Bounded[50](42)\n  u32(x)\n}\n",
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@ - 7)\n",
+		},
+		// The refinement in a module declared inside the root's file.
+		"root-value-beside-a-nested-module": {
+			"oak.mod":  module,
+			"main.oak": "package main\n\n@M@: u32 = 7\n\nmodule m {\n  " + refinement + "  pub run: (): u32 {\n    x := Small(42)\n    u32(x)\n  }\n}\n\nmain: (): i32 = i32_bits_u32(m.run() + @M@ - 7)\n",
+		},
+		// The refinement two imports away from the root.
+		"root-value-two-imports-away": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "pub run: (): u32 = p.run()\n",
+			"main.oak": "package main\n\n" + imports("q") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(q.run() + @M@ - 7)\n",
+		},
+		// A package that is not the root declares the value; another
+		// holds the refinement.
+		"package-value-beside-another-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "@M@: u32 = 7\npub run: (): u32 = p.run() + @M@ - 7\n",
+			"main.oak": "package main\n\n" + imports("q") + "main: (): i32 = i32_bits_u32(q.run())\n",
+		},
+	}
+}
+
+// TestTheSubjectOfAPredicateIsNoDeclaration holds the subject of a
+// refinement's predicate across packages (library request D103). The
+// checker binds the value a refinement holds for its predicate under the
+// fixed spelling `value` (typechecker.RefinementSubject), and in one file
+// the predicate reads it beside any declaration of that spelling. The
+// walk that gives a package's declarations their internal names took the
+// subject for a name: beside a member `value` of the package it was
+// given the member's name, and beside a member `value` of the ROOT every
+// other package's subject stepped aside for it, so that a root with any
+// declaration under `value` refused every refinement of every package it
+// imports (OAK-T1001, `undefined variable: value`). The subject keeps its
+// spelling (compiler/unscoped_names.go).
+//
+// Each shape is checked with the declaration under `value` and under a
+// name nothing else spells, and both are accepted. The rows of
+// TestAPackagesOwnTextIsReadAsOneFile hold the same beside a member of
+// the refinement's own package, in the five placements.
+func TestTheSubjectOfAPredicateIsNoDeclaration(t *testing.T) {
+	shapes := ownTextSubjectShapes()
+	names := make([]string, 0, len(shapes))
+	for name := range shapes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for _, member := range []string{typechecker.RefinementSubject, "amount"} {
+			dir := t.TempDir()
+			for file, text := range shapes[name] {
+				path := filepath.Join(dir, filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(strings.ReplaceAll(text, "@M@", member)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if verdict := ownTextCheck(dir); verdict != "ok" {
+				t.Errorf("%s, the declaration under %s: %s", name, member, verdict)
+			}
+		}
+	}
+	t.Logf("%d shapes, each with the declaration under %s and under another name: accepted", len(names), typechecker.RefinementSubject)
 }
