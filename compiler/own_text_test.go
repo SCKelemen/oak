@@ -263,6 +263,65 @@ func ownTextRows() []ownTextRow {
 			"Small: type = u32 where value > 5 && value < 50\nrun: (): u32 {\n  x := Small(42)\n  u32(x) + value - 7\n}\n", ""},
 		{"subject-of-a-generic-refinements-predicate-beside-a-value", "value: u32 = 7\n", []string{"value"},
 			"Bounded[N: u32]: type = u32 where value < N\nrun: (): u32 {\n  x := Bounded[50](42)\n  u32(x) + value - 7\n}\n", ""},
+		// The field an offset_of query names is a field's label and no name in
+		// scope (compiler/unscoped_names.go): beside a declaration of its
+		// spelling the query asks the offset of the field, under an ordinary
+		// name, a builtin type's, a called builtin's and a layout query's.
+		{"offset-field-under-a-value", "count: u32 = 7\n", []string{"count"},
+			"Rec: type = struct { a: u32, count: u32 }\nrun: (): u32 {\n  offset_of[Rec](count) == 4 ? 35 + count | 1\n}\n", ""},
+		{"offset-field-under-a-function", "count: (): u32 = 7\n", []string{"count"},
+			"Rec: type = struct { a: u32, count: u32 }\nrun: (): u32 {\n  offset_of[Rec](count) == 4 ? 35 + count() | 1\n}\n", ""},
+		{"offset-field-under-a-record", "count: type = struct { v: u32 }\n", []string{"count"},
+			"Rec: type = struct { a: u32, count: u32 }\nrun: (): u32 {\n  c: count = count { v: 42 }\n  offset_of[Rec](count) == 4 ? c.v | 1\n}\n", ""},
+		{"offset-field-under-a-refinement", "count: type = u32 where value < 50\n", []string{"count"},
+			"Rec: type = struct { a: u32, count: u32 }\nrun: (): u32 {\n  offset_of[Rec](count) == 4 ? u32(count(42)) | 1\n}\n", ""},
+		{"offset-field-of-a-generic-record-under-a-value", "count: u32 = 7\n", []string{"count"},
+			"Box[T]: type = struct { a: u32, count: T }\nrun: (): u32 {\n  offset_of[Box[u32]](count) == 4 ? 35 + count | 1\n}\n", ""},
+		{"offset-field-under-a-value-of-a-builtin-types-name", "u8: u32 = 7\n", []string{"u8"},
+			"Rec: type = struct { a: u32, u8: u32 }\nrun: (): u32 {\n  offset_of[Rec](u8) == 4 ? 35 + u8 | 1\n}\n", ""},
+		{"offset-field-under-a-refinement-of-a-builtin-types-name", "u8: type = u16 where value < 300\n", []string{"u8"},
+			"Rec: type = struct { a: u32, u8: u32 }\nrun: (): u32 {\n  offset_of[Rec](u8) == 4 ? u32(u16(u8(42))) | 1\n}\n", ""},
+		{"offset-field-under-a-value-of-a-called-builtins-name", "len: u32 = 7\n", []string{"len"},
+			"Rec: type = struct { a: u32, len: u32 }\nrun: (): u32 {\n  offset_of[Rec](len) == 4 ? 35 + len | 1\n}\n", ""},
+		{"offset-field-under-a-function-of-a-called-builtins-name", "len: (x: u32): u32 = x\n", []string{"len"},
+			"Rec: type = struct { a: u32, len: u32 }\nrun: (): u32 {\n  offset_of[Rec](len) == 4 ? len(u32(42)) | 1\n}\n", ""},
+		{"offset-field-under-a-record-of-a-called-builtins-name", "len: type = struct { v: u32 }\n", []string{"len"},
+			"Rec: type = struct { a: u32, len: u32 }\nrun: (): u32 {\n  c: len = len { v: 42 }\n  offset_of[Rec](len) == 4 ? c.v | 1\n}\n", ""},
+		{"offset-field-under-a-value-of-a-querys-name", "size_of: u32 = 7\n", []string{"size_of"},
+			"Rec: type = struct { a: u32, size_of: u32 }\nrun: (): u32 {\n  offset_of[Rec](size_of) == 4 ? 35 + size_of | 1\n}\n", ""},
+		{"offset-field-under-a-function-of-a-querys-name", "size_of: (x: u32): u32 = x\n", []string{"size_of"},
+			"Rec: type = struct { a: u32, size_of: u32 }\nrun: (): u32 {\n  offset_of[Rec](size_of) == 4 ? size_of(u32(42)) | 1\n}\n", ""},
+		// After two brackets the call is a call of an element, and its argument
+		// is a value: the declaration.
+		{"element-call-of-a-local-under-offset_of", "count: u32 = 7\n", []string{"count"},
+			"inc: (x: u32): u32 = x + 35\nrun: (): u32 {\n  offset_of: [1][1](u32) -> u32 = [[inc]]\n  offset_of[0][0](count)\n}\n", ""},
+		// A state and a transition of a protocol are the declaration's own
+		// words, and name no declaration of the program.
+		{"protocol-state-under-a-value", "Held: u32 = 7\n", []string{"Held"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Held\n  set(to: u16): Held -> Held then { data.level = to }\n}\nrun: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Set(u16(42)))\n  u32(data[0].level) + Held - 7\n}\n", ""},
+		{"protocol-state-under-a-function", "Held: (): u32 = 7\n", []string{"Held"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Held\n  set(to: u16): Held -> Held then { data.level = to }\n}\nrun: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Set(u16(42)))\n  u32(data[0].level) + Held() - 7\n}\n", ""},
+		{"protocol-state-under-a-record", "Held: type = struct { v: u32 }\n", []string{"Held"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Held\n  set(to: u16): Held -> Held then { data.level = to }\n}\nrun: (): u32 {\n  w: Held = Held { v: 0 }\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Set(u16(42)))\n  u32(data[0].level) + w.v\n}\n", ""},
+		{"protocol-transition-under-a-value", "held: u32 = 7\n", []string{"held"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n  held(to: u16): Idle -> Idle then { data.level = to }\n}\nrun: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Held(u16(42)))\n  u32(data[0].level) + held - 7\n}\n", ""},
+		{"protocol-transition-under-a-function", "held: (): u32 = 7\n", []string{"held"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n  held(to: u16): Idle -> Idle then { data.level = to }\n}\nrun: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Held(u16(42)))\n  u32(data[0].level) + held() - 7\n}\n", ""},
+		{"protocol-transition-under-a-value-of-a-called-builtins-name", "len: u32 = 7\n", []string{"len"},
+			"Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n  len(to: u16): Idle -> Idle then { data.level = to }\n}\nrun: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Len(u16(42)))\n  u32(data[0].level) + len - 7\n}\n", ""},
+		// The bracket of a buffer the program owns or borrows from foreign
+		// code holds a type: the builtin type, beside a binding under its name
+		// (typechecker, checkForeignBorrow).
+		{"foreign-own-beside-a-binding-under-u8", "u8: u32 = 4\n", []string{"u8"},
+			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    b: Buffer[u8] = c.own[u8](q, u32(4))\n    result = len(view(&b)) + 38\n    free(c.disown(b))\n  }\n  result + u8 - 4\n}\n", ""},
+		{"foreign-borrow-beside-a-binding-under-u8", "u8: u32 = 4\n", []string{"u8"},
+			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    seen: []u8 = c.borrow[u8](q, u32(4))\n    result = len(seen) + 38\n    free(q)\n  }\n  result + u8 - 4\n}\n", ""},
+		{"foreign-borrow-beside-a-binding-under-u16", "u16: u32 = 4\n", []string{"u16"},
+			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    seen: []u16 = c.borrow[u16](q, u32(4))\n    result = len(seen) + 38\n    free(q)\n  }\n  result + u16 - 4\n}\n", ""},
+		{"foreign-borrow-mut-beside-a-binding-under-u8", "u8: u32 = 4\n", []string{"u8"},
+			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]u8 = c.borrow_mut[u8](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + u8 - 4\n}\n", ""},
+		{"foreign-borrow-mut-beside-a-binding-under-i64", "i64: u32 = 4\n", []string{"i64"},
+			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]i64 = c.borrow_mut[i64](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + i64 - 4\n}\n", ""},
 	}
 }
 
