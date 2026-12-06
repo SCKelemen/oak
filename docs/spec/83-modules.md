@@ -1320,7 +1320,11 @@ own. A query is a call, `size_of[T]()`, and so is a reinterpreting cast,
 like any other and the declaration's, the application of a type
 declared under the name where a type stands (`b: size_of[u32]`) and the
 subscript of a value (`size_of[1]`), whose bracket is then no query's
-bracket either. A generic refinement under the name of a query or of a
+bracket either. And a query is written with one bracket: through two the
+call is the declaration's, a generic function of two parameters called
+with both (`size_of[u8, i64](r, 0)`) and an element of a value of two
+dimensions (`size_of[0][0](x)`), as the checker reads it in one file. A
+generic refinement under the name of a query or of a
 cast (`size_of[N: u32]: type = u32 where value < N`) is constructed by a
 call of its application, `size_of[50](42)`, and only what the bracket
 holds tells that call from the query. The checker reads the bracket, in
