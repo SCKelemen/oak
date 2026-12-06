@@ -3926,7 +3926,7 @@ What keeps the rule:
 | --- | --- |
 | The parser | `AddField` gives both views the node. |
 | A copy of syntax: the parser's, for the statements the lowering of a return or a deferred statement copies (`parser/defer.go`), and the compiler's, for a helper a build expands, a callee copied for a capturing literal, a protocol's data and effects, the public surface and the tree a second checker is held to (`compiler/syntax_walk.go`) | The copy's two views take one copy of the value: of the node the map holds where the map has the field. |
-| A walk that puts another value in a place, by a callback (`transformSyntax`, `syntaxVisitor.walk`, `rewriteValue`) | It goes through the map before the order. A place it changed in the map is taken over by the ordered view, which is not handed to the callback again; a field it leaves is walked through both views, as any shared node is. |
+| A walk that puts another value in a place, by a callback (`transformSyntax`, `syntaxVisitor.walk`, `rewriteValue`, the source inliner's substitution) | It is at a field's value once (below), and the view it did not go through takes the node that stands in the one it did: the ordered place takes the map's node where the walk goes through the map, and the map takes the ordered node where it goes through the order. |
 | A walk that reaches the fields in their written order alone and replaces one (`substituteValue`, the derives of a test) | It gives the map the node it put in the order. |
 | A pass that writes a field by name (the lowering of a return, the source inliner's hoisting, the instance of a derived type, the erasure of regions, the instance of a generic refinement, the lowering, the C backend's sequencing) | It writes both views with one node. |
 
@@ -3945,6 +3945,43 @@ not by the type of the node, so a new pass that copies syntax or replaces
 a place by a walk of its own has to keep it, and the test names the stage
 where one does not.
 
+**A walk is at a field's value once.** A walk by reflection goes through
+the fields of a node as the node declares them, so through `Fields` and
+then through `FieldOrder`: it was at the value of a field twice, at a
+value nested in it four times, and at one nested `n` deep `2^n` times.
+`oak vet` of a ten-line program whose one literal is nested 24 deep took
+225 seconds. And a walk that counts counted twice: a capturing literal
+bound to a local and passed once as an argument is the literal at that
+call (`60-effects-allocation.md` §11), the pass that moves it there counts
+the local's mentions, and a call in the value of a field was two
+mentions, so the literal stayed bound and the program was refused
+(`OAK-T0401`) where the same call bound to a local first was built.
+
+A walk asks one of two questions at a record literal (`ast/record_places.go`),
+by how it reads a map:
+
+| The walk reads a map | Where it is at a field's value | What it asks |
+| --- | --- | --- |
+| in the order of its keys, the same from run to run (`transformSyntax`, `syntaxVisitor.walk`, the placing of tokens, the walk of a simulation, the spelling of checked types, the check of sealed constructions) | in the map, in the order it was first there before, which is by the fields' names; of each entry of the written order it goes through everything but the value the map holds | `ast.OrderedPlaces` |
+| in Go's own order, another from run to run (every other walk: the shared read-only walk of the compiler and the discipline's, the stamps of a context and of generated syntax, the renames, the readers of a program in the checker and the C backend, `rewriteValue`, the source inliner's substitution) | in the written order, which is the visit that was the same from run to run; the map is left out where it holds nothing the order does not | `ast.MapRepeatsOrder` |
+
+A literal that holds two nodes for a field, or a field in one view alone,
+is walked through both views as before, so nothing a view holds is left
+out. The order of a walk's first visit is kept on purpose: two refusals
+of one literal are said by the names of their fields and not as the
+fields are written, before this rule and after it
+(`TestTwoRefusalsOfOneLiteralComeByTheFieldsNames`); whether a walk should
+be at the fields as written is not settled.
+
+The walks are a closed list, read off the source of the module
+(`TestEveryWalkByReflectionIsAtARecordFieldOnce`): every function that
+switches on the kind of a reflected value with a case for a map and one
+for a struct asks one of the two questions or is listed with the reason
+it does not. Each walk of the compiler, the checker, the discipline and
+the C backend is also run on a literal nested forty deep, where a walk
+through both views does not end, and each walk with a callback is handed
+a value nested seventeen deep once.
+
 **What the rule does not reach.**
 
 - The native lane copies the bodies it expands, unrolls and vectorizes
@@ -3960,10 +3997,12 @@ where one does not.
   lowering of a return records about a captured field
   (`VariableDeclaration.ReturnField`). A copy without a table of copies
   makes two nodes of each. They are not held to a rule.
-- A walk with a case for a map goes through the value of a field twice,
-  once for each view, so each such walk reads a literal nested `n` deep
-  `2^n` times. A copy no longer doubles with it, and the memory of a
-  compilation does not: `oak vet` of one literal nested 18 deep held
-  940 MB and holds 48 MB. Its time is what it was, five seconds. Whether
-  the map is to stay, where a view that holds no node could neither differ
-  nor be walked, is not settled.
+- Three walks are not held to one visit. The count that bounds what the
+  lowering of a return may copy (`parser/return_paths.go`) counts a field
+  in both views, as it did when each was copied, so that the conditionals
+  that are joined are the ones that were. The prover's walk
+  (`prove/prove.go`) and the native lane's (`nativegen/inline.go`,
+  `nativegen/liveness.go`) go through both views; they are listed for
+  their owners.
+- Whether the map is to stay, where a view that holds no node could
+  neither differ nor be walked, is not settled.
