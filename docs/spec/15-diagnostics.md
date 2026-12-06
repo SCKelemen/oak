@@ -1310,6 +1310,44 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a protocol's theorems are read in the program
+
+`oak protocol --tla --cfg` and `--conform` read the program that `oak
+prove` reads for the same argument, and find the protocol's invariants
+there (`112-protocols.md` §4; requests note, D105). They read the parsed
+file they were given. No code is new and none is renumbered; the lines
+below are the command's own.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | the module, with `Invariant_bounded`, and the configuration that lists it | A theorem of the file states an invariant of `m.Name` from outside the module `m`. |
+| the module without the invariant, exit status 0 and no word | the module with it | The theorem stands in another file or a test file of the protocol's package, in the package that imports it or in another package, and the command is given the program that holds it: the package's directory, or the root. |
+| `oak protocol: read d: is a directory` | the module | The argument is a package directory. |
+| the module, and no word | the module, and on standard error `oak protocol: f.oak does not check (OAK-T1001 at f.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one` | A file whose program does not check: it is written from its parsed declarations, as it was. |
+| the refusal of the first row, for one of the two | `oak protocol: two invariants of m.Name are named bounded (example.com/app/m.bounded and bounded): the module would state both as Invariant_bounded`, exit status 1 under `--tla` and 2 under `--conform` | Two packages each state an invariant of one name over one protocol. |
+
+### 2026-12-05: what a protocol and a `literals` declaration project are members of their package
+
+A protocol and a `literals` declaration project "in the declaring package",
+and `pub` on the declaration exports what it projects (`112-protocols.md`
+§2, `113-literals.md` §2; requests note, D89). The projections were named
+after the module pass by the declaration's source name, and stood in the one
+flat program for every package. They are members of the declaring package
+now (`83-modules.md` §6.1), and a concurrent test is a declaration of its
+package. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0105`, `package example.com/m has no member virtual_irq_legal` | accepted, and built | A projection of a `pub` protocol or `literals` declaration, named through the import's alias; bound by a selective import; and, where an open import binds it, `OAK-M0107` (`import … is unused`) the same. |
+| `OAK-M0105` | `OAK-M0106`, `virtual_irq_legal is not exported by package example.com/m` | The same of a declaration without `pub`. |
+| accepted, and built | `OAK-M0117`, `virtual_irq_legal is not in scope: the imported package example.com/m exports it; write m.virtual_irq_legal`; `OAK-T1001` or `OAK-T1002` where the declaration has no `pub` | An importer writes a projection of another package with no qualifier, beside an import that binds the alias alone. |
+| accepted, and built | `OAK-T1001`, `OAK-T1002` | A package writes, with no qualifier, what a protocol or a `literals` declaration of the root projects. |
+| `OAK-M0301`, `protocol VirtualIrq projects VirtualIrqState twice …`; `OAK-T1003`, `http_count already declared in this package` | accepted, and built | A protocol, or a `literals` declaration, of one name in two packages. |
+| `OAK-T1003`, `__oak_concurrent_Race__thread0 already declared in this package`, phase `typecheck` | accepted, and built | A concurrent test of one name in two packages. |
+| `OAK-T1003`, the same words | `OAK-M0103`, `Race redeclared (first in f.oak)`, phase `modules` | A concurrent test declared twice in one package. |
+| `oak protocol: f.oak declares no protocol m.Name` | the module | `oak protocol --tla m.Name` of a protocol of the module `m` nested in the file. |
+| `oak protocol: f.oak declares no protocol m.Name` | `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | The same where a theorem of the file states an invariant of the protocol from outside the module `m`: in the enclosing package through the module's name, or in a module beside it through its import (`112-protocols.md` §4). The command writes the invariants the module declares, and leaves none out in silence. |
+
 ### 2026-12-05: a derive reads the declaration its request's result names
 
 `derive.compare`, `derive.test_decode` and `derive.format` take a type

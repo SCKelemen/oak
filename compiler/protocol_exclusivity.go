@@ -34,7 +34,10 @@ func ProtocolGuardExclusivity(tree *SyntaxTree) []ast.Statement {
 		if !ok {
 			continue
 		}
-		prefix := snakeCase(machine.name)
+		// The prefix of a package's protocol is that of its functions'
+		// second names (ProtocolPrefix): the theorems call the helpers
+		// of the quantifiers by it.
+		prefix := ProtocolPrefix(machine.name)
 		s := newSynth(helperContext(decl.Name.Token.SemanticContext, machine.name+"Exclusive"), generatedFor(decl.Name, "protocol %s", machine.name))
 		for _, step := range machine.steps {
 			groups := map[string][]*ast.ProtocolTransition{}
