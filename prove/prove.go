@@ -455,8 +455,9 @@ func (p prepared) exhaust(tc *typechecker.TypeChecker, decls asm.Declarations, f
 
 // walkAST visits every node under root in depth-first order, by reflection
 // over the node structs' exported fields (pointers, interfaces and slices
-// of nodes, and maps of them in key order); tokens and trivia are not nodes
-// and are skipped.
+// of nodes, and maps of them in key order; a record literal's fields in
+// source order, walkRecordFields); tokens and trivia are not nodes and are
+// skipped.
 func walkAST(root ast.Node, visit func(ast.Node)) {
 	if root == nil {
 		return
@@ -468,18 +469,22 @@ var tokenType = reflect.TypeOf(token.Token{})
 
 var recordLiteralType = reflect.TypeOf(ast.RecordLiteral{})
 
-// walkFieldOrder walks a record literal's fields in source order, past a
-// value that the literal's Fields holds as the same node. A literal keeps
-// each field's value twice, in Fields and in FieldOrder
-// (ast.RecordLiteral), and walkValue has walked Fields already: through
-// both, every field of a nested literal was visited twice for each level
-// of nesting, 2^depth times in all (D109). A value the two hold apart,
-// which a pass that copies or rewrites one of them leaves, is walked in
-// each, as before; and the rest of a field (its manifest, its tags) is
+// walkRecordFields walks a record literal's fields: in source order, then
+// each value of Fields that FieldOrder does not hold, in key order. A
+// literal keeps each field's value twice, in Fields and in FieldOrder
+// (ast.RecordLiteral). Through both, every field of a nested literal was
+// visited twice for each level of nesting, 2^depth times in all (D109).
+// And through Fields first, the fields were visited in the order of their
+// names, so a reader that keeps its first find named the field whose name
+// sorts first, where the source writes another first. A value the two
+// hold apart, which a pass that copies or rewrites one of them leaves, is
+// walked in each; and the rest of a field (its manifest, its tags) is
 // walked as any node's.
-func walkFieldOrder(literal reflect.Value, visit func(ast.Node)) {
-	fields, _ := literal.FieldByName("Fields").Interface().(map[string]ast.Expression)
+func walkRecordFields(literal reflect.Value, visit func(ast.Node)) {
+	byName := literal.FieldByName("Fields")
+	fields, _ := byName.Interface().(map[string]ast.Expression)
 	order := literal.FieldByName("FieldOrder")
+	held := map[string]bool{}
 	for i := 0; i < order.Len(); i++ {
 		entry := order.Index(i)
 		name := entry.FieldByName("Name").String()
@@ -489,10 +494,20 @@ func walkFieldOrder(literal reflect.Value, visit func(ast.Node)) {
 				continue
 			}
 			if part.Name == "Value" && sameNode(fields[name], entry.Field(j)) {
-				continue
+				held[name] = true
 			}
 			walkValue(entry.Field(j), visit)
 		}
+	}
+	apart := make([]string, 0, len(fields))
+	for name := range fields {
+		if !held[name] {
+			apart = append(apart, name)
+		}
+	}
+	sort.Strings(apart)
+	for _, name := range apart {
+		walkValue(byName.MapIndex(reflect.ValueOf(name)), visit)
 	}
 }
 
@@ -532,9 +547,15 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 			if !field.IsExported() {
 				continue
 			}
-			if v.Type() == recordLiteralType && field.Name == "FieldOrder" {
-				walkFieldOrder(v, visit)
-				continue
+			if v.Type() == recordLiteralType {
+				switch field.Name {
+				case "Fields":
+					// Walked after FieldOrder (walkRecordFields).
+					continue
+				case "FieldOrder":
+					walkRecordFields(v, visit)
+					continue
+				}
 			}
 			walkValue(v.Field(i), visit)
 		}

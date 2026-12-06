@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -46,5 +47,27 @@ func TestWalkVisitsARecordFieldOnce(t *testing.T) {
 	})
 	if seen["x"] != 1 || seen["y"] != 1 {
 		t.Errorf("a literal whose two views hold apart: visits %v, want x and y once each", seen)
+	}
+}
+
+// The walk read a literal's fields through Fields first, in the order of
+// their names, so a reader that keeps its first find (the operation a Lean
+// row names, the reserved name synthesis refuses) named the field whose
+// name sorts first. It reads them in the order the source writes them, and
+// a value Fields holds apart after them.
+func TestWalkReadsARecordInSourceOrder(t *testing.T) {
+	first, second, apart := &ast.Identifier{Value: "first"}, &ast.Identifier{Value: "second"}, &ast.Identifier{Value: "apart"}
+	literal := &ast.RecordLiteral{
+		Fields:     map[string]ast.Expression{"z": first, "a": second, "m": apart},
+		FieldOrder: []ast.RecordField{{Name: "z", Value: first}, {Name: "a", Value: second}},
+	}
+	var order []string
+	walkAST(literal, func(n ast.Node) {
+		if id, isIdentifier := n.(*ast.Identifier); isIdentifier {
+			order = append(order, id.Value)
+		}
+	})
+	if got := strings.Join(order, " "); got != "first second apart" {
+		t.Errorf("visited %q, want the source's order and then the value held apart: %q", got, "first second apart")
 	}
 }

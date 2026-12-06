@@ -146,7 +146,8 @@ func TestWalkASTVisitsMapsInKeyOrder(t *testing.T) {
 // The row of a theorem Lean checked names the operation whose totality the
 // source still owes (CheckProgramWithLean). With a division in one field of
 // a record literal and a shift in another, the operation named was the one
-// the map of fields yielded first; it is the first in field-name order.
+// the map of fields yielded first, and then the one in the field whose name
+// sorts first; it is the one in the field the source writes first.
 func TestTotalityOperationIsTheSameOnEveryRun(t *testing.T) {
 	model := check(t, `
 Pair: type = { quotient: u8, shifted: u8 }
@@ -162,8 +163,8 @@ main: (): i32 = 0
 		t.Fatal(err)
 	}
 	for run := 1; run <= 50; run++ {
-		if got := projectionRequiresTotality(functions["claim"], functions, model); got != "division or remainder" {
-			t.Fatalf("run %d: the operation named is %q, want %q", run, got, "division or remainder")
+		if got := projectionRequiresTotality(functions["claim"], functions, model); got != "a shift count" {
+			t.Fatalf("run %d: the operation named is %q, want %q", run, got, "a shift count")
 		}
 	}
 }
