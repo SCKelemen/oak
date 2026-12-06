@@ -1,0 +1,27 @@
+// The declarations of a module of the file stand in any order, as a
+// package's do: a record of the module whose field is an instance of a
+// generic record is declared above the generic refinement that record
+// hands its parameter to (docs/spec/83-modules.md section 2). Found after
+// the review, with the same declarations at the top of a file: `oak vet`
+// refused the module in this order and accepted it with the refinement
+// declared first.
+// finding: library-language-requests-2026-11 D107
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/a-declarations-order-does-not-decide-an-instance/implementer/places/inside-a-module-holder-first.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+module lib {
+  pub Holder: type = struct { inner: Table[41], tail: u8 }
+  pub Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+  pub Under[L: u8]: type = u64 where value != L
+  pub held: (): u32 {
+    h: Holder = Holder { inner: Table { slot: Under[41](40), n: 2 }, tail: 0 }
+    u32(h.inner.n) + u32_trunc_u64(u64(h.inner.slot))
+  }
+}
+
+kept: theorem () { lib.held() == 42 }
+
+main: (): i32 = i32_bits_u32(lib.held())
