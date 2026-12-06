@@ -1426,32 +1426,38 @@ it then names what its own function binds under the spelling, and nothing
 where nothing does, which is the unbound name of section 3.4. This does
 not touch the root's declarations, and a package that writes no such
 spelling is elaborated as before; a diagnostic and the emitted C spell the
-name as the source does. Three kinds of identifier keep their spelling, because
-they name nothing in scope: the callee of a call the language defines
-(`len(v)`, a layout query `size_of[T]()`), the field an
-`offset_of[T](field)` query names, and the custody state of an owned
-buffer (`92-ffi.md` §2.8.5). A fourth keeps it beside every declaration,
-the package's own and one it imports by name as well as the root's: the
-subject of a refinement's predicate, `value` in
-`Small: type = u32 where value < 50`, which the checker binds for the
-predicate (`20-types.md` §12). Taken for a name, it was given the name
-of a member `value` of its package, and stepped aside for a member
-`value` of the root, so that a root with any declaration under `value`
-refused every refinement of every package it imports (requests note,
-D103). A fifth is the same: the data of a protocol in a transition's
-guard and effects, `data` in
+name as the source does. Two kinds of identifier keep their spelling against
+the root's names, because they name nothing in scope: the callee of a call
+the language defines (`len(v)`, a layout query `size_of[T]()`), and the
+custody state of an owned buffer (`92-ffi.md` §2.8.5), which beside a
+member of its own package under the spelling still takes the member's name
+(requests note, D110). Four more keep it beside every declaration, the
+package's own and one it imports by name as well as the root's, as a label
+does in the root's own text (section 3.4; requests note, D103): the field
+an `offset_of[T](field)` query names, where the query is the name before
+one bracket; the names a protocol gives its own vocabulary, a transition
+with the step of a fairness assumption, a state, a fact and its markers
+(`112-protocols.md` §1); the subject of a refinement's predicate, `value`
+in `Small: type = u32 where value < 50`, which the checker binds for the
+predicate (`20-types.md` §12); and the data of a protocol in a
+transition's guard and effects, `data` in
 `when data.level < 9 then { data.level = to }`, which the protocol's
-lowering binds in the functions it writes (`112-protocols.md`); beside a
-member `data` of the root it had stepped aside, and such a root refused
-every protocol with data of every package it imports; given the name of
-a member `data` of its own package, a guard read that member. One file
-refuses a protocol with data beside a declaration under `data`, `state`
-or `step`, the parameters of the functions the lowering writes
-(`OAK-T1003`); a package does not yet, and reads the protocol's data. So
-does the name of a builtin type or a
-compiler-known library, which means the language's in every package, and
-the name of a floating-point intrinsic; where the root declares a
-function or a binding under one of the last two, the root gives it up.
+lowering binds in the functions it writes (`112-protocols.md`). Taken for
+a name, each was given the name of a member of its package under the
+spelling, and stepped aside for a member of the root:
+`offset_of[Rec](count)` beside a package's `count` asked for a field the
+record does not have, a transition `held` beside a member `held` was a
+step under another name, a root with any declaration under `value` refused
+every refinement of every package it imports, and one under `data` every
+protocol with data; given the name of a member `data` of its own package,
+a guard read that member. One file refuses a protocol with data beside a
+declaration under `data`, `state` or `step`, the parameters of the
+functions the lowering writes (`OAK-T1003`); a package does not yet, and
+reads the protocol's data. The name of a builtin type or of a
+compiler-known library keeps its spelling as well, since it means the
+language's in every package, and so does the name of a floating-point
+intrinsic; where the root declares a function or a binding under one of
+the last two, the root gives it up.
 
 **A builtin type's name where a type stands is not renamed.** A package
 may today declare a type under the name of a builtin type, and a file may

@@ -1333,7 +1333,7 @@ declaration by name or opens its package.
 | --- | --- | --- |
 | accepted, the size of the binding's type | accepted, the builtin type's size, as in one file | `size_of[i16]()` beside `i16: u32 = 7` |
 | accepted | `OAK-R0303`, as in one file | `size_of[never]()` beside a binding under `never`, `any` or `string` |
-| `OAK-T1002` (`is no type: it names a value`) | accepted, as in one file | a builtin type's name as the type argument of a generic function or of `view_as`, beside a binding under the name |
+| `OAK-T1002` (`is no type: it names a value`) | accepted, as in one file | a builtin type's name as the type argument of a generic function or of `view_as`, and as the element's type of `c.own`, `c.borrow` and `c.borrow_mut`, beside a binding under the name |
 | `OAK-T1202` (`attempting to call non-function type`) | accepted, the builtin's call, as in one file; or the builtin's own refusal of it | `u16(x)` beside `u16: u32 = 7`; `len(xs)`, `assert(c)`, a conversion or a checked operation beside a binding of its name that holds no function; `xs.len()` beside it |
 | `OAK-T1001` (`undefined variable`, or `is a type, and its name stands where a value is evaluated`) | accepted, the builtin's call, as in one file | `len(xs)`, `assert(c)`, a conversion or a checked operation beside a type of its name that is no refinement; `sqrt(x)` beside a type under `sqrt` that is no refinement and no record |
 | `OAK-T1001` or `OAK-T1104` | accepted, the layout query, as in one file | `size_of[u16]()`, `align_of[u16]()`, `offset_of[T](f)` beside a declaration under the query's name |
@@ -1345,6 +1345,8 @@ declaration by name or opens its package.
 | `OAK-T0000` (`returns [* align 16]u8, but the body yields [*]u8`) | accepted, as in one file | a window of an aligned span from a literal offset written through such a construction |
 | `OAK-T1001` (`undefined variable: value`) | accepted, as in one file | a refinement (`Small: type = u32 where value < 50`) beside a declaration under `value`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `value` |
 | `OAK-T1001` (`undefined variable: data`) | accepted | a protocol with data whose transition reads `data` in a guard or an effect, in a package or a module declared inside a file, beside a declaration of the root under `data` |
+| `OAK-T0000` (`offset_of: Rec has no field`) | accepted, as in one file | `offset_of[Rec](count)` beside a declaration under `count`, of its own package or of a name its file imports |
+| `OAK-M0301` (`states are spelled like variants`), `OAK-T1401` (`variant Held not found in ADT GateStep`) | accepted, as in one file | a protocol whose state or transition is spelled like a declaration of its package or like a name its file imports |
 
 ### 2026-12-05: a declaration of the root under a builtin's name is the root's
 
