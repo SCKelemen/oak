@@ -110,6 +110,16 @@ func snapshotDeclarationsWithModel(packageName, version string, program *ast.Pro
 			}
 			name, kind = declaration.Name.Value, "protocol"
 			typeIdentity, err = canonicalProtocolDeclaration(declaration)
+		case *ast.LiteralsDeclaration:
+			// An exported `literals` declaration is an export of its own
+			// kind, as an exported protocol is: what either projects is a
+			// function of the declaration, and is not listed beside it
+			// (docs/spec/82-package-semver.md section 6).
+			if declaration.Name == nil || !declaration.Exported {
+				continue
+			}
+			name, kind = declaration.Name.Value, "literals"
+			typeIdentity = canonicalLiteralsDeclaration(declaration)
 		default:
 			continue
 		}
@@ -343,6 +353,19 @@ func canonicalTagDeclaration(declaration *ast.TagDeclaration) (string, error) {
 		return "", err
 	}
 	return "tag" + strings.TrimPrefix(schemaIdentity, "record"), nil
+}
+
+// canonicalLiteralsDeclaration is the identity of an exported `literals`
+// declaration: its strings in the order it declares them, which is the
+// index `name_which` gives and the order of the tables it projects.
+func canonicalLiteralsDeclaration(declaration *ast.LiteralsDeclaration) string {
+	parts := make([]string, 0, len(declaration.Literals))
+	for _, literal := range declaration.Literals {
+		if literal != nil {
+			parts = append(parts, strconv.Quote(literal.Value))
+		}
+	}
+	return "literals{" + strings.Join(parts, ",") + "}"
 }
 
 func canonicalProtocolDeclaration(declaration *ast.ProtocolDeclaration) (string, error) {
