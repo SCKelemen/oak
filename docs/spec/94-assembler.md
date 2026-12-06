@@ -9095,6 +9095,51 @@ reached only if the grid or an edge holds it; a vector result has no
 witness run; a body with a summarized loop takes the loop witness's
 inputs. No verdict rises: the wider inputs can only refute.
 
+
+
+**The contents of a witness's spans (2026-12-05).** Every witness
+input read one memory, the fixed one (`elementValue`): element `k` of a
+span is a mix of the span's name and `k`. So on every input two spans
+had contents of their own and were equal nowhere but by chance, and no
+element was zero or all ones but by chance. A body that compares two
+spans, or looks for a zero, took one side of that comparison on all of
+the grid and the edges: a machine loop that answers "not the same" for
+every pair of non-empty spans agreed with a body that compares them on
+all 190 inputs that ran, and was witness-checked. A witness input may now
+name another memory (`witnessElement`, which every concrete read of an
+element goes through on both sides, so the two runs of one input read
+one memory): every span the same mix; every element zero; every element
+all ones; the spans equal in their first three elements and their own
+from there. After the grid and the edges a loop witness runs these
+(`witnessContentInputs`), each standing in up to three inputs of the
+grid whose first span holds two elements or more, and, for a unit with
+two spans or more, the shared memories again with every span at the
+longest's length, under an allowance of their own. A unit's line says
+how many of them ran. What stays open: the memories are four, chosen by
+hand, and say nothing of a body that turns on one particular element
+value other than zero and all ones; a record span's leaves share the
+memory's rule and are not varied apart; the trap witnesses of a body
+without a loop still read the fixed memory; a vector parameter's lanes
+are the grid's. No unit becomes proven by these inputs. One label can
+rise, and did for one unit of the library: a unit none of whose witness
+inputs ran to an end was "not verified ... no completed witness"
+(trusted), and is witness-checked once one of these does. `base32_decode`
+traps on both sides on every input of the fixed memory, whose bytes are
+not base-32 text, and agrees on one input of another memory; its line
+says "on 1 concrete inputs", which is the whole of its evidence.
+
+The memory of all ones is a NaN in every element of a float span, and it
+found a fault of the verifier's own, not of a unit: the summary of a
+call gave the callee's span parameters a contract without the element's
+floatness, so `left[i] == right[i]` in a callee was equality of the bits
+on the machine's side of the comparison and the IEEE comparison on the
+Oak side. A caller of the library's `matching_prefix_len` at `f32` was
+then a mismatch, though its unit compares with `fcmp` and is right (a
+program over spans of NaN has the same result from both backends). The
+callee's contract now says its elements are floats, on both sides. With
+the two sides one reading, callers that were witness-checked for this
+difference alone are proven.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
