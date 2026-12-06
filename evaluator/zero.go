@@ -164,6 +164,9 @@ func zeroLeaves(typeExpr ast.Expression, env *object.Environment) (uint64, bool)
 			}
 			return 1, true
 		}
+		if sealed, ok := env.SealedTypeUnderlying(t.Value); ok {
+			return zeroLeaves(&ast.Identifier{Value: sealed}, env)
+		}
 	case *ast.RecordLiteral:
 		return fields(t, nil)
 	case *ast.InfixExpression:
@@ -351,6 +354,16 @@ func zeroValue(typeExpr ast.Expression, env *object.Environment, why *noZero) (o
 				value.Value = payload
 			}
 			return value, true
+		}
+		// The fresh type of a sealed import, `h.Key`
+		// (docs/spec/83-modules.md section 6.3), has no declaration: a
+		// compiled lane writes it as another name of the record or the
+		// sum it seals, and its zeroed storage is that type's. The
+		// checker says which type that is, and the value is the one the
+		// package's own functions are handed: the interpreter crosses
+		// the sealed boundary as an identity.
+		if sealed, ok := env.SealedTypeUnderlying(t.Value); ok {
+			return zeroValue(&ast.Identifier{Value: sealed}, env, why)
 		}
 		why.note(t.Value, env)
 	case *ast.RecordLiteral:

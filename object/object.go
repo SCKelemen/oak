@@ -379,9 +379,9 @@ type Environment struct {
 	derived *derivedGlobals
 	// installed, when set, holds the checker's answers that are read
 	// through the chain (checkerAnswers). Only the scope the checker was
-	// installed on holds it: LayoutValue, ListLiteralBorrow and
-	// RefinementInstanceBase read through the chain, so opening a scope
-	// copies nothing.
+	// installed on holds it: LayoutValue, ListLiteralBorrow,
+	// RefinementInstanceBase and SealedTypeUnderlying read through the
+	// chain, so opening a scope copies nothing.
 	installed *checkerAnswers
 	// control, when set, is what a session holds over the evaluation in
 	// the scope and inside it (Control). Only the scope it was installed on
@@ -408,6 +408,12 @@ type checkerAnswers struct {
 	// checker names its instances and declares them where it finds them;
 	// an evaluation that needs one asks for it here and spells no name.
 	refinementBases func(ast.Expression) (base string, recorded bool)
+	// sealedTypes reports the type that the fresh type of a sealed import
+	// seals, by the names of the elaborated program
+	// (docs/spec/83-modules.md section 6.3). The fresh type has no
+	// declaration an evaluation is told, so the zero value of storage of
+	// it is made from the declaration this names.
+	sealedTypes func(fresh string) (underlying string, sealed bool)
 }
 
 // Control is what a session holds over the evaluation under a scope
@@ -1055,7 +1061,14 @@ func (e *Environment) SetCheckedTypes(checker interface {
 			return base, declared
 		}
 	}
-	if answers.layoutValues != nil || answers.literalBorrows != nil || answers.refinementBases != nil {
+	// A checker of a program with sealed imports says which type each
+	// fresh type seals (typechecker.SealedTypeUnderlying).
+	if seals, ok := checker.(interface {
+		SealedTypeUnderlying(string) (string, bool)
+	}); ok {
+		answers.sealedTypes = seals.SealedTypeUnderlying
+	}
+	if answers.layoutValues != nil || answers.literalBorrows != nil || answers.refinementBases != nil || answers.sealedTypes != nil {
 		e.installed = &answers
 	}
 }
@@ -1096,6 +1109,20 @@ func (e *Environment) RefinementInstanceBase(application ast.Expression) (base s
 	for env := e; env != nil; env = env.outer {
 		if env.installed != nil && env.installed.refinementBases != nil {
 			return env.installed.refinementBases(application)
+		}
+	}
+	return "", false
+}
+
+// SealedTypeUnderlying reports the type that the fresh type of a sealed
+// import seals (`h.Key` under `h: { Key: type } = import(...)` seals the
+// package's `Key`), by the names of the elaborated program, if a checker
+// is installed in this environment or an enclosing one. It reports false
+// for any other name (docs/spec/83-modules.md section 6.3).
+func (e *Environment) SealedTypeUnderlying(fresh string) (underlying string, sealed bool) {
+	for env := e; env != nil; env = env.outer {
+		if env.installed != nil && env.installed.sealedTypes != nil {
+			return env.installed.sealedTypes(fresh)
 		}
 	}
 	return "", false

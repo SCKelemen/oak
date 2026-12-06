@@ -161,6 +161,14 @@ var otherwise = map[string]struct{ session, prover, why string }{
 // which is in the file's order, the storage waits for its type and is
 // given its zero value at the first read. Both provers refuted four of
 // those rows.
+//
+// A row of storage of a sealed import's type has the same program through
+// a plain import for its twin (zerovalues.Plain). Both provers left every
+// one of those rows open, with the sentence of storage declared above its
+// type, where the twin was decided: the fresh type has no declaration,
+// and the interpreter did not ask which type it seals. Two of them are
+// marked (Row.Waits): the checks say of each what they say today, and
+// what a compiled lane makes of the program waits on another item.
 func TestStorageDeclaredWithoutAValueIsToldWhatItsTwinIs(t *testing.T) {
 	rows := zerovalues.Rows()
 	if len(rows) < 200 {
@@ -175,7 +183,7 @@ func TestStorageDeclaredWithoutAValueIsToldWhatItsTwinIs(t *testing.T) {
 	}
 	names := map[string]bool{}
 	counts := map[string]int{}
-	var lines []string
+	var lines, waits []string
 	for _, row := range rows {
 		if names[row.Name] {
 			t.Fatalf("two rows are named %s", row.Name)
@@ -189,6 +197,10 @@ func TestStorageDeclaredWithoutAValueIsToldWhatItsTwinIs(t *testing.T) {
 		}
 		if got.front != row.Front {
 			failed("%s: the provers' check says %q of the program, and said %q before the repair", row.Name, got.front, row.Front)
+		}
+		if row.Waits != "" {
+			counts["waits on something the zero value does not decide"]++
+			waits = append(waits, row.Name+": "+row.Waits)
 		}
 		if got.front != "" {
 			counts["refused by the check"]++
@@ -236,6 +248,9 @@ func TestStorageDeclaredWithoutAValueIsToldWhatItsTwinIs(t *testing.T) {
 	t.Logf("%d rows", len(rows))
 	for _, class := range classes {
 		t.Logf("  %4d  %s", counts[class], class)
+	}
+	for _, wait := range waits {
+		t.Logf("  waits: %s", wait)
 	}
 	if observe {
 		if err := os.WriteFile(os.Getenv(envOut), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {

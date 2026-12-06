@@ -1,7 +1,9 @@
 // Package zerovalues is the table of storage declared without a value: one
 // row for each place such storage is declared and each kind of type it is
-// declared at, as a program, beside the same program with the value
-// written out.
+// declared at, as a program, beside its twin: the same program with the
+// value written out, with the storage declared below its type, or, where
+// the type is a sealed import's, with the package imported without a
+// signature (TwinKind).
 //
 // A compiled lane gives storage declared without a value the zero of its
 // type: every byte zero (docs/spec/10-syntax.md section 2). The
@@ -32,6 +34,12 @@ const (
 	// vectors, and the values the compiled lanes refuse and the
 	// interpreter carries (docs/spec/20-types.md section 3.2).
 	Kinds
+	// Sealed is storage of the type of a sealed import, `h.Key` under
+	// `h: { Key: type, ... } = import(...)`: a fresh type that has no
+	// declaration, whose zero is the zero of the type it seals
+	// (docs/spec/83-modules.md section 6.3). Each row is one file, whose
+	// packages are nested modules.
+	Sealed
 )
 
 func (g Group) String() string {
@@ -40,6 +48,8 @@ func (g Group) String() string {
 		return "order"
 	case Kinds:
 		return "kinds"
+	case Sealed:
+		return "sealed"
 	}
 	return "first"
 }
@@ -53,6 +63,12 @@ const (
 	// Below is a twin that declares the storage below its type, still
 	// without a value.
 	Below
+	// Plain is a twin that imports the package without a signature, so
+	// that the storage, still declared without a value, is of the
+	// package's own type. Nothing in the importing package writes a value
+	// of a sealed import's type, and the type cannot be declared anywhere
+	// else, so a row of such storage has neither of the other twins.
+	Plain
 )
 
 // Row is one program that declares storage without a value.
@@ -74,6 +90,12 @@ type Row struct {
 	// the restrictions of the compiled lanes. The checker is the same
 	// before and after the interpreter's repair, so both are the tip's.
 	Vet, Front string
+	// Waits is empty for all but a few rows. It says what a compiled
+	// lane makes of the row's program today that the interpreter's zero
+	// value does not decide, and the item of the requests note or the
+	// question it waits on. The row holds today's outcome on the checks
+	// and in the interpreter; the table builds nothing.
+	Waits string
 }
 
 // Tail is what every program of the table ends with: the theorem that the
