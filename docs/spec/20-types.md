@@ -2030,7 +2030,10 @@ stands above what names it
 ends of each group are built and give the stated value
 (`TestAnInstanceGivesItsValueInEveryOrderOfItsDeclarations`), and both
 provers decide the theorem each program states
-(`TestBothProversDecideAnInstanceInEveryOrderOfItsDeclarations`).
+(`TestBothProversDecideAnInstanceInEveryOrderOfItsDeclarations`), but
+where the function it calls stores into a global: a theorem whose
+evaluation writes package storage is left open in every order
+(`125-verification.md` §3).
 
 Not yet: refinements over records and floats, and the discharge of a
 construction from a declared theorem rather than the facts in scope. Each
