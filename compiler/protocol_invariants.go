@@ -1,10 +1,12 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 )
 
 // Invariant theorems in the model-checker module (docs/spec/112-protocols.md
@@ -28,19 +30,34 @@ import (
 
 // InvariantTheorems lists the theorems over decl's projected state and data,
 // in program order.
+//
+// It is the one place that says which theorems are a protocol's
+// (docs/spec/112-protocols.md section 4, library request D105), and it is
+// asked of the elaborated program: there a theorem stands with its
+// package's others whichever file or package states it, and its
+// parameters' types are the names the program gives the projections
+// (ProtocolProjection), however the package wrote them, through the name
+// of a module or of an import, or with none under a selective or an open
+// import. The command that writes the model checker's module and the
+// language server's lens ask it there, with the declaration the program
+// holds (ProtocolNamed). A parsed file is handed to it only where there
+// is no program, one that does not check, and the asker says so: the
+// theorems are then those that stand beside the declaration alone.
+//
+// A theorem the compiler generated for a protocol, the two obligations of
+// an invariant and the exclusivity of two guards, is none.
 func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*ast.FunctionStatement {
 	if program == nil || decl == nil || decl.Name == nil {
 		return nil
 	}
-	name := decl.Name.Value
 	var theorems []*ast.FunctionStatement
 	for _, stmt := range program.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || !fn.Theorem || fn.Name == nil || len(fn.Parameters) == 0 || len(fn.Parameters) > 2 {
+		if !isFn || !fn.Theorem || fn.ProtocolProof != nil || fn.Name == nil || len(fn.Parameters) == 0 || len(fn.Parameters) > 2 {
 			continue
 		}
 		state, isIdent := fn.Parameters[0].Type.(*ast.Identifier)
-		if !isIdent || state.Value != name+"State" {
+		if !isIdent || state.Value != ProtocolProjection(decl, "State") {
 			continue
 		}
 		hasData := decl.Data != nil
@@ -49,7 +66,7 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 		}
 		if hasData {
 			data, isIdent := fn.Parameters[1].Type.(*ast.Identifier)
-			if !isIdent || data.Value != name+"Data" {
+			if !isIdent || data.Value != ProtocolProjection(decl, "Data") {
 				continue
 			}
 		}
@@ -59,7 +76,11 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 }
 
 // tlaInvariant translates an invariant theorem's body, or says why it is
-// outside the subset.
+// outside the subset. The reason is written into the module, and the
+// theorem is one of the elaborated program: what it names of another
+// package, a constant or a function its body reads, is spelled there as a
+// diagnostic spells it, by the package's path, and not by the name the
+// program gives it (docs/spec/15-diagnostics.md section 4).
 func tlaInvariant(fn *ast.FunctionStatement, base *tlaEnv) (string, error) {
 	env := base.with("", false)
 	env.stateVar = fn.Parameters[0].Name.Value
@@ -72,7 +93,11 @@ func tlaInvariant(fn *ast.FunctionStatement, base *tlaEnv) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the body is not a block")
 	}
-	return tlaInvariantBlock(statements, env)
+	text, err := tlaInvariantBlock(statements, env)
+	if err != nil {
+		return "", errors.New(modules.DemangleText(err.Error()))
+	}
+	return text, nil
 }
 
 // theoremStatements unwraps a theorem body to its statements.

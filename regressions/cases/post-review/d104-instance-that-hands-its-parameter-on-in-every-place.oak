@@ -1,0 +1,40 @@
+// An instance of a generic record that hands its value parameter to a
+// generic refinement is the same type wherever it stands: a local, a
+// result, an element, the instance of a record that hands the parameter on
+// a second time, the parameter of a generic function, and the type a
+// layout query asks about. The program holds each beside an identity that
+// a build rewrites, and gives the sum of what it stored and of the sizes:
+// `Table[41]` is sixteen bytes with `n` at eight, as the record written out
+// is. Found after the review, with the program that holds one local: every
+// build stopped with an internal error of the optimization phase,
+// whichever of these places held the instance.
+// finding: library-language-requests-2026-11 D104
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/table/gen.py
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Wrap[K: u8]: type = struct { inner: Table[K], k: u8 }
+
+sum_of: (t: Table[41]): u32 = u32(t.n) + u32_trunc_u64(u64(t.slot))
+
+made: (): Table[41] = Table { slot: Under[41](3), n: 4 }
+
+slot_of[N: u8]: (t: Table[N]): u64 = u64(t.slot)
+
+places: (cap: u32): u32 {
+  local: Table[41] = Table { slot: Under[41](1), n: 2 }
+  result := made()
+  row: [2]Table[41] = [Table { slot: Under[41](7), n: 8 }, Table { slot: Under[41](9), n: 10 }]
+  deep: Wrap[41] = Wrap { inner: Table { slot: Under[41](11), n: 12 }, k: 0 }
+  through: u32 = u32_trunc_u64(slot_of(deep.inner))
+  sizes: u32 = size_of[Table[41]]() + offset_of[Table[41]](n) + align_of[Wrap[41]]()
+  sum_of(local) + sum_of(result) + sum_of(row[1]) + sum_of(deep.inner) + through + sizes + cap * u32(1)
+}
+
+kept: theorem () { places(0) == 95 }
+
+main: (): i32 = places(0) == 95 ? 42 | 7

@@ -1,0 +1,26 @@
+// A name of another package is written through the import's alias, or
+// with no qualifier where a selective or an open import binds it, and
+// never otherwise (docs/spec/83-modules.md section 3.4). What a protocol
+// projects is a member of its package (docs/spec/112-protocols.md
+// section 2), so the file does not name the module's `virtual_irq_legal`
+// by that spelling alone: it is told that the module exports it and how
+// to write it (OAK-M0117), as it is told of a function.
+// Found after the review: the projection stood in the one flat program
+// under its source name, where every package's text could spell it: this
+// file was accepted and returned 42, with `pub` on the protocol and
+// without it.
+// finding: library-language-requests-2026-11 D89
+// roadmap: A22
+// probe: fixes/probes/batch10/protocol-is-a-member-of-its-package/implementer/table/placed/protocol-function.unqualified.pub.nested-module
+// frontend: reject OAK-M0117
+module m {
+  pub VirtualIrq: protocol = {
+    initial Idle
+    inject: Idle -> Pending
+    eoi: Pending -> Idle
+  }
+
+  pub run: (): i32 = 21
+}
+
+main: (): i32 = (virtual_irq_legal(virtual_irq_initial(), .Inject) ? 21 | 7) + m.run()
