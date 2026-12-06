@@ -293,9 +293,9 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 		// The driver stands in the program's package: its binders take
 		// the compiler's spelling, and the program's names it writes are
 		// the program's (compiler.ParseDriver).
-		prog, errs := compiler.ParseDriver(oakSrc)
-		if len(errs) != 0 {
-			return fmt.Errorf("explore: parse generated oak explorer: %s", strings.Join(errs, "; "))
+		prog, err := compiler.ParseDriver(oakSrc)
+		if err != nil {
+			return fmt.Errorf("explore: parse generated oak explorer: %w", err)
 		}
 		tree.AppendEntry(plan.EntryName, prog)
 		return nil

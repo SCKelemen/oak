@@ -5,10 +5,6 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
-	"github.com/SCKelemen/oak/typechecker"
 )
 
 // The text of a driver (docs/spec/83-modules.md section 7).
@@ -52,35 +48,31 @@ func DriverName(name string) string { return driverNamePrefix + name }
 // program. A name written as DriverName gives it is the program's; every
 // binder of the text takes the compiler's spelling, and every call of a
 // builtin it writes is the builtin's.
-func ParseDriver(text string) (*ast.Program, []string) {
-	p := parser.New(layout.New(scanner.New(text)))
-	program := p.ParseProgram()
-	if errs := p.Errors(); len(errs) != 0 || program == nil {
-		return program, errs
+func ParseDriver(text string) (*ast.Program, error) {
+	statements, err := parseGeneratedOak(text, "", nil)
+	if err != nil {
+		return nil, err
 	}
+	// The calls of builtins are marked while a name of the program still
+	// carries the prefix, which begins no builtin's name.
+	markWrittenBuiltins(statements...)
 	programs := map[*ast.Identifier]bool{}
-	walkSyntax(reflect.ValueOf(program), func(node any) bool {
-		if id, isIdentifier := node.(*ast.Identifier); isIdentifier {
-			if name, named := strings.CutPrefix(id.Value, driverNamePrefix); named && name != "" {
-				id.Value = name
-				id.Token.Literal = name
-				programs[id] = true
-			}
-		}
-		return true
-	})
-	for _, statement := range program.Statements {
+	for _, statement := range statements {
 		walkSyntax(reflect.ValueOf(statement), func(node any) bool {
-			if call, isCall := node.(*ast.InvocationExpression); isCall {
-				if callee, named := call.Function.(*ast.Identifier); named && !programs[callee] && typechecker.WrittenBuiltinName(callee.Value) {
-					call.Written = ast.CallIntrinsic
+			if id, isIdentifier := node.(*ast.Identifier); isIdentifier {
+				if name, named := strings.CutPrefix(id.Value, driverNamePrefix); named && name != "" {
+					id.Value = name
+					id.Token.Literal = name
+					programs[id] = true
 				}
 			}
 			return true
 		})
+	}
+	for _, statement := range statements {
 		if fn, isFunction := statement.(*ast.FunctionStatement); isFunction {
 			ownBinders(fn, func(any, string) bool { return false }, func(id *ast.Identifier) bool { return !programs[id] })
 		}
 	}
-	return program, nil
+	return &ast.Program{Statements: statements}, nil
 }
