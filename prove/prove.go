@@ -466,13 +466,58 @@ func walkAST(root ast.Node, visit func(ast.Node)) {
 
 var tokenType = reflect.TypeOf(token.Token{})
 
+var recordLiteralType = reflect.TypeOf(ast.RecordLiteral{})
+
+// walkFieldOrder walks a record literal's fields in source order, past a
+// value that the literal's Fields holds as the same node. A literal keeps
+// each field's value twice, in Fields and in FieldOrder
+// (ast.RecordLiteral), and walkValue has walked Fields already: through
+// both, every field of a nested literal was visited twice for each level
+// of nesting, 2^depth times in all (D109). A value the two hold apart,
+// which a pass that copies or rewrites one of them leaves, is walked in
+// each, as before; and the rest of a field (its manifest, its tags) is
+// walked as any node's.
+func walkFieldOrder(literal reflect.Value, visit func(ast.Node)) {
+	fields, _ := literal.FieldByName("Fields").Interface().(map[string]ast.Expression)
+	order := literal.FieldByName("FieldOrder")
+	for i := 0; i < order.Len(); i++ {
+		entry := order.Index(i)
+		name := entry.FieldByName("Name").String()
+		for j := 0; j < entry.NumField(); j++ {
+			part := entry.Type().Field(j)
+			if !part.IsExported() {
+				continue
+			}
+			if part.Name == "Value" && sameNode(fields[name], entry.Field(j)) {
+				continue
+			}
+			walkValue(entry.Field(j), visit)
+		}
+	}
+}
+
+// sameNode reports whether held, a node of a record literal's Fields, is
+// the node value holds: one pointer, not two equal trees.
+func sameNode(held ast.Expression, value reflect.Value) bool {
+	if held == nil || value.Kind() != reflect.Interface || value.IsNil() {
+		return false
+	}
+	a, b := reflect.ValueOf(held), value.Elem()
+	return a.Kind() == reflect.Ptr && b.Kind() == reflect.Ptr && a.Type() == b.Type() && a.Pointer() == b.Pointer()
+}
+
 func walkValue(v reflect.Value, visit func(ast.Node)) {
 	switch v.Kind() {
 	case reflect.Interface, reflect.Ptr:
 		if v.IsNil() {
 			return
 		}
-		if v.CanInterface() {
+		// A node an interface holds through a pointer is visited at the
+		// pointer, one level down, and not at the interface as well: at
+		// both, every node a field holds as an expression was visited
+		// twice, in the same place of the order.
+		atPointer := v.Kind() == reflect.Interface && v.Elem().Kind() == reflect.Ptr
+		if v.CanInterface() && !atPointer {
 			if n, ok := v.Interface().(ast.Node); ok {
 				visit(n)
 			}
@@ -483,7 +528,12 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 			return
 		}
 		for i := 0; i < v.NumField(); i++ {
-			if !v.Type().Field(i).IsExported() {
+			field := v.Type().Field(i)
+			if !field.IsExported() {
+				continue
+			}
+			if v.Type() == recordLiteralType && field.Name == "FieldOrder" {
+				walkFieldOrder(v, visit)
 				continue
 			}
 			walkValue(v.Field(i), visit)
