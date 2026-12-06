@@ -382,6 +382,70 @@ conversion-in-a-guard/u8/record	refused: error[OAK-T1105]: line.oak:6:32: [type 
 conversion-in-a-guard/u8/refinement	ok, 42; module b56a09a7677e; no table
 conversion-in-a-guard/u8/sum	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-in-a-guard/u8/value	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-a-liveness-side/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/i16/generic-record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/generic-refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i16/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/i32/generic-record	refused: error[OAK-T1004]: line.oak:9:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module b260aa7438eb; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-liveness-side/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:9:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module b260aa7438eb; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-liveness-side/i32/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i32/record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i32/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i32/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i32/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/i64/generic-record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/generic-refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i64/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/i8/generic-record	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/i8/generic-refinement	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/i8/none	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/i8/record	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/i8/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/i8/sum	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/i8/value	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-a-liveness-side/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/u16/generic-record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/generic-refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u16/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/u32/generic-record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/generic-refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
+conversion-in-a-liveness-side/u32/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u32/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/u64/generic-record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/generic-refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/none	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/record	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/refinement	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/sum	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u64/value	ok, 42; module b260aa7438eb; no table
+conversion-in-a-liveness-side/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-a-liveness-side/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
+conversion-in-a-liveness-side/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
+conversion-in-a-liveness-side/u8/none	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-a-liveness-side/u8/record	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-a-liveness-side/u8/refinement	ok, 42; module 2f8b7225c3d4; no table
+conversion-in-a-liveness-side/u8/sum	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-a-liveness-side/u8/value	refused: error[OAK-T1105]: line.oak:7:29: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-in-a-predicate/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-in-a-predicate/i16/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i16 takes 1 type argument (i16[T]), got none	ok, 42; module 381f4f54c417; no table	the-builtin-type-beside-a-generic-type
 conversion-in-a-predicate/i16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i16 takes 1 constant argument(s), got 0	ok, 42; module 381f4f54c417; no table	the-builtin-type-beside-a-generic-type
@@ -446,6 +510,134 @@ conversion-in-a-predicate/u8/record	ok, 42; module b52a071f983b; no table
 conversion-in-a-predicate/u8/refinement	refused: error[OAK-T1101]: line.oak:5:31: [type error] record literal: field term expects u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)
 conversion-in-a-predicate/u8/sum	ok, 42; module b52a071f983b; no table
 conversion-in-a-predicate/u8/value	ok, 42; module b52a071f983b; no table
+conversion-in-an-initial-value/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/i16/generic-record	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i16/generic-refinement	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i16/none	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i16/record	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i16/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/i16/sum	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i16/value	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i16 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/i32/generic-record	refused: error[OAK-T1004]: line.oak:8:11: [type error] i32 takes 1 type argument (i32[T]), got none	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:8:11: refinement i32 takes 1 constant argument(s), got 0	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/i32/none	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i32/record	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i32/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/i32/sum	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i32/value	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i32 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/i64/generic-record	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i64/generic-refinement	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i64/none	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i64/record	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i64/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/i64/sum	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i64/value	refused: error[OAK-T1105]: line.oak:4:24: [type error] cannot widen i64 to u64 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: u64_bits_i64(x) reinterprets the bits
+conversion-in-an-initial-value/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/i8/generic-record	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i8/generic-refinement	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i8/none	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i8/record	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i8/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/i8/sum	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/i8/value	refused: error[OAK-T1105]: line.oak:4:23: [type error] cannot widen i8 to u64 (must be same signedness and source must be narrower or equal); a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness
+conversion-in-an-initial-value/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/u16/generic-record	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/generic-refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/none	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/record	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/sum	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u16/value	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/u32/generic-record	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/generic-refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/none	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
+conversion-in-an-initial-value/u32/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/sum	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u32/value	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/u64/generic-record	refused: error[OAK-T1004]: line.oak:3:17: [type error] u64 takes 1 type argument (u64[T]), got none	ok, 42; module 083e07f1e387; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/u64/generic-refinement	refused: error[OAK-T0602]: line.oak:3:17: refinement u64 takes 1 constant argument(s), got 0	ok, 42; module 083e07f1e387; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/u64/none	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u64/record	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u64/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u64/sum	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u64/value	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-initial-value/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 083e07f1e387; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 083e07f1e387; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-initial-value/u8/none	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u8/record	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u8/refinement	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u8/sum	ok, 42; module 083e07f1e387; no table
+conversion-in-an-initial-value/u8/value	ok, 42; module 083e07f1e387; no table
+conversion-in-an-invariant/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/i16/generic-record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/generic-refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i16/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/i32/generic-record	refused: error[OAK-T1004]: line.oak:17:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module 87395df653c6; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:17:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module 87395df653c6; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/i32/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i32/record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i32/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i32/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i32/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/i64/generic-record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/generic-refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i64/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/i8/generic-record	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/i8/generic-refinement	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/i8/none	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/i8/record	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/i8/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/i8/sum	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/i8/value	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-in-an-invariant/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/u16/generic-record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/generic-refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u16/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/u32/generic-record	refused: error[OAK-T1004]: line.oak:10:6: [type error] u32 takes 1 type argument (u32[T]), got none	ok, 42; module 87395df653c6; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/u32/generic-refinement	refused: error[OAK-T0602]: line.oak:10:6: refinement u32 takes 1 constant argument(s), got 0	ok, 42; module 87395df653c6; no table	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/u32/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
+conversion-in-an-invariant/u32/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u32/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u32/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/u64/generic-record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/generic-refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/none	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/record	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/refinement	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/sum	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u64/value	ok, 42; module 87395df653c6; no table
+conversion-in-an-invariant/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-in-an-invariant/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
+conversion-in-an-invariant/u8/none	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-an-invariant/u8/record	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-an-invariant/u8/refinement	ok, 42; module 02d0fc900627; no table
+conversion-in-an-invariant/u8/sum	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
+conversion-in-an-invariant/u8/value	refused: error[OAK-T1105]: line.oak:9:18: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-of-a-payload/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-of-a-payload/i16/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
 conversion-of-a-payload/i16/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
@@ -510,6 +702,46 @@ conversion-of-a-payload/u8/record	ok, 42; module 58356b6917a2; tables gate_legal
 conversion-of-a-payload/u8/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
 conversion-of-a-payload/u8/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
 conversion-of-a-payload/u8/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+data-of-an-invariant/any/function	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/any/generic-record	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/any/generic-refinement	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/any/none	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/any/record	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/any/refinement	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/any/sum	refused: error[OAK-T1401]: line.oak:8:49: [type error] variant level not found in ADT any
+data-of-an-invariant/any/value	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/len/function	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/len/generic-record	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/len/generic-refinement	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/len/none	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/len/record	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/len/refinement	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/len/sum	refused: error[OAK-T1401]: line.oak:8:49: [type error] variant level not found in ADT len
+data-of-an-invariant/len/value	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/size_of/function	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/size_of/generic-record	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/size_of/generic-refinement	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/size_of/none	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/size_of/record	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/size_of/refinement	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/size_of/sum	refused: error[OAK-T1401]: line.oak:8:57: [type error] variant level not found in ADT size_of
+data-of-an-invariant/size_of/value	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+data-of-an-invariant/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module a52d0b863b36; no table	the-builtin-type-beside-a-generic-type
+data-of-an-invariant/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module a52d0b863b36; no table	the-builtin-type-beside-a-generic-type
+data-of-an-invariant/u8/none	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/u8/record	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/u8/refinement	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/u8/sum	refused: error[OAK-T1401]: line.oak:8:47: [type error] variant level not found in ADT u8
+data-of-an-invariant/u8/value	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/who/function	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/who/generic-record	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/who/generic-refinement	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/who/none	ok, 42; module a52d0b863b36; no table
+data-of-an-invariant/who/record	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/who/refinement	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+data-of-an-invariant/who/sum	refused: error[OAK-T1401]: line.oak:8:49: [type error] variant level not found in ADT who
+data-of-an-invariant/who/value	refused: error[OAK-T1003]: line.oak:8:29: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
 element-of-a-predicate-form/Peer/record	ok, 42; module 830c2f6d0904; no table
 element-of-a-predicate-form/any/record	refused: error[OAK-T0901]: line.oak:3:20: record type GateData field peers: any (in [2]any) is not a value type: it has no runtime representation (docs/spec/20-types.md section 2)
 element-of-a-predicate-form/assert/record	ok, 42; module 830c2f6d0904; no table

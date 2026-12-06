@@ -156,6 +156,32 @@ func ProtocolLines() []Line {
 				fmt.Sprintf("Gate: protocol = {\n  data { level: %[2]s }\n  init { level: 1 }\n  initial Idle\n  go: Idle -> Idle when %[1]s(data.level) < 3\n}\n", name, field)+lineMain)
 		}
 	}
+	// An invariant of the protocol, which the model checker's module
+	// states with it: a width conversion in its body and as the step of
+	// its counter, and its data under the name. A conversion in a side
+	// of a liveness property and in an initial value.
+	for _, name := range conversions {
+		field := "u8"
+		if name == "u8" {
+			field = "u16"
+		}
+		for _, kind := range lineKinds {
+			declared := lineDeclaration(kind, name, over(name))
+			add("conversion-in-an-invariant", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  data { acks: [3]Bool, level: %[2]s }\n  init { acks: [3]Bool{ true, true, true }, level: 1 }\n  initial Idle\n  go: Idle -> Idle when data.level < 3\n}\n"+
+					"low: theorem (s: GateState, d: GateData) {\n  ok: Bool = %[1]s(d.level) < 200\n  i: u32 = 0\n  while i < u32(3) {\n    ok = ok && (d.acks[i] || %[1]s(d.level) < %[1]s(9))\n    i = i + u32(1)\n  }\n  ok\n}\n", name, field)+lineMain)
+			add("conversion-in-a-liveness-side", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  data { level: %[2]s }\n  init { level: 1 }\n  initial Idle\n  go: Idle -> Idle when data.level < 3\n  eventually Idle -> %[1]s(data.level) < 3\n}\n", name, field)+lineMain)
+			add("conversion-in-an-initial-value", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  data { level: u64 }\n  init { level: u64(%[1]s(1)) }\n  initial Idle\n  go: Idle -> Idle when data.level < 3\n}\n", name)+lineMain)
+		}
+	}
+	for _, name := range []string{"len", "u8", "any", "size_of", "who"} {
+		for _, kind := range lineKinds {
+			add("data-of-an-invariant", name, kind, lineDeclaration(kind, name, "u32")+
+				fmt.Sprintf("Gate: protocol = {\n  data { level: u16 }\n  init { level: 9 }\n  initial Idle\n  go: Idle -> Idle when data.level < 200\n}\nlow: theorem (s: GateState, %[1]s: GateData) { %[1]s.level < 200 }\n", name)+lineMain)
+		}
+	}
 	// A type by its spelling: the scalar of a payload.
 	for _, name := range []string{"u8", "u16", "u32", "Bool"} {
 		literal, holds := name+"(1)", "u32(x) < u32(3)"

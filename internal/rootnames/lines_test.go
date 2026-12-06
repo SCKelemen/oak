@@ -57,7 +57,7 @@ const (
 //     builtin that is called, where it took the function's internal
 //     spelling and the form asked for a field the record does not have.
 var lineMoves = map[string]int{
-	"the-builtin-type-beside-a-generic-type": 48,
+	"the-builtin-type-beside-a-generic-type": 66,
 	"a-label-beside-a-function":              5,
 }
 
@@ -138,18 +138,20 @@ func lineOutcome(dir string, n int, source string) (out string) {
 
 // lineModule names the model checker's module of the protocol Gate and
 // its configuration by what they hold, as `oak protocol --tla Gate`
-// writes them for a file that checks.
+// writes them for a file that checks: with the invariants the program
+// states over the protocol.
 func lineModule(model *compiler.SemanticModel) string {
 	gate := compiler.ProtocolNamed(model.Tree, "Gate")
 	if gate == nil {
 		return "no protocol Gate"
 	}
 	declarations := compiler.ProtocolDeclarationsOf(model.Tree.Root)
-	module, err := compiler.ProtocolTLADeclared(gate, "line.oak", declarations, nil)
+	theorems := compiler.InvariantTheorems(model.Tree.Root, gate)
+	module, err := compiler.ProtocolTLADeclared(gate, "line.oak", declarations, theorems)
 	if err != nil {
 		return "no module: " + strings.Join(strings.Fields(err.Error()), " ")
 	}
-	sum := sha256.Sum256([]byte(module + "\x00" + compiler.ProtocolTLCConfigDeclared(gate, declarations, nil)))
+	sum := sha256.Sum256([]byte(module + "\x00" + compiler.ProtocolTLCConfigDeclared(gate, declarations, theorems)))
 	return fmt.Sprintf("module %x", sum[:6])
 }
 
