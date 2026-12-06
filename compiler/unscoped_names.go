@@ -29,7 +29,15 @@ import (
 //     where it is the initial one, where a transition leaves or reaches
 //     it, and where a liveness property names it; a fact and its markers.
 //     The projection makes the variants of the machine's state and step
-//     types from these spellings.
+//     types from these spellings;
+//   - the quantifier form of a protocol's line, `count`, `all`, `any` or
+//     `none` called in a transition's guard, in its effects and in a side
+//     of a liveness property that is no state's name: the lowering reads
+//     the callee by its spelling, whatever the program declares under it
+//     (quantifierForms, docs/spec/112-protocols.md section 1), and writes
+//     a call of a function it projects in its place. In the two-argument
+//     form, `any(data.peers, acked)`, the second argument names a Bool
+//     field of the element and is a field's label.
 //
 // What a pass does with an identifier it is given is the pass's to say,
 // by the form. A label is kept as written. A marker that the checker
@@ -38,12 +46,20 @@ import (
 // spelling in the same package it names that declaration, as it does in
 // one file.
 //
+// Given a declaration's spelling, the callee of a quantifier form is a
+// call of that declaration: a guard `count(data.acks) >= u32(2)` beside a
+// function `count` of the same package called the function, and the
+// program built to another value than the same text in one file. The
+// field of the two-argument form was a field the element does not have.
+//
 // Not told here, because each is a name in scope: the function a
 // transition goes `via`, and the type before its dot; a `resource` type;
-// a transition's parameter, which is a binder; and the parameter of the
+// a transition's parameter, which is a binder; the parameter of the
 // callable that a mode or a result clause names (`borrowed h`,
 // `: borrow a`), which is the binder of that function under whatever
-// spelling a pass gave it with its uses.
+// spelling a pass gave it with its uses; and the binder of the predicate
+// form of a quantifier, `p` in count(data.peers, p, p.acked), which binds
+// its uses in the predicate.
 
 // unscopedForm is the form in which an identifier is no name in scope.
 type unscopedForm uint8
@@ -62,6 +78,13 @@ const (
 	protocolState
 	// protocolFact is a fact of a protocol, or one of its markers.
 	protocolFact
+	// protocolQuantifier is the callee of a quantifier form in a
+	// protocol's guard, effects or liveness side: `count`, `all`, `any`
+	// or `none`.
+	protocolQuantifier
+	// protocolQuantifierField is the second argument of the two-argument
+	// quantifier form, which names a Bool field of the element.
+	protocolQuantifierField
 )
 
 // unscopedName is an identifier that is no name in scope, and its form.
@@ -129,6 +152,41 @@ func unscopedNames(node ast.Node) []unscopedName {
 				add(marker, protocolFact)
 			}
 		}
+		// The quantifier forms, where the lowering reads them
+		// (checkQuantifiers): a guard, the effects, and a side of a
+		// liveness property that is no state's name.
+		quantifiers := func(node ast.Node) {
+			rewriteExpressions(node, func(e ast.Expression) ast.Expression {
+				callee, field := quantifierForm(e)
+				add(callee, protocolQuantifier)
+				add(field, protocolQuantifierField)
+				return nil
+			})
+		}
+		for _, transition := range n.Transitions {
+			if transition == nil {
+				continue
+			}
+			if transition.Guard != nil {
+				quantifiers(&ast.ExpressionStatement{Expression: transition.Guard})
+			}
+			if transition.Effects != nil {
+				quantifiers(transition.Effects)
+			}
+		}
+		for _, liveness := range n.Liveness {
+			if liveness == nil {
+				continue
+			}
+			for _, side := range []ast.Expression{liveness.From, liveness.Target} {
+				if side == nil {
+					continue
+				}
+				if _, isState := livenessState(side); !isState {
+					quantifiers(&ast.ExpressionStatement{Expression: side})
+				}
+			}
+		}
 		return names
 	case ast.Expression:
 		if state := typechecker.BufferCustodyState(n); state != nil {
@@ -144,4 +202,26 @@ func unscopedNames(node ast.Node) []unscopedName {
 		}
 	}
 	return names
+}
+
+// quantifierForm reads an expression of a protocol's line as a quantifier
+// form and gives its callee, and in the two-argument form the identifier
+// that names the element's Bool field; nil for both where the expression
+// is no call of `count`, `all`, `any` or `none` by that name. It is how
+// the lowering reads the form: every call of such a name is one, and a
+// call that has not the form's shape is refused in the form's words
+// (checkQuantifiers); the field is the one quantifierCallFull reads.
+func quantifierForm(e ast.Expression) (callee, field *ast.Identifier) {
+	call, isCall := e.(*ast.InvocationExpression)
+	if !isCall || call == nil {
+		return nil, nil
+	}
+	callee, isName := call.Function.(*ast.Identifier)
+	if !isName || callee == nil || !quantifierForms[callee.Value] {
+		return nil, nil
+	}
+	if _, _, sub, _, _, isForm := quantifierCallFull(e); isForm && sub != "" && len(call.Arguments) == 2 {
+		field, _ = call.Arguments[1].(*ast.Identifier)
+	}
+	return callee, field
 }
