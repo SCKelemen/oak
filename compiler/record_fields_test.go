@@ -34,7 +34,9 @@ import (
 //     built program contradicts.
 //   - The borrow checker read the node the order holds, which the checker
 //     had never typed, took a view in it for no borrow, and `oak vet`
-//     accepted a read of an array after its block had ended.
+//     accepted a read of an array after its block had ended. The resource
+//     analysis read a literal there as one of no typestate, and `oak vet`
+//     accepted a handle in a state no transition had entered.
 //   - A derive replaced the subject of a refinement in the node the order
 //     holds, and the checker refused the program for a name the map's
 //     node still held.
@@ -326,11 +328,14 @@ func reportRecordFields(t *testing.T, programs int, all []stageSplits) {
 // recordFieldForms are programs written for each thing that made two
 // nodes of one: a copier of the tree, and a walk that puts another value
 // in a field's place. Each has a record literal where that pass reaches
-// it. files, where set, is a module's files in place of source.
+// it. files, where set, is a module's files in place of source, and
+// stage a stage that runs only for some programs and that a build of the
+// form must reach.
 var recordFieldForms = []struct {
 	makes  string
 	source string
 	files  map[string]string
+	stage  string
 }{
 	{makes: "the copy of the statements below a guard clause (parser, the lowering of a return)", source: `Slot: type = struct { x: u32, y: u32 }
 f: (c: Bool, v: u32): u32 {
@@ -425,7 +430,7 @@ gate_step_encode: (v: GateStep): TestCommand = derive.test_encode
 gate_step_decode: (command: TestCommand): Option[GateStep] = derive.test_decode
 main: (): i32 = 42
 `},
-	{makes: "the copy a second checker is held to after a rewrite of the checked program (a build)", source: `Slot: type = struct { x: u32, y: u32 }
+	{makes: "the copy a second checker is held to after a rewrite of the checked program (a build)", stage: stageSecondCheck, source: `Slot: type = struct { x: u32, y: u32 }
 f: (v: u32): u32 {
   s: Slot = Slot{ x: v + 0, y: 0 }
   s.x
@@ -468,6 +473,7 @@ func TestEveryMakerOfTwoNodesLeavesOne(t *testing.T) {
 			t.Parallel()
 			var all []stageSplits
 			literals := 0
+			everReached := map[string]bool{}
 			for read, comp := range recordFieldFormCompilations(t, form.source, form.files) {
 				for _, mode := range recordFieldsModes {
 					watched, stages := watchRecordFields(comp, form.makes, read+", "+mode.name)
@@ -476,6 +482,7 @@ func TestEveryMakerOfTwoNodesLeavesOne(t *testing.T) {
 					reached := map[string]bool{}
 					for _, left := range *stages {
 						reached[left.stage] = true
+						everReached[left.stage] = true
 					}
 					last := stageChecked
 					if mode.name == "build" {
@@ -501,6 +508,9 @@ func TestEveryMakerOfTwoNodesLeavesOne(t *testing.T) {
 			}
 			if literals == 0 {
 				t.Errorf("the form holds no record literal with a field")
+			}
+			if form.stage != "" && !everReached[form.stage] {
+				t.Errorf("no compilation of the form reaches the stage %q it is written for", form.stage)
 			}
 			reportRecordFields(t, 1, all)
 		})
@@ -748,8 +758,9 @@ func TestASubjectReplacedInARecordFieldStandsInBothViews(t *testing.T) {
 }
 
 // recordFieldFaces are the programs the rule was found by, each with what
-// the language gives it. In each a pass had changed one node of a copied
-// field, or read the one the checker had not typed.
+// the language gives it. In each a pass had changed one node of a field
+// that was held as two, or read the one the checker had not typed. In the
+// last nothing is copied: a walk had replaced the field's value twice.
 var recordFieldFaces = []struct {
 	name, source string
 	// exit is what the built program returns; refused, when set, is the
@@ -802,6 +813,38 @@ read: (c: Bool): u8 {
   x
 }
 main: (): i32 = i32(read(false))
+`},
+	{name: "a handle of a typestate-indexed resource constructed in a field below a guard clause, in a state no transition entered", refused: "OAK-B0121", source: `Segment[S]: type = struct { id: u32, generation: u32 }
+Custody: protocol = {
+  resource Segment
+  initial Fresh
+  publish: Fresh -> Published via publish(consumed s)
+  offload: Published -> Offloaded via offload(consumed s)
+  evict: Offloaded -> Evicted via evict(consumed s)
+}
+publish: (s: Segment[Fresh]): Segment[Published] = Segment { id: s.id, generation: s.generation + u32(1) }
+offload: (s: Segment[Published]): Segment[Offloaded] = Segment { id: s.id, generation: s.generation + u32(1) }
+evict: (s: Segment[Offloaded]): Segment[Evicted] = Segment { id: s.id, generation: s.generation + u32(1) }
+Box: type = struct { seg: Segment[Evicted], n: u32 }
+forge: (c: Bool): u32 {
+  c ? { return u32(1) }
+  b: Box = Box{ seg: Segment { id: u32(0), generation: u32(0) }, n: u32(42) }
+  b.n
+}
+main: (): i32 = i32_bits_u32(forge(false))
+`},
+	{name: "a variant written with its type, over an array of its block, as a field's whole value", refused: "OAK-B0109", source: `Wrap: type = | Hold: []u8
+Holder: type = struct { w: Wrap, pos: u32 }
+read: (): u32 {
+  (true ? {
+    a: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+    Holder{ w: Wrap.Hold(view(&a)), pos: 42 }
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    Holder{ w: Wrap.Hold(view(&b)), pos: 7 }
+  }).pos
+}
+main: (): i32 = i32_bits_u32(read())
 `},
 }
 
