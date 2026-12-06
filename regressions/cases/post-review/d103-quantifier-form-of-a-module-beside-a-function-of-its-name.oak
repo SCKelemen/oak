@@ -1,0 +1,46 @@
+// A line of a protocol reads a quantifier form by its spelling: a call of
+// `count`, `all`, `any` or `none` over an array of the protocol's data,
+// in a guard, in an effect and in a side of a liveness property
+// (docs/spec/112-protocols.md section 1). The lowering of the protocol
+// writes a call of a function it projects in its place, whatever the
+// program declares under the spelling: in one file the guard
+// `count(data.acks) >= u32(2)` beside a function `count` is the form. A
+// package holds its declarations under internal names, and the walk that
+// gives them took the callee of the form for a name: in a module the
+// guard called the module's function, and the program built to another
+// value than the same text in one file, on every lane, with both provers
+// refuting the theorem that holds. Beside a declaration of the root under
+// the spelling the form of every other package stepped aside for it and
+// named nothing. The callee of a form keeps the spelling the program
+// wrote (docs/spec/83-modules.md section 7). Found after the review, by
+// the change of library request D105 while it placed a protocol's
+// theorems.
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module m {
+  pub count: (a: [3]Bool): u32 = u32(0)
+
+  Gate: protocol = {
+    data { acks: [3]Bool }
+    init { acks: [3]Bool{ true, true, true } }
+    initial Idle
+    go: Idle -> Idle when count(data.acks) >= u32(2)
+  }
+
+  pub probe: (): u32 {
+    held: [3]Bool = [true, true, true]
+    base: u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7
+    base + count(held)
+  }
+}
+
+probe: (): i32 = i32_bits_u32(m.probe())
+
+held: theorem () { probe() == 42 }
+
+main: (): i32 = probe()

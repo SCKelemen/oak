@@ -109,6 +109,7 @@ cases/post-review/d103-construction-of-a-packages-refinement-in-an-initializer.o
 cases/post-review/d103-layout-query-beside-a-packages-binding.oak	built	42	e3b0c44298
 cases/post-review/d103-predicate-of-a-module-beside-a-declaration-named-value.oak	built	42	e3b0c44298
 cases/post-review/d103-protocol-of-a-module-beside-a-declaration-named-data.oak	built	42	e3b0c44298
+cases/post-review/d103-quantifier-form-of-a-module-beside-a-function-of-its-name.oak	built	42	e3b0c44298
 cases/post-review/d104-constructor-without-its-type-beside-the-library.oak	built	42	e3b0c44298
 cases/post-review/d104-instance-beside-the-library-as-the-only-rewrite.oak	built	42	e3b0c44298
 cases/post-review/d104-instance-of-a-record-that-hands-its-parameter-to-a-refinement.oak	built	42	e3b0c44298
