@@ -1,0 +1,39 @@
+// A view and a span of records as their scalars (docs/spec/50-borrowing.md
+// section 8d) are read and stored through in a program that builds beside
+// a rewrite: here the standard library's own identities. Found after the
+// review, by reading what the first check takes out of the tree: it
+// respells `view_as[u32](v)` without its type and kept the type nowhere a
+// later check could read it, so the check a build makes after a rewrite
+// refused the call ("view_as takes its target type"). Every build of such
+// a program beside one identity stopped with an internal error of the
+// optimization phase.
+// finding: library-language-requests-2026-11 D104
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/other-causes/hand-probes/view-as.with-a-rewrite.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+import(std)
+
+Pair: type = struct { lo: u32, hi: u32 }
+
+store: (words: [*]u32): () {
+  words[3] = 20
+}
+
+seen: (): u32 {
+  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 3, hi: 4 }]
+  words: []u32 = view_as[u32](view(&pairs))
+  words[0] + words[1] + words[2] + words[3]
+}
+
+stored: (): u32 {
+  pairs: [2]Pair = [Pair { lo: 5, hi: 6 }, Pair { lo: 1, hi: 0 }]
+  store(span_as[u32](span(&pairs)))
+  pairs[0].lo + pairs[0].hi + pairs[1].lo + pairs[1].hi
+}
+
+kept: theorem () { seen() == 10 }
+
+main: (): i32 = i32_bits_u32(seen() + stored())
