@@ -1244,7 +1244,15 @@ name as the source does. Three kinds of identifier keep their spelling, because
 they name nothing in scope: the callee of a call the language defines
 (`len(v)`, a layout query `size_of[T]()`), the field an
 `offset_of[T](field)` query names, and the custody state of an owned
-buffer (`92-ffi.md` §2.8.5). So does the name of a builtin type or a
+buffer (`92-ffi.md` §2.8.5). A fourth keeps it beside every declaration,
+the package's own and one it imports by name as well as the root's: the
+subject of a refinement's predicate, `value` in
+`Small: type = u32 where value < 50`, which the checker binds for the
+predicate (`20-types.md` §12). Taken for a name, it was given the name
+of a member `value` of its package, and stepped aside for a member
+`value` of the root, so that a root with any declaration under `value`
+refused every refinement of every package it imports (requests note,
+D103). So does the name of a builtin type or a
 compiler-known library, which means the language's in every package, and
 the name of a floating-point intrinsic; where the root declares a
 function or a binding under one of the last two, the root gives it up.
