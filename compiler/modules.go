@@ -2341,15 +2341,6 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 			}
 		}
-		// A label of the root's own text is no name: the field an
-		// offset_of query names and the names of a protocol's own
-		// vocabulary keep the spelling the program wrote beside a
-		// declaration of the root that took an internal name
-		// (compiler/builtin_shadow.go, labelsOf).
-		var rootLabels map[*ast.Identifier]bool
-		if pkg.IsRoot && len(pkg.Renames) != 0 {
-			rootLabels = labelsOf(reflect.ValueOf(file.Root))
-		}
 		if places != nil {
 			places.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
 		}
@@ -2368,47 +2359,58 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		// An identifier that is no name in scope keeps the spelling the
 		// program wrote, whatever the package declares or imports under
 		// it and whatever the root declares: it means no declaration
-		// (unscopedNames). Asked here of two forms that are bound under a
-		// fixed spelling for one declaration: the subject of a
-		// refinement's predicate, `value`, which the checker binds, and
-		// the data of a protocol in a guard and in an effect, `data`,
-		// which the protocol's lowering binds. Given the name of the
-		// package's own member of the spelling, or stepped aside for a
-		// member of the root, such an identifier named a declaration it
-		// never meant, or nothing: a root with any declaration under
-		// `value` refused every refinement of every package it imports,
-		// and one under `data` every protocol that holds data. A file is
-		// read for them only where the package or the root would rename
-		// one of the two spellings.
+		// (unscopedNames). The walk asks which they are before it gives
+		// an identifier a member's name or steps it aside for a member of
+		// the root, in the root's file and in every other package's
+		// alike: a label, which is the field an offset_of query names
+		// and a name of a protocol's own vocabulary (labelsOf), and the
+		// two spellings the compiler binds for one declaration, the
+		// subject of a refinement's predicate and the data of a
+		// protocol. Given the name of the package's own member of the
+		// spelling, or stepped aside for a member of the root, such an
+		// identifier named a declaration it never meant, or nothing:
+		// `offset_of[Rec](count)` beside a package's `count` asked for a
+		// field the record does not have, a transition `held` beside a
+		// member `held` was a step under another name, a root with any
+		// declaration under `value` refused every refinement of every
+		// package it imports, and one under `data` every protocol that
+		// holds data.
 		//
-		// Of the other forms the walk asks nothing here yet: the field
-		// an offset_of query names and the custody state of an owned
-		// buffer keep their spelling against the root's names alone
-		// (outOfPackage.note).
+		// The custody state of an owned buffer is kept in the root's
+		// file, where the checker asks for the root's declaration of the
+		// spelling under its internal name as well (labelsOf). In any
+		// other package it takes the name of the package's member of the
+		// spelling as it did, and keeps its spelling against the root's
+		// names (outOfPackage.note): whether a marker of a package names
+		// the package's own declaration is asked apart (library request
+		// D110).
+		//
+		// A root that renames nothing has nothing to keep, and its file
+		// is not read for them.
 		var unscoped map[*ast.Identifier]bool
-		renames := func(name string) bool {
-			_, renamed := pkg.Renames[name]
-			return renamed || (outside != nil && outside.names[name])
+		keep := func(names []unscopedName) {
+			for _, name := range names {
+				if name.form == custodyState && !pkg.IsRoot {
+					continue
+				}
+				unscoped[name.id] = true
+			}
 		}
-		if renames(typechecker.RefinementSubject) || renames(protocolDataName) {
+		if !pkg.IsRoot || len(pkg.Renames) != 0 {
 			unscoped = map[*ast.Identifier]bool{}
+			// The declarations that hold one: a protocol's own words and
+			// its data, and the subject of a refinement's predicate. An
+			// expression is asked as the walk reaches it, before the
+			// identifiers inside it.
 			syntaxStructs(reflect.ValueOf(file.Root), func(node reflect.Value) {
 				if !node.CanAddr() {
 					return
 				}
-				var declaration ast.Node
 				switch node.Type() {
 				case adtTypeType:
-					declaration = node.Addr().Interface().(*ast.ADTType)
+					keep(unscopedNames(node.Addr().Interface().(*ast.ADTType)))
 				case protocolDeclType:
-					declaration = node.Addr().Interface().(*ast.ProtocolDeclaration)
-				default:
-					return
-				}
-				for _, name := range unscopedNames(declaration) {
-					if name.form == refinementSubject || name.form == protocolData {
-						unscoped[name.id] = true
-					}
+					keep(unscopedNames(node.Addr().Interface().(*ast.ProtocolDeclaration)))
 				}
 			})
 		}
@@ -2416,6 +2418,9 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
 					outside.note(expr)
+					if unscoped != nil {
+						keep(unscopedNames(expr))
+					}
 				}
 				switch node := slot.Interface().(type) {
 				case *ast.InvocationExpression:
@@ -2480,11 +2485,8 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier), and an
-				// identifier that is no name in scope is nobody's: a
-				// label of the root's own text (labelsOf), and in every
-				// package the subject of a predicate and the data of a
-				// protocol.
-				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] || rootLabels[id] {
+				// identifier that is no name in scope is nobody's.
+				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] {
 					return
 				}
 				// A builtin type's name where a type stands is the
@@ -2811,8 +2813,14 @@ func (o *outOfPackage) note(expr ast.Expression) {
 	if o == nil || len(o.names) == 0 {
 		return
 	}
-	if state := typechecker.BufferCustodyState(expr); state != nil {
-		o.kept[state] = true
+	// The field an offset_of query names and the custody state of an
+	// owned buffer, as the one function tells them (unscopedNames): the
+	// field of a query, which is written with one bracket.
+	for _, unscoped := range unscopedNames(expr) {
+		switch unscoped.form {
+		case offsetOfField, custodyState:
+			o.kept[unscoped.id] = true
+		}
 	}
 	call, isCall := expr.(*ast.InvocationExpression)
 	if !isCall || call == nil {
@@ -2824,12 +2832,6 @@ func (o *outOfPackage) note(expr ast.Expression) {
 	}
 	if calledWithoutDeclaration(callee.Value, applied) {
 		o.kept[callee] = true
-	}
-	// offset_of[T](field): the argument is a field's label.
-	if applied && callee.Value == "offset_of" && len(call.Arguments) == 1 {
-		if field, isField := call.Arguments[0].(*ast.Identifier); isField && field != nil {
-			o.kept[field] = true
-		}
 	}
 }
 
