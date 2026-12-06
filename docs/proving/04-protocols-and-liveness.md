@@ -221,6 +221,13 @@ oak protocol --tla Quantum -o Quantum.tla --cfg Quantum.cfg quantum.oak
 - Invariant theorems in the guard and bounded-loop subset are exported
   automatically as `Invariant_<name>` definitions and added as `INVARIANT` lines
   in `Quantum.cfg`.
+- The last argument names a program as it does for `oak prove`: a source file
+  (the root package of that one file, with the packages it imports) or a
+  package directory (with its `*_test.oak` files). The module states every
+  invariant that program holds over the protocol, wherever the theorem stands,
+  so give the directory when a theorem is in another file of the package. A
+  protocol of a nested module or of an imported package is named through it
+  (`--tla m.Gate`).
 - Refined `u8`/`u16` payloads export as defined sets rather than unconstrained
   constants so the TLC domain cannot drift from Oak.
 - If a hand-written TLA+ module exists beside your Oak protocol, check agreement

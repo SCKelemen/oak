@@ -1310,6 +1310,22 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a protocol's theorems are read in the program
+
+`oak protocol --tla --cfg` and `--conform` read the program that `oak
+prove` reads for the same argument, and find the protocol's invariants
+there (`112-protocols.md` §4; requests note, D105). They read the parsed
+file they were given. No code is new and none is renumbered; the lines
+below are the command's own.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | the module, with `Invariant_bounded`, and the configuration that lists it | A theorem of the file states an invariant of `m.Name` from outside the module `m`. |
+| the module without the invariant, exit status 0 and no word | the module with it | The theorem stands in another file or a test file of the protocol's package, in the package that imports it or in another package, and the command is given the program that holds it: the package's directory, or the root. |
+| `oak protocol: read d: is a directory` | the module | The argument is a package directory. |
+| the module, and no word | the module, and on standard error `oak protocol: f.oak does not check (OAK-T1001 at f.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one` | A file whose program does not check: it is written from its parsed declarations, as it was. |
+| the refusal of the first row, for one of the two | `oak protocol: two invariants of m.Name are named bounded (example.com/app/m.bounded and bounded): the module would state both as Invariant_bounded`, exit status 1 under `--tla` and 2 under `--conform` | Two packages each state an invariant of one name over one protocol. |
+
 ### 2026-12-05: what a protocol and a `literals` declaration project are members of their package
 
 A protocol and a `literals` declaration project "in the declaring package",
