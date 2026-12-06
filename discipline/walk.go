@@ -186,6 +186,9 @@ func (w *syntaxWalk) value(v reflect.Value) {
 
 func (w *syntaxWalk) fields(v reflect.Value) {
 	for _, i := range syntaxFields(v.Type()) {
+		if ast.MapRepeatsOrder(v, i) {
+			continue
+		}
 		w.value(v.Field(i))
 	}
 }
