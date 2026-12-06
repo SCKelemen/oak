@@ -351,6 +351,30 @@ func (tc *TypeChecker) checkSharedTypeMember(obligation SignatureObligation) {
 	}
 }
 
+// checkValueParameter holds the argument of a generic package's value
+// parameter to the parameter's kind (docs/spec/83-modules.md section 6.7).
+// The question is the one a call of a generic function asks of a type
+// argument, `count[300]()` under `[N: u8]`, and it is asked of the same
+// function with the same reading of the argument, so the import and the
+// call say one thing: `package g[N: u8]` at 300 was accepted, and the
+// instance read 300. The diagnostic stands at the argument, in the
+// importer's file, and names the package where a call names the function.
+func (tc *TypeChecker) checkValueParameter(obligation ParameterObligation) {
+	argument := tc.parseTypeExpression(obligation.Argument)
+	if argument == nil {
+		return
+	}
+	at := &ast.InvocationExpression{}
+	if tok, placed := ast.ExpressionToken(obligation.Argument); placed {
+		at.Token = tok
+	}
+	template := &ast.FunctionStatement{
+		Name:       &ast.Identifier{Value: obligation.Package},
+		TypeParams: []*ast.TypeParameter{obligation.Value},
+	}
+	tc.checkConstArguments(at, template, []Type{argument})
+}
+
 // ParameterObligation asks the checker to verify that a generic package
 // instantiation argument satisfies the declared parameter constraint
 // (docs/spec/83-modules.md section 6.7).
@@ -360,6 +384,11 @@ type ParameterObligation struct {
 	Constraint ast.Expression
 	Argument   ast.Expression
 	Node       ast.Node
+	// Value is the parameter where it is a value parameter (`N: u8`):
+	// Argument is then the argument as the import writes it, and is held
+	// to the parameter's kind as a call of a generic function holds a
+	// type argument to it (checkConstArguments).
+	Value *ast.TypeParameter
 }
 
 // CheckParameterObligations discharges instantiation constraints with the
@@ -367,6 +396,10 @@ type ParameterObligation struct {
 // must satisfy every requirement the parameter names.
 func (tc *TypeChecker) CheckParameterObligations(obligations []ParameterObligation) {
 	for _, obligation := range obligations {
+		if obligation.Value != nil {
+			tc.checkValueParameter(obligation)
+			continue
+		}
 		interfaces := tc.extractInterfacesFromConstraint(obligation.Constraint)
 		constraint := Constraint{Var: obligation.Param, Interfaces: interfaces}
 		if !tc.validateGenericConstraints([]Constraint{constraint}, tc.env, obligation.Node) {

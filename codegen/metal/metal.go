@@ -616,7 +616,7 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 		if err != nil {
 			return nil, "", em.fail("parameter %s: %v", p.Name.Value, err)
 		}
-		if t.kind == "array" || t.kind == "func" {
+		if t.kind == "array" || t.kind == "func" || t.kind == "unit" {
 			return nil, "", em.fail("parameter %s: a kernel takes buffers, scalars, and records of those, got %s", p.Name.Value, t)
 		}
 		name := Value(p.Name.Value)

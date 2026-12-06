@@ -64,8 +64,8 @@ func SelfCall(fn *ast.FunctionStatement, inv *ast.InvocationExpression) bool {
 // the loop analysis read it as the builtin's conversion of a literal.
 //
 // The spelling is read for a call that carries nothing of the checker's:
-// one of a program no checker typed (AnalyzeProgram, DeclaredHelperShape,
-// which the source inliner asks before any checker runs), and one in the
+// one of a program no checker typed (AnalyzeProgram, and InlineHelperShape
+// where the source inliner asks it before any checker runs), and one in the
 // arm of a match that an instance of a generic function excludes, which
 // no checker types (docs/spec/35-pattern-analysis.md section 7.1).
 //
@@ -128,7 +128,7 @@ func untypedBuiltin(inv *ast.InvocationExpression) bool {
 // local says whether the body binds a name, and is asked only of a call
 // that carries no binding. There a call by a name the body binds is taken
 // for a call of the value, whatever the binding holds: the source inliner
-// asks before any checker has run (DeclaredHelperShape), and it copies a
+// asks before any checker has run (InlineHelperShape), and it copies a
 // helper's body with the helper's own names respelled, the name of such a
 // callee among them. A function that calls a name it binds is no helper
 // of its, and the built program has the call it had.

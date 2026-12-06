@@ -1,0 +1,39 @@
+// A generic function with a constraint is checked against its contract
+// where it is declared and specialized where it is called
+// (docs/spec/20-types.md section 11.2): `h[Has]` calls `f`, `f` calls the
+// function `g` that its body declares, and the program exits 42. Found
+// after the review: `oak vet` accepted the program and every build stopped
+// on an internal error (OAK-I0001). A build copied the helper `f` into `h`
+// with its declaration of `g`, and a generic function does not hold a
+// declaration yet (OAK-T1007): the check of the expanded program refused
+// the specialization of `h`, for a declaration the program did not write
+// there. A helper that declares a function keeps its call
+// (docs/spec/90-backend.md section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/table/programs/function.none.constrained-function.body/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_four
+// prove: refuted|open counts_five
+Shape: type = { v: u32 }
+Has: type = struct { v: u32 }
+
+h[U: Shape]: (p: U, n: u32, acc: u32): u32 {
+  b: Has = Has { v: p.v }
+  f(b, n, acc + 1)
+}
+
+f: (p: Has, n: u32, acc: u32): u32 {
+  g: (q: Has, m: u32, total: u32): u32 = total + m
+  g(p, n, acc)
+}
+
+check: (): u32 = h(Has { v: 0 }, u32(3), u32(0))
+
+counts_four: theorem () { check() == u32(4) }
+
+counts_five: theorem () { check() == u32(5) }
+
+main: (): i32 = h(Has { v: 0 }, u32(40), u32(0)) == u32(41) ? 42 | 1

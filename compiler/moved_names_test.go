@@ -23,7 +23,10 @@ import (
 //
 //   - the source inliner spliced a helper that declares its own `pick`
 //     into a caller, whose later call of the package's `pick` found the
-//     helper's: the built program gave 22 where the source says 21;
+//     helper's: the built program gave 22 where the source says 21. A
+//     helper that declares a function keeps its call now
+//     (inlinableBodyWithScalarLocals), and the cells of such helpers hold
+//     the value;
 //   - the capturing-literal pass moved a literal bound to a local into an
 //     arm whose binder is spelled like the parameter the literal reads (51
 //     for 11), and lifted a literal that calls a function declared in the
@@ -91,7 +94,8 @@ func (c movedNameCell) source() string {
 func movedNameCells() []movedNameCell {
 	return []movedNameCell{
 		// The source inliner (inline.go): a helper's body is spliced into
-		// the caller.
+		// the caller. A helper that declares a function is not spliced:
+		// its cells hold the value with the call kept.
 		{pass: "inline", name: "a function the helper declares", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
 
 inner: (): u32 {
@@ -105,7 +109,7 @@ f: (): u32 {
   a * u32(10) + b
 }
 `},
-		{pass: "inline", name: "a function the helper declares, spliced twice", want: 44, body: `pub pick: (x: u32, y: u32): u32 = x
+		{pass: "inline", name: "a function the helper declares, called twice", want: 44, body: `pub pick: (x: u32, y: u32): u32 = x
 
 inner: (n: u32): u32 {
   pick: (x: u32, y: u32): u32 = y
@@ -181,6 +185,19 @@ f: (): u32 {
   a * u32(10) + b
 }
 `},
+		// The helper names the package's function as a value, and the
+		// caller's function of that name has its type: a copy under the
+		// caller's would be accepted by every check but the one of names.
+		{pass: "inline", name: "a function the caller declares, spelled like a function the helper names", want: 12, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): (u32, u32) -> u32 = pick
+
+f: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  g: (u32, u32) -> u32 = inner()
+  g(u32(1), u32(2)) * u32(10) + pick(u32(1), u32(2))
+}
+`},
 		{pass: "inline", name: "the binder of an arm", want: 108, call: "f(.Some(u32(1)))", body: movedOpt + `k: u32 = 7
 
 inner: (): u32 = k + u32(100)
@@ -237,9 +254,8 @@ f: (): u32 = g() ? .Some(v) => v | .None => u32(0)
 
 		// A generic function the helper declares. An instance of one that
 		// reads the body it is declared in is a function of that body: the
-		// checker's copy of the template, placed after it in the block the
-		// helper was spliced into (typechecker/local_instances.go). The
-		// names of the copy are held to the records of the template's.
+		// checker's copy of the template, placed after it in the helper's
+		// block (typechecker/local_instances.go).
 		{pass: "inline", name: "a generic function the helper declares calls a function it declares", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
 
 inner: (): u32 {
@@ -254,7 +270,7 @@ f: (): u32 {
   a * u32(10) + b
 }
 `},
-		{pass: "inline", name: "a generic function the helper declares, spliced twice", want: 89, body: `pub pick: (x: u32, y: u32): u32 = x
+		{pass: "inline", name: "a generic function the helper declares, called twice", want: 89, body: `pub pick: (x: u32, y: u32): u32 = x
 
 inner: (n: u32): u32 {
   pick: (x: u32, y: u32): u32 = y
@@ -368,9 +384,9 @@ f: (): u32 {
   a * u32(10) + b
 }
 `},
-		// The helper is spliced into the template, and the instance holds
-		// copies of the function the helper declares and of its names.
-		{pass: "inline", name: "a helper spliced into a generic function of the caller's body", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
+		// The helper is called in a template of the caller's body, and
+		// the caller declares functions itself: neither is spliced.
+		{pass: "inline", name: "a helper called in a generic function of the caller's body", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
 
 inner: (): u32 {
   pick: (x: u32, y: u32): u32 = y
@@ -997,8 +1013,8 @@ func TestMovedNameCheckStopsWhatAPassBreaks(t *testing.T) {
 		// finds is what the internal error says of the name.
 		finds []string
 	}{
-		{"inline", "a function the helper declares", passInline,
-			[]string{"pick at 10:12", "in f finds the function declared in the body at", "which the source inliner put there"}},
+		{"inline", "a function the caller declares, spelled like a function the helper names", passInline,
+			[]string{"pick at ", "in f, written by the source inliner, finds the function declared in the body at", "meant no binder of the body"}},
 		{"operator", "a function declared in the body", passOperators,
 			[]string{"plus at ", "in f, written by the operator rewrite, finds the function declared in the body at", "meant no binder of the body"}},
 		{"closure-lift", "a function declared in the body", passClosures,
@@ -1125,15 +1141,14 @@ func TestMovedNameCheckReadsACopiedDeferredStatement(t *testing.T) {
 
 // The names of an instance are the checker's copies of the names of its
 // template (typechecker/local_instances.go), and the check holds each to
-// the record of the name it is a copy of. The test records, as the source
-// inliner does for a helper it splices, that the `pick` the template calls
-// means the function its body declares, which only that name may find.
-// The copy in the instance finds that function too, and is no name the
-// program wrote. Read without the checker's word on which functions are
-// instances, the copy is such a name: that is the internal error a build
-// stopped with when an instance first became a function of a body. And a
-// copy that finds another binder than its original must find is the
-// compiler's mistake, as the original is.
+// the record of the name it is a copy of. The test records, as the
+// capturing-literal pass does for a name of a literal it moves, that the
+// `pick` the template calls means the function its body declares. The
+// copy in the instance finds that function too. A copy that finds another
+// binder than its original must find is the compiler's mistake, as the
+// original is. Read without the checker's word on which functions are
+// instances, the copy is a name no pass wrote, and the original alone is
+// held.
 func TestMovedNameCheckHoldsTheNamesOfAnInstance(t *testing.T) {
 	const source = `pick: (x: u32, y: u32): u32 = x
 
@@ -1188,32 +1203,28 @@ main: (): i32 = i32_bits_u32(f())
 	}
 	failuresWith := func(meant *ast.FunctionStatement, instances bool) []string {
 		names := newMovedNames()
-		names.record(passInline, original, meant)
-		names.own(passInline, declared)
+		names.record(passClosures, original, meant)
 		if instances {
 			names.instancesOf(checker.InstantiatedFunction)
 		}
 		return names.failures(functions)
 	}
-	if failures := failuresWith(declared, true); len(failures) != 0 {
-		t.Fatalf("the copy of a recorded name fails where it finds what its original must find: %v", failures)
-	}
-	failures := failuresWith(declared, false)
-	if len(failures) != 1 || !strings.Contains(failures[0], "pick at 6:25 in f finds the function declared in the body at 4:3, which the source inliner put there") {
-		t.Fatalf("read as a name the program wrote, the copy is not stopped: %v", failures)
-	}
-	t.Log(failures[0])
-	failures = failuresWith(other, true)
-	if len(failures) != 2 {
-		t.Fatalf("want the original and its copy stopped, got %v", failures)
-	}
-	for _, text := range []string{
-		"pick at 6:25 in f, written by the source inliner, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3",
-		"pick at 6:25 in f, the copy in an instance of a name written by the source inliner, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3",
-	} {
-		if !slices.Contains(failures, text) {
-			t.Errorf("the check does not say %q:\n%s", text, strings.Join(failures, "\n"))
+	for _, instances := range []bool{true, false} {
+		if failures := failuresWith(declared, instances); len(failures) != 0 {
+			t.Fatalf("a recorded name and its copy fail where they find what the name must find (the checker's word on instances: %t): %v", instances, failures)
 		}
+	}
+	const (
+		held = "pick at 6:25 in f, written by the capturing-literal pass, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3"
+		copy = "pick at 6:25 in f, the copy in an instance of a name written by the capturing-literal pass, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3"
+	)
+	failures := failuresWith(other, true)
+	if len(failures) != 2 || !slices.Contains(failures, held) || !slices.Contains(failures, copy) {
+		t.Fatalf("want the original and its copy stopped, each by its line, got:\n%s", strings.Join(failures, "\n"))
+	}
+	// Without the checker's word the copy is read as a name no pass wrote.
+	if failures := failuresWith(other, false); len(failures) != 1 || failures[0] != held {
+		t.Fatalf("want the original alone stopped where no function is known to be an instance, got:\n%s", strings.Join(failures, "\n"))
 	}
 }
 

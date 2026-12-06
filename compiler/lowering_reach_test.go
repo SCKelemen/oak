@@ -167,6 +167,15 @@ func whatTheLoweringLeft(program string, checked, lowered *ast.Program, tc *type
 		if len(holders) != 0 {
 			holder = holders[len(holders)-1]
 		}
+		// A template is left whole (loweringLeavesAsWritten): what stands
+		// in a function literal, a defer or a try of its body stands in
+		// the template, whose instances the lowering enters.
+		for _, above := range holders {
+			if above == "a template" {
+				holder = above
+				break
+			}
+		}
 		switch n := node.(type) {
 		case *ast.VariableDeclaration:
 			if n.Type == nil && n.Value != nil {

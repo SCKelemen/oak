@@ -94,6 +94,18 @@ const (
 	OriginalIdentifier IdentifierOrigin = iota
 	GeneratedIdentifier
 	RenamedSourceIdentifier
+	// ResolvedIdentifier is a name the module pass wrote where a
+	// parameter of a generic package stood (docs/spec/83-modules.md
+	// section 6.7): Value is the name, in the one program every stage
+	// reads, of what the importer's scope gave the argument: a builtin
+	// type, a type of the root under the name the root gave it, a type of
+	// any other package under its internal name. The package's source did
+	// not write it, so it has no source spelling, and no pass that
+	// renames or resolves the names a package wrote reads it: it is not
+	// the package's member, its alias, its binder or a name of the root
+	// that the package may not see. The checker and every stage behind
+	// it read Value, as they read any name.
+	ResolvedIdentifier
 )
 
 type Identifier struct {
@@ -114,10 +126,11 @@ type Identifier struct {
 }
 
 // SourceSpelling is the name subject to source-level reservations. A generated
-// identifier has no source spelling. A renamed binding retains its source token.
+// identifier has no source spelling, and neither has one the module pass
+// resolved. A renamed binding retains its source token.
 func (i *Identifier) SourceSpelling() string {
 	switch i.Origin {
-	case GeneratedIdentifier:
+	case GeneratedIdentifier, ResolvedIdentifier:
 		return ""
 	case RenamedSourceIdentifier:
 		return i.Token.Literal

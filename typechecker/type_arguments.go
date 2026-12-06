@@ -571,6 +571,22 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 			"%s: const parameter %s of the sum type %s takes no argument: whether a sum type has const parameters is not settled, and no instance of one is made (docs/spec/20-types.md section 11.0); a record takes one, %s: type = struct { ... }",
 			writtenType(node), param.Name.Value, name, declarationHead(name, params))
 	}
+	// A constant is within the kind of the value parameter that takes it
+	// (docs/spec/20-types.md section 11.0), here as at a call: this is
+	// where a type application gives the argument, in every position a
+	// type is written in. A generic refinement holds its own
+	// (refinementApplication, OAK-T0602).
+	if !refinement {
+		for i, arg := range args {
+			literal, isLiteral := arg.(*ast.IntegerLiteral)
+			if !isLiteral || i >= len(params) || params[i] == nil || params[i].Name == nil || !isConstParameter(params[i]) {
+				continue
+			}
+			if !tc.holdApplicationArgument(node, head, literal, params[i]) {
+				return false
+			}
+		}
+	}
 	if constant {
 		if tc.typeArguments.applied == nil {
 			tc.typeArguments.applied = map[ast.Expression]bool{}
@@ -586,6 +602,33 @@ func (tc *TypeChecker) checkTypeApplication(node *ast.IndexExpression, head *ast
 		}
 	}
 	return true
+}
+
+// holdApplicationArgument holds the constant an application gives a value
+// parameter to the parameter's kind (holdValueArgument) and reports whether
+// it fits. An argument outside the kind is reported where it is given: at
+// the literal the application writes, or, where the application hands on
+// a parameter of the generic declaration around it (the literal of an
+// instance has no place), at the application in that declaration. The
+// checker resolves one type expression several times, and every
+// specialization of a template is the same site, so a site is reported
+// once (reportTypeArguments).
+func (tc *TypeChecker) holdApplicationArgument(node *ast.IndexExpression, head *ast.Identifier, literal *ast.IntegerLiteral, param *ast.TypeParameter) bool {
+	constant := valueArgumentOf(literal)
+	if tc.valueArgumentFits(constant, constParameterKind(param)) {
+		return true
+	}
+	var at ast.Node = node
+	switch {
+	case literal.Token.Line > 0:
+		at = literal
+	case head.Token.Line > 0:
+		at = head
+	}
+	if tc.claimTypeArgumentSite(at) {
+		tc.holdValueArgument(at, head.Value, param, constant)
+	}
+	return false
 }
 
 // checkRegionArgument holds the second argument of View[T, R] and Span[T, R]
@@ -758,20 +801,8 @@ func (tc *TypeChecker) reportTypeArguments(head *ast.Identifier, node ast.Node, 
 	if head != nil && head.Token.Line > 0 {
 		at = head
 	}
-	if site, written := typeArgumentSiteOf(at); written {
-		// The tokens of a specialization in a single-source build carry
-		// its name where a package would stand (token.Token.Origin), and
-		// every specialization of one template is the same site.
-		if !tc.packagePaths[site.pkg] {
-			site.pkg = ""
-		}
-		if tc.typeArguments.reported[site] {
-			return false
-		}
-		if tc.typeArguments.reported == nil {
-			tc.typeArguments.reported = map[typeArgumentSite]bool{}
-		}
-		tc.typeArguments.reported[site] = true
+	if !tc.claimTypeArgumentSite(at) {
+		return false
 	}
 	if code == CodeRefinementShape {
 		tc.addTypeDiagnostic(at, code, fmt.Sprintf(format, args...))
@@ -779,6 +810,30 @@ func (tc *TypeChecker) reportTypeArguments(head *ast.Identifier, node ast.Node, 
 		tc.addCodedError(at, code, format, args...)
 	}
 	return false
+}
+
+// claimTypeArgumentSite reports whether nothing was reported yet where at
+// is written, and remembers that something is now. Syntax no source
+// position names is no site, and is always reported.
+func (tc *TypeChecker) claimTypeArgumentSite(at ast.Node) bool {
+	site, written := typeArgumentSiteOf(at)
+	if !written {
+		return true
+	}
+	// The tokens of a specialization in a single-source build carry its
+	// name where a package would stand (token.Token.Origin), and every
+	// specialization of one template is the same site.
+	if !tc.packagePaths[site.pkg] {
+		site.pkg = ""
+	}
+	if tc.typeArguments.reported[site] {
+		return false
+	}
+	if tc.typeArguments.reported == nil {
+		tc.typeArguments.reported = map[typeArgumentSite]bool{}
+	}
+	tc.typeArguments.reported[site] = true
+	return true
 }
 
 // typeArgumentSiteOf is the key a diagnosed application is remembered
@@ -789,6 +844,8 @@ func typeArgumentSiteOf(at ast.Node) (site typeArgumentSite, written bool) {
 	case *ast.Identifier:
 		position = node.Token
 	case *ast.IndexExpression:
+		position = node.Token
+	case *ast.IntegerLiteral:
 		position = node.Token
 	}
 	if position.Line <= 0 {

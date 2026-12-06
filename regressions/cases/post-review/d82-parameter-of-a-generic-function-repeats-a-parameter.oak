@@ -1,0 +1,18 @@
+// Oak has no shadowing: a parameter repeats no name that is in scope where
+// its function is declared (docs/spec/83-modules.md section 3.4). `g` is
+// declared in `f`, whose parameter `n` is in scope there, so the
+// parameter `n` of `g` is refused, as it is in the same function without
+// the type parameter and in the one with a constraint. Found after the
+// review: a generic function without a constraint is registered where it
+// is declared and checked only as its instances, where the rule is not
+// asked of a parameter, so the program was accepted and gave 42.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.parameter-around.template.oak
+// frontend: reject OAK-T1003
+f: (x: u32, n: u32): u32 {
+  g[T]: (p: T, n: u32): u32 = n + 40
+  g(x, n)
+}
+
+main: (): i32 = f(40, 2) == 42 ? 42 | 1
