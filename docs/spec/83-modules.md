@@ -1386,7 +1386,7 @@ program can write, made in one place (`ast.CompilerBinder`):
 
 | Pass | Its binders | Spelling |
 | --- | --- | --- |
-| The text generated for a derive, a codec, the projections of a protocol and a literal set (section 6.6, `71-codecs.md`, `112-protocols.md` §2, `113-literals.md`) | the parameters, locals and arm binders of the generated functions | `0gen_<name>`, with the name the generator has for it: `0gen_src`, `0gen_oak_done` |
+| The text generated for a derive, a codec, the projections of a protocol and a literal set (section 6.6, `71-codecs.md`, `112-protocols.md` §2, `113-literals.md`), and the driver that `oak prove --explore` compiles with a protocol | the parameters, locals and arm binders of the generated functions | `0gen_<name>`, with the name the generator has for it: `0gen_src`, `0gen_oak_done`, `0gen_buf` |
 | The host form of a kernel (`56-kernels.md` §2a) | the lane counter, the per-lane copy of a local, the per-lane temporary of a shuffle | `0host_lane`, `0host_priv_<name>`, `0host_sh<n>` |
 | A session (section 10) | the binding it gives an expression to | `0repl_value` |
 
@@ -1428,6 +1428,16 @@ constructs, a function it calls. A program may call the type of its test
 commands `field0`, which is the generator's name for a local of the text
 it writes for that type, and `field0.Put(...)` there is the type's
 variant as it is in the program.
+
+The driver of `oak prove --explore` is text of the same kind: a tool
+writes it, and it is compiled in the package of the program whose
+protocol it explores (`compiler.ParseDriver`). Its binders have the
+compiler's spelling, its conversions and other calls of builtins are the
+builtins' (section 3.4), and the names of the program it writes are the
+program's: the projections it calls, the invariants and predicates it
+evaluates, the refinements it constructs. Before, a global `buf` of the
+program, or a refinement `u64`, made `--explore` refuse in the driver a
+program that the default mode decides.
 
 A message names a binder of generated text by the name its generator has
 for it, and the emitted C writes such a variable after `oak_`

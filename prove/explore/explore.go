@@ -16,10 +16,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
-	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
@@ -225,7 +222,9 @@ type CompiledExplorer struct {
 	compileDuration time.Duration
 }
 
-// OakSource returns the generated Oak explorer driver source appended to the protocol.
+// OakSource returns the generated Oak explorer driver source appended to the
+// protocol, as it was written: a name of the program in it is spelled as
+// compiler.DriverName spells it, and compiler.ParseDriver reads it.
 func (ce *CompiledExplorer) OakSource() string { return ce.oakSource }
 
 // CSource returns the C code emitted by Oak's compiler for the explorer binary.
@@ -291,9 +290,11 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 	oakSrc := generateOakExplorer(plan)
 
 	rewrite := func(tree *compiler.SyntaxTree) error {
-		p := parser.New(layout.New(scanner.New(oakSrc)))
-		prog := p.ParseProgram()
-		if errs := p.Errors(); len(errs) != 0 {
+		// The driver stands in the program's package: its binders take
+		// the compiler's spelling, and the program's names it writes are
+		// the program's (compiler.ParseDriver).
+		prog, errs := compiler.ParseDriver(oakSrc)
+		if len(errs) != 0 {
 			return fmt.Errorf("explore: parse generated oak explorer: %s", strings.Join(errs, "; "))
 		}
 		tree.AppendEntry(plan.EntryName, prog)

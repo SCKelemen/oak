@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/compiler"
 )
 
 // explorerPlan describes the exact properties and configuration compiled into
@@ -114,6 +115,13 @@ type oakEmitter struct {
 func (g *oakEmitter) w(format string, args ...any) {
 	fmt.Fprintf(&g.b, format, args...)
 }
+
+// program spells a declaration of the program in the driver's text
+// (compiler.DriverName): a projection of the protocol the driver calls, an
+// invariant or a predicate it evaluates, a refinement it constructs. The
+// name keeps the program's spelling whatever binder of the driver is
+// spelled the same, and it is never a builtin's call.
+func program(name string) string { return compiler.DriverName(name) }
 
 func (g *oakEmitter) stateStructType() string {
 	// Capitalized struct type name derived from unique prefix.
@@ -375,7 +383,7 @@ func (g *oakEmitter) emitHashAndPack() {
 				}
 			}
 		}
-		g.w("  d: %s = %s_initial_data()\n", spec.DataType, spec.Prefix)
+		g.w("  d: %s = %s()\n", spec.DataType, program(spec.Prefix+"_initial_data"))
 		for _, f := range spec.PackFields {
 			if f.Bits == 0 {
 				if f.Kind == packEnum {
@@ -503,7 +511,7 @@ func (g *oakEmitter) unpackFieldExpr(f packField, raw string) string {
 		base = raw
 	}
 	if f.Refinement != "" {
-		return fmt.Sprintf("%s(%s)", f.Refinement, base)
+		return fmt.Sprintf("%s(%s)", program(f.Refinement), base)
 	}
 	return base
 }
@@ -549,7 +557,7 @@ func (g *oakEmitter) emitPredicates() {
 			conds = append(conds, fmt.Sprintf("s == %s.%s", spec.StateType, spec.States[si]))
 		}
 		if g.plan.TerminalPredicate != "" {
-			conds = append(conds, fmt.Sprintf("%s(%s)", g.plan.TerminalPredicate, callArgs))
+			conds = append(conds, fmt.Sprintf("%s(%s)", program(g.plan.TerminalPredicate), callArgs))
 		}
 		if len(conds) == 0 {
 			g.w("  false\n")
@@ -570,7 +578,7 @@ func (g *oakEmitter) emitPredicates() {
 
 	for k, invName := range g.plan.Invariants {
 		g.w("  inv_fail[u32(%d)] == %sNONE ? {\n", k, p)
-		g.w("    %s(%s) ? { } | {\n", invName, callArgs)
+		g.w("    %s(%s) ? { } | {\n", program(invName), callArgs)
 		g.w("      inv_fail[u32(%d)] = id\n", k)
 		if g.plan.StopOnFirstSafetyViolation {
 			g.w("      run[u32(0)].stop_now = true\n")
@@ -585,7 +593,7 @@ func (g *oakEmitter) emitPredicates() {
 		if rt.StateIdx >= 0 {
 			cond = fmt.Sprintf("s == %s.%s", spec.StateType, rt.StateName)
 		} else {
-			cond = fmt.Sprintf("%s(%s)", rt.PredicateName, callArgs)
+			cond = fmt.Sprintf("%s(%s)", program(rt.PredicateName), callArgs)
 		}
 		g.w("    %s ? { reach_hit[u32(%d)] = id } | { }\n", cond, k)
 		g.w("  } | { }\n")
@@ -603,7 +611,7 @@ func (g *oakEmitter) emitPredicates() {
 				if le.FromState >= 0 {
 					fcond = fmt.Sprintf("s == %s.%s", spec.StateType, le.FromStateN)
 				} else {
-					fcond = fmt.Sprintf("%s(%s)", le.FromPred, callArgs)
+					fcond = fmt.Sprintf("%s(%s)", program(le.FromPred), callArgs)
 				}
 				g.w("  %s ? { lw%d = lw%d | u32(%d) } | { }\n", fcond, fromBit/32, fromBit/32, uint32(1)<<(fromBit%32))
 			}
@@ -611,7 +619,7 @@ func (g *oakEmitter) emitPredicates() {
 			if le.ToState >= 0 {
 				tcond = fmt.Sprintf("s == %s.%s", spec.StateType, le.ToStateN)
 			} else {
-				tcond = fmt.Sprintf("%s(%s)", le.ToPred, callArgs)
+				tcond = fmt.Sprintf("%s(%s)", program(le.ToPred), callArgs)
 			}
 			g.w("  %s ? { lw%d = lw%d | u32(%d) } | { }\n", tcond, toBit/32, toBit/32, uint32(1)<<(toBit%32))
 		}
@@ -754,6 +762,8 @@ func (g *oakEmitter) emitStateExpanders() {
 	p := g.p
 	spec := g.spec
 	lwords := g.livenessWordsPerState()
+	legal := program(spec.Prefix + "_legal")
+	next := program(spec.Prefix + "_next")
 
 	extraParams := ""
 	extraArgs := ""
@@ -808,17 +818,17 @@ func (g *oakEmitter) emitStateExpanders() {
 				g.w("  (!run[u32(0)].truncated && !run[u32(0)].stop_now) ? {\n")
 				g.w("    %s: %s = %s.%s\n", stepVar, spec.StepType, spec.StepType, sv.VariantName)
 				if spec.WithData {
-					g.w("    %s_legal(%s, cur_d, %s) ? {\n", spec.Prefix, stateLit, stepVar)
+					g.w("    %s(%s, cur_d, %s) ? {\n", legal, stateLit, stepVar)
 					g.w("      enabled = enabled + u32(1)\n")
 					g.w("      nbuf[u32(0)] = cur_d\n")
-					g.w("      %s: %s = %s_next(%s, span(&nbuf), %s)\n", nsVar, spec.StateType, spec.Prefix, stateLit, stepVar)
+					g.w("      %s: %s = %s(%s, span(&nbuf), %s)\n", nsVar, spec.StateType, next, stateLit, stepVar)
 					g.w("      %srecord_succ(cur_id, cur_depth, u32(%d), %s, nbuf[u32(0)], max_states, states, parent, action, depth, ht, ht_mask, inv_fail, reach_hit%s, run)\n",
 						p, sv.StartRank, nsVar, extraArgs)
 					g.w("    } | { }\n")
 				} else {
-					g.w("    %s_legal(%s, %s) ? {\n", spec.Prefix, stateLit, stepVar)
+					g.w("    %s(%s, %s) ? {\n", legal, stateLit, stepVar)
 					g.w("      enabled = enabled + u32(1)\n")
-					g.w("      %s: %s = %s_next(%s, %s)\n", nsVar, spec.StateType, spec.Prefix, stateLit, stepVar)
+					g.w("      %s: %s = %s(%s, %s)\n", nsVar, spec.StateType, next, stateLit, stepVar)
 					g.w("      %srecord_succ(cur_id, cur_depth, u32(%d), %s, max_states, states, parent, action, depth, ht, ht_mask, inv_fail, reach_hit%s, run)\n",
 						p, sv.StartRank, nsVar, extraArgs)
 					g.w("    } | { }\n")
@@ -852,17 +862,17 @@ func (g *oakEmitter) emitStateExpanders() {
 			}
 			g.w("%s%s: %s = %s.%s(%s)\n", indent, stepVar, spec.StepType, spec.StepType, sv.VariantName, payloadExpr)
 			if spec.WithData {
-				g.w("%s%s_legal(%s, cur_d, %s) ? {\n", indent, spec.Prefix, stateLit, stepVar)
+				g.w("%s%s(%s, cur_d, %s) ? {\n", indent, legal, stateLit, stepVar)
 				g.w("%s  enabled = enabled + u32(1)\n", indent)
 				g.w("%s  nbuf[u32(0)] = cur_d\n", indent)
-				g.w("%s  %s: %s = %s_next(%s, span(&nbuf), %s)\n", indent, nsVar, spec.StateType, spec.Prefix, stateLit, stepVar)
+				g.w("%s  %s: %s = %s(%s, span(&nbuf), %s)\n", indent, nsVar, spec.StateType, next, stateLit, stepVar)
 				g.w("%s  %srecord_succ(cur_id, cur_depth, %s, %s, nbuf[u32(0)], max_states, states, parent, action, depth, ht, ht_mask, inv_fail, reach_hit%s, run)\n",
 					indent, p, rankVar, nsVar, extraArgs)
 				g.w("%s} | { }\n", indent)
 			} else {
-				g.w("%s%s_legal(%s, %s) ? {\n", indent, spec.Prefix, stateLit, stepVar)
+				g.w("%s%s(%s, %s) ? {\n", indent, legal, stateLit, stepVar)
 				g.w("%s  enabled = enabled + u32(1)\n", indent)
-				g.w("%s  %s: %s = %s_next(%s, %s)\n", indent, nsVar, spec.StateType, spec.Prefix, stateLit, stepVar)
+				g.w("%s  %s: %s = %s(%s, %s)\n", indent, nsVar, spec.StateType, next, stateLit, stepVar)
 				g.w("%s  %srecord_succ(cur_id, cur_depth, %s, %s, max_states, states, parent, action, depth, ht, ht_mask, inv_fail, reach_hit%s, run)\n",
 					indent, p, rankVar, nsVar, extraArgs)
 				g.w("%s} | { }\n", indent)
@@ -919,7 +929,7 @@ func (g *oakEmitter) dimValueOakExpr(vi, di int, dim domainDim, idxVar string) s
 			base = fmt.Sprintf("%spayload_v%d_d%d(%s)", g.p, vi, di, idxVar)
 		}
 		if dim.Refinement != "" {
-			return fmt.Sprintf("%s(%s)", dim.Refinement, base)
+			return fmt.Sprintf("%s(%s)", program(dim.Refinement), base)
 		}
 		return base
 	default:
@@ -978,9 +988,9 @@ func (g *oakEmitter) emitBFSBatch() {
 	g.w("      max_states == u32(0) ? {\n")
 	g.w("        run[u32(0)].truncated = true\n")
 	g.w("      } | {\n")
-	g.w("        s0: %s = %s_initial()\n", spec.StateType, spec.Prefix)
+	g.w("        s0: %s = %s()\n", spec.StateType, program(spec.Prefix+"_initial"))
 	if spec.WithData {
-		g.w("        d0: %s = %s_initial_data()\n", spec.DataType, spec.Prefix)
+		g.w("        d0: %s = %s()\n", spec.DataType, program(spec.Prefix+"_initial_data"))
 	}
 	g.w("        p0: [%d]u64\n", W)
 	if spec.WithData {
