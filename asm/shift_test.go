@@ -23,9 +23,13 @@ func TestVerifyVariableShift(t *testing.T) {
 	}
 	byte := "  bind w0 = x\n  bind w1 = n\n  clobber x9, x10, x1\n  frame 80\n  sub sp, sp, #80\nhead_1:\n  mov w9, w0\n  mov w10, w1\n  cmp w10, #8\n  b.hs trap_3\n  lsl w9, w9, w10\n  and w9, w9, #255\n  mov w0, w9\nret_2:\n  add sp, sp, #80\n  ret\ntrap_3:\n  brk #1"
 	// AAPCS64 leaves the bits above the u8 parameter unspecified. A
-	// full-register guard can trap even for n=0 if those bits are nonzero.
-	if v := verifyCase(t, "shl8: (x: u8, n: u8) -> u8", "x << n", byte); v.Kind != VerdictWitnessed {
-		t.Fatalf("a guard on unspecified upper bits must not prove: %s: %s", v.Kind, v.Message)
+	// full-register guard can trap even for n=0 if those bits are nonzero:
+	// the refuted trap obligation names such bits, and the trap witness
+	// runs the machine on them (docs/spec/94-assembler.md §9, "The upper
+	// bits of a narrow argument on a trap witness").
+	if v := verifyCase(t, "shl8: (x: u8, n: u8) -> u8", "x << n", byte); v.Kind != VerdictMismatch ||
+		!strings.Contains(v.Message, "n#hi=1") || !strings.Contains(v.Message, "the machine traps where Oak yields a value") {
+		t.Fatalf("a guard on unspecified upper bits must be a mismatch at bits that are not zero: %s: %s", v.Kind, v.Message)
 	}
 	byte = strings.Replace(byte, "mov w10, w1", "and w10, w1, #255", 1)
 	if v := verifyCase(t, "shl8: (x: u8, n: u8) -> u8", "x << n", byte); v.Kind != VerdictProven {
