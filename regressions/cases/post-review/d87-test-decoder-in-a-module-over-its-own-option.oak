@@ -1,0 +1,37 @@
+// A derived decoder of test commands returns the `Option` its request's
+// result names (docs/spec/83-modules.md section 6.6;
+// docs/spec/110-testing.md, "Typed commands"). The module `m` imports
+// the testing library and declares an `Option` of its own, as a file
+// that imports no other library does, and derives the packing and the
+// decoder of a command type.
+// Found after the review: the derive read the name at the head of the
+// request's result by the text of the identifier, which is `Option` for
+// a declaration of the file and the package's internal name for one of a
+// package: the request the file is given was refused in a module
+// (OAK-M0202, "derive.test_decode requires the signature (command:
+// TestCommand): Option[T]"), about a signature that is the one it
+// names. The same declarations in the file itself return 42.
+// finding: library-language-requests-2026-11 D87
+// roadmap: A22
+// probe: fixes/probes/batch10/derive-compare-reads-its-packages-ordering/implementer/table/placed/option.m-own-alone.nested-modules.after
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+module m {
+  import(testing)
+
+  Option[T]: type = | None | Some: T
+
+  Step: type = | Push: u8 | Pop
+
+  step_encode: (v: Step): TestCommand = derive.test_encode
+
+  step_decode: (command: TestCommand): Option[Step] = derive.test_decode
+
+  step_value: (s: Step): i32 = s ? | .Push(k) => i32(k) | .Pop => 1
+
+  pub run: (): i32 = step_decode(step_encode(.Push(42))) ? | .Some(s) => step_value(s) | .None => 7
+}
+
+main: (): i32 = m.run()

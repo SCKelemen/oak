@@ -1,0 +1,99 @@
+// Package zerovalues is the table of storage declared without a value: one
+// row for each place such storage is declared and each kind of type it is
+// declared at, as a program, beside the same program with the value
+// written out.
+//
+// A compiled lane gives storage declared without a value the zero of its
+// type: every byte zero (docs/spec/10-syntax.md section 2). The
+// interpreter, which a session runs and both provers evaluate a theorem
+// with, makes that value from the type (evaluator/zero.go). Where it had
+// no zero value for the type it bound the name to the unit value and went
+// on, and both provers refuted a theorem the built program satisfies
+// (docs/spec/125-verification.md section 4.4). The table is how the two
+// were found to differ, and the test beside it holds every row: the
+// program that declares the storage without a value is told what its twin
+// is told, and gives the twin's value.
+package zerovalues
+
+// Group says which part of the table a row belongs to.
+type Group int
+
+const (
+	// First is the first table: the places storage is declared without a
+	// value (a local, a global, a field, an element, a payload, a local of
+	// a loop, of a generic function) and the types the review knew.
+	First Group = iota
+	// Order is storage declared above the declaration of its type, which
+	// the checker accepts: it resolves a package's types before it checks
+	// an initializer.
+	Order
+	// Kinds is the kinds of type the first table left out: the types of
+	// the c library, every vector of the simd library, the scalable
+	// vectors, and the values the compiled lanes refuse and the
+	// interpreter carries (docs/spec/20-types.md section 3.2).
+	Kinds
+)
+
+func (g Group) String() string {
+	switch g {
+	case Order:
+		return "order"
+	case Kinds:
+		return "kinds"
+	}
+	return "first"
+}
+
+// TwinKind says how a row's twin differs from it.
+type TwinKind int
+
+const (
+	// Written is a twin that writes the zero value out.
+	Written TwinKind = iota
+	// Below is a twin that declares the storage below its type, still
+	// without a value.
+	Below
+)
+
+// Row is one program that declares storage without a value.
+type Row struct {
+	Name  string
+	Group Group
+	// Bare is the program, without the theorem and the main every row
+	// ends with (Tail). It has `probe: (): u32`, which is 0 where the
+	// storage reads as the zero of its type.
+	Bare string
+	// Twin is the same program with the value written out, or with the
+	// storage declared below its type (TwinKind). Empty where nothing
+	// writes the value: an empty view has no literal.
+	Twin     string
+	TwinKind TwinKind
+	// Vet is what `oak vet` says of the bare program: empty where it
+	// accepts, and otherwise the codes it refuses with. Front is the same
+	// for the check `oak prove` and a session make, which is not held to
+	// the restrictions of the compiled lanes. The checker is the same
+	// before and after the interpreter's repair, so both are the tip's.
+	Vet, Front string
+}
+
+// Tail is what every program of the table ends with: the theorem that the
+// storage reads as zero, and a main that gives 42 when it does.
+const Tail = "\nis_zero: theorem () { probe() == u32(0) }\n\nmain: (): i32 = i32(u8_trunc_u32(probe())) + 42\n"
+
+// Theorem is the name of the theorem of Tail.
+const Theorem = "is_zero"
+
+// Rows is the table.
+func Rows() []Row { return rows }
+
+// Program is the row's program.
+func (r Row) Program() string { return r.Bare + Tail }
+
+// TwinProgram is the program of the row's twin, and false where it has
+// none.
+func (r Row) TwinProgram() (string, bool) {
+	if r.Twin == "" {
+		return "", false
+	}
+	return r.Twin + Tail, true
+}

@@ -141,7 +141,10 @@ func checkGenericSumInstantiations(root *ast.Program, tc *typechecker.TypeChecke
 	instance := ""
 	within := func(name string) {
 		instance = ""
-		if spelled := model.spelling(name); spelled != name {
+		// A type the root holds under an internal spelling
+		// (ast.GivenUpName) is spelled as the program wrote it and is no
+		// instance.
+		if spelled := model.spelling(name); spelled != typechecker.WrittenTypeName(name) {
 			instance = " in " + spelled
 		}
 	}

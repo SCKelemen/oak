@@ -1,0 +1,45 @@
+// A builtin type's name written where a type stands is the builtin type
+// (docs/spec/20-types.md section 11.0c), so a type the root declares
+// under `u8` is an argument of a generic only where the argument is
+// inferred. The instance at the root's type is another than the instance
+// at the builtin type: here the root's is two bytes wide before `b` and
+// the builtin's is one, and each function reads its own. Found after the
+// review, beside the request: the instance's text named its argument by
+// the spelling, the program was refused (OAK-T1101, "type 1 of the 2
+// spelled this way"), and once the root's declaration stood under a name
+// of its own in the compiler the two instances shared the spelling
+// `Trio_u8` by the order they were met in. The customary spelling is the
+// builtin's in every program (docs/spec/83-modules.md section 3.4), and
+// the native lane, which finds an instance by that spelling, lays each
+// parameter out as its own type.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided told_apart
+u8: type = u16 where value < 300
+
+Trio[T]: type = struct { a: T, b: u8, c: u32 }
+
+wrap[T]: (x: T, y: u8, z: u32): Trio[T] = Trio { a: x, b: y, c: z }
+
+second[T]: (q: Trio[T]): u32 = u32(q.b)
+
+third[T]: (q: Trio[T]): u32 = q.c
+
+own: (): u32 {
+  q := wrap(u8(293), 3, 4)
+  u32(u16(q.a)) + second(q) + third(q)
+}
+
+plain: (): u32 {
+  small: u8 = 200
+  q: Trio[u8] = Trio { a: small, b: 2, c: 3 }
+  u32(q.a) + second(q) + third(q)
+}
+
+told_apart: theorem () { own() == 300 && plain() == 205 }
+
+main: (): i32 = own() == 300 ? (plain() == 205 ? 42 | 2) | (plain() == 205 ? 1 | 3)

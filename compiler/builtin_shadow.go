@@ -106,23 +106,32 @@ func builtinShadowRename(stmt ast.Statement) string {
 // (docs/spec/20-types.md section 11.0c).
 //
 // The names: a builtin type's, under which the root declares a type or a
-// value, and the name of a builtin that is called by its name, under
-// which it declares a type. The names of the floating-point intrinsics
+// value, and the name of a builtin that is called by its name or of a
+// layout query, under which it declares a type. A query is written with a
+// type argument and is no plain call (typechecker.LayoutQueryName), but
+// the pass that finds the applications of a generic refinement reads the
+// whole program by spelling: a package that declares nothing under
+// `size_of` and wrote `size_of[50](42)` constructed the root's
+// `size_of[N: u32]: type = u32 where value < N`, where the package's own
+// file is refused. The names of the floating-point intrinsics
 // and of the compiler-known libraries are not among them: beside a
 // declaration of such a name the checker asks its scope what a call
 // means, and the syntax does not say what the answer is for a type.
 
 // givenUpName is the internal name a declaration of the root takes
 // because another text means the language's by its name, or "" where the
-// declaration keeps its spelling: a type under a builtin type's name or
-// under the name of a builtin called by its name, and a value under a
-// builtin type's name. A value under a name the checker's first scope
+// declaration keeps its spelling: a type under a builtin type's name,
+// under the name of a builtin called by its name or under a layout
+// query's, and a value under a builtin type's name. A value under a
+// layout query's name keeps its spelling: a value has elements, and the
+// name before one bracket of a call is the query's whatever it holds. A
+// value under a name the checker's first scope
 // holds for itself is refused where it is declared and keeps its
 // spelling (typechecker.ScopeAlias).
 func givenUpName(stmt ast.Statement) string {
 	switch decl := stmt.(type) {
 	case *ast.ADTType:
-		if decl.Name != nil && (typechecker.BuiltinType(decl.Name.Value) || typechecker.CallBuiltinName(decl.Name.Value)) {
+		if decl.Name != nil && (typechecker.BuiltinType(decl.Name.Value) || typechecker.CallBuiltinName(decl.Name.Value) || typechecker.LayoutQueryName(decl.Name.Value)) {
 			return ast.GivenUpName(decl.Name.Value)
 		}
 	case *ast.VariableDeclaration:
@@ -148,7 +157,12 @@ type rootReading struct {
 	// query or of a reinterpreting cast, which holds a type, and
 	// calledByName the callees that spell a builtin called by its name.
 	queried, calledByName map[*ast.Identifier]bool
-	// parameters are the identifiers that declare a type parameter.
+	// queries are the callees of a layout query and of a reinterpreting
+	// cast: the name before the bracket of the call.
+	queries map[*ast.Identifier]bool
+	// parameters are the identifiers that are a type parameter: the one
+	// that declares it, and every identifier of its spelling inside the
+	// declaration that has it.
 	parameters map[*ast.Identifier]bool
 }
 
@@ -164,12 +178,36 @@ func (r *rootReading) noteGivenUp(stmt ast.Statement) {
 	}
 	if decl, isType := stmt.(*ast.ADTType); isType {
 		r.types[name] = true
-		if decl.Refinement != nil {
+		// A call of a refinement's name constructs it. A generic
+		// refinement has no instance without its arguments
+		// (docs/spec/20-types.md section 12.1): a call of its name
+		// without a bracket constructs nothing and is the builtin's,
+		// `u8(7)` beside `u8[K: u32]: type = u32 where value < K`. So
+		// is a call beside a refinement written over its own name
+		// (refinesItsOwnName), which one file refuses where it stands.
+		if decl.Refinement != nil && len(decl.TypeParams) == 0 && !refinesItsOwnName(decl, name) {
 			r.refinements[name] = true
 		}
 		return
 	}
 	r.values[name] = true
+}
+
+// refinesItsOwnName reports a refinement whose base is written as the
+// declaration's own name, `u8: type = u8 where value >= u8(1)`. One file
+// refuses the declaration as a type that holds itself (OAK-T0902), and
+// nothing is constructed under the name: a call of it is the builtin's
+// conversion there, as beside any type that is no refinement, and is
+// told nothing more. Read as the declaration's construction, each call
+// of the name was an undefined name after the declaration's refusal, and
+// the predicate of `u8: type = u8 where value + u8(1)` lost what one
+// file says of it, that it is no Bool (OAK-T0602).
+func refinesItsOwnName(decl *ast.ADTType, name string) bool {
+	if decl == nil || len(decl.Variants) != 1 || decl.Variants[0] == nil {
+		return false
+	}
+	base, isName := decl.Variants[0].Payload.(*ast.Identifier)
+	return isName && base != nil && base.Value == name
 }
 
 // gaveUp reports a name the root gave up.
@@ -183,19 +221,62 @@ func (r *rootReading) gaveUp(name string) bool {
 func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.Identifier]bool) {
 	r.alone, r.bracketed, r.called = alone, bracketed, called
 	r.queried, r.calledByName = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
+	r.queries = map[*ast.Identifier]bool{}
 	r.parameters = map[*ast.Identifier]bool{}
+	// Inside the declaration that has it, the name of a type parameter is
+	// the parameter in every use (docs/spec/20-types.md section 11.0b):
+	// where a type stands, and as a callee, a value, the name of a record
+	// literal, a variant's type and the base of an application. An
+	// instance is the declaration's syntax with each parameter replaced by
+	// its argument, and the replacement asks the parameter's name first:
+	// in `g[len]: (x: len): u32 { len(xs) }` at `u16` the callee is
+	// `u16`. So every identifier of the parameter's spelling inside the
+	// declaration keeps the spelling the program wrote, and none of them
+	// names the root's declaration. Read each by its own place, the
+	// callee kept the builtin's spelling beside a parameter that took
+	// the root's, the name of a record literal and a value took the
+	// root's beside a parameter that kept the builtin type's, and an
+	// instance read another program than one file: accepted where one
+	// file is refused, and refused where it builds.
+	//
+	// A value parameter is a value of its function (`[N: u32]`), and a
+	// binder like any other.
 	syntaxStructs(reflect.ValueOf(file), func(node reflect.Value) {
-		if node.Type() != typeParameterType {
+		switch node.Type() {
+		case functionStmtType, adtTypeType, interfaceDeclType:
+		default:
 			return
 		}
-		// A value parameter is a value of its function (`[N: u32]`), and
-		// a binder like any other.
-		if kind, isName := node.FieldByName("Constraint").Interface().(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
+		parameters, _ := node.FieldByName("TypeParams").Interface().([]*ast.TypeParameter)
+		var names map[string]bool
+		for _, parameter := range parameters {
+			if parameter == nil || parameter.Name == nil || !r.gaveUp(parameter.Name.Value) {
+				continue
+			}
+			if kind, isName := parameter.Constraint.(*ast.Identifier); isName && kind != nil && typechecker.ConstParameterKind(kind.Value) {
+				continue
+			}
+			if names == nil {
+				names = map[string]bool{}
+			}
+			names[parameter.Name.Value] = true
+		}
+		if names == nil || !node.CanAddr() {
 			return
 		}
-		if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil {
-			r.parameters[name] = true
-		}
+		// The declaration's own name is the declaration, whatever its
+		// parameters are called: `u8[u8, B]: type = | Hold: u8 | Other: B`
+		// declares a type `u8` whose first parameter is spelled like it.
+		// Kept as the parameter, the declaration stood under the name the
+		// program wrote while every use of it took the name the root
+		// gives up, and the program one file accepts was refused
+		// ("unknown type u8").
+		declared, _ := node.FieldByName("Name").Interface().(*ast.Identifier)
+		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+			if !label && names[id.Value] && id != declared {
+				r.parameters[id] = true
+			}
+		}}).walk(node.Addr(), false)
 	})
 	(&syntaxVisitor{expr: func(slot reflect.Value) {
 		switch node := slot.Interface().(type) {
@@ -206,14 +287,34 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 			if callee, isName := node.Function.(*ast.Identifier); isName && callee != nil && typechecker.CallBuiltinName(callee.Value) {
 				r.calledByName[callee] = true
 			}
-		case *ast.IndexExpression:
-			if node == nil || node.Dot {
+			// A layout query and a reinterpreting cast are calls,
+			// `size_of[T]()` and `view_as[U](v)`: the name before the
+			// bracket of a call is the query's, and that bracket holds
+			// a type. The same spelling without a call is an index
+			// expression like any other, which one file reads as the
+			// declaration's: the application of a type declared under
+			// the name where a type stands (`b: size_of[u32]`), and the
+			// subscript of a value (`size_of[1]`). Read as a query's
+			// bracket, the bracket of such a subscript kept a builtin
+			// type's spelling beside a binding of the root under it,
+			// `size_of[u8]`, and one file was refused.
+			query, applied := calleeHead(node)
+			if !applied || query == nil || !(typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
 				return
 			}
-			query, isName := node.Left.(*ast.Identifier)
-			argument, isArgument := node.Index.(*ast.Identifier)
-			if isName && isArgument && query != nil && argument != nil && (typechecker.LayoutQueryName(query.Value) || typechecker.ReinterpretingCastName(query.Value)) {
-				r.queried[argument] = true
+			r.queries[query] = true
+			// The bracket that stands next to the name.
+			for head := node.Function; ; {
+				application, isApplication := head.(*ast.IndexExpression)
+				if !isApplication || application == nil || application.Dot {
+					break
+				}
+				if application.Left == ast.Expression(query) {
+					if argument, isArgument := application.Index.(*ast.Identifier); isArgument && argument != nil {
+						r.queried[argument] = true
+					}
+				}
+				head = application.Left
 			}
 		}
 	}}).walk(reflect.ValueOf(file), false)
@@ -233,6 +334,11 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 //     checker, which tells a generic function from a value that has
 //     elements, gives the builtin's back where the bracket holds a type
 //     argument (typechecker, writtenWhereATypeStands);
+//   - the callee of a layout query and of a reinterpreting cast, the name
+//     before the bracket of the call, is the query's and the cast's. A
+//     query and a cast are calls: the same spelling without a call is an
+//     index expression like any other, whose bracket is any other
+//     bracket and whose base is the declaration;
 //   - called, it is the declaration's where that is a refinement, whose
 //     construction a call is, and the builtin's beside any other type and
 //     beside a value. A builtin type without a constructor (`Bool`,
@@ -243,17 +349,33 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 //     an application, and the name read as a value. A binder of the
 //     root's own text under the name is renamed with its uses, so that
 //     what it hides and what it is refused beside stay what they were.
+//
+// An identifier that is a label and no name in scope (labelsOf) is not
+// asked about: no walk gives it another spelling.
 func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 	name := id.Value
-	// A type parameter under the name is the parameter in its function,
-	// where a type stands and where the name is called: its declaration
-	// keeps the spelling those keep.
+	// A type parameter under the name is the parameter in every use
+	// inside the declaration that has it, and keeps the spelling the
+	// program wrote (read).
 	if r.parameters[id] {
+		return true
+	}
+	// The callee of a layout query and of a reinterpreting cast, the
+	// name before the bracket of the call, is the query's and the cast's
+	// beside a type of the root under the name: a call of the name with
+	// a type argument before it constructs nothing, so `view_as[U](v)`
+	// beside a refinement `view_as` is the cast too.
+	if r.queries[id] {
 		return true
 	}
 	switch {
 	case r.types[name]:
-		if r.alone[id] || r.queried[id] {
+		// The bracket of a layout query or of a reinterpreting cast holds
+		// a type, and there a builtin type's name is the builtin type.
+		// The name of a builtin that is called is no type of the
+		// language: `size_of[len]()` beside a type `len` of the root asks
+		// the size of that type.
+		if r.alone[id] || (r.queried[id] && typechecker.BuiltinType(name)) {
 			return true
 		}
 		if r.called[id] || r.calledByName[id] {
@@ -275,6 +397,63 @@ func (r *rootReading) meansTheLanguage(id *ast.Identifier) bool {
 // primitive type, and a builtin called by its name.
 func callReadAsTheBuiltins(name string) bool {
 	return typechecker.ConstructorTypeName(name) || typechecker.CallBuiltinName(name)
+}
+
+// interfaceDeclType is the node of an interface declaration, which may
+// have type parameters as a function and a type do.
+var interfaceDeclType = reflect.TypeOf(ast.InterfaceType{})
+
+// labelsOf are the identifiers under a syntax that are a label and no name
+// in scope (unscopedNames): the field an offset_of query names, and the
+// names a protocol declaration gives its own vocabulary, a transition, a
+// state, a fact and its markers. The checker and the projection of a
+// protocol read them off the syntax and look none of them up, so the
+// spelling the program wrote is what they mean, beside any declaration.
+//
+// The walks of this file give a name of the root another spelling, a
+// function's, a callable binder's or a declaration's that gave its name
+// up, and rewrite the identifiers that mean it. Each met a label as it
+// met any other identifier. Beside `len: (x: u32): u32` of the root,
+// `offset_of[Rec](len)` asked for a field the record does not have
+// ("Rec has no field len"), and a transition `len(to: u16): Idle -> Idle`
+// was a step under another name ("variant Len not found in ADT
+// GateStep"): one file was refused that is accepted with the function
+// under any other name. Beside a type or a value of the root under a
+// builtin's name it was the same, and a state `Bool` beside a binding
+// `Bool` lost its capital. Each walk asks this set and leaves its
+// identifiers as they are written.
+//
+// The custody state of an owned buffer, `S` in Buffer[T, S], is a marker
+// and keeps its spelling too. The checker looks it up among the
+// declarations in scope, to refuse a state that names a record or a
+// refinement (docs/spec/92-ffi.md section 2.8.5), and asks for the root's
+// declaration of the spelling under its internal name as well
+// (typechecker, the resolver of Buffer). Renamed with a declaration under
+// a called builtin's name it found the declaration and nothing else; read
+// as a type written alone under a builtin type's name it missed the
+// root's, and `Buffer[f32, u8]` beside a record `u8` of the root was
+// accepted where one file is refused.
+func labelsOf(syntax reflect.Value) map[*ast.Identifier]bool {
+	labels := map[*ast.Identifier]bool{}
+	note := func(names []unscopedName) {
+		for _, unscoped := range names {
+			switch unscoped.form {
+			case offsetOfField, custodyState, protocolTransition, protocolState, protocolFact:
+				labels[unscoped.id] = true
+			}
+		}
+	}
+	syntaxStructs(syntax, func(node reflect.Value) {
+		if node.Type() == protocolDeclType && node.CanAddr() {
+			note(unscopedNames(node.Addr().Interface().(*ast.ProtocolDeclaration)))
+		}
+	})
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
+		if expression, isExpression := slot.Interface().(ast.Expression); isExpression {
+			note(unscopedNames(expression))
+		}
+	}}).walk(syntax, false)
+	return labels
 }
 
 // calledLikeBuiltin reports whether some stage would read a plain call of
@@ -357,9 +536,10 @@ func shadowLayoutNamedFunctions(files []*ast.Program) map[string]string {
 			},
 		}
 		finder.walk(reflect.ValueOf(file), false)
+		labels := labelsOf(reflect.ValueOf(file))
 		visitor := &syntaxVisitor{
 			ident: func(id *ast.Identifier, label bool) {
-				if label || queries[id] {
+				if label || queries[id] || labels[id] {
 					return
 				}
 				if internal, renamed := renames[id.Value]; renamed {
@@ -407,6 +587,15 @@ func shadowCallableBinders(root *ast.Program) {
 	if root == nil {
 		return
 	}
+	// The labels of the file, read the first time a walk renames
+	// something: almost no file has a binder to rename.
+	var read map[*ast.Identifier]bool
+	labels := func() map[*ast.Identifier]bool {
+		if read == nil {
+			read = labelsOf(reflect.ValueOf(root))
+		}
+		return read
+	}
 	for _, stmt := range root.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
 		if !isFunction {
@@ -448,15 +637,16 @@ func shadowCallableBinders(root *ast.Program) {
 			}
 		}
 		find(reflect.ValueOf(fn))
-		shadowFunctionsDeclaredInBodies(reflect.ValueOf(fn))
+		shadowFunctionsDeclaredInBodies(reflect.ValueOf(fn), labels)
 		if len(renames) == 0 {
 			continue
 		}
 		visitor := &syntaxVisitor{
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the module pass resolved is no use of a binder
-				// of the function (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier {
+				// of the function (ast.ResolvedIdentifier), and a label
+				// is no name (labelsOf).
+				if label || id.Origin == ast.ResolvedIdentifier || labels()[id] {
 					return
 				}
 				if internal, renamed := renames[id.Value]; renamed {
@@ -494,7 +684,10 @@ func shadowCallableBinders(root *ast.Program) {
 // declaration on: above it the name is the intrinsic's for every stage,
 // and below it no stage has a binding of that spelling to ask about. A
 // function of the package under such a name keeps its spelling.
-func shadowFunctionsDeclaredInBodies(value reflect.Value) {
+//
+// labels gives the identifiers of the file that are a label and no name
+// (labelsOf), which the walk leaves as they are written.
+func shadowFunctionsDeclaredInBodies(value reflect.Value, labels func() map[*ast.Identifier]bool) {
 	switch value.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if value.IsNil() {
@@ -512,7 +705,7 @@ func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)
 				visitor := &syntaxVisitor{
 					ident: func(id *ast.Identifier, label bool) {
-						if !label && id.Value == name && id.Origin != ast.ResolvedIdentifier {
+						if !label && id.Value == name && id.Origin != ast.ResolvedIdentifier && !labels()[id] {
 							id.Value = internal
 						}
 					},
@@ -524,19 +717,19 @@ func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 				}
 			}
 		}
-		shadowFunctionsDeclaredInBodies(value.Elem())
+		shadowFunctionsDeclaredInBodies(value.Elem(), labels)
 	case reflect.Struct:
 		if value.Type() == tokenType {
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
 			if value.Type().Field(i).IsExported() {
-				shadowFunctionsDeclaredInBodies(value.Field(i))
+				shadowFunctionsDeclaredInBodies(value.Field(i), labels)
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < value.Len(); i++ {
-			shadowFunctionsDeclaredInBodies(value.Index(i))
+			shadowFunctionsDeclaredInBodies(value.Index(i), labels)
 		}
 	}
 }
@@ -645,9 +838,12 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 		alone, bracketed, called := builtinTypesWrittenAlone(root)
 		reading.read(root, alone, bracketed, called)
 	}
+	labels := labelsOf(reflect.ValueOf(root))
 	visitor := &syntaxVisitor{
 		ident: func(id *ast.Identifier, label bool) {
-			if label {
+			// A label is no name, whatever the root declares under its
+			// spelling (labelsOf).
+			if label || labels[id] {
 				return
 			}
 			if reading.gaveUp(id.Value) && reading.meansTheLanguage(id) {

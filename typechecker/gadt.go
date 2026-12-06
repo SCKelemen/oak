@@ -62,6 +62,17 @@ func (tc *TypeChecker) parseGenericTypeApplication(expr ast.Expression) (Type, b
 			}
 			_, isValue := tc.env.Get(marker.Value)
 			_, isType := tc.env.GetType(marker.Value)
+			// The marker keeps the spelling the program wrote
+			// (compiler/builtin_shadow.go, labelsOf), and a declaration
+			// of that spelling may stand under an internal name: a
+			// binder of the body that holds a function under a builtin's
+			// name, in any package, and in the root's own text a
+			// function of the root under one and a declaration that gave
+			// its name up. The state names each as it did when every
+			// identifier of the spelling was renamed with it.
+			if !isValue && !isType {
+				isValue, isType = tc.custodyStateNamesInternal(marker)
+			}
 			if isValue || isType {
 				tc.addError(argExprs[1], "Buffer[T, %s]: the custody state names a state, not the declared type %s", marker.Value, marker.Value)
 				return nil, true
@@ -405,4 +416,46 @@ func constructorResultSyntax(result ast.Expression) (string, []string, error) {
 		indices = append(indices, ident.Value)
 	}
 	return name, indices, nil
+}
+
+// custodyStateNamesInternal reports whether the custody state written at
+// marker names a value or a type that stands under an internal name of
+// its spelling: a binder of the body that holds a function
+// (ast.BuiltinShadowName), in any package; and, in the text of the root,
+// what the root declares under the name and holds under an internal one,
+// a function under a builtin's name or a declaration that gave its name
+// up (ast.GivenUpName). Another package's state of that spelling names
+// neither: the root's declaration is the root's
+// (docs/spec/83-modules.md section 3.4).
+func (tc *TypeChecker) custodyStateNamesInternal(marker *ast.Identifier) (isValue, isType bool) {
+	name := marker.Value
+	if tc.boundInBody(ast.BuiltinShadowName(name)) {
+		return true, false
+	}
+	site := tc.packageOf(marker.Token)
+	renames, elaborated := tc.packageRenames[tc.rootPackage]
+	if site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// root's (uniformCallee).
+		site = tc.rootPackage
+	}
+	var internals []string
+	switch {
+	case elaborated && site == tc.rootPackage:
+		if internal, renamed := renames[name]; renamed {
+			internals = append(internals, internal)
+		}
+	case !elaborated && site == "":
+		// A bare source: the root alone.
+		internals = append(internals, ast.BuiltinShadowName(name), ast.GivenUpName(name))
+	}
+	for _, internal := range internals {
+		if _, bound := tc.env.Get(internal); bound {
+			isValue = true
+		}
+		if _, declared := tc.env.GetType(internal); declared {
+			isType = true
+		}
+	}
+	return isValue, isType
 }

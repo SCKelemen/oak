@@ -1,0 +1,18 @@
+// A function with an extensible-record parameter is a family of functions,
+// one for each record it is called with (docs/spec/40-records.md), and is
+// registered where it is declared like a generic function. Its parameters
+// repeat no name in scope there (docs/spec/83-modules.md section 3.4):
+// `n` is a parameter of `f`, so the parameter `n` of `g` is refused.
+// Found after the review: the program was accepted and gave 42.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/parameter.parameter-around.row-template.oak
+// frontend: reject OAK-T1003
+Has: type = struct { v: u32 }
+
+f: (x: u32, n: u32): u32 {
+  g: (p: { r | v: u32 }, n: u32): u32 = n + 40 + p.v
+  g(Has { v: 0 }, 2)
+}
+
+main: (): i32 = f(40, 2) == 42 ? 42 | 1

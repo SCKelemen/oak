@@ -1,0 +1,15 @@
+// A value parameter is declared with an integer kind, and an argument for
+// it is a constant within the kind wherever it is given
+// (docs/spec/20-types.md section 11.0). Found after the review: a type
+// application did not ask the kind. `Buf[300]` under `Buf[N: u8]` passed
+// `oak vet` in every position a type is written in and was a type of 300
+// bytes on every lane: this program built and gave 42, `oak mod api` and
+// the emitted header recorded the instance, and the same argument at a
+// call of a generic function was OAK-T1501.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/api/k04-header-and-size.oak
+// frontend: reject OAK-T1501
+Buf[N: u8]: type = struct { bytes: [N]u8 }
+
+main: (): i32 = i32(u8_trunc_u32(size_of[Buf[300]]() - u32(258)))

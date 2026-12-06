@@ -244,6 +244,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0302` | `typechecker.CodeUnitBinding` | A value of type `()`, or an array of it, where a compiled lane would need storage for it: a binding, a parameter, the value a match inspects, an argument made by a conditional of blocks or by a match. | `90-backend.md` §5b, `20-types.md` §3.2 |
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
+| `OAK-C0305` | `compiler.CodeWasmNotLowered` | A program the checker accepts has a form the `core/wasm32` lane does not lower. The diagnostic carries the lane's words and stands at the form, at the clause of a call in generated code, at the declaration the lane was lowering, or at the file alone for a refusal about the module as a whole. Its evidence is the test of the lane's door over the regression corpus, `TestWasmRefusalsOfTheCorpusCarryACodeAndAPlace` (`compiler/wasm_refusal_test.go`): the diagnostic corpus compiles through `EmitC`, which never reaches the lane. | `91-wasm.md` §2 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
 | `OAK-C0501` | `outpath.CodeOutputOverInput` | A path that a command would write, replace or remove is one of the files the command reads, or a directory that holds one. | `115-tooling.md` §1b |
 | `OAK-D0101` | `discipline.CodeStackRecursion` | A call cycle consumes stack frames without a static bound. | `85-discipline.md` §2 |
@@ -763,7 +764,10 @@ than solver-generated lifetime names.
 
 A borrow written directly as an argument has no name in the program, and
 the checker keeps its loan under a name of its own, made of the argument's
-index and the address of the call. That name is not printed. A conflict
+index and the address of the call. That name is not printed, and no
+diagnostic carries it: the payload of a recorded assumption
+(`borrowchecker.UnsafeAssumptionData`) names the borrow as the message
+does. A conflict
 names the argument by its position, as it names the value a `match`
 inspects `(matched value)`:
 
@@ -989,7 +993,10 @@ diagnostic built without a range names no place (`Diagnostic.HasPosition`):
 one about a file or a build as a whole, such as a root package without
 `main` (`OAK-C0201`), which names the file. `compiler/diagnostic_hygiene_test.go`
 holds every error of the diagnostic corpus to this, apart from the codes it
-lists with their reason.
+lists with their reason. `compiler/diagnostic_places_test.go` holds the
+refusals of the regression corpus, each case compiled as `oak vet` reads
+it, to a file, a line, a column and a code that is not the fallback of a
+family (§2.1), apart from the cases it lists with their reason.
 
 A check that has no syntax in hand still names a place. The type checker's
 checks on types (the merge of an intersection's fields, a constraint looked
@@ -1046,6 +1053,19 @@ thing are one diagnostic, since they are at one clause. The kernel of a
 literal set is the text of `stdlib/literals.oak`: a diagnostic in it names
 that file and its own line there, as any cause inside the standard library
 does (below).
+
+A diagnostic about the kernel as a whole is at the clause all the same. A
+name the kernel declares that the program declares too (`OAK-M0304`,
+`113-literals.md` §1) is reported at the first `literals` declaration of
+the program, which brings the kernel in for every one of them, and a note
+says where the program declares the name. It was reported at the program,
+which has no place, and so was the one error of `oak vet` and of a build
+that named no file, line or column:
+
+```text
+error[OAK-M0304]: words.oak:1:1: the literals kernel declares LiteralsCarry, which the program already declares
+  = note: the program declares LiteralsCarry at words.oak:3:1
+```
 
 A copy of a helper that the source inliner put into a caller
 (`90-backend.md` §12) is the helper's text, and a diagnostic about it is
@@ -1131,7 +1151,9 @@ Given the same source, compiler version, target options, and diagnostic mode,
 diagnostic ordering and semantic contents are deterministic.
 
 Map iteration order, pointer addresses, internal fresh-variable numbering, and
-other unstable implementation details must not leak into user-facing output.
+other unstable implementation details must not leak into user-facing output,
+nor into the payload of a diagnostic, which a tool reads and a command may
+print (the session's `:lean` states a recorded assumption from its payload).
 
 This is required for reproducible builds, golden tests, editor stability, and
 useful bug reports.
@@ -1310,6 +1332,7 @@ no other program is told another thing.
 | accepted | `OAK-T1002` (`type u8 not found`) | `u8 { v: true }` in a text that is not the root's, beside a record of the root under `u8`: the literal made the root's record. |
 | accepted | `OAK-T1001` (`undefined variable: u8`) | `u8.Left(42)`, the pattern `u8.Left(a)` and `u8.u8(42)` beside a sum type, or a type that is another type, of the root under `u8`; and `u8 + 35` beside a binding of the root under `u8`, which the other text read. |
 | accepted | `OAK-T1004` (`u8 takes no type arguments, got 1`) | `u8[u16]` in a text that is not the root's, beside a generic record of the root under `u8`. |
+| accepted | `OAK-T0000` (`size_of[T] takes no arguments`, and the words of `align_of`, `offset_of`, `view_as`, `span_as`) | `size_of[50](x)` in a text that is not the root's, beside a generic refinement of the root under the name of a layout query or of a reinterpreting cast: the application constructed the root's refinement. |
 | `OAK-T0901`, `OAK-T1001` (`u8 is a type, and its name stands where a value is evaluated`), `OAK-T1202` | `OAK-T1002`, `OAK-T1001` (`undefined variable`), as where no package declares the name | The same forms beside a declaration of the root that they do not fit: a record literal beside a refinement, a variant beside a record, the name read as a value beside a type. Refused before and after, in other words. |
 | `OAK-T1003` | accepted | A parameter or a local `u8` of a text that is not the root's, beside a record or a refinement of the root under `u8`. |
 | `OAK-T0000`, `OAK-T1101` | accepted | After `len := other` in a text that is not the root's, with `other` a function, `len(a)` beside any declaration of the root under `len` but a function: the local was renamed out of the root's way and the call was not. |
@@ -1317,22 +1340,65 @@ no other program is told another thing.
 | an internal error of the compiler, at `<stdlib>/std.oak` | accepted | A type of the program under `item` beside a library package imported by its path: the first check accepted the program and the check of the optimizer's rewrite refused it at a parameter of the core prelude. |
 | `OAK-T1004` (`u32 takes 1 type argument (u32[T]), got none`) | accepted | In the root's own text: a builtin type's name written where a type stands, beside a generic record the root declares under that name. "A builtin type's name written where a type stands is the builtin type, whatever the program declares under it" (`20-types.md` §11.0c); a package's own text and the same text under any other name were accepted. |
 | `OAK-T1001` (`byte is a type, and its name stands where a value is evaluated`), `OAK-T0901` | `OAK-T1001` (`undefined variable: byte`), `OAK-T1002` | In the root's own text, refused before and after: a record literal, a variant, a pattern, a subscript and a value written with `byte` beside a sum type, or a type that is another type, of the root under `byte`. The checker's first scope holds `byte` as a type's name of its own, and the root is now told what it is told at the other builtin types' names. |
+| `OAK-T1101` (`argument 1: expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)`) | accepted | In the root's own text: a generic function called with a value of a type the root declares under a builtin type's name, `wrap(u8(257))` beside `wrap[T]: (x: T): Box[T]`. The instance's text named its argument by the spelling, and alone that is the builtin type. The instance at the root's type is now another than the instance at the builtin type, and gives what the same program gives with the type under any other name (`83-modules.md` §3.4). |
 
-### 2026-12-05: a type that is another type is made by its name in every package
+### 2026-12-05: a protocol's theorems are read in the program
 
-A type that is another type (`Ow: type = u16`) has one variant, named like
-the type. The elaborator gave that variant the declaration's internal name
-with the declaration, since the two shared one name in the syntax tree, and
-the program's labels found no variant: the forms that make and read a value
-by the type's own name were accepted in the root and refused in every other
-package (requests note, D88). The variant keeps its written name
-(`83-modules.md` §7). No code is new and none is renumbered.
+`oak protocol --tla --cfg` and `--conform` read the program that `oak
+prove` reads for the same argument, and find the protocol's invariants
+there (`112-protocols.md` §4; requests note, D105). They read the parsed
+file they were given. No code is new and none is renumbered; the lines
+below are the command's own.
 
 | Was | Is | Condition |
 | --- | --- | --- |
-| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package; `m.Ow.Ow(300)` in a file that imports the package `m` |
-| `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
-| `OAK-T1001` (`undefined variable`) | `OAK-T1101` (`variant Ow payload: expected T, got int`), as in one file | `Ow.Ow(300)` of a type with a parameter (`Ow[T]: type = T`), a form that does not give the parameter, in the same places |
+| `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | the module, with `Invariant_bounded`, and the configuration that lists it | A theorem of the file states an invariant of `m.Name` from outside the module `m`. |
+| the module without the invariant, exit status 0 and no word | the module with it | The theorem stands in another file or a test file of the protocol's package, in the package that imports it or in another package, and the command is given the program that holds it: the package's directory, or the root. |
+| `oak protocol: read d: is a directory` | the module | The argument is a package directory. |
+| the module, and no word | the module, and on standard error `oak protocol: f.oak does not check (OAK-T1001 at f.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one` | A file whose program does not check: it is written from its parsed declarations, as it was. |
+| the refusal of the first row, for one of the two | `oak protocol: two invariants of m.Name are named bounded (example.com/app/m.bounded and bounded): the module would state both as Invariant_bounded`, exit status 1 under `--tla` and 2 under `--conform` | Two packages each state an invariant of one name over one protocol. |
+
+### 2026-12-05: what a protocol and a `literals` declaration project are members of their package
+
+A protocol and a `literals` declaration project "in the declaring package",
+and `pub` on the declaration exports what it projects (`112-protocols.md`
+§2, `113-literals.md` §2; requests note, D89). The projections were named
+after the module pass by the declaration's source name, and stood in the one
+flat program for every package. They are members of the declaring package
+now (`83-modules.md` §6.1), and a concurrent test is a declaration of its
+package. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0105`, `package example.com/m has no member virtual_irq_legal` | accepted, and built | A projection of a `pub` protocol or `literals` declaration, named through the import's alias; bound by a selective import; and, where an open import binds it, `OAK-M0107` (`import … is unused`) the same. |
+| `OAK-M0105` | `OAK-M0106`, `virtual_irq_legal is not exported by package example.com/m` | The same of a declaration without `pub`. |
+| accepted, and built | `OAK-M0117`, `virtual_irq_legal is not in scope: the imported package example.com/m exports it; write m.virtual_irq_legal`; `OAK-T1001` or `OAK-T1002` where the declaration has no `pub` | An importer writes a projection of another package with no qualifier, beside an import that binds the alias alone. |
+| accepted, and built | `OAK-T1001`, `OAK-T1002` | A package writes, with no qualifier, what a protocol or a `literals` declaration of the root projects. |
+| `OAK-M0301`, `protocol VirtualIrq projects VirtualIrqState twice …`; `OAK-T1003`, `http_count already declared in this package` | accepted, and built | A protocol, or a `literals` declaration, of one name in two packages. |
+| `OAK-T1003`, `__oak_concurrent_Race__thread0 already declared in this package`, phase `typecheck` | accepted, and built | A concurrent test of one name in two packages. |
+| `OAK-T1003`, the same words | `OAK-M0103`, `Race redeclared (first in f.oak)`, phase `modules` | A concurrent test declared twice in one package. |
+| `oak protocol: f.oak declares no protocol m.Name` | the module | `oak protocol --tla m.Name` of a protocol of the module `m` nested in the file. |
+| `oak protocol: f.oak declares no protocol m.Name` | `oak protocol: theorem bounded states an invariant of m.Name from outside the module; this command writes the invariants declared in the module`, exit status 1 under `--tla` and 2 under `--conform` | The same where a theorem of the file states an invariant of the protocol from outside the module `m`: in the enclosing package through the module's name, or in a module beside it through its import (`112-protocols.md` §4). The command writes the invariants the module declares, and leaves none out in silence. |
+
+### 2026-12-05: a derive reads the declaration its request's result names
+
+`derive.compare`, `derive.test_decode` and `derive.format` take a type
+from the result of their request: its `Ordering`, its `Option`, the
+strings library's `TextError` (`83-modules.md` §6.6; requests note, D87).
+Each read the name by its text and none in the scope of the request: the
+`Ordering` was the one whose internal name sorts first among those of
+every package, the `Option` was the name as the root spells it, and the
+`TextError` was any declaration under the name. The name is read from the
+declaration the module pass resolved the identifier to. No code is new and
+none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0202`, `derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less \| Equal \| Greater in scope`, from `oak vet`, every build, `oak run` and the session | accepted, and built | A request whose result is an `Ordering` of its own package, or one the package imports, beside an `Ordering` of another package whose internal name sorts before it: the root's, the library's, or that of a package whose path sorts first. The root's request over its own `Ordering` or over the library's, beside that of a package whose path begins with a digit. A second request over one type under another `Ordering`. |
+| `OAK-M0202`, `derive.test_decode requires the signature (command: TestCommand): Option[T]` | accepted, and built | A request whose result is an `Option` that a package other than the root declares: its own, or one it imports. |
+| `OAK-M0202`, the same words | `OAK-T1002`, where the name is written | A package that binds nothing under `Option` and writes it as the result of a decoder, beside a root that declares an `Option`: what the package is told beside a root that declares none. |
+| `OAK-T1101`, `function point_format: expected return type Result[u32, TextError], got Result[u32, strings.TextError]`, phase `typecheck` | `OAK-M0202`, `derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)`, phase `derive`, at the request's name | A request for a formatter whose result names a `TextError` that the program declares, in the root, in a nested module and in a package. |
+| `OAK-M0202`, `derive.format requires the signature …` | `OAK-M0117`, `TextError is not in scope: the imported package strings exports it; write strings.TextError` | A package that imports `strings` under its alias and writes `TextError` alone as the result of a formatter, beside a root that declares a `TextError`: what the package is told beside a root that declares none. |
 
 ### 2026-12-05: an instance of a generic package holds what the importer meant
 
@@ -1359,6 +1425,41 @@ a call or a method alone (`83-modules.md` §6.7).
 | `OAK-T1003`, `OAK-T1002`, `OAK-M0107`, `OAK-T1105` | accepted | In a root importer, an argument that is a type of the root spelled like a parameter or a local of a function of the generic package (`OAK-T1003`), like a value parameter of it (`OAK-T1002`), like an alias it imports (`OAK-M0107`), or like another parameter of the package where the instance makes a value of it (`OAK-T1105`). |
 | accepted, with another value | accepted | In a root importer: an argument spelled like another parameter of the package, like a member of it, or like a type parameter of one of its functions; a parameter of the package named like a builtin, in any importer; an application of a generic type or an array type beside a type whose name was its atom; a field or a method of the package under the parameter's spelling, read after a dot. Each computed with another type than its argument, or with another field. |
 | accepted by `oak vet`, stopped in the C compiler | accepted | A function of the generic package with a parameter spelled like the package's value parameter: the parameter was named with the number. |
+
+### 2026-12-05: a type that is another type is made by its name in every package
+
+A type that is another type (`Ow: type = u16`) has one variant, named like
+the type. The elaborator gave that variant the declaration's internal name
+with the declaration, since the two shared one name in the syntax tree, and
+the program's labels found no variant: the forms that make and read a value
+by the type's own name were accepted in the root and refused in every other
+package (requests note, D88). The variant keeps its written name
+(`83-modules.md` §7). No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1001` (`undefined variable`) | accepted, as in one file | `Ow.Ow(300)`, and a pattern `Ow.Ow(w)`, in a package that is not the root, in a module declared inside a file, and in a file that imports `Ow` by name or opens its package; `m.Ow.Ow(300)` in a file that imports the package `m` |
+| `OAK-T1401` (`variant Ow not found in ADT`) | accepted, as in one file | `.Ow(300)` where the position gives the type (a binding with its type, an argument, a result) and a match on `.Ow(w)`, in the same places |
+| `OAK-T1001` (`undefined variable`) | `OAK-T1101` (`variant Ow payload: expected T, got int`), as in one file | `Ow.Ow(300)` of a type with a parameter (`Ow[T]: type = T`), a form that does not give the parameter, in the same places |
+
+### 2026-12-05: a build says of what a helper declares what `oak vet` says
+
+A build copies a small helper into its callers and checks the program
+again; `oak vet` reads the program as it is written (`90-backend.md` §12).
+The copy took the functions the helper's body declared with it, and a
+declaration means what it means by the body it stands in, so a build
+printed a code for a program that `oak vet` accepts, or another line than
+`oak vet` for one both refuse (requests note, D81). A helper that declares
+a function keeps its call. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-D0101` from `oak build`, `oak build --native` and `oak run` | accepted | A cycle of tail calls of functions of the package through an instance of a generic function, with a constraint or without, that a small helper declares and that calls the helper's caller as its last action, or calls a function of the package that does: "recursion through [h h::g[Has]@5:3] consumes stack frames without a static bound", for a function `g[Has]` that the program declares in `f` (`85-discipline.md` §2). |
+| accepted by `oak vet`; `OAK-I0001` from every build | accepted | A small helper that declares a function, a generic function among them and one that calls nothing included, called by a generic function with a constraint: "the source inliner expanded a call into code that the type checker refuses" with `OAK-T1007` for the caller's specialization, or "the instances of __inl1_l_g have no place in the body that declares it" (`20-types.md` §11.2). |
+| accepted by `oak vet`; `OAK-I0001` from every build | accepted | A small helper that declares a generic function whose type parameter is spelled like a parameter of the helper, `f: (x: u32, n: u32)` with `g[n]: (p: n)`: "cannot infer type parameter argument 2 of an inlined call of g", or `OAK-T1101` where the function has a constraint. The copy bound the helper's parameter to its argument by the spelling, in the type parameter as well. |
+| `OAK-D0101` from `oak vet`; `OAK-I0001` from every build | `OAK-D0101` from both | The same helper and caller, where the declared function reaches the caller outside tail position or through a function value, and the cycle is one `oak vet` refuses. |
+| `OAK-D0101` that names other functions in a build than in `oak vet` | one line | A cycle both refuse through a function that a small helper declares: `oak vet` named `[f f::g@4:3 h]`, the functions of the program, and a build `[h h::g@4:3]`, those of the program with `f` copied into `h`. |
+| a record `OAK-D0102` in `oak vet`; no record in a build, and calls in the emitted C | no record, a loop | A cycle of tail calls of equal signatures through an instance of a constrained generic function that a small helper declares, which reaches the helper's caller through a cycle of two functions of the package. The record was the one of the row "a constrained generic function declared in a body" of the section below; a build, with the helper and then its caller copied onward, saw no cycle, and a deep recursion ended the program on a signal at `--opt 0`, natively and under `oak run`. |
 
 ### 2026-12-05: a stage reads a call as the checker bound it
 
@@ -1390,6 +1491,41 @@ that the built program contradicts, and a session printed that value
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
 
+### 2026-12-05: a build lists what the two checkers record of the program as written
+
+A build that expands a small helper checks the program twice, as written
+and expanded (`90-backend.md` §12). What the type checker and the borrow
+checker record of the program is what the first check found; the second
+is read for its errors, which are the compiler's (requests note, D97). No
+code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet --profile strict`; `OAK-T0203` for `oak build --profile strict`, at an arm of the helper, with the help to remove the arm | accepted, and built | A helper that matches its parameter, called in an arm of a match of the argument. The copy of the helper's match stood where the argument is narrowed, and the check of the expanded program found the arm of another variant unreachable there. With calls in two arms, both arms of the helper. |
+| one `OAK-B0110` for `oak vet`; two in the model of a build, of one text and place | one | The assumption of an `unsafe` block about a borrow written as an argument, in a program of which a build expands a helper. The payload held the checker's name of the borrow, which ends in the address of the call, and each check reads its own copy of the tree. |
+| the checker's name of the borrow, `$argument:1:0x…`, in the Lean statement that `:lean` prints | `(argument 2)`, as the message names it | The same assumption over a symbolic region, in a session. Two sessions over one text printed two statements. |
+
+### 2026-12-05: a value argument is held to its kind
+
+The argument of a value parameter is a constant within the parameter's
+kind wherever it is given, and the constant is the number the program
+wrote (`20-types.md` §11.0; requests note, D95). A call of a generic
+function asked the kind. A type application and the name of a generic
+function as a value did not, and the call asked it of the literal's low
+64 bits read as signed. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T1501` | A type application that gives a value parameter a value its kind does not hold, `Buf[300]` for `Buf[N: u8]`: in every position a type is written in, and through a parameter that a generic type or a generic function hands on. The instance was a type of 300 bytes on every lane. |
+| accepted | `OAK-T1501` | The name of a generic function as a value where the type of its position gives a value parameter such a value: `f: (Buf[300]) -> u32 = cap` for `cap[N: u8]`. The function read 300 on every lane. |
+| `OAK-T1501` at the template's line, "literal 300 does not fit in type u8" | `OAK-T1501` where the name stands, "cap: literal 300 does not fit in type u8 (const parameter N)" | The same where the function's body uses the parameter at its kind: the literal's own check refused the instance. |
+| accepted by `oak vet`; refused by the C compiler in a build | `OAK-T1501` | A literal of 2^63 and above for a parameter of a signed kind, at a call or in a type application: `count[18446744073709551615]()` for `count[N: i64]`. It was read as -1, `oak prove` decided theorems of that value, and the instance was named with a minus sign. |
+| `OAK-T1501`, "literal -1 does not fit in type u8" | `OAK-T1501`, "literal 18446744073709551615 does not fit in type u8" | The same literal at a call for a parameter of an unsigned kind narrower than 64 bits: the words name the number the program wrote. |
+| `OAK-T1501` at a call, `OAK-T0602` in a refinement's application; accepted by `oak vet` and refused by the C compiler in a type application | accepted | A literal of 2^63 and above for a parameter of kind `u64`, and of `uptr` or `uint` where the target gives them 64 bits: the kind holds it. The instance is named by the number. |
+
+A diagnostic that names an instance at such a literal spells it by the
+number, `Tag[18446744073709551615]`, where it said `Tag_-1`.
+
 ### 2026-12-05: a derive reads a builtin type's name as the checker does
 
 A derived function is written from the declaration of a type
@@ -1405,6 +1541,30 @@ is new and none is renumbered.
 | accepted, and built: the derived function reads nothing of the value | `OAK-M0203`, as without the declaration | `derive.equal`, `derive.hash`, `derive.compare` or `derive.format` whose request writes a builtin type's name that no derive has a rule for (a float, `u128`, `ptr`, `uptr`, and any builtin as the request's own type) as a member, a payload, an argument of an instance or the type itself, beside a struct without fields declared under the name: beside `f32: type = struct { }`, two records that differ in a member `f32` were equal |
 | a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
 | `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
+
+### 2026-12-05: a generic function is held to the scope it is declared in
+
+The rule against shadowing is asked of a generic function without a
+constraint, and of a function with an extensible-record parameter, where
+it is declared, as it is of every other function (`83-modules.md` §3.4,
+`20-types.md` §11.2; requests note, D82). Such a function is checked as
+its instances, and none of them held it to the rule. The change only
+refuses. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built | `OAK-T1003` at the parameter | A parameter of such a function that repeats a name in scope where the function is declared: a parameter or a local of the function around it, a function of that body, the function around it, a binding or a function of the package, or the function's own name. In a body and at package level, called or not. |
+| accepted, and built | `OAK-T1003` at the local | A local of such a function that repeats a parameter or a local of the function around it, a function of that body, or the function's own name. A local under a name of the package, or under a parameter of the function, was refused where an instance was checked, and is. |
+| accepted | `OAK-T1003` at the local or the parameter | In such a function that nothing calls: a local under a name of the package or under one of its own parameters, and a parameter of a function declared in its body that repeats a name in scope. |
+| `OAK-T1007` | `OAK-T1007` and `OAK-T1003` | A function declared in the body of a generic function that is called, whose parameter repeats a name in scope: the specialization is refused for the declaration, and the declaration for its parameter. |
+
+Not changed: the binder of an arm, the parameter of a function literal,
+the name of a function declared in a body and a type parameter may be
+spelled like a name in scope in every form of function, as before
+(`90-backend.md` §17; `10-syntax.md` §3 and `20-types.md` §11 say what is
+not settled). A parameter of a function that is not generic which is
+spelled like the function itself is not `OAK-T1003` either: the name is
+the function in its body.
 
 ### 2026-12-05: a protocol reads a builtin type's name as the checker does
 

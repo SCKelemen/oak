@@ -199,6 +199,11 @@ func (n *diagnosticNames) instanceNames() instanceNames {
 			if _, known := names.symbols[symbol]; known {
 				continue
 			}
+			// The application is written as the program writes it: its
+			// declaration or an argument may be a type the root holds
+			// under an internal spelling (ast.GivenUpName), and the text
+			// is put into a message that was spelled already.
+			application = ast.SourceSpelling(application)
 			names.symbols[symbol] = application
 			// A diagnostic is built with the compiler's prefixes of a name
 			// taken away (diagnostic.newDiagnostic, ast.SourceSpelling),

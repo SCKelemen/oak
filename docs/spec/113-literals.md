@@ -31,14 +31,21 @@ scannable:
 - no duplicate — a duplicate would count every occurrence twice.
 
 Each violation is `OAK-M0304`, as is a projected name the program
-already declares. A literal may be a substring of another (`"Cookie: "`
+already declares, and a name of the scanner's kernel that the program
+declares (`LiteralsCarry`): the kernel is brought into the program once,
+by its first `literals` declaration, and the diagnostic stands there, with
+a note that says where the program declares the name
+(`15-diagnostics.md` §10). A literal may be a substring of another (`"Cookie: "`
 inside `"Set-Cookie: "`): both are counted where both occur, since the
 semantics is every occurrence of every literal.
 
 ## 2. Projection
 
 The declaration projects, in the declaring package, with `pub` when the
-declaration has it:
+declaration has it. What it projects are members of that package
+(`83-modules.md` §6.1): an importer names an exported one through the
+import's alias (`m.http_count`) or binds it by a selective or an open
+import, and two packages may each declare a set of one name:
 
 | Projected | Meaning |
 | --- | --- |

@@ -2325,11 +2325,10 @@ that the helper's body declares is no part of the helper for the mark: the
 judgment is of the checked program, where no stage reads the declaration
 (`20-types.md` §11.2), and a loop in a generic function that nothing
 instantiates used to keep the function around it from the mark. The source
-transformation below is of the program before it is specialized and copies
-the declaration with the body, so it judges the helper by all of its body
-(`DeclaredHelperShape`): a helper that declares a generic function with a
-loop, a local of its type parameter or a pattern in it is not spliced,
-where the same helper without the declaration is.
+transformation below is of the program before it is specialized, where the
+declaration is all there is of the function, and it copies no body that
+holds one: a helper that declares a function, generic or not, keeps its
+call ("What is copied", below), whatever the mark says of it.
 
 **Inlining as a source transformation.** The code-emitting stages
 (`EmitC`, `EmitNative`, `EmitExecutable`, `EmitNativeObject`) splice
@@ -2345,7 +2344,21 @@ expanded, by the same checkers, so an error that only the expanded
 program has is the compiler's and not the program's: it is an internal
 error of the inlining phase (`15-diagnostics.md` §13.1), where it used to
 be printed as a type error of the program, at a line of a helper that is
-right. The transformation is
+right. What that check finds beside an error is not read. A warning, an
+information or a recorded assumption of it is either what the first check
+found, at the place the helper is written, or a statement about the
+expansion: the match of a helper, copied into an arm of its caller where
+the name that stands for its parameter is narrowed, has an arm that is
+unreachable there (`OAK-T0203`), and the arm is reachable in the helper
+and needed by it. So what a build lists of the two checkers, and what the
+strict profile judges of them, is what the check of the program as
+written recorded, as `oak vet` lists it. The warning used to join the
+build's list: `oak build --profile strict` refused a program that `oak
+vet --profile strict` accepts, with the advice to remove the arm. The
+analyses after the two checkers (the resource analysis, discipline,
+effects, kernels) read the expanded program alone and are not compared;
+what they say of it that `oak vet` does not say of the program is listed
+in the requests note, D97. The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
@@ -2393,7 +2406,7 @@ block, stays a call where the C form would need a block in an expression.
 A name the helper's body reads where no declaration of the body binds it
 is none of the helper's locals, whatever it is spelled like: a body may
 call the intrinsic `min` and declare a local `min` below the call, or in
-a function it declares further down (`10-syntax.md` §3). The renaming
+a block beside it (`10-syntax.md` §3). The renaming
 reads the scopes of the body and leaves such a use its spelling, and the
 name is one the helper reads from outside, so a caller that declares it
 keeps the call (§17). Renamed by its spelling, the use became a name
@@ -2426,12 +2439,51 @@ construction only inside its transition, `112-protocols.md` section 5a).
 The reserved names keep arguments and locals apart — `__inl<N>_arg<i>` for
 a copied argument, `__inl<N>_l_<name>` for a renamed local — so a helper's
 local named `a1` never meets the temporary of its second argument. A
-function the helper declares (`10-syntax.md` §3) takes `__inl<N>_l_<name>`
-as well, with the names of the copy that mean it and no others: the block
-it lands in is the caller's, and under the helper's spelling the caller's
-later calls of a function of the package with that name would find it
-(§17). A helper that reads a name the caller declares anywhere, a function
-declared in the caller's body included, keeps its call.
+helper that reads a name the caller declares anywhere, a function
+declared in the caller's body included, keeps its call (§17).
+
+**What is copied.** Statements, expressions and locals of a builtin scalar
+type, and no declaration but those locals. A helper whose body declares a
+function, a generic function, an extern binding, a method or a type keeps
+its call, wherever in the body the declaration stands and whether or not
+anything uses it. A declaration means what it means by the body it stands
+in, and a copy stands in another:
+
+- A function declared in a body is a function of that body. A call of it
+  is no tail call, and a cycle through it is refused
+  (`85-discipline.md` §2).
+- An instance of a generic function is a function of the program when the
+  generic function reads nothing of the body it is declared in, and a
+  function of that body when it reads something of it (`20-types.md`
+  §11.2). What it reads there is decided where it stands, so the same
+  declaration in another body may be the other of the two.
+- A generic function does not hold a declaration yet (`OAK-T1007`,
+  `20-types.md` §11.2), and a helper is expanded into one that has a
+  constraint.
+- A method is found by its receiver's type and a type by its name, and
+  neither is a spelling the pass gives another (§17).
+
+The pass copied a helper with the functions its body declared, each under
+a spelling of the expansion (`__inl<N>_l_<name>`), and judged the helper
+by its own statements: what a function it declares calls was no part of
+"calls no user-defined function". With `h` calling the helper `f`, `f`
+declaring `g[T]` and calling it, and `g` calling `h`, each as its last
+action, the program is a cycle of tail calls of three functions of the
+package, which `oak vet` accepts without a record and a build lowers to
+one loop when `g` is declared at package level. With `g` in `f`, the copy
+of `f` put `g` into `h`, where it names the function around it and the
+checker made its instance a function of the body of `h`: the cycle went
+through a function of a body, and every build refused the program
+`oak vet` accepts (`OAK-D0101`). The copy also travelled. A function that had
+taken such a copy called nothing but the function it then held, was
+judged a helper in its turn, and was copied into its own callers, so a
+`g` that calls `k`, with `k` calling `h`, came to stand in `k`. In a
+generic function with a constraint the copy of any declared function, one
+that calls nothing included, ended every build on an internal error: the
+check of the expanded program refused the specialization of the caller
+for a declaration the program did not write there. And where `oak vet`
+refuses such a cycle itself, a build named other functions in it
+(requests note, D81).
 
 A helper's body need not end in an expression. A unit helper that ends in
 a statement — an assignment, a declaration, an element write, a nested
@@ -3646,6 +3698,65 @@ over two `u8` names, rewritten to `q := c ? a | b`, is accepted, with
 the compiler's own, an internal error of the optimization phase
 (`15-diagnostics.md` §13.2), and no backend runs.
 
+**What the check reads.** The check reads a copy of the tree as the
+first check left it, and that tree is no program of the language. The
+first check takes declarations out of the tree and respells nodes of it,
+so that every stage behind it reads a program without templates, and it
+keeps what the tree no longer says in tables of its own. The second
+check is another checker. It is told what the first took out, in one
+place (`typechecker.AdoptCheckedProgram`,
+`typechecker/checked_program.go`), and it reads what the first wrote
+into the tree as the first read the program:
+
+| The first check | The tree afterwards | The second check |
+| --- | --- | --- |
+| replaces a generic refinement by its instances (`20-types.md` §12.1); an application to a parameter of a generic record stays in the record's field, `slot: Under[M]`, and the instance made for it is declared at the end of the tree | declares no `Under`, and declares `Under_41` below the types that name it | is handed the generic refinements and which instances were made of them, checks the declaration of an instance where a type first names it, and instantiates the record itself |
+| respells `size_of[T]()`, `align_of[T]()` and `offset_of[T](f)` without the type | `size_of()` | is handed the type by the position of the call |
+| respells `view_as[T](v)` and `span_as[T](s)` without the type (`50-borrowing.md` §8d) | `view_as(v)`, which is refused where a program writes it | is handed the type as the program wrote it, by the position of the call, and types the call under it |
+| names each instance of a generic type by a symbol | the symbol where a literal of a generic record stood and where the check declared a temporary | is handed the symbols. The copy holds each instance of a generic type written out as a declaration under its symbol; such a declaration is no sum of its own for a constructor written without its type, which names a variant of the declaration it is an instance of |
+| gives an untyped list literal the type its position expects (`10-syntax.md` §2c) and writes it on the literal | for a span, `[*]T{ ... }`, which the syntax does not have | reads the type of a span on a list literal as one a check wrote: the literal is read under the span, and held to no count of elements |
+
+A check that takes something more out of the program, or respells one
+more node so that it no longer says what it said, keeps what it took in
+a table and hands the table on in that function. The rest of what the
+first check writes is in the tree for the second to read: the plain call
+a uniform call becomes, the instances of a generic function and the
+calls of them, the internal name of a binder that is called like a
+builtin, the reordered statements of a block with a `defer`.
+
+Until 2026-12-05 the second check was handed the layout queries and the
+symbols alone, read a list literal with the type of a span as a literal
+of -1 elements, and took an instance written out for a sum of its own.
+Four forms of the language therefore stopped every build of a program
+that `oak vet` accepts, with the internal error of §13.2 of
+`15-diagnostics.md`, as soon as one identity stood anywhere in the
+program: an instance of a generic record whose field hands its
+parameter to a generic refinement; a list literal where a span is
+expected; a constructor of an indexed sum written without its type; a
+view or a span of records as their scalars. The standard library holds
+identities of its own, so importing it was enough.
+
+The table of these forms is `internal/checkedagain`: each kind of
+handing-on (a value or a type parameter handed to a refinement, a
+record, a length, a sum, a function; the refinement constructed
+somewhere in the program, and constructed nowhere) at each place an
+instance stands (a local, a parameter, a result, a global, a field, an
+element, a payload, a layout query, a named type, a module of the
+file, a package the program imports); a list under a span, a
+constructor without its type and the scalar views, each in a function,
+in an instance of a generic function and in a function of a module;
+with no rewrite, with an identity of integers and of Bools in the same
+function and in another, and with the standard library as the only
+rewrite; each program beside its twin, the same program with the form
+written out. `TestABuildChecksEveryRowAgainAsItWasChecked` holds that a
+build's front end accepts and emits every program as it does the twin,
+and that the forms only a check writes are refused where a program
+writes them. `TestEveryCorpusProgramIsCheckedAgainAsItWasChecked` makes
+the second check for every program of the regression corpus and of the
+result differential that builds, rewritten or not: the check accepts
+each, and gives every expression of a machine type the type the first
+check gave it.
+
 The table of these rewrites is `internal/keptoperands`: for each
 identity and each way the inliner binds a parameter or seats a tail, an
 operator over an operand that its position types, that has a type of its
@@ -3687,7 +3798,7 @@ does not have.
 
 | Rewrite | What it writes or moves | How the names keep their meaning |
 | --- | --- | --- |
-| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings, with the names of the copy that mean them by scope: one of that spelling that no declaration of the body binds where it stands, above the local or outside the function that has it for a parameter, keeps its spelling. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
+| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings, with the names of the copy that mean them by scope: one of that spelling that no declaration of the body binds where it stands, above the local or outside the block that declares it, keeps its spelling. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares anything but a local: a function, a generic function, an extern binding, a method, a type. A method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. A function could be given a spelling of the expansion with the names that mean it, and was; no spelling keeps what a declaration means by the body it stands in (§12, "What is copied"). |
 | The capturing-literal pass, a bound literal (`60-effects-allocation.md` §11) | The literal, from the local it is bound to, to its one use. | Every name the literal reads from the body must find at the use what it found at the binding. A binder in the way takes `__clos<n>_<name>`; a local in the way leaves the literal where it is. The one mention must be of that local, by scope. |
 | The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
 | The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |
@@ -3698,9 +3809,10 @@ does not have.
 **The check.** The rule does not rest on the rewrites being right. The
 capturing-literal pass, the inliner and the operator rewrite record, for
 each identifier they write or move, the declaration of the body it must
-find where it now stands, or that it is the package's; and for each
-function they put into a body, that only the names moved with it may find
-it. After the last of them, and before any analysis or backend reads the
+find where it now stands, or that it is the package's. No rewrite puts a
+declaration into a body: the inliner did, for a function its helper
+declared, and recorded that only the names moved with it might find it.
+After the last of them, and before any analysis or backend reads the
 tree, the compiler resolves every body again and holds each record to what
 the scope finds. A difference is an internal error (`OAK-I0001` in
 elaboration, `15-diagnostics.md` §13.1) that names the identifier, the

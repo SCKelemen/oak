@@ -139,6 +139,19 @@ var cConversionOakOperand = map[string]string{
 	"Float": "f32", "Double": "f64",
 }
 
+// CTypeOperands returns, for every type member of the `c` library, the Oak
+// primitive its constructor converts from, and the empty name for a member
+// no conversion constructs (docs/spec/92-ffi.md sections 2.1 and 2.2): the
+// two tables above as one, for a stage that holds a value of a `c` type
+// and keeps no list of the members of its own (evaluator/zero.go).
+func CTypeOperands() map[string]string {
+	operands := make(map[string]string, len(cTypeSpellings))
+	for member := range cTypeSpellings {
+		operands[member] = cConversionOakOperand[member]
+	}
+	return operands
+}
+
 // oakConversionCOperands is the reverse direction: which c members an Oak
 // primitive constructor accepts. Only the total (value-preserving) rows are
 // invertible; `c.Size` narrowing back to `u32` is deliberately absent.
@@ -1404,6 +1417,15 @@ func (tc *TypeChecker) checkForeignBorrow(expr *ast.InvocationExpression, member
 		tc.addError(expr, "c.%s takes a c.Ptr and a u32 element count", member)
 		return nil
 	}
+	// The bracket holds a type, and the checker is the stage that knows
+	// it: to the syntax `c.own[u8]` is a bracket after an expression,
+	// which a subscript is too, and beside a declaration of the root
+	// under `u8` the identifier was given the declaration's spelling
+	// (ast.GivenUpName). Where a type stands the name is the builtin
+	// type (docs/spec/20-types.md section 11.0c): `c.own[u8](p, n)`
+	// beside `u8: type = struct { v: Bool }` was a buffer of that record
+	// and refused, where one file owns a buffer of bytes.
+	writtenWhereATypeStands(elementExpr)
 	element := tc.parseTypeExpression(elementExpr)
 	if element == nil {
 		tc.addError(elementExpr, "c.%s: invalid element type", member)

@@ -99,7 +99,7 @@ func latticeAtomIdentical(left, right Type) bool {
 		return latticeTypeListsIdentical(left.Parameters, right.Parameters, false) &&
 			latticeAtomIdentical(left.ReturnType, right.ReturnType)
 	case *ConstIntType:
-		return left.Value == right.(*ConstIntType).Value
+		return left.Equals(right)
 	}
 	return leftValue.Kind() == reflect.Ptr && leftValue.Pointer() == rightValue.Pointer()
 }
