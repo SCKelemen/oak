@@ -33,6 +33,16 @@ const (
 	CodeProtocolShape = "OAK-M0301"
 )
 
+// protocolDataName is the name by which a transition's guard and effects
+// read the protocol's data record: `data` in
+// `when data.level < 9 then { data.level = to }` (docs/spec/112-protocols.md).
+// The lowering binds it for them, in the functions it writes, and it
+// names nothing in scope: beside a declaration of the program under the
+// spelling a guard still reads the protocol's data. A pass that gives
+// declarations another spelling leaves it as it is written
+// (compiler/unscoped_names.go).
+const protocolDataName = "data"
+
 // protocolStep is one step name: its payload (shared by every line naming
 // it) and its (from, to) pairs in declaration order.
 type protocolStep struct {
@@ -787,7 +797,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 				ok = false
 			}
 		}
-		if decl.Data == nil && mentionsIdentifier(t.Guard, "data") || decl.Data == nil && t.Effects != nil && mentionsIdentifier(t.Effects, "data") {
+		if decl.Data == nil && mentionsIdentifier(t.Guard, protocolDataName) || decl.Data == nil && t.Effects != nil && mentionsIdentifier(t.Effects, protocolDataName) {
 			report(CodeProtocolShape, t.Name, "transition %s refers to data, but protocol %s declares none", t.Name.Value, decl.Name.Value)
 			ok = false
 		}

@@ -2329,28 +2329,45 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		// An identifier that is no name in scope keeps the spelling the
 		// program wrote, whatever the package declares or imports under
 		// it and whatever the root declares: it means no declaration
-		// (unscopedNames). Asked here of the subject of a refinement's
-		// predicate, which the checker binds for the predicate under a
-		// fixed spelling. Given the name of the package's own member
-		// `value`, or stepped aside for a member `value` of the root, the
-		// predicate read a name that nothing declares: a root with any
-		// declaration under `value` refused every refinement of every
-		// package it imports. A file is read for it only where one of
-		// the two would rename the spelling.
+		// (unscopedNames). Asked here of two forms that are bound under a
+		// fixed spelling for one declaration: the subject of a
+		// refinement's predicate, `value`, which the checker binds, and
+		// the data of a protocol in a guard and in an effect, `data`,
+		// which the protocol's lowering binds. Given the name of the
+		// package's own member of the spelling, or stepped aside for a
+		// member of the root, such an identifier named a declaration it
+		// never meant, or nothing: a root with any declaration under
+		// `value` refused every refinement of every package it imports,
+		// and one under `data` every protocol that holds data. A file is
+		// read for them only where the package or the root would rename
+		// one of the two spellings.
 		//
 		// Of the other forms the walk asks nothing here yet: the field
 		// an offset_of query names and the custody state of an owned
 		// buffer keep their spelling against the root's names alone
 		// (outOfPackage.note).
 		var unscoped map[*ast.Identifier]bool
-		if _, renamed := pkg.Renames[typechecker.RefinementSubject]; renamed || (outside != nil && outside.names[typechecker.RefinementSubject]) {
+		renames := func(name string) bool {
+			_, renamed := pkg.Renames[name]
+			return renamed || (outside != nil && outside.names[name])
+		}
+		if renames(typechecker.RefinementSubject) || renames(protocolDataName) {
 			unscoped = map[*ast.Identifier]bool{}
 			syntaxStructs(reflect.ValueOf(file.Root), func(node reflect.Value) {
-				if node.Type() != adtTypeType || !node.CanAddr() {
+				if !node.CanAddr() {
 					return
 				}
-				for _, name := range unscopedNames(node.Addr().Interface().(*ast.ADTType)) {
-					if name.form == refinementSubject {
+				var declaration ast.Node
+				switch node.Type() {
+				case adtTypeType:
+					declaration = node.Addr().Interface().(*ast.ADTType)
+				case protocolDeclType:
+					declaration = node.Addr().Interface().(*ast.ProtocolDeclaration)
+				default:
+					return
+				}
+				for _, name := range unscopedNames(declaration) {
+					if name.form == refinementSubject || name.form == protocolData {
 						unscoped[name.id] = true
 					}
 				}

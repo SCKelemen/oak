@@ -28,7 +28,11 @@ import (
 //   - the subject of a refinement's predicate, `value` in
 //     `Small: type = u32 where value < 50`, which the checker binds for
 //     the predicate under that spelling (typechecker.RefinementSubject,
-//     docs/spec/20-types.md section 12).
+//     docs/spec/20-types.md section 12);
+//   - the data of a protocol in a transition's guard and effects, `data`
+//     in `when data.level < 9 then { data.level = to }`, which the
+//     lowering of the protocol binds under that spelling
+//     (protocolDataName, docs/spec/112-protocols.md).
 
 // unscopedForm is the form in which an identifier is no name in scope.
 type unscopedForm uint8
@@ -40,6 +44,8 @@ const (
 	custodyState
 	// refinementSubject is the subject of a refinement's predicate.
 	refinementSubject
+	// protocolData is the data of a protocol in a guard and in an effect.
+	protocolData
 )
 
 // unscopedName is an identifier that is no name in scope, and its form.
@@ -57,12 +63,38 @@ type unscopedName struct {
 
 // unscopedNames are the identifiers that are no name in scope among the
 // parts of node, an expression or a declaration: of that one node, not of
-// what stands inside its parts, but for the predicate of a refinement,
-// which is read whole. A pass asks it of every expression before it
-// reaches the identifiers inside, and of every declaration of a type,
-// and leaves the ones it is given as they are written.
+// what stands inside its parts, but for the predicate of a refinement and
+// the guards and effects of a protocol, which are read whole. A pass asks
+// it of every expression before it reaches the identifiers inside, and of
+// every declaration of a type and of a protocol, and leaves the ones it
+// is given as they are written.
 func unscopedNames(node ast.Node) []unscopedName {
 	var names []unscopedName
+	if protocol, isProtocol := node.(*ast.ProtocolDeclaration); isProtocol {
+		// `set(to: u16): Idle -> Idle when data.level < 9 then { data.level = to }`:
+		// every `data` of a guard and of an effect is the protocol's data.
+		// A label of that spelling, `cell.data`, is a label.
+		if protocol == nil {
+			return nil
+		}
+		data := &syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+			if !label && id.Value == protocolDataName {
+				names = append(names, unscopedName{id: id, form: protocolData})
+			}
+		}}
+		for _, transition := range protocol.Transitions {
+			if transition == nil {
+				continue
+			}
+			if transition.Guard != nil {
+				data.walk(reflect.ValueOf(transition.Guard), false)
+			}
+			if transition.Effects != nil {
+				data.walk(reflect.ValueOf(transition.Effects), false)
+			}
+		}
+		return names
+	}
 	if declaration, isType := node.(*ast.ADTType); isType {
 		// `Small: type = u32 where value < 50`: every `value` of the
 		// predicate is the value the refinement holds. A label of that
