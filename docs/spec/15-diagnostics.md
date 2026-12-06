@@ -1350,6 +1350,7 @@ declaration by name or opens its package.
 | accepted, with another value: the line calls the declaration | accepted, the quantifier form, as in one file | `count(data.acks) >= u32(2)` in a protocol's guard, effect or liveness side (`all`, `any` and `none` alike) beside a function of the form's spelling, of its own package or of a name its file imports |
 | `OAK-T1202` (`attempting to call non-function type`), `OAK-T1001` | accepted, the quantifier form, as in one file | the same beside a value or a type of the spelling; and, in every package and every module declared inside a file, beside a declaration of the root under it |
 | `OAK-M0301` (`has no Bool field`) | accepted, as in one file | the two-argument form `any(data.peers, acked)` beside a declaration under `acked` |
+| `OAK-M0301` (`marks receiver, which is not a parameter of`) | accepted, as in one file | a transition that marks the receiver of a method (`via Handle.close(consumed receiver)`) beside a declaration under `receiver`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `receiver` |
 
 ### 2026-12-05: a declaration of the root under a builtin's name is the root's
 

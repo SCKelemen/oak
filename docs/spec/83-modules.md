@@ -1431,7 +1431,7 @@ the root's names, because they name nothing in scope: the callee of a call
 the language defines (`len(v)`, a layout query `size_of[T]()`), and the
 custody state of an owned buffer (`92-ffi.md` §2.8.5), which beside a
 member of its own package under the spelling still takes the member's name
-(requests note, D110). Five more keep it beside every declaration, the
+(requests note, D110). Six more keep it beside every declaration, the
 package's own and one it imports by name as well as the root's, as a label
 does in the root's own text (section 3.4; requests note, D103): the field
 an `offset_of[T](field)` query names, where the query is the name before
@@ -1441,10 +1441,13 @@ with the step of a fairness assumption, a state, a fact and its markers
 line, `count`, `all`, `any` or `none` in a guard, in an effect and in a
 side of a liveness property, which the protocol's lowering reads by its
 spelling, with the field the two-argument form names
-(`any(data.peers, acked)`); the subject of a refinement's predicate,
-`value` in `Small: type = u32 where value < 50`, which the checker binds
-for the predicate (`20-types.md` §12); and the data of a protocol in
-those three places of a line, `data` in
+(`any(data.peers, acked)`); the word `receiver` in the clause of the
+function a transition goes `via`, which marks the receiver of a method
+(`via Handle.close(consumed receiver)`, `112-protocols.md` §5.1); the
+subject of a refinement's predicate, `value` in
+`Small: type = u32 where value < 50`, which the checker binds for the
+predicate (`20-types.md` §12); and the data of a protocol in a guard, in
+an effect and in a side of a liveness property, `data` in
 `when data.level < 9 then { data.level = to }`, which the protocol's
 lowering binds in the functions it writes (`112-protocols.md`). Taken for
 a name, each was given the name of a member of its package under the
