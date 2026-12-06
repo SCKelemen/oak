@@ -1,0 +1,29 @@
+// A function that forbids an effect may call what does not perform it
+// (docs/spec/60-effects-allocation.md section 2), and a conversion of
+// the c library performs none: here `c.Int(42)` stands in the value of a
+// record literal's field, in a statement below a guard clause. The
+// lowering of the return copies that statement, and the copy held the
+// field's value twice (docs/spec/90-backend.md section 17a). The checker
+// marked the call as the library's in one; the effect analysis read both,
+// took the unmarked one for a call through a value, whose effects it
+// cannot know, and refused the program (OAK-E0103), which the same
+// program without the guard was not.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A10
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/readers-of-the-ordered-node/library-call-in-a-field-under-a-forbids-clause-below-a-guard-with-a-theorem.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided converts_in_the_field
+Slot: type = struct { x: i32, y: i32 }
+
+hot: (stop: Bool): i32 forbids { Os.Syscall } = {
+  stop ? { return 1 }
+  s: Slot = Slot{ x: i32(c.Int(42)), y: 0 }
+  s.x
+}
+
+converts_in_the_field: theorem () { hot(false) == 42 }
+
+main: (): i32 = hot(false) == 42 ? 42 | 7

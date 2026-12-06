@@ -127,6 +127,12 @@ func substituteValue(v reflect.Value, name string, with func() ast.Expression) {
 				substituteValue(v.Field(i), name, with)
 			}
 		}
+		// The walk has no case for a map, so it reaches a record literal's
+		// fields in their written order alone: what it put there stands in
+		// the map too (compiler/record_fields.go).
+		if literal, isLiteral := recordLiteralAt(v); isLiteral {
+			orderedInTheMap(literal)
+		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
 			substituteValue(v.Index(i), name, with)

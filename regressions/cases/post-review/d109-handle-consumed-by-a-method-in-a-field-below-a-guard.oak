@@ -1,0 +1,33 @@
+// A handle is not used after a transition consumed it (OAK-B0111,
+// docs/spec/112-protocols.md section 5), whoever performs the transition:
+// here a method does, `h.close()`, as the value of a record literal's
+// field, in a statement below a guard clause. The lowering of the return
+// copies that statement, and the copy held the field's value twice
+// (docs/spec/90-backend.md section 17a). The checker typed one; the
+// resource analysis read the other, found no type for the receiver, and
+// so no method that consumes it: `oak vet` accepted the `h.peek()` that
+// follows.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A8
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/readers-of-the-ordered-node/method-consumes-a-handle-in-a-field-below-a-guard.oak
+// frontend: reject OAK-B0111
+Handle: type = Open: u32 | Closed
+Seen: type = struct { shut: u32, n: u32 }
+
+fn (h: Handle) peek(): u32 = u32(41)
+fn (h: Handle) close(): u32 = u32(1)
+
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  look: Open -> Open via Handle.peek(borrowed receiver)
+  shut: Open -> Closed via Handle.close(consumed receiver)
+}
+
+f: (c: Bool, h: Handle): u32 {
+  c ? { return u32(1) }
+  s: Seen = Seen{ shut: h.close(), n: u32(0) }
+  s.shut + h.peek()
+}
+
+main: (): i32 = i32_bits_u32(f(false, .Open(u32(7))))

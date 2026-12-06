@@ -1,0 +1,25 @@
+// The twin of d109-effect-holds-a-record-literal-over-a-field: the index
+// reads the stored position itself, with no record literal around it. It
+// gave 42 before the repair and does after it, and the census of index
+// expressions passed with it.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Gate: protocol = {
+  data { pos: u32, cells: [4]u32 }
+  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.cells[data.pos] = 5 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }
+  data[0].cells[0] == 5 ? 42 | 7
+}

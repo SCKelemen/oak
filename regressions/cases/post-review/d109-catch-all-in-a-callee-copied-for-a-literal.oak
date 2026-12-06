@@ -1,0 +1,28 @@
+// The catch-all of a value match may be spelled like the binding the
+// match initializes, and its arm then reads the scrutinee's value under
+// that name, also where the function is the copy a capturing literal's
+// call is given. The copy held the value of each field of its record
+// literals twice (docs/spec/90-backend.md section 17a); the lowering gave
+// the catch-all its own spelling in one of the two and built the literal
+// from the other: every lane read the binding being initialized, which is
+// zero, and the program returned 7.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A2, A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/lowering-arm-binder/catch-all-named-like-the-target-in-a-cloned-callee.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided adds_the_capture
+Slot: type = struct { x: u32, y: u32 }
+
+pick: (g: (u32) -> u32, k: u32): u32 {
+  n: u32 = k ? | 0 => u32(0) | n => Slot{ x: g(n), y: u32(0) }.x
+  n
+}
+
+f: (j: u32, k: u32): u32 = pick(fn(w: u32): u32 = w + j, k)
+
+adds_the_capture: theorem () { f(u32(2), u32(40)) == u32(42) }
+
+main: (): i32 = f(u32(2), u32(40)) == u32(42) ? 42 | 7
