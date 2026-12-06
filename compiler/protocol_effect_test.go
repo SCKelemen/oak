@@ -852,6 +852,16 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) then { data.more[data.cells[0]] = 1 }"},
 			main:  effectEdge(out)},
 
+		// The bound of an index of the effect stands in the line's guard,
+		// whatever branch of the effect the index stands in: a conditional
+		// of the effect that keeps the index's own arithmetic from a trap
+		// does not keep the bound from it. The rule that a line bounds its
+		// indexes is the chapter's; the row holds what the program does.
+		{name: "an index in an arm of the effect divides by what the arm's condition keeps from zero", data: "d: u32, other: u32, cells: [4]u32", init: "d: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.d != 0 ? { data.cells[to / data.d] = 1 } | { }; data.other = to }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "the bound stands in the line's guard, outside the conditional that keeps the effect from dividing: name_legal divides by zero", gives: "stopped: division by zero"},
+
 		// A name is what it was when the scope that binds it again has
 		// ended. The binder of an arm and of a quantifier may be spelled
 		// as a name around it (docs/spec/90-backend.md section 17,
