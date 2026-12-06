@@ -756,6 +756,7 @@ func Rows() []Row {
 	rows = append(rows, libraryRows()...)
 	rows = append(rows, composedRows()...)
 	rows = append(rows, queryRows()...)
+	rows = append(rows, labelRows()...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Label() < rows[j].Label() })
 	return rows
 }
@@ -1348,6 +1349,80 @@ func queryRows() []Row {
 		}
 		own(c.name, genericRefinement, "a-call-of-its-name-without-a-bracket", c.text+"\n", c.text+"\n")
 		both(c.name, genericRefinement, "constructed-by-its-application", constructed)
+	}
+	return rows
+}
+
+// labelRows are the rows of an identifier of the root's own text that is
+// no name in scope (docs/spec/83-modules.md section 3.4), spelled like a
+// declaration of the root that stands under an internal name: one that
+// gave its name up, and a function under the name of a builtin that is
+// called.
+//
+// The field an offset_of query names, a transition of a protocol with
+// its fairness step, and a state of one are read off the syntax and
+// never looked up: each keeps the spelling the program wrote, and the
+// twin's text writes the same spelling beside the twin's declaration.
+// The custody state of an owned buffer is looked up among the
+// declarations, to be refused where it names one
+// (docs/spec/92-ffi.md section 2.8.5): it names the root's declaration,
+// and the twin's text names the twin's.
+func labelRows() []Row {
+	var rows []Row
+	own := func(name string, d declaration, use, text, twinText string) {
+		made := partsFor(name)
+		rows = append(rows, Row{
+			Part: RootOwnText, Name: name, Declared: d.kind, Other: InRoot, Use: use,
+			Files: ownText(d.declare(name, made), text),
+			Twin:  ownText(d.declare(OwnName, made), twinText),
+			Alone: alone(d.declare(name, made)),
+		})
+	}
+	field := func(name string) string {
+		return "Rec: type = struct { a: u32, " + name + ": u32 }\npub run: (): u32 = offset_of[Rec](" + name + ") == 4 ? 42 | 1\n"
+	}
+	custody := func(state string) string {
+		return "submit: (b: Buffer[f32, Host]): Buffer[f32, " + state + "] = c.extern(\"mlrt_submit\")\n" +
+			"complete: (b: Buffer[f32, " + state + "]): Buffer[f32, Host] = c.extern(\"mlrt_complete\")\npub run: (): u32 = 42\n"
+	}
+	// machine is a protocol with one transition, a fairness assumption on
+	// its step and a liveness property of its state, and a function that
+	// takes the step once: the step is the variant of the transition's
+	// name with an initial capital. Its data and its payload are one
+	// byte, so that the liveness property is decided over 256 states;
+	// the byte is spelled apart from the name the row's root declares.
+	machine := func(transition, state, name string) string {
+		step := strings.ToUpper(transition[:1]) + transition[1:]
+		scalar := "u8"
+		if name == scalar {
+			scalar = "i8"
+		}
+		return "Gate: protocol = {\n  data { level: " + scalar + " }\n  init { level: " + scalar + "(9) }\n  initial " + state + "\n  " +
+			transition + "(to: " + scalar + "): " + state + " -> " + state + " then { data.level = to }\n  fair " + transition + "\n  eventually " + state + "\n}\n" +
+			block("pub run: (): u32", "store: [1]GateData", "data: [*]GateData = span(&store)", "data[0] = gate_initial_data()",
+				"s: GateState = gate_initial()", "s = gate_next(s, data, ."+step+"("+scalar+"(42)))", "data[0].level == 42 ? 42 | 1") + "\n"
+	}
+	write := func(name string, declarations []declaration) {
+		for _, d := range declarations {
+			if d.guard {
+				continue
+			}
+			own(name, d, "the-field-of-an-offset-query", field(name), field(name))
+			own(name, d, "the-custody-state-of-a-buffer", custody(name), custody(OwnName))
+			// A state is spelled with an initial capital, and a
+			// transition without one.
+			if first := name[0]; first >= 'A' && first <= 'Z' {
+				own(name, d, "a-state-of-a-protocol", machine("set", name, name), machine("set", name, name))
+			} else {
+				own(name, d, "a-transition-of-a-protocol", machine(name, "Idle", name), machine(name, "Idle", name))
+			}
+		}
+	}
+	for _, b := range builtins {
+		write(b.name, append(append([]declaration{}, typeDeclarations...), valueDeclarations[0]))
+	}
+	for _, name := range CalledBuiltinNames() {
+		write(name, everyDeclaration())
 	}
 	return rows
 }

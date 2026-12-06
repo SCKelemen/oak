@@ -2253,6 +2253,15 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		if pkg.givenUp != nil {
 			pkg.givenUp.read(file.Root, builtinAlone, builtinBracketed, builtinCalled)
 		}
+		// A label of the root's own text is no name: the field an
+		// offset_of query names and the names of a protocol's own
+		// vocabulary keep the spelling the program wrote beside a
+		// declaration of the root that took an internal name
+		// (compiler/builtin_shadow.go, labelsOf).
+		var rootLabels map[*ast.Identifier]bool
+		if pkg.IsRoot && len(pkg.Renames) != 0 {
+			rootLabels = labelsOf(reflect.ValueOf(file.Root))
+		}
 		// meansTheBuiltin decides, for an identifier that spells a builtin
 		// type, whether the builtin is meant where it stands, as one file
 		// would read it: always where a type stands; in a bracket where
@@ -2343,7 +2352,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier {
+				if label || id.Origin == ast.ResolvedIdentifier || rootLabels[id] {
 					return
 				}
 				// A name the root gave up to the other texts of the

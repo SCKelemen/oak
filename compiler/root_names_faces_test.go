@@ -538,39 +538,134 @@ func TestTheNameBeforeACallsBracketIsReadAsOneFileReadsIt(t *testing.T) {
 	for _, face := range rootNamesBeforeABracket {
 		face := face
 		t.Run(strings.ReplaceAll(face.name, " ", "_"), func(t *testing.T) {
-			source := face.source + "\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"
-			_, alone := compiler.New().WithSource("main.oak", source).WithCodegenChecks().SemanticModel().Get()
-			if len(face.refused) == 0 {
-				checkRootNamesModule(t, map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source}, false, "", face.was)
-				if alone != nil {
-					t.Fatalf("the source alone is refused (before: %s)\n%v", face.was, alone)
-				}
-				return
-			}
-			dir := t.TempDir()
-			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			_, module := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get()
-			for what, err := range map[string]error{"the module": module, "the source alone": alone} {
-				if err == nil {
-					t.Fatalf("%s is accepted, and one file refuses it with %s (before: %s)", what, face.refused[0], face.was)
-				}
-				rest := err.Error()
-				for _, part := range face.refused {
-					at := strings.Index(rest, part)
-					if at < 0 {
-						t.Fatalf("%s is refused without %q, or with it out of its order (before: %s)\n%v", what, part, face.was, err)
-					}
-					rest = rest[at+len(part):]
-				}
-			}
+			holdRootNamesFace(t, face.source, face.refused, face.was)
 		})
 	}
 	if len(rootNamesBeforeABracket) < 11 {
 		t.Fatalf("%d faces: the list lost some", len(rootNamesBeforeABracket))
+	}
+}
+
+// holdRootNamesFace holds the text of a root that declares `run`, as a
+// module and as a source compiled without the loader, to its value 42 and
+// its theorem, or where refused holds parts, to the lines of its refusal
+// in their order. was is what the root's reading made of it before.
+func holdRootNamesFace(t *testing.T, text string, refused []string, was string) {
+	t.Helper()
+	source := text + "\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"
+	_, alone := compiler.New().WithSource("main.oak", source).WithCodegenChecks().SemanticModel().Get()
+	if len(refused) == 0 {
+		checkRootNamesModule(t, map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source}, false, "", was)
+		if alone != nil {
+			t.Fatalf("the source alone is refused (before: %s)\n%v", was, alone)
+		}
+		return
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, module := compiler.New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get()
+	for what, err := range map[string]error{"the module": module, "the source alone": alone} {
+		if err == nil {
+			t.Fatalf("%s is accepted, and one file refuses it with %s (before: %s)", what, refused[0], was)
+		}
+		rest := err.Error()
+		for _, part := range refused {
+			at := strings.Index(rest, part)
+			if at < 0 {
+				t.Fatalf("%s is refused without %q, or with it out of its order (before: %s)\n%v", what, part, was, err)
+			}
+			rest = rest[at+len(part):]
+		}
+	}
+}
+
+// An identifier of the root's own text that is no name in scope
+// (compiler/unscoped_names.go) is read off the syntax and looked up by no
+// stage: the field an offset_of query names, and the names a protocol
+// gives its own vocabulary. Beside a declaration of the root that stands
+// under an internal name, one that gave its name up or a function under a
+// builtin's name, the walks that rewrite the identifiers that mean the
+// declaration renamed the label with them, and one file was refused. The
+// custody state of an owned buffer is the other way about: the checker
+// looks it up among the declarations and refuses a state that names one,
+// and read as a builtin type written alone it missed the root's.
+var rootNamesLabels = []struct {
+	name, source string
+	// refused are parts of the lines the program is refused with, in
+	// their order; none where it is accepted and gives 42. was is what
+	// the root's reading made of it before.
+	refused []string
+	was     string
+}{
+	{"the field an offset query names beside a binding under a builtin type's name",
+		"u8: u32 = 7\nRec: type = struct { a: u32, u8: u32 }\n\npub run: (): u32 = offset_of[Rec](u8) == 4 ? 42 | 1\n", nil,
+		"OAK-T0000, offset_of: Rec has no field u8"},
+	{"the same field read and written beside a record under a called builtin's name",
+		"len: type = struct { v: Bool }\nRec: type = struct { a: u32, len: u32 }\n\npub run: (): u32 {\n  r := Rec { a: 1, len: 37 }\n  p := len { v: true }\n  p.v ? r.len + r.a + offset_of[Rec](len) | 1\n}\n", nil,
+		"OAK-T0000, offset_of: Rec has no field len"},
+	{"the field beside a function of the root under a builtin's name",
+		"len: (x: u32): u32 = x + 1\nRec: type = struct { a: u32, len: u32 }\n\npub run: (): u32 = len(37) + offset_of[Rec](len)\n", nil,
+		"OAK-T0000, offset_of: Rec has no field len, before this change too"},
+	{"the field beside a function under a layout query's name",
+		"size_of: (x: u32): u32 = x + 1\nRec: type = struct { a: u32, size_of: u32 }\n\npub run: (): u32 = size_of(37) + offset_of[Rec](size_of)\n", nil,
+		"OAK-T0000, offset_of: Rec has no field size_of, before this change too"},
+	{"the field beside a parameter that holds a function",
+		"Rec: type = struct { a: u32, len: u32 }\ntwice: (x: u32): u32 = x + 2\napply: (len: (u32) -> u32, x: u32): u32 = len(x) + offset_of[Rec](len)\n\npub run: (): u32 = apply(twice, 36)\n", nil,
+		"OAK-T0000, offset_of: Rec has no field len, before this change too"},
+	{"the field beside a function declared in a body",
+		"Rec: type = struct { a: u32, len: u32 }\n\npub run: (): u32 {\n  len: (x: u32): u32 = x + 2\n  len(36) + offset_of[Rec](len)\n}\n", nil,
+		"OAK-T0000, offset_of: Rec has no field len, before this change too"},
+	{"the argument of an element called after two brackets is a value",
+		"inc: (x: u32): u32 = x + 35\nu8: u32 = 7\n\npub run: (): u32 {\n  offset_of: [1][1](u32) -> u32 = [[inc]]\n  offset_of[0][0](u8)\n}\n", nil,
+		"accepted, 42; refused where the field is told after any number of brackets"},
+	{"a protocol's transition and its fairness step beside a binding under a builtin type's name",
+		"u8: u32 = 7\nGate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n  u8(to: u16): Idle -> Idle then { data.level = to }\n  fair u8\n}\n\npub run: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .U8(u16(35)))\n  u32(data[0].level) + u8\n}\n", nil,
+		"OAK-T1401, variant U8 not found in ADT GateStep"},
+	{"a protocol's transition beside a function of the root under a builtin's name",
+		"len: (x: u32): u32 = x + 1\nGate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n  len(to: u16): Idle -> Idle then { data.level = to }\n}\n\npub run: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Len(u16(41)))\n  len(u32(data[0].level))\n}\n", nil,
+		"OAK-T1401, variant Len not found in ADT GateStep, before this change too"},
+	{"a protocol's state and a liveness property of it beside a binding under Bool",
+		"Bool: u32 = 7\nGate: protocol = {\n  data { level: u8 }\n  init { level: u8(9) }\n  initial Bool\n  set(to: u8): Bool -> Bool then { data.level = to }\n  eventually Bool\n}\n\npub run: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Set(u8(35)))\n  u32(data[0].level) + Bool\n}\n", nil,
+		"OAK-M0301, state Bool: states are spelled like variants, with an initial capital"},
+	{"the custody state of a buffer names the root's record under a builtin type's name",
+		"u8: type = struct { v: Bool }\nsubmit: (b: Buffer[f32, Host]): Buffer[f32, u8] = c.extern(\"mlrt_submit\")\ncomplete: (b: Buffer[f32, u8]): Buffer[f32, Host] = c.extern(\"mlrt_complete\")\n\npub run: (): u32 = 42\n",
+		[]string{"OAK-T0000", "Buffer[T, u8]: the custody state names a state, not the declared type u8"},
+		"accepted, 42"},
+	// Open, and held as it is: a local whose type the checker infers to
+	// be a function's takes its internal name from the checker, which
+	// renames the local's scope itself (typechecker/called_binders.go,
+	// ast.RenameUses) and knows no label there. The field is refused in
+	// false words, as it was before this change; under a name of the
+	// program's own the same text gives 42. A repair of that walk turns
+	// the first of these two into the second.
+	{"open: the field after an inferred local that holds a function under a builtin's name",
+		"Rec: type = struct { a: u32, len: u32 }\ntwice: (x: u32): u32 = x + 2\n\npub run: (): u32 {\n  len := twice\n  len(36) + offset_of[Rec](len)\n}\n",
+		[]string{"OAK-T0000", "offset_of: Rec has no field len"},
+		"the same, before this change too"},
+	{"the field after an inferred local that holds a function under a name of its own",
+		"Rec: type = struct { a: u32, held: u32 }\ntwice: (x: u32): u32 = x + 2\n\npub run: (): u32 {\n  held := twice\n  held(36) + offset_of[Rec](held)\n}\n", nil,
+		"accepted, 42"},
+	{"the custody state of a buffer beside a sum type under a builtin type's name",
+		"u8: type = Left: u32 | Right: u32\nsubmit: (b: Buffer[f32, Host]): Buffer[f32, u8] = c.extern(\"mlrt_submit\")\ncomplete: (b: Buffer[f32, u8]): Buffer[f32, Host] = c.extern(\"mlrt_complete\")\n\npub run: (): u32 = 42\n", nil,
+		"accepted, 42, and the same now"},
+}
+
+// TestALabelOfTheRootsTextKeepsItsSpelling holds each of them, as a module
+// and as a source compiled without the loader, to its value and its
+// theorem, or to the lines of its refusal in their order.
+func TestALabelOfTheRootsTextKeepsItsSpelling(t *testing.T) {
+	for _, face := range rootNamesLabels {
+		face := face
+		t.Run(strings.ReplaceAll(face.name, " ", "_"), func(t *testing.T) {
+			holdRootNamesFace(t, face.source, face.refused, face.was)
+		})
+	}
+	if len(rootNamesLabels) < 14 {
+		t.Fatalf("%d faces: the list lost some", len(rootNamesLabels))
 	}
 }
 

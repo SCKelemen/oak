@@ -561,6 +561,27 @@ binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
 the declaration as the program does.
 
+An identifier that is a label and no name in scope keeps the spelling
+the program wrote, beside every declaration of the root that stands
+under an internal name: one that gave its name up, and a function, a
+binder that holds a function or a function declared in a body under a
+builtin's name (above). Such are the field an `offset_of` query names,
+and the names a protocol gives its own vocabulary, a transition with the
+step of a fairness assumption, a state, a fact and its markers
+(`112-protocols.md` §1): `offset_of[Rec](u8)` beside `u8: u32 = 7` asks
+the offset of the field `u8` of `Rec`, and `u8(to: u16): Idle -> Idle`
+is the step `U8` of its protocol, as each is beside
+`len: (x: u32): u32` where it is spelled `len`. The query is the name
+before one bracket; after two the call is a call of an element, and its
+argument is a value (`offset_of[0][0](u8)`, of a local `offset_of` that
+has elements, passes the binding). The custody state of an owned buffer,
+`S` in `Buffer[T, S]`, is a marker of another kind: the checker looks it
+up among the declarations in scope and refuses a state that names a
+record or a refinement (`92-ffi.md` §2.8.5). It follows the root's
+declaration, under a builtin type's name too, where it stands as an
+argument of a type application: `Buffer[f32, u8]` beside a record `u8`
+of the root is refused for the state.
+
 A generic refinement (`20-types.md` §12.1) is found by the spelling of
 its applications before any call is read, and that pass reads the
 bracket: integer literals name an instance of the refinement, a name is
