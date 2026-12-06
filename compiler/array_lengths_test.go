@@ -216,8 +216,11 @@ func TestLengthOnA32BitTargetIsTheSizeLimits(t *testing.T) {
 
 // The zero value of an array of 2^32 or more elements is written with the
 // empty braces, which the C compiler takes for any count, and `{0}` stays
-// for every other array. The C compiles: before, a count that is a
-// multiple of 2^32 was "an aggregate with no elements" to `{0}`.
+// for every other array that has a first element of its first element.
+// The C compiles: before, a count that is a multiple of 2^32 was "an
+// aggregate with no elements" to `{0}`, and so was `rows: [2][0]u8`, whose
+// first dimension is not the one of no elements (D101,
+// compiler/zero_storage_test.go).
 func TestZeroValueOfALongArrayIsInitialized(t *testing.T) {
 	if _, pointerBits := target.Host().DataModel(); pointerBits != 64 {
 		t.Skip("an array of 2^32 elements is over the size limit of a 32-bit host")
@@ -234,6 +237,13 @@ func TestZeroValueOfALongArrayIsInitialized(t *testing.T) {
 		"a global of the largest u32": {"big: [4294967295]u8\n", "big", " = {0};"},
 		"a local of four":             {"probe: (): i32 {\n  a: [4]u8\n  7\n}\n", "a", " = {0};"},
 		"a local of a grid":           {"probe: (): i32 {\n  a: [4][8]u8\n  7\n}\n", "a", " = {0};"},
+		// A dimension of no elements that is not the first: `{0}` names the
+		// first element of the first element, and there is none (D101).
+		"a global of rows of none":       {"rows: [2][0]u8\n", "rows", " = { { } };"},
+		"a local of rows of none":        {"probe: (): i32 {\n  a: [2][0]u8\n  7\n}\n", "a", " = { { } };"},
+		"a global of grids of none":      {"rows: [3][2][0]u8\n", "rows", " = { { } };"},
+		"a global of rows of no triples": {"rows: [2][0][3]u8\n", "rows", " = { { } };"},
+		"a global of no rows":            {"rows: [0][2]u8\n", "rows", " = { { } };"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, err := New().WithSource("zero.oak", tt.declarations+"main: (): i32 = 0\n").EmitC().Get()
