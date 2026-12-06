@@ -208,19 +208,22 @@ is refuted or open, `2` on usage or compilation errors, and `124` when
 ### `oak protocol`
 
 Project a `protocol` declaration to TLA+ (and an optional TLC `.cfg`), or check
-a hand-written TLA+ module for conformance against the projection.
+a hand-written TLA+ module for conformance against the projection. The
+argument names a program as it does for `oak prove`, a package directory or a
+source file, and the module states every invariant that program holds over
+the protocol.
 
 ```sh
-oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak
-oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak
+oak protocol --tla Name [-o out.tla] [--cfg out.cfg] dir|file.oak
+oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] dir|file.oak
 ```
 
 | Flag | Description |
 | --- | --- |
-| `--tla <Name>` | Protocol name to render as a TLA+ module |
+| `--tla <Name>` | Protocol to render as a TLA+ module: `Name` in the root package, `q.Name` in a package the root binds `q` to, or `path.Name` by a package's import path |
 | `-o`, `--output <file>` | Write TLA+ output to file instead of stdout |
 | `--cfg <file>` | Also write a TLC configuration file |
-| `--conform <Name>` | Check whether a hand-written TLA+ module conforms to `Name`'s projection |
+| `--conform <Name>` | Check whether a hand-written TLA+ module conforms to `Name`'s projection (named as for `--tla`) |
 | `--against <module.tla>` | Hand-written TLA+ module to check (with `--conform`) |
 | `--against-cfg <module.cfg>` | Hand-written TLC configuration whose constants carry into the refinement check |
 | `--map <spec>` | Refinement variable mapping (`state=st`, TLA+ expressions, `<-` accepted for `=`, or `@file`) |

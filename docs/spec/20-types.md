@@ -2005,6 +2005,36 @@ holds an `IrqId_8` and `make[8]` constructs one; `[4]IrqId[N]` is an
 array of the application. A record field of a refinement type has its
 base's representation in the backend.
 
+**The order of the declarations is free** (`83-modules.md` §2). A
+specialization is declared by a statement of the program, where the
+generic refinement stands, and it is declared where an application names
+it first when that statement has not been reached: a record or a sum
+that stores `Table[8]` in a field, a payload or an element may stand
+above `IrqId`, in the same file, in a module of the file, or in a file
+of the package that is read first, and it holds the same `IrqId_8`.
+Until 2026-12-05 `oak vet` refused such a program in exactly the orders
+in which that declaration stood above the generic refinement, where the
+program also wrote `IrqId[8]` with a literal and used the field
+(`OAK-T1101`, "a type name with no declaration"), and so accepted or
+refused a package by the names of its files; what did not use the field
+was accepted, with the layout and the emitted C of the other orders. The
+table is `internal/instanceorder`: nine kinds of instance (a generic
+refinement, the generic records and sums that reach one, a length, a
+type parameter, a sum) held at seven places (a field, a payload, a named
+type, an element, a parameter, a result, a global), made by a literal
+and declared without a value, in every order of the declarations, of the
+declarations of a module and of the two files of a package. Every order
+is accepted and emits the lines of the order in which each template
+stands above what names it
+(`TestAnInstanceIsReadAsItIsInEveryOrderOfItsDeclarations`), the two
+ends of each group are built and give the stated value
+(`TestAnInstanceGivesItsValueInEveryOrderOfItsDeclarations`), and both
+provers decide the theorem each program states
+(`TestBothProversDecideAnInstanceInEveryOrderOfItsDeclarations`), but
+where the function it calls stores into a global: a theorem whose
+evaluation writes package storage is left open in every order
+(`125-verification.md` §3).
+
 Not yet: refinements over records and floats, and the discharge of a
 construction from a declared theorem rather than the facts in scope. Each
 stays a runtime check until then, never a silent one.
