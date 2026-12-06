@@ -157,8 +157,11 @@ A protocol's `eventually` entries (`112-protocols.md` §1) are checked by
 `oak prove` over the reachable states of the projection, without TLC. The
 prover runs `name_initial`, `name_legal`, and `name_next` in the
 interpreter over every step value — payloads enumerated like a theorem's
-parameters, the whole exploration bounded by `--cases` — and labels each
-transition by its step and by whether it changed the state or the data.
+parameters; the step values and the reachable states each at most
+`--cases`, and the steps tried over the reachable states at most sixteen
+times `--cases` (1,048,576 by default), past which every entry is `open`
+with the bound it met — and labels each transition by its step and by
+whether it changed the state or the data.
 Each entry is then a fair-trap search: `eventually T` fails when a fair
 behavior avoiding `T` exists from the initial state, `eventually P -> T`
 when one exists from a reachable `P` state. A behavior may stutter

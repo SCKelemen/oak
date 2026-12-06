@@ -215,6 +215,12 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 
 // exploreTracked is the exploration under nans. element is kept naming
 // the element of the protocol whose evaluation is under way.
+// triesPerCase bounds an exploration's (state, step) tries at this many
+// times --cases: 1,048,576 at the default, a few seconds in the
+// interpreter, where the largest exploration of the corpus tries 65,537
+// (docs/spec/125-verification.md section 2b).
+const triesPerCase = 16
+
 func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *ast.ProtocolDeclaration, cases int, nans *object.NaNs, element *string) (*liveGraph, string) {
 	name := decl.Name.Value
 	prefix := compiler.ProtocolPrefix(name)
@@ -364,6 +370,14 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 	buffer := &object.Array{Elements: make([]object.Object, 1)}
 	span := &object.View{Array: buffer, Start: 0, Len: 1, Writable: true}
 
+	// Every step value is tried at every reachable state, so the two
+	// bounds above still admit cases² tries: a u16 field set by a u16
+	// payload asked for 65536 × 65536 legal calls and an edge for each, and
+	// the exploration neither ended nor stopped growing. The tries are
+	// bounded too, and past the bound the exploration stops like one past
+	// its states: no entry is decided on what it reached.
+	maxTries := int64(cases) * triesPerCase
+	tries := int64(0)
 	for at := 0; at < len(graph.states); at++ {
 		current := graph.states[at]
 		candidateSteps := allStepIndices
@@ -373,6 +387,9 @@ func exploreTracked(tc *typechecker.TypeChecker, env *object.Environment, decl *
 			}
 		}
 		for _, si := range candidateSteps {
+			if tries++; tries > maxTries {
+				return graph, fmt.Sprintf("more than %d steps to try over the reachable states (raise --cases)", maxTries)
+			}
 			step := steps[si]
 			*element = guardOf[si]
 			var legal object.Object
