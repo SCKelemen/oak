@@ -1,0 +1,29 @@
+// The twin of d109-typestate-forged-in-a-field-below-a-guard: the same
+// program without the guard clause, so that no statement is copied. It
+// was refused before the repair and is after it (OAK-B0121).
+// finding: library-language-requests-2026-11 D109
+// roadmap: A8
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/typestate-construction/construction-in-a-field-twin-without-the-guard.oak
+// frontend: reject OAK-B0121
+Segment[S]: type = struct { id: u32, generation: u32 }
+
+Custody: protocol = {
+  resource Segment
+  initial Fresh
+  publish: Fresh -> Published via publish(consumed s)
+  offload: Published -> Offloaded via offload(consumed s)
+  evict: Offloaded -> Evicted via evict(consumed s)
+}
+
+publish: (s: Segment[Fresh]): Segment[Published] = Segment { id: s.id, generation: s.generation + u32(1) }
+offload: (s: Segment[Published]): Segment[Offloaded] = Segment { id: s.id, generation: s.generation + u32(1) }
+evict: (s: Segment[Offloaded]): Segment[Evicted] = Segment { id: s.id, generation: s.generation + u32(1) }
+
+Box: type = struct { seg: Segment[Evicted], n: u32 }
+
+forge: (c: Bool): u32 {
+  b: Box = Box{ seg: Segment { id: u32(0), generation: u32(0) }, n: u32(42) }
+  b.n
+}
+
+main: (): i32 = i32_bits_u32(forge(false))

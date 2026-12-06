@@ -1,0 +1,22 @@
+// The twin of d109-qualified-variant-in-a-field-over-a-blocks-array: the
+// variants are written without their type, so no pass replaces the
+// field's value. It was refused before the repair and is after it
+// (OAK-B0109).
+// finding: library-language-requests-2026-11 D109
+// roadmap: A7
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/no-copier/qualified-variant-in-a-field-only-pos-read-twin-unqualified.oak
+// frontend: reject OAK-B0109
+Wrap: type = | Hold: []u8
+Holder: type = struct { w: Wrap, pos: u32 }
+
+read: (): u32 {
+  (true ? {
+    a: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+    Holder{ w: .Hold(view(&a)), pos: 42 }
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    Holder{ w: .Hold(view(&b)), pos: 7 }
+  }).pos
+}
+
+main: (): i32 = i32_bits_u32(read())

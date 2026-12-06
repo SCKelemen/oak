@@ -1,0 +1,37 @@
+// The effect of a protocol's line may hold a record literal over a field
+// of the machine's record: here the index of a store reads the stored
+// position through one, `data.cells[first(Slot{ x: data.pos, y: 0 })]`.
+// The projection copies a line's effect into the function that steps the
+// machine and into its static form, and each copy held the value of the
+// literal's field twice (docs/spec/90-backend.md section 17a). The
+// rewrite of `data` wrote both, the checker read one, and the census of
+// index expressions (TestEveryIndexOfACheckedProgramIsRead) found the
+// other: an index expression of a checked program that the checker never
+// read. No lane read it, so the program gave 42 before the repair as it
+// does after it; the case holds the tree to one node there.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A22
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/for-other-owners/record-literal/an-effect-holds-a-record-literal-over-a-field.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Slot: type = struct { x: u32, y: u32 }
+
+first: (s: Slot): u32 = s.x
+
+Gate: protocol = {
+  data { pos: u32, cells: [4]u32 }
+  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { data.cells[first(Slot{ x: data.pos, y: 0 })] = 5 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }
+  data[0].cells[0] == 5 ? 42 | 7
+}

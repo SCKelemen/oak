@@ -1,0 +1,37 @@
+// A handle of a typestate-indexed resource is constructed only in its
+// protocol's initial state or by the transition that enters its state
+// (OAK-B0121, docs/spec/112-protocols.md section 5a), wherever the
+// literal stands: here it is the value of a field of another record's
+// literal, in a statement below a guard clause. The lowering of the return
+// copies that statement, and the copy held the field's value twice
+// (docs/spec/90-backend.md section 17a). The checker typed one; the
+// resource analysis read the other, found no type for the literal, and so
+// no state to hold it to: `oak vet` accepted a `Segment[Evicted]` that no
+// `evict` had made.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A8
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/typestate-construction/construction-in-a-field-below-a-guard.oak
+// frontend: reject OAK-B0121
+Segment[S]: type = struct { id: u32, generation: u32 }
+
+Custody: protocol = {
+  resource Segment
+  initial Fresh
+  publish: Fresh -> Published via publish(consumed s)
+  offload: Published -> Offloaded via offload(consumed s)
+  evict: Offloaded -> Evicted via evict(consumed s)
+}
+
+publish: (s: Segment[Fresh]): Segment[Published] = Segment { id: s.id, generation: s.generation + u32(1) }
+offload: (s: Segment[Published]): Segment[Offloaded] = Segment { id: s.id, generation: s.generation + u32(1) }
+evict: (s: Segment[Offloaded]): Segment[Evicted] = Segment { id: s.id, generation: s.generation + u32(1) }
+
+Box: type = struct { seg: Segment[Evicted], n: u32 }
+
+forge: (c: Bool): u32 {
+  c ? { return u32(1) }
+  b: Box = Box{ seg: Segment { id: u32(0), generation: u32(0) }, n: u32(42) }
+  b.n
+}
+
+main: (): i32 = i32_bits_u32(forge(false))
