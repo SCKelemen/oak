@@ -655,8 +655,8 @@ func TestACopyOfSyntaxHoldsARecordFieldOnce(t *testing.T) {
 // TestAReplacementOfARecordFieldIsMadeOnce holds the walks that put
 // another value in a place: where the place is a field of a record
 // literal the callback is handed the field once and its replacement stands
-// in both views; a field it leaves is handed to it through both views, as
-// it was, and stays one node.
+// in both views; a field it leaves is handed to it once as well, and
+// stays one node.
 func TestAReplacementOfARecordFieldIsMadeOnce(t *testing.T) {
 	// Each walk replaces the integer 1, the whole value of the field x of
 	// the inner literal, and counts how often it is handed that literal
@@ -708,8 +708,8 @@ func TestAReplacementOfARecordFieldIsMadeOnce(t *testing.T) {
 			if replaced != 1 {
 				t.Errorf("the callback was handed the field it replaces %d times, want once", replaced)
 			}
-			if kept != 2 {
-				t.Errorf("the callback was handed the field it leaves %d times, want twice: once for each view, as before", kept)
+			if kept != 1 {
+				t.Errorf("the callback was handed the field it leaves %d times, want once", kept)
 			}
 			splitFieldsUnder(tree.Root, func(literal *ast.RecordLiteral, split []ast.SplitField) {
 				t.Errorf("the walk leaves %d fields of %s as two nodes", len(split), literal.String())
