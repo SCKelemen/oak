@@ -48,13 +48,15 @@ type refinementTemplateSet struct {
 // spelled with name is an application of, under the name the set holds
 // it by, and whether there is one: the declaration under the spelling of
 // the application, or, where there is none and the name is a
-// reinterpreting cast's, the declaration that the package the application
-// stands in gave that name up for (gaveUp).
+// reinterpreting cast's or a layout query's, the declaration that the
+// package the application stands in gave that name up for (gaveUp).
 //
-// The root holds a type it declares under `view_as` or `span_as` under
-// an internal spelling (ast.GivenUpName), and its own text keeps the
-// language's spelling for the callee of the cast, `view_as[U](v)`
-// (compiler/builtin_shadow.go). Which of the two a called `view_as[...]`
+// The root holds a type it declares under `view_as`, `span_as`,
+// `size_of`, `align_of` or `offset_of` under an internal spelling
+// (ast.GivenUpName), and its own text keeps the language's spelling for
+// the callee of the cast and of the query, `view_as[U](v)` and
+// `size_of[T]()` (compiler/builtin_shadow.go). Which of the two a called
+// `view_as[...]`
 // is depends on its bracket, and this pass is what reads the bracket:
 // with integer literals it is the refinement's and is given its
 // instance, with a name it is left to the checker, which reads the cast,
@@ -68,7 +70,7 @@ type refinementTemplateSet struct {
 // stands under the name or under the spelling it was given up for.
 // ast.GivenUpName spells any name, so the look-up asks what the package
 // of the application's head gave up, and for a name its package did not
-// give up it finds nothing. It is asked for a cast's name and no other:
+// give up it finds nothing. It is asked for those five names and no other:
 // the pass reads the whole program by spelling and takes `[4]u8` for an
 // application of `u8`, so a look-up for every name would hand the array
 // types of the library and of every package to a generic refinement the
@@ -80,7 +82,7 @@ func (tc *TypeChecker) refinementTemplateOf(set *refinementTemplateSet, node *as
 		return name, template, true
 	}
 	head := typeApplicationHead(node)
-	if head == nil || !ReinterpretingCastName(name) {
+	if head == nil || !(ReinterpretingCastName(name) || LayoutQueryName(name)) {
 		return name, nil, false
 	}
 	site := tc.packageOf(head.Token)

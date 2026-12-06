@@ -1298,14 +1298,26 @@ func queryRows() []Row {
 		both(q.name, genericRefinement, "applied-to-a-constant-expression", block("pub run: (): u32", "x := %D[25 + 25](42)", "x == 42 ? 42 | 1")+"\n")
 		named := "LIMIT: u32 = 50\n" + block("pub run: (): u32", "x := "+q.name+"[LIMIT](42)", "x == 42 ? 42 | 1") + "\n"
 		own(q.name, genericRefinement, "applied-to-a-named-constant", named, named)
-		// Another package's cast beside the root's generic refinement
-		// under the cast's name: the cast, and at a literal the cast that
-		// is refused, whatever the root declares.
-		if typechecker.ReinterpretingCastName(q.name) {
-			for _, where := range Others() {
-				other(CalledBuiltin, q.name, genericRefinement, where, "its-call", q.calling(nil, "42"))
-				other(CalledBuiltin, q.name, genericRefinement, where, "its-call-at-a-literal",
-					block("pub run: (): u32", "x: u32 = 42", "y := "+q.name+"[50](x)", "42")+"\n")
+		// Another package's cast and query beside the root's generic
+		// refinement under the name: the cast and the query, and at a
+		// literal the one that is refused, whatever the root declares. A
+		// package that declares nothing under `size_of` constructed the
+		// root's refinement by `size_of[50](x)` while the root kept the
+		// spelling of a type under a layout query's name.
+		for _, where := range Others() {
+			other(CalledBuiltin, q.name, genericRefinement, where, "its-call", q.calling(nil, "42"))
+			other(CalledBuiltin, q.name, genericRefinement, where, "its-call-at-a-literal",
+				block("pub run: (): u32", "x: u32 = 42", "y := "+q.name+"[50](x)", "42")+"\n")
+		}
+		// The call after a dot of a layout query's name is the plain call
+		// of the name, which is no query: it names the root's declaration,
+		// and is told what a call of that declaration is told.
+		if typechecker.LayoutQueryName(q.name) {
+			for _, d := range append(append([]declaration{}, typeDeclarations...), binding, valueDeclarations[1], genericRecord, genericSum, genericRefinement) {
+				if d.guard {
+					continue
+				}
+				both(q.name, d, "its-call-after-a-dot", block("pub run: (): u32", "xs: [3]u32 = [40, 1, 1]", "xs.%D() == 3 ? 42 | 1")+"\n")
 			}
 		}
 	}

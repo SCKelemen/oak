@@ -53,9 +53,9 @@ const (
 )
 
 // mutationNames are the names a case's first type is renamed to: a
-// builtin with a fixed name, a statement, a layout query and a
+// builtin with a fixed name, a statement, the three layout queries and a
 // conversion.
-var mutationNames = []string{"len", "assert", "size_of", "u8_trunc_u32"}
+var mutationNames = []string{"len", "assert", "size_of", "align_of", "offset_of", "u8_trunc_u32"}
 
 // mutationValueName is the name a case's first top-level value is renamed
 // to.

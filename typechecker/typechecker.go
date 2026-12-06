@@ -4896,9 +4896,12 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 			// A declaration that gave the name up is called by it only
 			// where it is a refinement, whose construction a call of
 			// the name is (ast.GivenUpName): beside any other the call is
-			// the builtin's, after a dot as before one.
+			// the builtin's, after a dot as before one. A layout query
+			// is no plain call, so under its name there is no builtin's
+			// to be: the call after a dot is the plain call of the name,
+			// which names the declaration, as it does before the dot.
 			if _, givenUp := ast.GivenUp(internal); givenUp {
-				if _, constructed := tc.refinements[internal]; !constructed {
+				if _, constructed := tc.refinements[internal]; !constructed && !LayoutQueryName(name) {
 					return name
 				}
 			}

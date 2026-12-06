@@ -83,7 +83,7 @@ func writtenText(text string) string {
 		}
 		word := text[at:end]
 		if written := ast.SourceSpelling(word); written != word && isAName(text, at, end, quoted) {
-			if name, givenUp := ast.GivenUp(word); !givenUp || typechecker.BuiltinType(name) || typechecker.CallBuiltinName(name) {
+			if name, givenUp := ast.GivenUp(word); !givenUp || typechecker.BuiltinType(name) || typechecker.CallBuiltinName(name) || typechecker.LayoutQueryName(name) {
 				word, changed = written, true
 			}
 		}

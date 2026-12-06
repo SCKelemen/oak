@@ -106,23 +106,32 @@ func builtinShadowRename(stmt ast.Statement) string {
 // (docs/spec/20-types.md section 11.0c).
 //
 // The names: a builtin type's, under which the root declares a type or a
-// value, and the name of a builtin that is called by its name, under
-// which it declares a type. The names of the floating-point intrinsics
+// value, and the name of a builtin that is called by its name or of a
+// layout query, under which it declares a type. A query is written with a
+// type argument and is no plain call (typechecker.LayoutQueryName), but
+// the pass that finds the applications of a generic refinement reads the
+// whole program by spelling: a package that declares nothing under
+// `size_of` and wrote `size_of[50](42)` constructed the root's
+// `size_of[N: u32]: type = u32 where value < N`, where the package's own
+// file is refused. The names of the floating-point intrinsics
 // and of the compiler-known libraries are not among them: beside a
 // declaration of such a name the checker asks its scope what a call
 // means, and the syntax does not say what the answer is for a type.
 
 // givenUpName is the internal name a declaration of the root takes
 // because another text means the language's by its name, or "" where the
-// declaration keeps its spelling: a type under a builtin type's name or
-// under the name of a builtin called by its name, and a value under a
-// builtin type's name. A value under a name the checker's first scope
+// declaration keeps its spelling: a type under a builtin type's name,
+// under the name of a builtin called by its name or under a layout
+// query's, and a value under a builtin type's name. A value under a
+// layout query's name keeps its spelling: a value has elements, and the
+// name before one bracket of a call is the query's whatever it holds. A
+// value under a name the checker's first scope
 // holds for itself is refused where it is declared and keeps its
 // spelling (typechecker.ScopeAlias).
 func givenUpName(stmt ast.Statement) string {
 	switch decl := stmt.(type) {
 	case *ast.ADTType:
-		if decl.Name != nil && (typechecker.BuiltinType(decl.Name.Value) || typechecker.CallBuiltinName(decl.Name.Value)) {
+		if decl.Name != nil && (typechecker.BuiltinType(decl.Name.Value) || typechecker.CallBuiltinName(decl.Name.Value) || typechecker.LayoutQueryName(decl.Name.Value)) {
 			return ast.GivenUpName(decl.Name.Value)
 		}
 	case *ast.VariableDeclaration:

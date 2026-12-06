@@ -510,10 +510,11 @@ refused for what the library wrote, nor in the library's file.
 
 **A declaration of the root under a name the language means.** A
 builtin's name is not reserved (above), so the root may declare a type
-under the name of a builtin type or of a builtin that is called, and a
-value under a builtin type's name. Whether a declaration may take a
-builtin type's name at all is road map decision Q74, and this paragraph
-settles nothing of it. Every text of the program but the root's writes
+under the name of a builtin type, of a builtin that is called or of a
+layout query, and a value under a builtin type's name. Whether a
+declaration may take a builtin type's name at all is road map decision
+Q74, and this paragraph settles nothing of it. Every text of the
+program but the root's writes
 such a name for the language's: in a package, a nested module, an
 instance of a generic package and the standard library, `u8(x)` is the
 constructor, `u8_trunc_u32(x)` the conversion and `len(v)` the builtin,
@@ -593,14 +594,24 @@ its applications before any call is read, and that pass reads the
 bracket: integer literals name an instance of the refinement, a name is
 left to the checker, and any other expression is refused as an argument
 of the refinement (`OAK-T0602`) and then left. Beside a generic
-refinement of the root under `view_as` or `span_as`, the callee of a
-called `view_as[...]` in the root's own text keeps the cast's spelling,
+refinement of the root under a cast's or a layout query's name
+(`view_as`, `span_as`, `size_of`, `align_of`, `offset_of`), the callee
+of a called `view_as[...]` in the root's own text keeps the cast's
+spelling,
 and the pass finds the root's refinement under the name the program
 wrote: `view_as[50](42)` constructs the refinement, `view_as[u16](v)` is
 the cast, and `view_as[25 + 25](42)` is refused as the refinement's and
 then as the cast's, as each was when the declaration stood under its
-name. The pass asks that for the text of the package that gave the name
-up and for a cast's name alone: it takes `[4]u8` for an application of
+name. A package that declares nothing under the name writes the
+language's: `size_of[50](x)` in a package beside the root's
+`size_of[N: u32]: type = u32 where value < N` is the package's own
+query, refused as it is in the package's one file, where it constructed
+the root's refinement while the root kept a type's spelling under a
+layout query's name. A call after a dot of a layout query's name,
+`xs.size_of()`, is the plain call of the name, which no query is, and
+names the root's declaration. The pass asks that for the text of the
+package that gave the name up and for those five names alone: it takes
+`[4]u8` for an application of
 `u8`, and beside a generic refinement of the root under `u8` the arrays
 of every other text are arrays of the builtin type. So are the root's
 own, and the bare name where a type stands (`20-types.md` §11.0c): while
