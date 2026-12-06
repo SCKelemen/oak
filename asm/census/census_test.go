@@ -51,14 +51,27 @@ const libraryShards = 4
 const longArray = 1 << 20
 
 // bracketed matches a number between brackets: the length of an array
-// type, or an index, which is below a length.
+// type, or an index, which is below a length, or the value argument of
+// an application.
 var bracketed = regexp.MustCompile(`\[\s*([0-9][0-9_]*)\s*\]`)
 
-// longestArray is the largest number a source writes between brackets.
+// longestArray is the largest number a source writes between brackets
+// that open a type or follow another pair (`[4]u8`, `[2][4]u8`). A pair
+// that follows a name or a closing parenthesis is an index, which is
+// below a length the source also writes, or the value argument of an
+// application (`Tag[18446744073709551615]`, `count[41]()`), which is no
+// length: six cases that give a value parameter a number of 2^63 and
+// above were left out as if each named an array of that many elements.
 func longestArray(source []byte) uint64 {
 	longest := uint64(0)
-	for _, match := range bracketed.FindAllSubmatch(source, -1) {
-		length, err := strconv.ParseUint(strings.ReplaceAll(string(match[1]), "_", ""), 10, 64)
+	for _, at := range bracketed.FindAllSubmatchIndex(source, -1) {
+		if open := at[0]; open > 0 {
+			before := source[open-1]
+			if before == '_' || before == ')' || before >= '0' && before <= '9' || before >= 'a' && before <= 'z' || before >= 'A' && before <= 'Z' {
+				continue
+			}
+		}
+		length, err := strconv.ParseUint(strings.ReplaceAll(string(source[at[2]:at[3]]), "_", ""), 10, 64)
 		if err != nil {
 			// More than 64 bits: longer than anything lowered here.
 			return ^uint64(0)
@@ -676,6 +689,29 @@ func TestCensusFiles(t *testing.T) {
 	for _, entry := range entries {
 		if name := entry.Name(); !known[name] && !strings.HasSuffix(name, ".go") && filepath.Ext(name) != "" {
 			t.Errorf("%s is neither a list of a target (%s), nor the catalog programs' or the value programs' list for one, nor the README", name, strings.Join(Targets, ", "))
+		}
+	}
+}
+
+// A number in brackets is a length where the brackets open a type or
+// follow another pair; after a name or a closing parenthesis it is an
+// index or the value argument of an application.
+func TestLongestArrayReadsAnApplicationAsOne(t *testing.T) {
+	for _, c := range []struct {
+		source string
+		want   uint64
+	}{
+		{"big: [4294967296]u8", 4294967296},
+		{"rows: [2][4294967296]u8", 4294967296},
+		{"first: (a: [1073741823][1073741825]u8): u8 = 3", 1073741825},
+		{"t: Tag[18446744073709551615] = Tag { x: 42 }", 0},
+		{"probe: (): u64 = count[18446744073709551615]()", 0},
+		{"x: u8 = (pick())[9000000]", 0},
+		{"a: [ 1_048_577 ]u8", 1048577},
+		{"big: [33554432]u8\nmain: (): i32 = i32(big[33554431]) + 42", 33554432},
+	} {
+		if got := longestArray([]byte(c.source)); got != c.want {
+			t.Errorf("%q: got %d, want %d", c.source, got, c.want)
 		}
 	}
 }

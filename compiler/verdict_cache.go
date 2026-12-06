@@ -185,7 +185,14 @@ const (
 	// parameter, and a trap witness of a body without a loop also runs
 	// the inputs that name another memory (docs/spec/94-assembler.md,
 	// The leaves of a record on a witness).
-	verdictCacheNamespace     = "verdict-cache-47-witness-record-leaves"
+	//
+	// 48: the lane names an instance by the checker's spelling of its
+	// value argument, so a function that names a type at a value from
+	// 2^63 to 2^64-1 is a unit of the lane where it was left to the C
+	// backend (docs/spec/94-assembler.md, The name of an instance at a
+	// wide value). Numbered past the three witness layers in the same
+	// chains (45, 46, 47).
+	verdictCacheNamespace     = "verdict-cache-48-instance-value-argument"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
