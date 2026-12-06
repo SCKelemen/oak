@@ -250,7 +250,7 @@ func (tc *TypeChecker) refuseRecordOfAmbiguousParameter(application ast.Expressi
 		switch {
 		case builtinTypeSpellings[parameter]:
 			what = "the builtin type " + parameter
-		case tc.declaresTypeNamed(parameter):
+		case tc.declaresTypeNamed(parameter), tc.declaresGivenUpTypeNamed(application, parameter):
 			what = "the type " + parameter + " that the program declares"
 		default:
 			continue
@@ -267,6 +267,34 @@ func (tc *TypeChecker) refuseRecordOfAmbiguousParameter(application ast.Expressi
 		d.AddHelp(fmt.Sprintf("give the parameter %s a name that no type in scope has", parameter))
 		return
 	}
+}
+
+// declaresGivenUpTypeNamed reports whether the package the application
+// stands in declares a type under name that stands under an internal
+// spelling because the name is one the language means (gaveUp): the
+// root's. A parameter of the name keeps the spelling the program wrote
+// inside its declaration (compiler/builtin_shadow.go), and an instance of
+// a record is named by the name the program wrote for its argument
+// (Instantiation.MangledName), so `Box[len]` over a parameter `len` and
+// over the root's type `len` are told apart no better than they were
+// when the type stood under its name.
+func (tc *TypeChecker) declaresGivenUpTypeNamed(application ast.Expression, name string) bool {
+	node, isApplication := application.(*ast.IndexExpression)
+	if !isApplication {
+		return false
+	}
+	head := typeApplicationHead(node)
+	if head == nil {
+		return false
+	}
+	site := tc.packageOf(head.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// root's (uniformCallee).
+		site = tc.rootPackage
+	}
+	internal, givenUp := tc.gaveUp(site, name)
+	return givenUp && tc.declaresTypeNamed(internal)
 }
 
 // declaredPayloadType resolves a payload as the declaration stmt writes

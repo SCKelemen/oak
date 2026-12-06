@@ -466,10 +466,12 @@ func checkTypeSizes(root *ast.Program, tc *typechecker.TypeChecker, built target
 
 // within sets the instantiation a record or a tagged union is, if it is
 // one: the model knows an instance by the symbol of its specialization and
-// spells it as the application the source writes.
+// spells it as the application the source writes. A type the root holds
+// under an internal spelling (ast.GivenUpName) is spelled as the program
+// wrote it and is no instance.
 func (c *typeSizeCheck) within(name string) {
 	c.instance = ""
-	if spelled := c.model.spelling(name); spelled != name {
+	if spelled := c.model.spelling(name); spelled != typechecker.WrittenTypeName(name) {
 		c.instance = " in " + spelled
 	}
 }

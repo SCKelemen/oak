@@ -68,7 +68,10 @@ func layoutAgreementName(query typechecker.LayoutQuery) string {
 	name.WriteString("oak_layout_models_disagree_")
 	name.WriteString(query.Kind)
 	name.WriteString("_")
-	writeIdentifierText(&name, query.TypeName)
+	// The type is named as the program wrote it (ast.SourceSpelling): a
+	// type the root declares under a name the language means stands in
+	// the checker under an internal spelling.
+	writeIdentifierText(&name, ast.SourceSpelling(query.TypeName))
 	if query.Field != "" {
 		// Two underscores never occur in a user's identifier
 		// (docs/spec/83-modules.md), so the type and the field stay apart.

@@ -1310,6 +1310,80 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a package's own text is read as one file reads it
+
+A package that declares something under a name the language means (a
+builtin type's, a called builtin's, a layout query's, a floating-point
+intrinsic's), or imports such a declaration by name, writes the name in
+its own text. The elaborator gives a package's declarations their
+internal names before the checker runs, and read some of those names
+another way than the checker reads them in one file, where the
+declaration keeps its name (requests note, D103). It asks one reading
+now, for the root and for every other package (`83-modules.md` §7). No
+code is new and none is renumbered. One accepted program computes
+another value: the layout query of a builtin type's name beside a
+binding of the package under that name gives the builtin type's size, as
+one file does, where it gave the size of the binding's type.
+
+The condition of each row holds in a package that is not the root, in a
+module declared inside a file, and in a file that imports the
+declaration by name or opens its package.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, the size of the binding's type | accepted, the builtin type's size, as in one file | `size_of[i16]()` beside `i16: u32 = 7` |
+| accepted | `OAK-R0303`, as in one file | `size_of[never]()` beside a binding under `never`, `any` or `string` |
+| `OAK-T1002` (`is no type: it names a value`) | accepted, as in one file | a builtin type's name as the type argument of a generic function or of `view_as`, and as the element's type of `c.own`, `c.borrow` and `c.borrow_mut`, beside a binding under the name |
+| `OAK-T1202` (`attempting to call non-function type`) | accepted, the builtin's call, as in one file; or the builtin's own refusal of it | `u16(x)` beside `u16: u32 = 7`; `len(xs)`, `assert(c)`, a conversion or a checked operation beside a binding of its name that holds no function; `xs.len()` beside it |
+| `OAK-T1001` (`undefined variable`, or `is a type, and its name stands where a value is evaluated`) | accepted, the builtin's call, as in one file | `len(xs)`, `assert(c)`, a conversion or a checked operation beside a type of its name that is no refinement; `sqrt(x)` beside a type under `sqrt` that is no refinement and no record |
+| `OAK-T1001` or `OAK-T1104` | accepted, the layout query, as in one file | `size_of[u16]()`, `align_of[u16]()`, `offset_of[T](f)` beside a declaration under the query's name |
+| `OAK-T1001` (`undefined variable: Bool`) | `OAK-T1001` in one file's words, which name the declaration | `Bool(true)` beside a type under `Bool` that is no refinement; a builtin type's name as a subscript beside a type under the name |
+| accepted | `OAK-T1003`, as in one file | a parameter of function type under the name of a function of the package that is spelled like a builtin |
+| `OAK-T1501`, the builtin type at every instance | accepted, the parameter, as in one file | a type parameter under the name of a declaration of the package that is spelled like a builtin type (`same[u8]: (x: u8): u8`) |
+| `OAK-T0501` (`has an initializer that is not a compile-time constant`) | accepted, the constant one file evaluates; or `OAK-T0501` in one file's words (`does not fold`) where the value is outside the predicate | a top-level binding whose initializer constructs a refinement of the package under the name of a builtin type or of a conversion: `stored := u8(257)` beside `u8: type = u16 where value < 300` |
+| `OAK-T0000` (`static_assert condition must be a compile-time constant`) | `OAK-R0302`, as in one file | a static assertion over such a construction |
+| `OAK-T0000` (`returns [* align 16]u8, but the body yields [*]u8`) | accepted, as in one file | a window of an aligned span from a literal offset written through such a construction |
+| `OAK-T1001` (`undefined variable: value`) | accepted, as in one file | a refinement (`Small: type = u32 where value < 50`) beside a declaration under `value`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `value` |
+| `OAK-T1001` (`undefined variable: data`) | accepted | a protocol with data whose line reads `data` in a guard, in an effect or in a side of a liveness property, in a package or a module declared inside a file, beside a declaration of the root under `data` |
+| `OAK-T0000` (`offset_of: Rec has no field`) | accepted, as in one file | `offset_of[Rec](count)` beside a declaration under `count`, of its own package or of a name its file imports |
+| `OAK-M0301` (`states are spelled like variants`), `OAK-T1401` (`variant Held not found in ADT GateStep`) | accepted, as in one file | a protocol whose state or transition is spelled like a declaration of its package or like a name its file imports |
+| accepted, with another value: the line calls the declaration | accepted, the quantifier form, as in one file | `count(data.acks) >= u32(2)` in a protocol's guard, effect or liveness side (`all`, `any` and `none` alike) beside a function of the form's spelling, of its own package or of a name its file imports |
+| `OAK-T1202` (`attempting to call non-function type`), `OAK-T1001` | accepted, the quantifier form, as in one file | the same beside a value or a type of the spelling; and, in every package and every module declared inside a file, beside a declaration of the root under it |
+| `OAK-M0301` (`has no Bool field`) | accepted, as in one file | the two-argument form `any(data.peers, acked)` beside a declaration under `acked` |
+| `OAK-M0301` (`marks receiver, which is not a parameter of`) | accepted, as in one file | a transition that marks the receiver of a method (`via Handle.close(consumed receiver)`) beside a declaration under `receiver`: of its own package or of a name its file imports; and, in every package and every module declared inside a file, beside a declaration of the root under `receiver` |
+
+### 2026-12-05: a declaration of the root under a builtin's name is the root's
+
+A type the root package declares under the name of a builtin type or of
+a builtin that is called, and a value it declares under a builtin type's
+name, was found by its spelling from every other text of the program:
+a package, a nested module, an instance of a generic package and the
+standard library, which write such a name for the language's (requests
+note, D94). The root's declaration now stands under an internal name
+(`83-modules.md` §3.4, §7), and the spliced library's binders are kept
+off the program's types (`83-modules.md` §9). No code is new and none is
+renumbered. The rows are of a program whose root declares such a name;
+no other program is told another thing.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, with another value | accepted | A call of a builtin in a text that is not the root's, beside a refinement of the root under the builtin's name: `u8_trunc_u32(298)` gave 298 where it gives 42, and `u8(7)` stopped the program at the root's guard where the guard refuses 7. Where the guard takes the argument the value was the builtin's, and the call was the refinement's construction. |
+| accepted | `OAK-T1105`, `OAK-T1103` | The same call where the builtin itself is refused: `int(7)`, `uint(7)`, `uptr(7)` have no lowering in the compiled lanes, and `rune(7) == 7` and `byte(7) == 7` compare two types. The root's refinement took the call and gave it a value. |
+| `OAK-T0000` (`refinement len checks a u64, got [3]u32`), in the other text's file | accepted | A call of a builtin with what the root's refinement does not take: `len(xs)`, `assert(ok)`, `assert_eq(1, 1)`, `u32_saturating_add(a, 2)`, `f32(1.5)`, a conversion of a narrower value. |
+| `OAK-T0000`, `OAK-T1101`, `OAK-T1103`, `OAK-T1501`, in a file of the standard library | accepted | The library's own text, spliced or imported by its path, beside a refinement of the root under a builtin type's name or under `len`, `assert` or a conversion's name, which the library calls. |
+| accepted | `OAK-T1002` (`type u8 not found`) | `u8 { v: true }` in a text that is not the root's, beside a record of the root under `u8`: the literal made the root's record. |
+| accepted | `OAK-T1001` (`undefined variable: u8`) | `u8.Left(42)`, the pattern `u8.Left(a)` and `u8.u8(42)` beside a sum type, or a type that is another type, of the root under `u8`; and `u8 + 35` beside a binding of the root under `u8`, which the other text read. |
+| accepted | `OAK-T1004` (`u8 takes no type arguments, got 1`) | `u8[u16]` in a text that is not the root's, beside a generic record of the root under `u8`. |
+| accepted | `OAK-T0000` (`size_of[T] takes no arguments`, and the words of `align_of`, `offset_of`, `view_as`, `span_as`) | `size_of[50](x)` in a text that is not the root's, beside a generic refinement of the root under the name of a layout query or of a reinterpreting cast: the application constructed the root's refinement. |
+| `OAK-T0901`, `OAK-T1001` (`u8 is a type, and its name stands where a value is evaluated`), `OAK-T1202` | `OAK-T1002`, `OAK-T1001` (`undefined variable`), as where no package declares the name | The same forms beside a declaration of the root that they do not fit: a record literal beside a refinement, a variant beside a record, the name read as a value beside a type. Refused before and after, in other words. |
+| `OAK-T1003` | accepted | A parameter or a local `u8` of a text that is not the root's, beside a record or a refinement of the root under `u8`. |
+| `OAK-T0000`, `OAK-T1101` | accepted | After `len := other` in a text that is not the root's, with `other` a function, `len(a)` beside any declaration of the root under `len` but a function: the local was renamed out of the root's way and the call was not. |
+| `OAK-T1003`, `OAK-T1401`, in a file of the standard library | accepted | A type of the program under the name of a parameter, a local, a type parameter or a pattern's binder of a library function (`value`, `digits`, `remaining`, `dst`, `key`, `found`). |
+| an internal error of the compiler, at `<stdlib>/std.oak` | accepted | A type of the program under `item` beside a library package imported by its path: the first check accepted the program and the check of the optimizer's rewrite refused it at a parameter of the core prelude. |
+| `OAK-T1004` (`u32 takes 1 type argument (u32[T]), got none`) | accepted | In the root's own text: a builtin type's name written where a type stands, beside a generic record the root declares under that name. "A builtin type's name written where a type stands is the builtin type, whatever the program declares under it" (`20-types.md` §11.0c); a package's own text and the same text under any other name were accepted. |
+| `OAK-T1001` (`byte is a type, and its name stands where a value is evaluated`), `OAK-T0901` | `OAK-T1001` (`undefined variable: byte`), `OAK-T1002` | In the root's own text, refused before and after: a record literal, a variant, a pattern, a subscript and a value written with `byte` beside a sum type, or a type that is another type, of the root under `byte`. The checker's first scope holds `byte` as a type's name of its own, and the root is now told what it is told at the other builtin types' names. |
+| `OAK-T1101` (`argument 1: expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)`) | accepted | In the root's own text: a generic function called with a value of a type the root declares under a builtin type's name, `wrap(u8(257))` beside `wrap[T]: (x: T): Box[T]`. The instance's text named its argument by the spelling, and alone that is the builtin type. The instance at the root's type is now another than the instance at the builtin type, and gives what the same program gives with the type under any other name (`83-modules.md` §3.4). |
+
 ### 2026-12-05: a protocol's theorems are read in the program
 
 `oak protocol --tla --cfg` and `--conform` read the program that `oak

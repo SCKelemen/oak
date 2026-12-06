@@ -121,9 +121,14 @@ func (tc *TypeChecker) AnsweredLayoutQueries() []AnsweredLayoutQuery {
 			Token: token.Token{SemanticContext: key.context, Line: key.line, Column: key.column, Literal: key.literal},
 		})
 	}
+	// By the type's name as the program wrote it: the order is the order
+	// of the emitted assertions, and a type the root holds under an
+	// internal spelling (ast.GivenUpName) stands where its own name does.
 	sort.Slice(answered, func(i, j int) bool {
 		a, b := answered[i].Query, answered[j].Query
 		switch {
+		case ast.SourceSpelling(a.TypeName) != ast.SourceSpelling(b.TypeName):
+			return ast.SourceSpelling(a.TypeName) < ast.SourceSpelling(b.TypeName)
 		case a.TypeName != b.TypeName:
 			return a.TypeName < b.TypeName
 		case a.Kind != b.Kind:
@@ -173,6 +178,39 @@ func (tc *TypeChecker) IsAsmBacked(name string) bool {
 }
 
 var layoutBuiltinNames = map[string]bool{"size_of": true, "align_of": true, "offset_of": true}
+
+// OffsetOfField reads a call as the query `offset_of[T](field)` and gives
+// its callee and the identifier that names the field, or nil for both
+// where the call is no such query: the callee is the name before one
+// bracket, and the one argument is a bare name. That is how
+// resolveLayoutBuiltin reads the form, which asks here. After two
+// brackets the call is a call of an element, `offset_of[0][0](x)` of a
+// value `offset_of` that has elements, and its argument is a value.
+//
+// The field is a field's label and no name in scope: the checker reads it
+// off the query and never looks it up. A pass that gives a declaration
+// another spelling and rewrites the identifiers that mean it leaves the
+// field as it is written (compiler/unscoped_names.go): beside a
+// declaration `count: u32 = 7`, `offset_of[Rec](count)` asks for the
+// field `count` of Rec.
+func OffsetOfField(call *ast.InvocationExpression) (callee, field *ast.Identifier) {
+	if call == nil || len(call.Arguments) != 1 {
+		return nil, nil
+	}
+	applied, isApplied := call.Function.(*ast.IndexExpression)
+	if !isApplied || applied == nil || applied.Dot {
+		return nil, nil
+	}
+	callee, isName := applied.Left.(*ast.Identifier)
+	if !isName || callee == nil || callee.Value != "offset_of" {
+		return nil, nil
+	}
+	field, isField := call.Arguments[0].(*ast.Identifier)
+	if !isField || field == nil {
+		return nil, nil
+	}
+	return callee, field
+}
 
 // resolveLayoutBuiltin recognizes the layout and address builtins,
 // reporting (type, true) when the call was one (even on error).
@@ -239,8 +277,8 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 			tc.addError(expr, "offset_of[T] takes exactly one field name")
 			return nil, true
 		}
-		fieldIdent, isField := expr.Arguments[0].(*ast.Identifier)
-		if !isField {
+		_, fieldIdent := OffsetOfField(expr)
+		if fieldIdent == nil {
 			tc.addError(expr.Arguments[0], "offset_of[T] takes a bare field name")
 			return nil, true
 		}
@@ -406,7 +444,7 @@ func (tc *TypeChecker) layoutConstant(expr ast.Expression) bool {
 			return true
 		}
 		// Primitive constructors over constants: u32(16).
-		if _, isPrim := conversionPrimitives[ident.Value]; isPrim && len(e.Arguments) == 1 {
+		if _, isPrim := conversionPrimitives[writtenCalleeOf(e, ident, tc.namesRefinement)]; isPrim && len(e.Arguments) == 1 {
 			return tc.layoutConstant(e.Arguments[0])
 		}
 	}

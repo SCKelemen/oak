@@ -447,11 +447,11 @@ func (tc *TypeChecker) isProgramCall(call *ast.InvocationExpression) bool {
 		// that moves a global index is a call the facts must die at.
 		return true
 	}
-	switch normalizePrimitiveName(ident.Value) {
+	switch normalizePrimitiveName(writtenCalleeOf(call, ident, tc.namesRefinement)) {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "Bool":
 		return false
 	}
-	if _, _, _, isConversion := ConversionParts(ident.Value); isConversion {
+	if _, _, _, isConversion := ConversionParts(writtenCalleeOf(call, ident, tc.namesRefinement)); isConversion {
 		return false
 	}
 	switch ident.Value {
@@ -669,7 +669,7 @@ func constantIndex(expr ast.Expression) (int64, bool) {
 		if !isIdent || len(e.Arguments) != 1 {
 			return 0, false
 		}
-		if _, isPrim := conversionPrimitives[ident.Value]; !isPrim {
+		if _, isPrim := conversionPrimitives[writtenCalleeOf(e, ident, nil)]; !isPrim {
 			return 0, false
 		}
 		return constantIndex(e.Arguments[0])
@@ -888,11 +888,11 @@ func valuePreservingBound(expr ast.Expression) ast.Expression {
 		if !isIdent {
 			return expr
 		}
-		if _, isPrim := conversionPrimitives[ident.Value]; isPrim && !IsFloatName(ident.Value) {
+		if _, isPrim := conversionPrimitives[writtenCalleeOf(call, ident, nil)]; isPrim && !IsFloatName(writtenCalleeOf(call, ident, nil)) {
 			expr = call.Arguments[0]
 			continue
 		}
-		target, op, source, ok := splitNarrowingFunctionName(ident.Value)
+		target, op, source, ok := splitNarrowingFunctionName(writtenCalleeOf(call, ident, nil))
 		if !ok || (op != "trunc" && op != "saturating") {
 			return expr
 		}

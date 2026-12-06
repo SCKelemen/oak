@@ -459,6 +459,11 @@ func cIdent(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
+	// So is a value the root declares under a builtin type's name
+	// (ast.GivenUpName).
+	if user, givenUp := ast.GivenUp(name); givenUp {
+		name = user
+	}
 	// An instance of a generic function is the value its spelling names
 	// (ast.InstanceName).
 	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
@@ -577,13 +582,17 @@ func cSymbol(packageName, name string) string {
 
 // programName is the name the emitter writes a function's C names from: the
 // program's spelling of a function declared under a builtin's name
-// (ast.BuiltinShadowName) and the spelling of an instance of a generic
-// function (ast.InstanceName), each of which is compiled under a name no
-// program can write, and any other name as it is. cSymbolAt names the
+// (ast.BuiltinShadowName), of a type or a value the root declares under a
+// name the language means (ast.GivenUpName), and the spelling of an
+// instance of a generic function (ast.InstanceName), each of which is
+// compiled under a name no program can write, and any other name as it is. cSymbolAt names the
 // function's own symbol from it, and the engine of a tail cycle its
 // states (emitTrampolineGroup).
 func programName(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		return user
+	}
+	if user, givenUp := ast.GivenUp(name); givenUp {
 		return user
 	}
 	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
@@ -621,6 +630,11 @@ func cSymbolAt(packageName, name string, further int) string {
 	// internal spelling (ast.BuiltinShadowName); its C name is the one the
 	// program's spelling gives.
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		name = user
+	}
+	// So is a type the root declares under a name the language means
+	// (ast.GivenUpName), and an instance of it.
+	if user, givenUp := ast.GivenUp(name); givenUp {
 		name = user
 	}
 	// An instance of a generic function is compiled under a name no
@@ -897,10 +911,18 @@ func typeSymbols(cName string, shape *ast.ADTType) []string {
 // of the tag enumeration. The variant is a part of both names and is
 // spelled as one (cSpelling); every site that writes either name asks
 // here, so the definition and its uses agree.
+//
+// The variant is the label the program wrote (programName). The one
+// variant of a type that has no label of its own, a composed record
+// `len: type = Named & Aged`, shares its declaration's identifier, and
+// with it the internal spelling a declaration of the root takes for a
+// name it gives up (ast.GivenUpName): the two names were
+// `oak_len_0own_len` and `oak_len_tag_0own_len`, where the same program
+// had `oak_len_len` and `oak_len_tag_len`.
 func variantConstructor(cName, variant string) string {
-	return cName + "_" + cSpelling(variant)
+	return cName + "_" + cSpelling(programName(variant))
 }
 
 func variantTag(cName, variant string) string {
-	return cName + "_tag_" + cSpelling(variant)
+	return cName + "_tag_" + cSpelling(programName(variant))
 }

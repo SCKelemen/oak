@@ -1,0 +1,41 @@
+// A transition of a protocol reads the protocol's data by the name `data`,
+// in its guard and in its effects (docs/spec/112-protocols.md). The
+// lowering of the protocol binds that name in the functions it writes. It
+// is no declaration of the program. A package holds its declarations
+// under internal names, and the walk that gives them took the `data` of a
+// guard for a name: beside a member `data` of the root, the `data` of
+// every other package's protocol stepped aside for it and named nothing.
+// So a root that declares anything under `data` refused every protocol
+// with data of every module it holds or imports (OAK-T1001, "undefined
+// variable: data"). The data of a protocol keeps the spelling the program
+// wrote (docs/spec/83-modules.md section 7). Found after the review, by
+// asking which identifiers of the grammar are no name in scope.
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+data: u32 = 7
+
+module m {
+  Gate: protocol = {
+    data { level: u16 }
+    init { level: u16(9) }
+    initial Idle
+    tick: Idle -> Idle when data.level < u16(35) then { data.level = data.level + u16(1) }
+  }
+
+  pub probe: (): u32 {
+    store: [1]GateData
+    cells: [*]GateData = span(&store)
+    cells[0] = gate_initial_data()
+    s: GateState = gate_initial()
+    while gate_legal(s, cells[0], .Tick) {
+      s = gate_next(s, cells, .Tick)
+    }
+    u32(cells[0].level)
+  }
+}
+
+main: (): i32 = i32_bits_u32(m.probe() + data)

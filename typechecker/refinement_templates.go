@@ -56,6 +56,61 @@ type refinementTemplateSet struct {
 	named        map[string]bool
 }
 
+// refinementTemplateOf is the generic refinement that an application
+// spelled with name is an application of, under the name the set holds
+// it by, and whether there is one: the declaration under the spelling of
+// the application, or, where there is none and the name is a
+// reinterpreting cast's or a layout query's, the declaration that the
+// package the application stands in gave that name up for (gaveUp).
+//
+// The root holds a type it declares under `view_as`, `span_as`,
+// `size_of`, `align_of` or `offset_of` under an internal spelling
+// (ast.GivenUpName), and its own text keeps the language's spelling for
+// the callee of the cast and of the query, `view_as[U](v)` and
+// `size_of[T]()` (compiler/builtin_shadow.go). Which of the two a called
+// `view_as[...]`
+// is depends on its bracket, and this pass is what reads the bracket:
+// with integer literals it is the refinement's and is given its
+// instance, with a name it is left to the checker, which reads the cast,
+// and with any other expression it is diagnosed and left
+// (refinementApplication). So the pass finds the template under the name
+// the program wrote, as it did when the declaration stood under it, and
+// the three outcomes stay this pass's own.
+//
+// The second look-up is made only where the first misses, and the two
+// cannot both hit: a package declares one thing under a name, which
+// stands under the name or under the spelling it was given up for.
+// ast.GivenUpName spells any name, so the look-up asks what the package
+// of the application's head gave up, and for a name its package did not
+// give up it finds nothing. It is asked for those five names and no other:
+// the pass reads the whole program by spelling and takes `[4]u8` for an
+// application of `u8`, so a look-up for every name would hand the array
+// types of the library and of every package to a generic refinement the
+// root declares under `u8`. Under any other name it gave up, the root's
+// own text names the declaration by the internal spelling wherever it
+// applies it, and the first look-up hits.
+func (tc *TypeChecker) refinementTemplateOf(set *refinementTemplateSet, node *ast.IndexExpression, name string) (string, *ast.ADTType, bool) {
+	if template, isTemplate := set.templates[name]; isTemplate {
+		return name, template, true
+	}
+	head := typeApplicationHead(node)
+	if head == nil || !(ReinterpretingCastName(name) || LayoutQueryName(name)) {
+		return name, nil, false
+	}
+	site := tc.packageOf(head.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// root's (uniformCallee).
+		site = tc.rootPackage
+	}
+	internal, givenUp := tc.gaveUp(site, name)
+	if !givenUp {
+		return name, nil, false
+	}
+	template, isTemplate := set.templates[internal]
+	return internal, template, isTemplate
+}
+
 // specializeRefinementTemplates rewrites every application of a generic
 // refinement in the program and replaces the templates by their
 // instantiations.
@@ -124,12 +179,16 @@ func (tc *TypeChecker) specializeRefinementTemplates(program *ast.Program) {
 	tc.noteRefinementInstances(set)
 }
 
-// noteRefinementInstances records every specialization for `oak vet`.
+// noteRefinementInstances records every specialization for `oak vet`,
+// each generic refinement under the name the program gave it: one the
+// root declares under a name it gives up stands in the set under an
+// internal spelling (ast.GivenUpName), which no line of a command says.
 func (tc *TypeChecker) noteRefinementInstances(set *refinementTemplateSet) {
 	tc.refinementTemplates = map[string][]string{}
 	for name, instances := range set.instances {
+		written := WrittenTypeName(name)
 		for _, instance := range instances {
-			tc.refinementTemplates[name] = append(tc.refinementTemplates[name], instance.Name.Value)
+			tc.refinementTemplates[written] = append(tc.refinementTemplates[written], instance.Name.Value)
 		}
 	}
 }
@@ -175,7 +234,12 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 	if !ok || len(args) == 0 {
 		return "", false
 	}
-	template, isTemplate := set.templates[name]
+	// Two look-ups, as refinementApplication makes them.
+	written := name
+	name, template, isTemplate := tc.refinementTemplateOf(set, index, written)
+	if !isTemplate {
+		name, template, isTemplate = tc.templateOfKeptCallee(index, written, set)
+	}
 	if !isTemplate || template == nil || len(args) != len(template.TypeParams) {
 		return "", false
 	}
@@ -245,6 +309,59 @@ func (tc *TypeChecker) rewriteRefinementApplications(value reflect.Value, set *r
 	}
 }
 
+// templateOfKeptCallee is the generic refinement that name, the spelling
+// at the head of node, means where the head stands, under the
+// declaration's own name: asked where no template is declared under the
+// spelling itself, of the callee of a layout query and of a reinterpreting
+// cast.
+//
+// A package's declarations stand in the flat program under internal
+// names, and the elaborator gives the identifiers of the package's text
+// that mean one of them that name (compiler/modules.go). The callee of
+// `size_of[...](...)` beside the package's own
+// `size_of[N: u32]: type = ...` it cannot name: with a type in the bracket
+// the call is the layout query, with an integer literal it constructs an
+// instance of the refinement, and the bracket is read here and nowhere
+// else, with three outcomes (refinementApplication): an instance; a
+// refusal in this pass's words, after which the checker reads the call;
+// and no word, the call left to the checker. So the elaborator leaves
+// such a callee the spelling the program wrote, which is the language's
+// (compiler/builtin_shadow.go, ownReading), and this pass asks what that
+// spelling means in the package of the callee's token
+// (SetPackageRenames): a declaration of the package or one it imports by
+// name. The root's own declaration, which gave the name up, is found
+// before this is asked (refinementTemplateOf), and the root's table
+// answers here too where a callee of the root's text names what the root
+// imports by name. One file compiled alone reads the same text by the
+// spelling, which the declaration keeps there, and a package reads what
+// one file reads (docs/spec/83-modules.md section 7).
+//
+// Under any other name the elaborator says what a head means before this
+// pass runs: it gives the head the declaration's name or leaves it the
+// language's, and nothing is asked here.
+func (tc *TypeChecker) templateOfKeptCallee(node *ast.IndexExpression, name string, set *refinementTemplateSet) (string, *ast.ADTType, bool) {
+	if !LayoutQueryName(name) && !ReinterpretingCastName(name) {
+		return name, nil, false
+	}
+	head := typeApplicationHead(node)
+	if head == nil {
+		return name, nil, false
+	}
+	site := tc.packageOf(head.Token)
+	if site == "" {
+		site = tc.rootPackage
+	}
+	internal, renamed := tc.packageRenames[site][name]
+	if !renamed {
+		return name, nil, false
+	}
+	template, isTemplate := set.templates[internal]
+	if !isTemplate {
+		return name, nil, false
+	}
+	return internal, template, true
+}
+
 // refinementApplication specializes one application `Name[k...]` of a
 // generic refinement and returns the identifier that replaces it; nil when
 // the node is not an application of a template (array syntax, another
@@ -254,7 +371,18 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 	if !ok || len(args) == 0 {
 		return nil
 	}
-	template, isTemplate := set.templates[name]
+	// Two look-ups, the second where the first misses, and each asked
+	// with the spelling the program wrote. The first finds the
+	// declaration under that spelling, and for the root the declaration
+	// that gave the name up (refinementTemplateOf). The second finds what
+	// the callee of a query or of a cast means in a package that is not
+	// the root: the package's own declaration, a nested module's, or one
+	// imported by name or opened (templateOfKeptCallee).
+	written := name
+	name, template, isTemplate := tc.refinementTemplateOf(set, node, written)
+	if !isTemplate {
+		name, template, isTemplate = tc.templateOfKeptCallee(node, written, set)
+	}
 	if !isTemplate {
 		return nil
 	}

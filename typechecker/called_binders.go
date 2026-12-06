@@ -1,6 +1,9 @@
 package typechecker
 
-import "github.com/SCKelemen/oak/ast"
+import (
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
+)
 
 // Binders of function type spelled like a compiler builtin, where the
 // checker is the stage that knows the type (docs/spec/83-modules.md
@@ -53,16 +56,42 @@ func (tc *TypeChecker) noteCalledBinder(name *ast.Identifier, typ Type) bool {
 	if _, isFunction := typ.(*FunctionType); !isFunction {
 		return false
 	}
+	// The name the program wrote. The elaborator has given some binders
+	// another spelling before the checker reads them, and the uses that
+	// call the builtin's name in their scope keep that name, which is what
+	// the elaborator takes a plain call of it for: a binder of the root
+	// spelled like a declaration the root gave up carries that
+	// declaration's spelling (ast.GivenUpName, compiler/builtin_shadow.go),
+	// and a binder of another package spelled like a member of the root
+	// carries the internal name already (compiler/modules.go, elaborate).
+	// A binder of a package that is not the root, spelled like a
+	// declaration of its own package, carries that declaration's internal
+	// name (modules.Mangle): the package's own text is read as one file
+	// reads it (compiler/builtin_shadow.go, ownReading).
+	// Read by the spelling it carried, such a binder was no builtin's
+	// name: after `len := other` in a package, beside a binding `len` of
+	// the root, `len(a)` was the length of `a`.
+	written := name.Value
+	if user, givenUp := ast.GivenUp(written); givenUp {
+		written = user
+	} else if user, shadowed := ast.BuiltinShadowed(written); shadowed {
+		written = user
+	} else if _, user, mangled := modules.Demangle(written); mangled {
+		written = user
+	}
 	// A floating-point intrinsic steps aside for a binding of the program,
 	// and the interpreter asks the scope a call runs in, which holds what
 	// the body declared below the function the call stands in. Under the
 	// internal name the binding is not there to be found from above
 	// (compiler/builtin_shadow.go, shadowFunctionsDeclaredInBodies).
-	if !CallBuiltinName(name.Value) && !LayoutQueryName(name.Value) && !FloatIntrinsicName(name.Value) {
+	if !CallBuiltinName(written) && !LayoutQueryName(written) && !FloatIntrinsicName(written) {
 		return false
 	}
-	internal := ast.BuiltinShadowName(name.Value)
-	tc.calledBinders = append(tc.calledBinders, calledBinder{name: name.Value, internal: internal})
+	internal := ast.BuiltinShadowName(written)
+	if name.Value != written && name.Value != internal {
+		tc.calledBinders = append(tc.calledBinders, calledBinder{name: name.Value, internal: internal})
+	}
+	tc.calledBinders = append(tc.calledBinders, calledBinder{name: written, internal: internal})
 	name.Value = internal
 	return true
 }

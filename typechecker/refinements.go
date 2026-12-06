@@ -43,6 +43,16 @@ type refinementInfo struct {
 	predicate ast.Expression
 }
 
+// RefinementSubject is the name by which a refinement's predicate reads
+// the value the refinement holds: `value` in
+// `Small: type = u32 where value < 50` (docs/spec/20-types.md section
+// 12). The checker binds it for the predicate, and it names nothing in
+// scope: beside a declaration of the program under the spelling the
+// predicate still reads its subject. A pass that gives declarations
+// another spelling asks here, so that it leaves the subject as it is
+// written (compiler/unscoped_names.go).
+const RefinementSubject = "value"
+
 // checkRefinementType registers `Name: type = Base where pred`.
 func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 	if len(stmt.TypeParams) != 0 || len(stmt.Variants) != 1 || stmt.Variants[0].Payload == nil {
@@ -59,7 +69,7 @@ func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 	}
 	// The predicate types with `value` at the base.
 	predicateEnv := NewEnclosedTypeEnvironment(tc.env)
-	predicateEnv.SetType("value", &PrimitiveType{Name: base.Name})
+	predicateEnv.SetType(RefinementSubject, &PrimitiveType{Name: base.Name})
 	outer := tc.env
 	tc.env = predicateEnv
 	predicateType := tc.checkExpression(stmt.Refinement, &BoolType{})
@@ -100,7 +110,10 @@ func (tc *TypeChecker) refusesRefinementName(stmt *ast.FunctionStatement) bool {
 		return false
 	}
 	name := ast.SourceSpelling(stmt.Name.Value)
-	if applied := tc.SourceSpellingOfName(stmt.Name.Value); applied != stmt.Name.Value {
+	// The spelling as the checker holds it: a refinement the root declares
+	// under a name it gives up (ast.GivenUpName) is spelled as the program
+	// wrote it by SourceSpellingOfName, and is no instance.
+	if applied := tc.sourceSpellingOfName(stmt.Name.Value); applied != stmt.Name.Value {
 		// The name of an instance of a generic refinement, which the
 		// program writes as an application (section 12.1): the instance is
 		// a declaration of the package under that name, and the name is

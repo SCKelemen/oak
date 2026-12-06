@@ -1,0 +1,48 @@
+// The predicate of a refinement reads the value the refinement holds by
+// the name `value` (docs/spec/20-types.md section 12). The checker binds
+// that name for the predicate. It is no declaration, and in one file the
+// predicate reads its subject beside any declaration of the program
+// under the spelling. A package holds its declarations under internal
+// names, and the walk that gives them took the subject for a name:
+// beside a member `value` of the package it was given the member's name,
+// and beside a member `value` of the root the subject of every other
+// package stepped aside for it. So a root that declares anything under
+// `value` refused every refinement of every module it holds or imports
+// (OAK-T1001, "undefined variable: value"), and a module with a member
+// `value` of its own refused its own refinements. The subject keeps the
+// spelling the program wrote (docs/spec/83-modules.md section 7). Found
+// after the review, by asking which identifiers of the grammar are no
+// name in scope.
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+value: u32 = 7
+
+module m {
+  Small: type = u32 where value < 50
+
+  pub pick: (): u32 {
+    x := Small(30)
+    u32(x)
+  }
+}
+
+module n {
+  value: u32 = 5
+  Bounded[N: u32]: type = u32 where value < N
+
+  pub pick: (): u32 {
+    x := Bounded[9](value)
+    u32(x)
+  }
+}
+
+probe: (): i32 = i32_bits_u32(m.pick() + n.pick() + value)
+
+held: theorem () { probe() == 42 }
+
+main: (): i32 = probe()

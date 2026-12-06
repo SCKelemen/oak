@@ -74,6 +74,21 @@ func (tc *TypeChecker) SetPackageRenames(renames map[string]map[string]string, r
 	tc.rootPackage = root
 }
 
+// SetPackageUncalled hands the checker, for each loaded package, the
+// names under which the package declares something a call does not mean,
+// or imports such a thing by name, where the name is a builtin's: a type
+// that is no refinement and a value that holds no function (path ->
+// name). The root's own declarations are not among them: it gives such a
+// name up, and is asked by that (ast.GivenUpName). A call of
+// such a name is the builtin's in the package's own text, as it is in one
+// file ("a binding that holds no function is never called",
+// docs/spec/83-modules.md section 3.4), and the elaborator leaves the
+// callee its spelling; the label of a uniform call is not renamed where
+// it stands, and asks here (labelSpelling).
+func (tc *TypeChecker) SetPackageUncalled(uncalled map[string]map[string]bool) {
+	tc.packageUncalled = uncalled
+}
+
 // AddPackagePaths registers further package identities that tokens may be
 // stamped with — the spliced bootstrap prelude (`std`) in particular, which
 // is not a loaded package but is not the root package either

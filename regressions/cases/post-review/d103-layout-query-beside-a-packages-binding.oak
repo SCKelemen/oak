@@ -1,0 +1,25 @@
+// A package that declares a binding under a builtin type's name writes
+// the name in the bracket of a layout query. The bracket of a query holds
+// a type, and a builtin type's name there is the builtin, whatever the
+// package declares under it (docs/spec/20-types.md section 11.0c): one
+// file asks the size of `i16`, 2. Found after the review: the walk that
+// gives a package's declarations their internal names read the bracket as
+// the package's binding, and the query gave the size of the binding's
+// type, 4, so that an accepted program computed another value in a
+// package than in one file (docs/spec/83-modules.md section 7).
+// finding: library-language-requests-2026-11 D103
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided held
+module m {
+  i16: u32 = 7
+  pub width: (): u32 = size_of[i16]()
+  pub seven: (): u32 = i16
+}
+
+held: theorem () { m.width() == 2 && m.seven() == 7 }
+
+main: (): i32 = m.width() == 2 && m.seven() == 7 ? 42 | 7

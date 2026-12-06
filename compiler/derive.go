@@ -306,10 +306,16 @@ func (d *deriver) typeExpr(s *synth, typeName string) ast.Expression {
 // another Ordering, its helper is another function and takes a name of its
 // own, the type's and a number, which no helper of another type has.
 func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
-	name := "__derive_" + kind + "_" + typeName
+	// The name is made from the name the program gave the type: a type the
+	// root declares under a name the language means stands in the tree
+	// under an internal spelling, and a helper named from it had that
+	// spelling in the emitted C (`oak___derive_equal_0own_len`). The helper
+	// is owned by the type as the tree holds it.
+	written := typechecker.WrittenTypeName(typeName)
+	name := "__derive_" + kind + "_" + written
 	owner := [3]string{kind, typeName, d.result}
 	for n := 2; d.generated[name] && d.owners[name] != owner; n++ {
-		name = fmt.Sprintf("__derive_%s_%s__%d", kind, typeName, n)
+		name = fmt.Sprintf("__derive_%s_%s__%d", kind, written, n)
 	}
 	if d.generated[name] {
 		return name, true
@@ -803,7 +809,11 @@ func (d *deriver) formatHelper(name, typeName string, decl *ast.ADTType, node as
 					g.add(g.callOfBuiltin("u64_bits_i64", g.sub(g.intLit(0), g.add(g.id("v"), g.intLit(1)))), g.conv("u64", g.intLit(1)))),
 				g.callOfMember("append_u64", g.id("b"), g.id("dst"), g.callOfBuiltin("u64_bits_i64", g.id("v"))))))
 	}
-	short := modules.DemangleText(d.spell(typeName))
+	// The text a value is formatted with holds the type's name as the
+	// program wrote it: a type the root declares under a name the language
+	// means stands in the tree under an internal spelling, and the
+	// formatter wrote that spelling, `0own_len { v: 1 }`.
+	short := ast.SourceSpelling(modules.DemangleText(d.spell(typeName)))
 	if index := strings.LastIndexByte(short, '.'); index >= 0 && !strings.Contains(short[:index], "[") {
 		short = short[index+1:]
 	}
@@ -927,7 +937,17 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 		atoms = append(atoms, atom)
 	}
 	inst := typechecker.Instantiation{ADT: base, Args: atoms}
-	_, reserved := d.declaration(inst.MangledName())
+	// The instance's customary spelling is taken where the program
+	// declares a type under it: under that name, or, for a type the root
+	// declares under a name the language means, under the internal
+	// spelling the compiler holds it under, as the checker has it
+	// (typechecker.spellingReserved).
+	reserved := false
+	for _, owner := range []string{inst.MangledName(), ast.GivenUpName(inst.MangledName())} {
+		if _, declared := d.declaration(owner); declared {
+			reserved = true
+		}
+	}
 	mangled, cached := inst.ChooseName(d.instances, reserved)
 	if mangled == "" {
 		return "", false
