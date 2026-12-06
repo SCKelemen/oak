@@ -322,6 +322,13 @@ func ownTextRows() []ownTextRow {
 			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]u8 = c.borrow_mut[u8](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + u8 - 4\n}\n", ""},
 		{"foreign-borrow-mut-beside-a-binding-under-i64", "i64: u32 = 4\n", []string{"i64"},
 			"malloc: (n: c.Size): c.Ptr = c.extern(\"malloc\")\nfree: (q: c.Ptr): () = c.extern(\"free\")\nrun: (): u32 {\n  q: c.Ptr = malloc(c.Size(u32(64)))\n  result: u32 = 0\n  unsafe {\n    all: [*]i64 = c.borrow_mut[i64](q, u32(4))\n    result = len(all) + 38\n    free(q)\n  }\n  result + i64 - 4\n}\n", ""},
+		// The word `receiver` in the clause of the function a transition
+		// goes `via` marks the receiver of a method, and is no name in
+		// scope.
+		{"receiver-of-a-via-clause-beside-a-value", "receiver: u32 = 7\n", []string{"receiver"},
+			"Handle: type = Live: u32 | Dead\nfn (h: Handle) peek(): u32 = h ? | .Live(id) => id | .Dead => u32(0)\nfn (h: Handle) close(): () = {}\nLifecycle: protocol = {\n  resource Handle\n  initial Open\n  look: Open -> Open via Handle.peek(borrowed receiver)\n  shut: Open -> Closed via Handle.close(consumed receiver)\n}\nuse: (h: Handle): u32 {\n  n: u32 = h.peek()\n  h.close()\n  n\n}\nrun: (): u32 = use(Handle.Live(u32(42))) + receiver - 7\n", ""},
+		{"receiver-of-a-via-clause-beside-a-function", "receiver: (): u32 = 7\n", []string{"receiver"},
+			"Handle: type = Live: u32 | Dead\nfn (h: Handle) peek(): u32 = h ? | .Live(id) => id | .Dead => u32(0)\nfn (h: Handle) close(): () = {}\nLifecycle: protocol = {\n  resource Handle\n  initial Open\n  look: Open -> Open via Handle.peek(borrowed receiver)\n  shut: Open -> Closed via Handle.close(consumed receiver)\n}\nuse: (h: Handle): u32 {\n  n: u32 = h.peek()\n  h.close()\n  n\n}\nrun: (): u32 = use(Handle.Live(u32(42))) + receiver() - 7\n", ""},
 		// The binder of a quantifier's predicate form binds its uses in
 		// the predicate, and is a binder like any other: beside a
 		// declaration of its spelling one file refuses the function the
@@ -712,11 +719,14 @@ func TestTheDataOfAProtocolIsNoDeclaration(t *testing.T) {
 // ownTextLabelShapes are programs of more than one package in which one
 // package declares something under the spelling of a label of ANOTHER
 // package's text: the field an offset_of query names, a state of a
-// protocol and a transition of one. The spelling of the member is @M@,
-// and the label is written `count`, `Held` and `held`. Each is accepted.
+// protocol, a transition of one, and the word that marks the receiver of
+// the method a transition goes `via`. The spelling of the member is @M@,
+// and the label is written `count`, `Held`, `held` and `receiver`. Each
+// is accepted.
 func ownTextLabelShapes() map[string]map[string]string {
 	const text = "Rec: type = struct { a: u32, count: u32 }\n" +
-		"Gate: protocol = {\n  initial Idle\n  held: Idle -> Held\n  back: Held -> Idle\n}\n"
+		"Gate: protocol = {\n  initial Idle\n  held: Idle -> Held\n  back: Held -> Idle\n}\n" +
+		"Handle: type = Live: u32 | Dead\nfn (h: Handle) peek(): u32 = h ? | .Live(id) => id | .Dead => u32(0)\nfn (h: Handle) close(): () = {}\nLifecycle: protocol = {\n  resource Handle\n  initial Open\n  look: Open -> Open via Handle.peek(borrowed receiver)\n  shut: Open -> Closed via Handle.close(consumed receiver)\n}\n"
 	const run = "run: (): u32 {\n  s: GateState = gate_next(gate_initial(), .Held)\n" +
 		"  gate_legal(s, .Back) && offset_of[Rec](count) == 4 ? 42 | 7\n}\n"
 	module := "module " + ownTextPath + "\noak 0.1.0\n"
@@ -751,18 +761,21 @@ func ownTextLabelShapes() map[string]map[string]string {
 }
 
 // TestALabelIsNoDeclarationOfAnotherPackage holds a label across
-// packages (library request D103): the field an offset_of query names
-// and the names a protocol gives its own states and transitions name
+// packages (library request D103): the field an offset_of query names,
+// the names a protocol gives its own states and transitions and the word
+// `receiver` of a `via` clause name
 // nothing in scope, and keep the spelling the program wrote beside a
 // declaration of the root, or of a package the label's own does not
 // import, under that spelling (compiler/unscoped_names.go). Stepped aside
 // for a member `Held` of the root, the state of every other package's
 // protocol was no state ("states are spelled like variants"), and a
-// transition `held` was a step under another name. The rows of
-// TestAPackagesOwnTextIsReadAsOneFile hold the same beside a member of
-// the label's own package, in the five placements.
+// transition `held` was a step under another name; beside a member
+// `receiver` of the root, a transition that marks the receiver of a
+// method was refused for a parameter the method does not have. The rows
+// of TestAPackagesOwnTextIsReadAsOneFile hold the same beside a member
+// of the label's own package, in the five placements.
 func TestALabelIsNoDeclarationOfAnotherPackage(t *testing.T) {
-	for _, label := range []string{"count", "Held", "held"} {
+	for _, label := range []string{"count", "Held", "held", "receiver"} {
 		ownTextShapesAccepted(t, ownTextLabelShapes(), label)
 	}
 }
