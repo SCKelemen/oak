@@ -180,6 +180,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	// The callee's body is the checked program's too: its nodes are in the
 	// same record, each under its own identity.
 	lo.checkedTypes = x.fn.CheckedTypes
+	lo.applicationName = x.fn.ApplicationName
 	// The span arguments bound to the caller's owned frame arrays, written
 	// back after the body (asm/span_args.go).
 	var frameBorrows []frameBorrow
@@ -432,7 +433,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 				if root, offset, isDerived := spanAddressOf(base, arg.elem); isDerived && x.spans[root] == arg.elem {
 					if _, isRecord := x.records[root]; !isRecord {
 						elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i")}
+						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 						if lo.spanAlias == nil {
 							lo.spanAlias = map[string]string{}
 						}
@@ -462,7 +463,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 							return fmt.Sprintf("a call to %s: the span argument %s borrows %s's element at offset %d, which is not an array field of %d-byte elements passed whole", name, param.Name.Value, span, offset, arg.elem), false
 						}
 						elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i")}
+						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 						if lo.spanAlias == nil {
 							lo.spanAlias = map[string]string{}
 						}
@@ -486,7 +487,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 				if addr, isFrame := frameAddressOf(base); isFrame {
 					if fs, off, in := x.spanRegionAt(state, addr); in && fs.elem == arg.elem && off%fs.elem == 0 {
 						elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i")}
+						lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 						if lo.spanAlias == nil {
 							lo.spanAlias = map[string]string{}
 						}
@@ -538,7 +539,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 				break
 			}
 			elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-			lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i")}
+			lo.spans[param.Name.Value] = spanContract{elemWidth: int(arg.elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 			lo.spanAlias[param.Name.Value] = owner
 		default:
 			w, signed, _ := contractBits(param.Type)

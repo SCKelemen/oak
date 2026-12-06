@@ -157,6 +157,18 @@ type Function struct {
 	// checked program's; nil for a hand-written unit, whose signature and
 	// body are parsed from the unit and were never checked.
 	CheckedTypes *typechecker.TypeEnvironment
+	// ApplicationName gives the checked instance's symbol for a type
+	// application as the tree writes it (typechecker
+	// TypeChecker.ADTApplicationName). The lane and the verifier name an
+	// instance by joining the spellings of the application
+	// (TypeApplicationName), which is the checker's name only while every
+	// argument is spelled as the checker spells it: a type the root gave
+	// up stands in the tree under an internal spelling
+	// (ast.GivenUpName) and in the instance's name as the program wrote
+	// it, or under a name no program can write. Asked first where it is
+	// set; nil for a hand-written unit, which joins as before and finds
+	// no declaration where the join is not the checker's name.
+	ApplicationName func(ast.Expression) (string, bool)
 	// Tables are the program's constant data symbols an `adrl` (AArch64)
 	// or `la` (RV64) may address, by symbol, with their sizes in bytes: the
 	// checker admits guarded element reads inside them (a read-only
@@ -189,6 +201,19 @@ type Composite struct {
 	OverAligned bool // a record requiring more than the integer ABI model's eight-byte alignment
 	Fields      []CompositeField
 	Variants    map[string]int64
+}
+
+// NamedApplication is the instance's name for a type application: the
+// checker's, where resolve is given and knows the application, and the
+// joined spelling (TypeApplicationName) otherwise. A plain identifier is
+// its own name.
+func NamedApplication(resolve func(ast.Expression) (string, bool), expr ast.Expression) (string, bool) {
+	if _, isIndex := expr.(*ast.IndexExpression); isIndex && resolve != nil {
+		if name, known := resolve(expr); known {
+			return name, true
+		}
+	}
+	return TypeApplicationName(expr)
 }
 
 // TypeApplicationName maps a type application expression (F[A][B]…, as the
@@ -224,7 +249,13 @@ func TypeApplicationName(expr ast.Expression) (string, bool) {
 func typeArgumentAtom(expr ast.Expression) (string, bool) {
 	switch t := expr.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value), true
+		// The checker's spelling, not a copy of it: a literal from 2^63
+		// to 2^64-1 holds its bit pattern in a signed field (ast
+		// IntegerLiteral.Wide), and printed as that field
+		// `Tag[18446744073709551615]` was `Tag_-1`, a name no
+		// declaration has (docs/spec/94-assembler.md §9, "The name of
+		// an instance at a wide value").
+		return typechecker.ValueArgumentAtom(t), true
 	case *ast.Identifier:
 		if t.Value == "" || t.Value == "*" {
 			return "", false

@@ -67,18 +67,29 @@ func TestTrapWitnessInputsOrder(t *testing.T) {
 	fn := &Function{}
 	grid := loopWitnessInputs(fn, spec)
 	named := map[string]uint64{"a": 0xfc, "bytes[3]": 9, "elsewhere": 1}
-	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, spec, named)
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, spec, named)
 	if gridFrom != 1 || edgesFrom != 1+len(grid) {
 		t.Fatalf("parts at %d and %d, with a grid of %d", gridFrom, edgesFrom, len(grid))
 	}
 	first := inputs[0]
-	if first["a"] != 0xfc || first["n"] != grid[0]["n"] || len(first) != len(grid[0]) {
+	// Beside the grid's names each input has the register bits above the
+	// narrow argument a: zero, or the bits a named input chose.
+	if first["a"] != 0xfc || first["n"] != grid[0]["n"] || len(first) != len(grid[0])+1 {
 		t.Errorf("the named input is %v over %v", first, grid[0])
+	}
+	for at, env := range inputs {
+		if upper, bound := env["a#hi"]; !bound || upper != 0 {
+			t.Fatalf("input %d has the upper bits of a as %d (bound %v)", at, upper, bound)
+		}
+	}
+	withBits, _, _, _ := trapWitnessInputs(fn, spec, map[string]uint64{"a": 0xfc, "a#hi": 5})
+	if withBits[0]["a#hi"] != 5 || withBits[1]["a#hi"] != 0 {
+		t.Errorf("the named upper bits are %d on the named input and %d on the grid's first", withBits[0]["a#hi"], withBits[1]["a#hi"])
 	}
 	if _, carried := first["elsewhere"]; carried {
 		t.Error("the named input carries a name the grid does not bind")
 	}
-	edges := inputs[edgesFrom:]
+	edges := inputs[edgesFrom:contentsFrom]
 	if len(edges) != len(loopWitnessEdgeInputs(fn, spec, grid)) {
 		t.Fatalf("%d edges, the loop witness has %d", len(edges), len(loopWitnessEdgeInputs(fn, spec, grid)))
 	}
@@ -93,10 +104,40 @@ func TestTrapWitnessInputsOrder(t *testing.T) {
 		t.Errorf("the first eight edges leave out %v of the i8 and %v of the u32", wantA, wantN)
 	}
 	// No named input: the grid is first.
-	if _, gridFrom, _ := trapWitnessInputs(fn, spec, nil); gridFrom != 0 {
+	if _, gridFrom, _, _ := trapWitnessInputs(fn, spec, nil); gridFrom != 0 {
 		t.Errorf("without a named input the grid starts at %d", gridFrom)
 	}
-	if _, gridFrom, _ := trapWitnessInputs(fn, spec, map[string]uint64{"elsewhere": 1}); gridFrom != 0 {
+	if _, gridFrom, _, _ := trapWitnessInputs(fn, spec, map[string]uint64{"elsewhere": 1}); gridFrom != 0 {
 		t.Errorf("a named input that binds nothing of the grid's is run")
+	}
+}
+
+// The register bits above a narrow argument are an input of the machine's
+// side. A trap witness left them out, so the machine's run on a witness
+// input was not concrete and a trap behind a compare of the register was
+// not seen: a unit over a u16 that traps at one value where its Oak body
+// yields it was witness-checked, and built
+// (docs/spec/94-assembler.md §9, "The upper bits of a narrow argument on
+// a trap witness").
+func TestTrapWitnessRunsANarrowArgumentsUpperBits(t *testing.T) {
+	for _, c := range []struct{ name, sig, body, asm string }{
+		{"the masked value compared", "pick: (n: u16) -> u16", "n",
+			"  bind w0 = n\n  and w0, w0, #0xffff\n  cmp w0, #299\n  b.eq trap\n  ret\ntrap:\n  brk #1"},
+		{"a masked copy compared", "pick: (n: u16) -> u16", "n",
+			"  bind w0 = n\n  clobber x9\n  and w9, w0, #0xffff\n  cmp w9, #299\n  b.eq trap\n  ret\ntrap:\n  brk #1"},
+		{"the whole register compared", "pick: (n: u16) -> u16", "n",
+			"  bind w0 = n\n  cmp w0, #299\n  b.eq trap\n  ret\ntrap:\n  brk #1"},
+		{"a u8 at or above a bound", "pick: (n: u8) -> u8", "n",
+			"  bind w0 = n\n  and w0, w0, #0xff\n  cmp w0, #200\n  b.hs trap\n  ret\ntrap:\n  brk #1"},
+	} {
+		v := verifyCase(t, c.sig, c.body, c.asm)
+		if v.Kind != VerdictMismatch || !strings.Contains(v.Message, "the machine traps where Oak yields") {
+			t.Errorf("%s: want a mismatch (the machine traps where Oak yields), got %s: %s", c.name, v.Kind, v.Message)
+		}
+	}
+	// The same guard on both sides stays proven.
+	if v := verifyCase(t, "pick: (n: u16) -> u16", "{\n  assert(n != u16(299))\n  n\n}",
+		"  bind w0 = n\n  and w0, w0, #0xffff\n  cmp w0, #299\n  b.eq trap\n  ret\ntrap:\n  brk #1"); v.Kind != VerdictProven {
+		t.Errorf("both trap at the constant: want proven, got %s: %s", v.Kind, v.Message)
 	}
 }

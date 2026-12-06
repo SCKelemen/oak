@@ -9095,6 +9095,150 @@ reached only if the grid or an edge holds it; a vector result has no
 witness run; a body with a summarized loop takes the loop witness's
 inputs. No verdict rises: the wider inputs can only refute.
 
+
+
+**The contents of a witness's spans (2026-12-05).** Every witness
+input read one memory, the fixed one (`elementValue`): element `k` of a
+span is a mix of the span's name and `k`. So on every input two spans
+had contents of their own and were equal nowhere but by chance, and no
+element was zero or all ones but by chance. A body that compares two
+spans, or looks for a zero, took one side of that comparison on all of
+the grid and the edges: a machine loop that answers "not the same" for
+every pair of non-empty spans agreed with a body that compares them on
+all 190 inputs that ran, and was witness-checked. A witness input may now
+name another memory (`witnessElement`, which every concrete read of an
+element goes through on both sides, so the two runs of one input read
+one memory): every span the same mix; every element zero; every element
+all ones; the spans equal in their first three elements and their own
+from there. After the grid and the edges a loop witness runs these
+(`witnessContentInputs`), each standing in up to three inputs of the
+grid whose first span holds two elements or more, and, for a unit with
+two spans or more, the shared memories again with every span at the
+longest's length, under an allowance of their own. A unit's line says
+how many of them ran. What stays open: the memories are four, chosen by
+hand, and say nothing of a body that turns on one particular element
+value other than zero and all ones; a record span's leaves share the
+memory's rule and are not varied apart; the trap witnesses of a body
+without a loop still read the fixed memory; a vector parameter's lanes
+are the grid's. No unit becomes proven by these inputs. One label can
+rise, and did for one unit of the library: a unit none of whose witness
+inputs ran to an end was "not verified ... no completed witness"
+(trusted), and is witness-checked once one of these does. `base32_decode`
+traps on both sides on every input of the fixed memory, whose bytes are
+not base-32 text, and agrees on one input of another memory; its line
+says "on 1 concrete inputs", which is the whole of its evidence.
+
+The memory of all ones is a NaN in every element of a float span, and it
+found a fault of the verifier's own, not of a unit: the summary of a
+call gave the callee's span parameters a contract without the element's
+floatness, so `left[i] == right[i]` in a callee was equality of the bits
+on the machine's side of the comparison and the IEEE comparison on the
+Oak side. A caller of the library's `matching_prefix_len` at `f32` was
+then a mismatch, though its unit compares with `fcmp` and is right (a
+program over spans of NaN has the same result from both backends). The
+callee's contract now says its elements are floats, on both sides. With
+the two sides one reading, callers that were witness-checked for this
+difference alone are proven.
+
+**The leaves of a record on a witness (2026-12-05).** The edge inputs
+of "The inputs of a witness" stood in each integer *parameter*; a record
+parameter's leaves, which the grid binds by name (`p.x`), stayed the
+grid's: small and never negative, whatever their types. Each integer
+leaf of a record parameter now has edge inputs of its own, at its own
+width: the edges of its type and the first four constants of the body
+themselves (not their neighbours: a record of sixteen leaves would
+otherwise bring thousands of inputs). A Bool leaf, a float leaf and a
+tag stay the grid's. And a trap witness of a body without a loop, which
+read the fixed memory alone, runs a fourth set after the edges: the
+inputs that name another memory ("The contents of a witness's spans"),
+under the same budget of runs. A machine text that also traps where the
+first bytes of two spans are equal was witness-checked, the input its
+refuted obligation named carrying no element; it is a mismatch on the
+memory in which every span holds the same contents. What stays open: the
+named input still carries no element, so an obligation refuted at one
+particular element value is decided only if a memory holds it; a leaf's
+constants are four.
+
+**The name of an instance at a wide value (2026-12-05).** A generic
+declaration instantiated at a value (`Tag[41]`) is a declaration under a
+name the checker makes from the argument (`Tag_41`), and the lane and the
+verifier find it by making the same name from the type expression
+(`asm.TypeApplicationName`). The lane spelled an integer argument itself,
+by printing the literal's signed field. A literal from 2^63 to 2^64-1
+holds its bit pattern there (`ast.IntegerLiteral.Wide`), so for
+`Tag[18446744073709551615]` the lane asked for `Tag_-1`, where the
+checker's name is `Tag_18446744073709551615`. No declaration has the
+first name, so the lane failed closed: the function that names such a
+type in a local, a field, a parameter or an argument of another
+application was left to the C backend ("a local of type
+Tag[18446744073709551615]", "the record Holder (field t: ...)"), where
+the same program at 41 was a proven unit. No wrong value came of it. The
+lane now asks the checker for the spelling
+(`typechecker.ValueArgumentAtom`) and holds no copy. Measured on the
+nineteen pairs of programs of the change that admitted such arguments
+(D95): eight places and three programs written by hand were left to C at
+2^64-1 and proven at 41; all nineteen now have the same lines of the lane
+at both, and give 42. The census read a number in brackets as an array's
+length and left six such cases out; it now takes a number for a length
+only where the brackets open a type or follow another pair.
+
+**A refinement's construction in a unit (2026-12-05).** The unit
+verifier did not read a construction of a refinement: an Oak body
+`Small(n)` beside `Small: type = u16 where value < 300` was "a call to
+Small", the unit was "not verified … trusted per §5", and it was built
+whatever it computed. A unit that masks its argument to eight bits stood
+for the construction: 1 at 257, and no trap at 300. The verifier had the
+reading already, for the theorem decider. The unit verifier now uses it
+for a refinement the unit's program declares without type parameters:
+the construction is its argument at the base's width, and the input on
+which the predicate fails is one the Oak body traps on. In the value
+comparison it carries no trap, as an index or a shift count does not;
+in the trap-domain obligation the failed predicate is a source trap, and
+on a witness's input the run stops there. So the unit above is a
+mismatch ("disagrees with its Oak body"), the unit that returns its
+argument without the guard is a mismatch ("Oak traps where the machine
+yields a value"), and the unit that keeps the low sixteen bits and traps
+at 300 and above is proven. A call the checker bound to a builtin is
+not a construction, and a function of the program under the name is the
+function (`guardOf`). Still not read, and trusted as before: a
+construction of a refinement with type parameters, one whose base is not
+a scalar, and one whose predicate the verifier cannot lower. A parameter
+whose type is a refinement does not reach the verifier: the unit checker
+refuses it at the asm boundary, so no hypothesis is taken from a
+parameter's type. The guard for a refinement declared under a
+primitive's own spelling is unchanged: such a unit uses its Oak body.
+
+**The upper bits of a narrow argument on a trap witness (2026-12-05).**
+On AArch64 the register bits above an argument narrower than 32 bits are
+unspecified, and the machine's side has them as an input of its own. A
+trap witness named no value for them, so the machine's run on a witness
+input was not concrete: a compare of the register did not decide, the
+trap behind it was not seen, and a unit over a `u16` that traps at 299
+where its Oak body yields 299 was witness-checked and built. Every input
+of a trap witness now gives those bits the value zero, and the named
+input gives them the bits the refuted obligation chose. A unit whose
+trap depends on bits that are not zero is found by the named input
+alone; the grid and the edges do not vary them.
+
+**The name of an instance at a type the root gave up (2026-12-05).** A
+type the root declares under a name the language means stands in the
+tree under an internal spelling (83-modules.md), and the checker names
+an instance of a generic type at it as the program wrote it (`Pair_len`)
+or, where a builtin type has the name, by a spelling no program can
+write. The lane and its verifier named an instance by joining the
+spellings of the application as the tree writes it, which then named no
+declaration: a function over `Pair[len]`, or over the root's generic
+`u8[u16]`, was left to the C backend where the lane lowered it before.
+Both now ask the checker for the instance's name
+(`TypeChecker.ADTApplicationName`, handed to a unit as
+`asm.Function.ApplicationName`) and join only where the checker does not
+know the application or where there is no checker: a hand-written unit,
+whose join finds no declaration where it is not the checker's name. The
+lane does not lower a function over an instance at the root's type under
+a builtin type's name (`Pair[u8]` beside the root's `u8`): its argument
+is a refinement or a declaration the lane reads as such, and the
+function is left to the C backend.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

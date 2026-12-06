@@ -147,6 +147,47 @@ func elementValue(span string, k uint64, width int) uint64 {
 	return h & mask(width)
 }
 
+// witnessMemoryKey is the name under which a witness input says which
+// memory its spans hold (witnessElement). No parameter is spelled so.
+const witnessMemoryKey = "\x00memory"
+
+// The memories a witness input may name. The fixed memory gives every
+// span contents of its own, so on it two spans are equal nowhere but by
+// chance and no element is zero or all ones but by chance; the others
+// are the contents a body's comparisons turn on
+// (docs/spec/94-assembler.md §9, "The contents of a witness's spans").
+const (
+	memoryFixed  = iota // elementValue: each span its own mix
+	memoryShared        // every span the same mix: equal spans
+	memoryZero          // every element zero
+	memoryOnes          // every element all ones
+	memoryPrefix        // the first three elements shared, then each span its own
+	memoryKinds
+)
+
+var memoryNames = [memoryKinds]string{"", "every span the same contents", "every element zero", "every element all ones", "the spans equal in their first three elements"}
+
+// witnessElement is element k of a span under a witness input: the fixed
+// memory, or the memory the input names. Every concrete read of an
+// element goes through it, on both sides, so the two runs of one input
+// read one memory; an input that names none (and a nil one) reads the
+// fixed memory, as every input did before.
+func witnessElement(env map[string]uint64, span string, k uint64, width int) uint64 {
+	switch env[witnessMemoryKey] {
+	case memoryShared:
+		return elementValue("", k, width)
+	case memoryZero:
+		return 0
+	case memoryOnes:
+		return mask(width)
+	case memoryPrefix:
+		if k < 3 {
+			return elementValue("", k, width)
+		}
+	}
+	return elementValue(span, k, width)
+}
+
 // elementParam decodes an element parameter name v[k].
 func elementParam(name string) (span string, k uint64, ok bool) {
 	open := strings.IndexByte(name, '[')
@@ -526,12 +567,12 @@ func (arg recordSpanArg) memoryWidth(name string) (int, bool) {
 // recordFieldTerm is a record span's leaf at an element index: the
 // parameter `v[k].f` for a constant index (its witness value the memory
 // `v.f` at k), else a select over that memory.
-func recordFieldTerm(span string, index *term, leafName string, width int, concrete bool) *term {
+func recordFieldTerm(span string, index *term, leafName string, width int, concrete map[string]uint64) *term {
 	memory := span + leafName
 	if index.kind == termConst {
 		k := index.value & mask(32)
-		if concrete {
-			return constTerm(elementValue(memory, k, width), width)
+		if concrete != nil {
+			return constTerm(witnessElement(concrete, memory, k, width), width)
 		}
 		return paramTerm(spanElemName(span, int64(k))+leafName, width)
 	}
@@ -874,7 +915,7 @@ func (x *pathExecutor) recordSpanWideValue(arg recordSpanArg, span string, place
 		if !okPlace {
 			return nil, 0, false
 		}
-		part := x.spanReader.memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.concrete))
+		part := x.spanReader.memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.env))
 		shifted := binaryTerm("shl", zeroExtend(part, width), constTerm(uint64(at[i]*8), width))
 		if value == nil {
 			value = shifted
@@ -935,7 +976,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 			return true, fmt.Sprintf("a %d-byte load at offset %d of a %s element, which is no field", size, at, nested), false
 		}
 		linear := binaryTerm("add", binaryTerm("mul", truncate(record, 32), constTerm(uint64(length), 32)), truncate(elem, 32))
-		value := x.spanReader.memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.concrete))
+		value := x.spanReader.memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.env))
 		if isSignExtendingLoad(instr.Mnemonic) && leaf.width == int(size)*8 {
 			state.write(dest, extendTerm(value, leaf.width, widthOf(dest.Class), true))
 		} else {
@@ -963,7 +1004,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		leaf, _ := arg.leafAt(offset, stride)
 		leafWidth, signed = leaf.width, leaf.signed
 		linear := binaryTerm("add", binaryTerm("mul", truncate(index, 32), constTerm(uint64(length), 32)), truncate(j, 32))
-		value = x.spanReader.memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.env))
 	} else {
 		leaf, isLeaf := arg.leafAt(offset, size)
 		if !isLeaf {
@@ -977,7 +1018,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		}
 		leafWidth, signed = leaf.width, leaf.signed
 		memory, leafName, at := arg.leafMemory(span, index, leaf)
-		value = x.spanReader.memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.env))
 	}
 	_ = signed
 	if isSignExtendingLoad(instr.Mnemonic) && leafWidth == int(size)*8 {
@@ -1466,7 +1507,7 @@ func (t *term) evalUncached(env map[string]uint64, memo termMemo) uint64 {
 		// An element parameter outside the witness environment reads the
 		// fixed memory, consistently with symbolic selects.
 		if span, k, isElement := elementParam(t.name); isElement {
-			return elementValue(span, k, t.declaredWidth()) & m
+			return witnessElement(env, span, k, t.declaredWidth()) & m
 		}
 		return 0
 	case termConst:
@@ -1478,7 +1519,7 @@ func (t *term) evalUncached(env map[string]uint64, memo termMemo) uint64 {
 		if value, chosen := env[spanElemName(t.name, int64(k))]; chosen {
 			return value & m
 		}
-		return elementValue(t.name, k, t.width) & m
+		return witnessElement(env, t.name, k, t.width) & m
 	case termQuant:
 		// The body under every value of the bound parameter, in a memo of
 		// its own per value (its subterms depend on the binding); the
@@ -2916,6 +2957,10 @@ type compositeLeaf struct {
 	offset int64
 	width  int
 	signed bool
+	// scalar is the leaf's scalar type as the layout spells it (u8, Bool,
+	// f32), for a reader that asks more than the width: the witness
+	// edges leave a Bool and a float as the grid has them (witnessEdges).
+	scalar string
 	// guards: the union tags that must hold for this leaf to be live (a
 	// payload of a tagged union overlaps the other variants' payloads; in
 	// memory only the active one is there).
@@ -2962,7 +3007,7 @@ func compositeLeaves(comps map[string]Composite, typeName, prefix string, base i
 			if !ok || (int64(width) != field.Size*8 && field.Scalar != "Bool") {
 				return nil, fmt.Sprintf("a field of type %s at the boundary", field.Scalar), false
 			}
-			out = append(out, compositeLeaf{name: prefix + "." + field.Name, offset: at, width: width, signed: signed, guards: fieldGuards})
+			out = append(out, compositeLeaf{name: prefix + "." + field.Name, offset: at, width: width, signed: signed, scalar: field.Scalar, guards: fieldGuards})
 		case field.Type != "":
 			nested, reason, ok := compositeLeaves(comps, field.Type, prefix+"."+field.Name, at, fieldGuards)
 			if !ok {
@@ -2992,7 +3037,7 @@ func compositeLeaves(comps map[string]Composite, typeName, prefix string, base i
 				if !ok || (int64(width) != stride*8 && field.Elem != "Bool") {
 					return nil, fmt.Sprintf("an array of %s at the boundary", field.Elem), false
 				}
-				out = append(out, compositeLeaf{name: elemName, offset: at + k*stride, width: width, signed: signed, guards: fieldGuards})
+				out = append(out, compositeLeaf{name: elemName, offset: at + k*stride, width: width, signed: signed, scalar: field.Elem, guards: fieldGuards})
 			}
 		default:
 			return nil, "a composite field of unknown shape", false
@@ -5201,7 +5246,7 @@ func (x *pathExecutor) element(span string, index *term, width int) *term {
 		return constTerm(0, width) // a zero-filled owned array's entry contents
 	}
 	if x.concrete && index.kind == termConst {
-		return constTerm(elementValue(span, index.value&mask(32), width), width)
+		return constTerm(witnessElement(x.env, span, index.value&mask(32), width), width)
 	}
 	return selectTerm(span, index, width)
 }
@@ -5758,10 +5803,12 @@ type oakLowering struct {
 	exactSignedPowerOfTwo     bool // enabled for current theorem obligations
 	exactUnsignedByteDivision bool
 	checkedTypes              *typechecker.TypeEnvironment
-	spanReader                spanReader
-	primitiveScope            map[string]ast.Expression // exact lexical source types, inference only
-	inferredLocalSeen         bool
-	inferenceBlocked          bool // monotonic: legacy explicit shadow/rebinding occurred
+	// applicationName is the unit's Function.ApplicationName.
+	applicationName   func(ast.Expression) (string, bool)
+	spanReader        spanReader
+	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
+	inferredLocalSeen bool
+	inferenceBlocked  bool // monotonic: legacy explicit shadow/rebinding occurred
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
@@ -5927,10 +5974,18 @@ type oakLowering struct {
 	// (loopWitnessEdgeInputs), and edgeWitnessesRan how many of them ran
 	// to an end and agreed: what the unit's line says of them.
 	edgeWitnesses, edgeWitnessesRan int
+	// contentWitnesses is how many witness inputs name a memory other
+	// than the fixed one (witnessContentInputs), and contentWitnessesRan
+	// how many of them ran to an end on both sides.
+	contentWitnesses, contentWitnessesRan int
 	// guards are the program's refinements (Guard); a construction lowers
 	// to its argument with the predicate as a trap obligation. Nil outside
 	// the theorem decider.
 	guards map[string]Guard
+	// unitConstructions lets the unit verifier read a construction of a
+	// refinement the unit's program declares (unitGuard); set by
+	// prepareLowering alone.
+	unitConstructions bool
 	// trapsTracked lets a body contain a construct that traps on some
 	// inputs — a variable shift count reaching the width — by recording
 	// the trap condition in traps instead of refusing the body; the
@@ -6244,7 +6299,7 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 		}
 		// An instantiation (Option[u32]): the specialized declaration under
 		// its mangled name.
-		if name, ok := TypeApplicationName(expr); ok {
+		if name, ok := NamedApplication(lo.applicationName, expr); ok {
 			return lo.namedType(name)
 		}
 	}
@@ -7204,7 +7259,7 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 				memory, leafName, at = arg.leafMemory(span, idx, recLeaf)
 			}
 		}
-		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete != nil)
+		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete)
 		return lo.noteRead(memory, len(lo.writes[memory]), at, lo.spanReader.memoryAt(lo.writes[memory], at, entry))
 	})
 	if !okAgg {
@@ -9690,7 +9745,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 		if lo.zeroSpans[span] {
 			entry = constTerm(0, contract.elemWidth)
 		} else if lo.concrete != nil {
-			entry = constTerm(elementValue(span, k, contract.elemWidth), contract.elemWidth)
+			entry = constTerm(witnessElement(lo.concrete, span, k, contract.elemWidth), contract.elemWidth)
 		}
 		if lo.concrete != nil || lo.trapDomainTracked {
 			// Bounds belong to the source, including zero-filled spans.
@@ -9725,7 +9780,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 	idx = lo.spanIndex(ident.Value, idx) // a derived span: start + i in the root
 	span := lo.spanRoot(ident.Value)
 	if lo.concrete != nil && idx.kind == termConst {
-		return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, constTerm(elementValue(span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
+		return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, constTerm(witnessElement(lo.concrete, span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
 	}
 	entry := selectTerm(span, idx, contract.elemWidth)
 	if lo.zeroSpans[span] {
@@ -10148,7 +10203,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 							lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root, 32)))
 						}
 						elemType := typeText(param.Type.(*ast.IndexExpression).Left)
-						calleeSpans[param.Name.Value] = spanContract{elemWidth: width, signed: strings.HasPrefix(elemType, "i")}
+						calleeSpans[param.Name.Value] = spanContract{elemWidth: width, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 						calleeAlias[param.Name.Value] = lo.spanRoot(root) + path
 						calleeOffset[param.Name.Value] = binaryTerm("mul", idx, constTerm(uint64(count), 32))
 						calleeLen[param.Name.Value] = constTerm(uint64(count), 32)
@@ -10415,7 +10470,7 @@ func addressOfOperand(arg ast.Expression) string {
 // construction traps when the predicate fails; the decider proves every
 // recorded trap impossible, or reports the input that reaches it).
 func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, width int) (*term, string, bool) {
-	if !lo.trapsTracked {
+	if !lo.trapsTracked && !lo.unitConstructions {
 		return nil, fmt.Sprintf("a construction of %s", name), false
 	}
 	baseWidth, signed, ok := contractBits(guard.Base)
@@ -10430,7 +10485,18 @@ func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, 
 	if !ok {
 		return nil, fmt.Sprintf("a construction of %s whose predicate contains %s", name, reason), false
 	}
-	lo.addTrap(binaryTerm("xor", truncate(holds, 1), constTerm(1, 1)))
+	if lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked {
+		// The theorem decider proves the trap impossible. The unit
+		// verifier compares the inputs both sides trap on: in its
+		// trap-domain lowering the failed predicate is a source trap, and
+		// on a witness's input the run stops there, as at any other trap
+		// of the body. Its value lowering carries no trap, as for an index
+		// or a shift count: no proof stands without the trap domain's.
+		lo.addTrap(binaryTerm("xor", truncate(holds, 1), constTerm(1, 1)))
+		if lo.witnessTrapped {
+			return nil, fmt.Sprintf("a construction of %s whose predicate fails on this input", name), false
+		}
+	}
 	if baseWidth < width {
 		return extendTerm(value, baseWidth, width, signed), "", true
 	}
@@ -12040,8 +12106,26 @@ func (lo *oakLowering) guardOf(call *ast.InvocationExpression) (Guard, bool) {
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
 		return Guard{}, false
 	}
-	guard, isGuard := lo.guards[ident.Value]
-	return guard, isGuard
+	if guard, isGuard := lo.guards[ident.Value]; isGuard {
+		return guard, true
+	}
+	return lo.unitGuard(ident.Value)
+}
+
+// unitGuard is the guard of a refinement the unit's program declares, for
+// the unit verifier (docs/spec/94-assembler.md §9, "A refinement's
+// construction in a unit"): a declaration `Name: type = Base where pred`
+// without type parameters, whose one variant's payload is the base. The
+// theorem decider is handed its guards and does not read this.
+func (lo *oakLowering) unitGuard(name string) (Guard, bool) {
+	if !lo.unitConstructions {
+		return Guard{}, false
+	}
+	decl := lo.adts[name]
+	if decl == nil || decl.Refinement == nil || len(decl.TypeParams) != 0 || len(decl.Variants) != 1 || decl.Variants[0].Payload == nil {
+		return Guard{}, false
+	}
+	return Guard{Base: decl.Variants[0].Payload, Predicate: decl.Refinement}, true
 }
 
 // boolConditional recognizes the two-armed Bool match the front end
@@ -12269,14 +12353,14 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 // named, the grid, and the edges, each of the last two under the budget.
 func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool, named map[string]uint64) (map[string]uint64, bool) {
 	evaluated, runs := 0, 0
-	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, sig, named)
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, sig, named)
 	for at, env := range inputs {
-		if at == gridFrom || at == edgesFrom {
+		if at == gridFrom || at == edgesFrom || at == contentsFrom {
 			evaluated, runs = 0, 0
 		}
 		if evaluated >= trapWitnessBudget || runs >= trapWitnessRuns {
-			if at < edgesFrom {
-				continue // on to the edges
+			if at < contentsFrom {
+				continue // on to the next part
 			}
 			break
 		}
@@ -12326,9 +12410,10 @@ func (lo *oakLowering) witnessBound(name string) *term {
 }
 
 // trapWitnessInputs are the inputs a trap witness runs both sides on,
-// in three parts: the input a refuted trap obligation named, where one
-// did; the grid (loopWitnessInputs) from gridFrom; and the edges of each
-// integer parameter's type and the body's constants from edgesFrom
+// in four parts: the input a refuted trap obligation named, where one
+// did; the grid (loopWitnessInputs) from gridFrom; the edges of each
+// integer parameter's type and the body's constants from edgesFrom; and
+// the inputs that name another memory from contentsFrom
 // (docs/spec/94-assembler.md §9, "The inputs of a trap witness").
 //
 // The named input is the decision's model of its two terms, so it is a
@@ -12343,7 +12428,7 @@ func (lo *oakLowering) witnessBound(name string) *term {
 // before the next, where the loop witness has them parameter by
 // parameter: the budget here is a count of runs, and a count spent on
 // the first parameter's constants would leave the second its grid alone.
-func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[string]uint64) (inputs []map[string]uint64, gridFrom, edgesFrom int) {
+func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[string]uint64) (inputs []map[string]uint64, gridFrom, edgesFrom, contentsFrom int) {
 	grid := loopWitnessInputs(fn, sig)
 	if len(grid) != 0 && len(named) != 0 {
 		env := make(map[string]uint64, len(grid[0]))
@@ -12353,6 +12438,11 @@ func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[strin
 				value, carried = chosen, true
 			}
 			env[name] = value
+		}
+		for _, upper := range narrowUpperBits(fn, sig) {
+			if _, isNamed := named[upper]; isNamed {
+				carried = true // the bits alone may be what the obligation chose
+			}
 		}
 		if carried {
 			inputs = append(inputs, env)
@@ -12375,7 +12465,54 @@ func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[strin
 	for _, edge := range edges {
 		inputs = append(inputs, edge.env)
 	}
-	return inputs, gridFrom, edgesFrom
+	// Last the inputs that name a memory other than the fixed one
+	// (witnessContentInputs), as the loop witness runs them: a bound or
+	// an assert that turns on two spans being equal, or on a zero
+	// element, is taken one way on the fixed memory.
+	contentsFrom = len(inputs)
+	inputs = append(inputs, witnessContentInputs(grid)...)
+	// The register bits above a narrow argument (upperBitsName) are an
+	// input of the machine's side: left out, the machine's run is not
+	// concrete, its compare of the whole register does not decide, and a
+	// trap behind it is not seen. They are zero on every input but the
+	// named one, which carries the bits the refuted obligation chose.
+	for _, upper := range narrowUpperBits(fn, sig) {
+		for at, env := range inputs {
+			if _, bound := env[upper]; bound {
+				continue
+			}
+			env[upper] = 0
+			if chosen, isNamed := named[upper]; isNamed && at < gridFrom {
+				env[upper] = chosen
+			}
+		}
+	}
+	return inputs, gridFrom, edgesFrom, contentsFrom
+}
+
+// narrowUpperBits names the unspecified register bits of each narrow
+// scalar parameter, as executeBodyChunk declares them: AArch64 alone, an
+// integer below 32 bits that is not a Bool.
+func narrowUpperBits(fn *Function, sig *ast.FunctionStatement) []string {
+	if fn.Arch == ArchRV64 {
+		return nil
+	}
+	var names []string
+	for _, param := range sig.Parameters {
+		if param == nil || param.Name == nil || typeText(param.Type) == "Bool" {
+			continue
+		}
+		if comp, isComposite := fn.Composites[typeText(param.Type)]; isComposite && len(comp.Fields) > 0 {
+			continue
+		}
+		if _, _, isSpan := spanShape(param.Type); isSpan {
+			continue
+		}
+		if bits, _, ok := contractBits(param.Type); ok && bits < 32 {
+			names = append(names, upperBitsName(param.Name.Value))
+		}
+	}
+	return names
 }
 
 // trapWitnessBudget bounds the witness inputs the machine runs on,
@@ -12431,7 +12568,7 @@ func verifyChunkSingle(fn *Function, sig *ast.FunctionStatement, oakBody ast.Exp
 			exec != nil && exec.trap != nil && len(exec.loops) == 0 &&
 			((abstractAllPure && len(exec.appliedCallees) == 0) || result.counterexample != nil) {
 			if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, result.counterexample); found {
-				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}
+				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: the machine traps where Oak yields a value", fn.Name, describeWitness(sortedNames(env), env))}
 			}
 		}
 		// The system effects are decided last, over a body whose values,
@@ -12545,7 +12682,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 			return Verdict{}, false
 		}
 		if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, nil); found {
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}, true
+			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: the machine traps where Oak yields a value", fn.Name, describeWitness(sortedNames(env), env))}, true
 		}
 		return Verdict{}, false
 	}
@@ -12681,7 +12818,9 @@ func prepareLowering(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 	lowering := newLowering(sig)
 	lowering.arch = fn.Arch
 	lowering.records, lowering.adts = fn.Records, fn.ADTs
+	lowering.unitConstructions = true
 	lowering.checkedTypes = fn.CheckedTypes
+	lowering.applicationName = fn.ApplicationName
 	lowering.constants = fn.Constants
 	lowering.globals = fn.Globals
 	lowering.bindRecordSpans(fn, sig)
@@ -12918,7 +13057,7 @@ func (lo *oakLowering) recordSpanField(e *ast.IndexExpression) (t *term, width i
 	if !handled || !okPlace {
 		return nil, 0, handled, reason, false
 	}
-	entry := recordFieldTerm(place.span, place.index, place.leafName, place.width, lo.concrete != nil)
+	entry := recordFieldTerm(place.span, place.index, place.leafName, place.width, lo.concrete)
 	return lo.noteRead(place.memory, len(lo.writes[place.memory]), place.index, lo.spanReader.memoryAt(lo.writes[place.memory], place.index, entry)), place.width, true, "", true
 }
 
@@ -14222,6 +14361,9 @@ func describeEnv(names []string, env map[string]uint64) string {
 		}
 		if freshNaNParam(name) {
 			continue // an operation's NaN: the claim fails for every one
+		}
+		if name == witnessMemoryKey {
+			continue // the memory the spans hold: describeWitness says it
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", name, env[name]))
 	}

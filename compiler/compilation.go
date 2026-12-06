@@ -1070,6 +1070,20 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		for name, verdict := range asmVerdicts {
 			native.Verdicts[name] = verdict
 		}
+		// What the lane says of a function names the program's
+		// declarations as the program wrote them: a declaration the root
+		// gave up stands under an internal spelling (ast.GivenUpName).
+		for name, verdict := range native.Verdicts {
+			if spelled := ast.SourceSpelling(verdict.Message); spelled != verdict.Message {
+				verdict.Message = spelled
+				native.Verdicts[name] = verdict
+			}
+		}
+		for name, reason := range native.Fallbacks {
+			if spelled := ast.SourceSpelling(reason); spelled != reason {
+				native.Fallbacks[name] = spelled
+			}
+		}
 		model = &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
 		model.Diagnostics = append(model.Diagnostics, sourceCheck.diagnostics...)
 		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)

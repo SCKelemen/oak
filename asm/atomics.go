@@ -102,7 +102,7 @@ func (lo *oakLowering) atomicValue(place atomicPlace) *term {
 	case lo.zeroSpans[span]:
 		entry = constTerm(0, w)
 	case place.element != "" && lo.concrete != nil, lo.concrete != nil && index.kind == termConst:
-		entry = constTerm(elementValue(span, index.value, w), w)
+		entry = constTerm(witnessElement(lo.concrete, span, index.value, w), w)
 	case place.element != "":
 		entry = paramTerm(place.element, w)
 	case !lo.trapsTracked:

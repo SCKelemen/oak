@@ -455,3 +455,42 @@ main: (): i32 {
 		}
 	}
 }
+
+// A span of floats whose elements are NaN: no element equals itself, so
+// the first mismatch is at index 0, the spans are not equal and neither
+// is a suffix of the other. The library's units compare with the
+// machine's float compare and were right; the verifier's summary of a
+// call, though, gave the callee's span parameters a contract without
+// the element's floatness, so `left[i] == right[i]` in the callee was
+// read as equality of the bits. No witness memory held a NaN until one
+// had every element all ones (docs/spec/94-assembler.md §9, "The
+// contents of a witness's spans"); then a correct unit was a mismatch
+// and the native build of this program was refused.
+func TestStdlibFloatSlicesOfNaNBuildNatively(t *testing.T) {
+	requireArm64Host(t)
+	for _, typ := range []string{"f32", "f64"} {
+		source := sliceSearchPosition + fmt.Sprintf(`
+seed: %[1]s = 0.0
+
+main: (): i32 {
+  zero: %[1]s = seed
+  nan: %[1]s = zero / zero
+  a: [40]%[1]s
+  k: u32 = 0
+  while k < u32(40) {
+    a[k] = nan
+    k = k + u32(1)
+  }
+  s: [*]%[1]s = span(&a)
+  r: []%[1]s = view(s)
+  code: i32 = 0
+  nan == nan ? { code = code + i32(1) }
+  pos(slices.first_mismatch(r, r)) == u32(1) ? { code = code + i32(2) }
+  !slices.equal(r, r) ? { code = code + i32(4) }
+  !slices.has_suffix(r, r) ? { code = code + i32(8) }
+  code
+}
+`, typ)
+		checkOnEveryLane(t, "nan_"+typ, func() Compilation { return slicesPackage(t, source) }, 14, true)
+	}
+}
