@@ -62,6 +62,28 @@ func (em *emitter) collectTypes(program *ast.Program) {
 			em.records[name] = adt
 		}
 	}
+	// A record the root declares under a name it gives up stands under
+	// an internal spelling (ast.GivenUpName) and is written `len` in a
+	// Lean type (ident), and the type of a local is known by that
+	// spelling where a field of the local is assigned, where its zero
+	// value is made and where it is viewed: `p.b[i] = 99` with `p: len`
+	// was "len is not an extracted record", where the same program was
+	// extracted. Such a record is found by the name the program wrote
+	// as well. In the order of the declarations, so that two runs find
+	// the same record.
+	for _, name := range em.typeOrder {
+		adt, isRecord := em.records[name]
+		if !isRecord {
+			continue
+		}
+		if _, givenUp := ast.GivenUp(name); givenUp {
+			if spelled := ident(name); spelled != name {
+				if _, taken := em.records[spelled]; !taken {
+					em.records[spelled] = adt
+				}
+			}
+		}
+	}
 }
 
 // specializeADT substitutes an instantiation's argument atoms into the

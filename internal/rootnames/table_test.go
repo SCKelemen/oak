@@ -747,6 +747,14 @@ var left = []struct {
 		"a binding of a package under a builtin type's name, and the name as the type argument of a generic function or of a reinterpreting cast: one file reads the builtin type; in a package the bracket is renamed to the binding, which is no type",
 	},
 	{
+		regexp.MustCompile(`^package-own-text/(bf16|Bool|f16|f32|f64|f8e4m3|f8e5m2|i16|i32|i64|i8|rune|u16|u32|u64|u8)/binding/the-package-itself/the-element-of-an-owned-buffer$`),
+		"the same binding, and the name as the element's type of a buffer the program owns, `c.own[u8](p, n)`: one file reads the builtin type; in a package the bracket is renamed to the binding, which is no type",
+	},
+	{
+		regexp.MustCompile(`^package-own-text/(bf16|Bool|f16|f32|f64|f8e4m3|f8e5m2|i16|i32|i64|i8|int|ptr|rune|string|u128|u16|u32|u64|u8|uint|uptr)/binding/the-package-itself/the-element-of-a-borrowed-(view|span)$`),
+		"the same for a view and a span the program borrows, `c.borrow[u8](p, n)` and `c.borrow_mut[u8](p, n)`; under a name whose builtin type no buffer carries both are refused, in other words",
+	},
+	{
 		regexp.MustCompile(`^package-own-text/[A-Za-z0-9]+/(another-type|refinement-above|struct|sum)/the-package-itself/a-subscript$`),
 		"a type of a package under a builtin type's name, and the name as a subscript: one file reads the declaration, which is no value; in a package the bracket keeps the builtin's spelling and is an undefined name. Refused in both, in other words",
 	},

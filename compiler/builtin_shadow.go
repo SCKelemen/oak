@@ -182,13 +182,32 @@ func (r *rootReading) noteGivenUp(stmt ast.Statement) {
 		// refinement has no instance without its arguments
 		// (docs/spec/20-types.md section 12.1): a call of its name
 		// without a bracket constructs nothing and is the builtin's,
-		// `u8(7)` beside `u8[K: u32]: type = u32 where value < K`.
-		if decl.Refinement != nil && len(decl.TypeParams) == 0 {
+		// `u8(7)` beside `u8[K: u32]: type = u32 where value < K`. So
+		// is a call beside a refinement written over its own name
+		// (refinesItsOwnName), which one file refuses where it stands.
+		if decl.Refinement != nil && len(decl.TypeParams) == 0 && !refinesItsOwnName(decl, name) {
 			r.refinements[name] = true
 		}
 		return
 	}
 	r.values[name] = true
+}
+
+// refinesItsOwnName reports a refinement whose base is written as the
+// declaration's own name, `u8: type = u8 where value >= u8(1)`. One file
+// refuses the declaration as a type that holds itself (OAK-T0902), and
+// nothing is constructed under the name: a call of it is the builtin's
+// conversion there, as beside any type that is no refinement, and is
+// told nothing more. Read as the declaration's construction, each call
+// of the name was an undefined name after the declaration's refusal, and
+// the predicate of `u8: type = u8 where value + u8(1)` lost what one
+// file says of it, that it is no Bool (OAK-T0602).
+func refinesItsOwnName(decl *ast.ADTType, name string) bool {
+	if decl == nil || len(decl.Variants) != 1 || decl.Variants[0] == nil {
+		return false
+	}
+	base, isName := decl.Variants[0].Payload.(*ast.Identifier)
+	return isName && base != nil && base.Value == name
 }
 
 // gaveUp reports a name the root gave up.
@@ -245,8 +264,16 @@ func (r *rootReading) read(file *ast.Program, alone, bracketed, called map[*ast.
 		if names == nil || !node.CanAddr() {
 			return
 		}
+		// The declaration's own name is the declaration, whatever its
+		// parameters are called: `u8[u8, B]: type = | Hold: u8 | Other: B`
+		// declares a type `u8` whose first parameter is spelled like it.
+		// Kept as the parameter, the declaration stood under the name the
+		// program wrote while every use of it took the name the root
+		// gives up, and the program one file accepts was refused
+		// ("unknown type u8").
+		declared, _ := node.FieldByName("Name").Interface().(*ast.Identifier)
 		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-			if !label && names[id.Value] {
+			if !label && names[id.Value] && id != declared {
 				r.parameters[id] = true
 			}
 		}}).walk(node.Addr(), false)

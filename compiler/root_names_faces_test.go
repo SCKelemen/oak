@@ -237,6 +237,57 @@ func TestTheRootIsRefusedForItsOwnDeclarationAsItWas(t *testing.T) {
 	}
 }
 
+// A refinement written over the builtin type of its own name is refused
+// where it stands (OAK-T0902), and nothing is constructed under the
+// name: a call of it is the builtin's conversion, as beside any type
+// that is no refinement, and one file is told of the declaration and of
+// nothing more. Read as the construction of the refused declaration,
+// each call was an undefined name (OAK-T1001), and the predicate of the
+// second program lost what one file says of it (OAK-T0602).
+var rootNamesOverItself = []struct {
+	name, source string
+	codes        []string
+}{
+	{"a call of the name in the predicate and in a function", "u8: type = u8 where value >= u8(1)\n\nkeep: (x: u8): u8 = u8(x)\n\nmain: (): i32 = 42\n", []string{"OAK-T0902"}},
+	{"a predicate that is no Bool", "u8: type = u8 where value + u8(1)\n\nmain: (): i32 = 0\n", []string{"OAK-T0902", "OAK-T0602"}},
+}
+
+// TestACallBesideARefinementOverItsOwnNameIsTheBuiltins holds each
+// program, as a module and as a source compiled without the loader, to
+// the codes one file is refused with, each once and no other.
+func TestACallBesideARefinementOverItsOwnNameIsTheBuiltins(t *testing.T) {
+	for _, program := range rootNamesOverItself {
+		program := program
+		t.Run(strings.ReplaceAll(program.name, " ", "_"), func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + program.source} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for form, compilation := range map[string]compiler.Compilation{
+				"a module":       compiler.New().WithPackageDir(dir),
+				"a source alone": compiler.New().WithSource("main.oak", program.source),
+			} {
+				_, err := compilation.WithCodegenChecks().SemanticModel().Get()
+				var refused *compiler.DiagnosticError
+				if !errors.As(err, &refused) {
+					t.Fatalf("%s: not refused with diagnostics: %v", form, err)
+				}
+				var codes []string
+				for _, d := range refused.Diagnostics {
+					if d.Severity == diagnostic.SeverityError {
+						codes = append(codes, d.Code)
+					}
+				}
+				if strings.Join(codes, " ") != strings.Join(program.codes, " ") {
+					t.Errorf("%s: refused with %s, and one file is refused with %s\n%v", form, strings.Join(codes, " "), strings.Join(program.codes, " "), err)
+				}
+			}
+		})
+	}
+}
+
 // A declaration the root gave up stands under a spelling of the
 // compiler's (ast.GivenUpName), and no text the compiler hands a user
 // holds it: the emitted C and its header, the Lean extraction, the API
@@ -416,6 +467,54 @@ func TestAGivenUpNameIsPrintedAsTheProgramWroteIt(t *testing.T) {
 						continue
 					}
 					holds(what, text)
+				}
+			}
+		})
+	}
+}
+
+// The extraction for the proof assistant keeps a program's records
+// under the names the tree has, and finds one by the spelling a type of
+// the extraction has for it where a field of a local is assigned, where
+// a field of a parameter is, and where the zero value of a local is
+// made. A record the root declares under a name it gives up stands
+// under an internal spelling (ast.GivenUpName), and was "len is not an
+// extracted record" there, where the same program is extracted. %N is
+// the record's name.
+var rootNamesExtracted = []struct {
+	name, source string
+}{
+	{"a field of a local declared without a value is assigned", "%N: type = struct { a: [4]u8, b: [4]u8 }\n\nminus: (k: i32): i32 = k - 2\n\npub run: (): u32 {\n  p: %N\n  i: i32 = minus(3)\n  i < 4 ? { p.b[i] = 42 } | {}\n  u32(p.b[1])\n}\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a field of a parameter is assigned in a loop", "%N: type = struct {\n  a: u64\n  tag: u8\n}\n\nbump: (w: %N, k: u64, n: u32) -> %N {\n  i: u32 = u32(0)\n  while i < n {\n    w.a = w.a + k\n    w.tag = w.tag + u8(1)\n    i = i + u32(1)\n  }\n  w\n}\n\npub run: (): u32 {\n  w: %N = bump(%N { a: u64(1), tag: u8(39) }, u64(10), u32(3))\n  u32(w.tag)\n}\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a field of an element of a span is assigned", "%N: type = struct { a: u8, b: u32 }\n\npub run: (): u32 {\n  storage: [2]%N\n  s: [*]%N = span(&storage)\n  s[1] = %N { a: 9, b: 9 }\n  s[1].a = u8(1)\n  s[1].b = u32(41)\n  y: %N = s[1]\n  u32(y.a) + y.b\n}\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+}
+
+// TestARecordTheRootGaveUpIsExtractedAsItWas holds each program under
+// the name of a builtin that is called and under a layout query's to the
+// same program under a name of its own: where the one is extracted the
+// other is, with no internal spelling in the text.
+func TestARecordTheRootGaveUpIsExtractedAsItWas(t *testing.T) {
+	internal := ast.GivenUpName("")
+	for _, program := range rootNamesExtracted {
+		program := program
+		t.Run(strings.ReplaceAll(program.name, " ", "_"), func(t *testing.T) {
+			extract := func(name string) (string, error) {
+				return compiler.New().WithSource("main.oak", strings.ReplaceAll(program.source, "%N", name)).WithCodegenChecks().EmitLean("Probe").Get()
+			}
+			if _, err := extract(rootnames.OwnName); err != nil {
+				t.Fatalf("under a name of its own the program is not extracted, and the face holds nothing\n%v", err)
+			}
+			for _, name := range []string{"len", "size_of", "assert"} {
+				text, err := extract(name)
+				if err != nil {
+					t.Errorf("under %s the program is not extracted: %v", name, err)
+					continue
+				}
+				if strings.Contains(text, internal) {
+					t.Errorf("under %s the extraction holds the internal spelling %s", name, internal)
+				}
+				if !strings.Contains(text, "structure "+name) {
+					t.Errorf("under %s the extraction declares no structure of the name", name)
 				}
 			}
 		})

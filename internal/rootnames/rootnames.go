@@ -285,6 +285,10 @@ type use struct {
 // same gives 42 for a payload of 42.
 const same = "same: (a: %P): u32 = a == 42 ? 42 | 1\n"
 
+// foreign declares the two functions of the C library that a text which
+// owns or borrows runtime memory calls (docs/spec/92-ffi.md section 2.7).
+const foreign = "c_malloc: (n: c.Size): c.Ptr effects { Memory.Allocate } = c.extern(\"malloc\")\nc_free: (p: c.Ptr): () effects { Memory.Allocate } = c.extern(\"free\")\n"
+
 // builtinUses are what a package writes with a builtin type's name. The
 // first five mean the builtin where the package declares nothing under
 // the name. The last four can only name a declaration, a type's or a
@@ -306,6 +310,17 @@ var builtinUses = []use{
 	{name: "in-a-type-application", literal: true, own: true, text: "Box[T]: type = struct { held: T }\nmake: (x: %N): Box[%N] = Box { held: x }\n" + block("pub run: (): u32", "b := make(%L)", "b.held == %L ? 42 | 1")},
 	{name: "a-scalar-view", literal: true, own: true, text: "Row: type = struct { a: %N, b: %N }\n" + block("pub run: (): u32", "cache: [2]Row = [Row { a: %L, b: %L }, Row { a: %L, b: %L }]", "flat: []%N = view_as[%N](view(&cache))", "len(flat) == 4 ? 42 | 1")},
 	{name: "a-subscript", own: true, text: block("pub run: (): u32", "xs: [8]u32 = [1, 1, 1, 1, 1, 1, 1, 42]", "xs[%N]")},
+	// The bracket of `c.own`, `c.borrow` and `c.borrow_mut` holds the
+	// element's type. To the syntax it is a bracket after an expression,
+	// as a subscript is, and beside a declaration of the root under the
+	// name the element was the declaration: `c.own[u8](p, n)` beside a
+	// record `u8` was refused, where one file owns a buffer of bytes.
+	//
+	// The texts write no call of a builtin type's name: under `u32` such
+	// a call would be the row's own subject.
+	{name: "the-element-of-an-owned-buffer", own: true, text: foreign + block("pub run: (): u32", "count: u32 = 2", "p: c.Ptr = c_malloc(c.Size(count))", "unsafe {\n    b: Buffer[%N] = c.own[%N](p, count)\n    c_free(c.disown(b))\n  }", "42")},
+	{name: "the-element-of-a-borrowed-view", own: true, text: foreign + block("pub run: (): u32", "count: u32 = 2", "p: c.Ptr = c_malloc(c.Size(count))", "n: u32 = 0", "unsafe {\n    v: []%N = c.borrow[%N](p, count)\n    n = len(v)\n    c_free(p)\n  }", "n + 40")},
+	{name: "the-element-of-a-borrowed-span", own: true, text: foreign + block("pub run: (): u32", "count: u32 = 2", "p: c.Ptr = c_malloc(c.Size(count))", "n: u32 = 0", "unsafe {\n    v: [*]%N = c.borrow_mut[%N](p, count)\n    n = len(v)\n    c_free(p)\n  }", "n + 40")},
 }
 
 // genericRecord is a generic record, which the text that declares it
@@ -354,11 +369,13 @@ func (u use) write(name string, b builtin) string {
 func (u use) meansTheDeclaration(d declaration, name string) bool {
 	switch u.name {
 	case "in-a-signature", "a-locals-type", "size-of", "in-an-array-type", "in-a-function-type", "in-a-type-application",
-		"a-type-argument", "a-scalar-view":
+		"a-type-argument", "a-scalar-view",
+		"the-element-of-an-owned-buffer", "the-element-of-a-borrowed-view", "the-element-of-a-borrowed-span":
 		// A single bracket after an expression is a type argument and a
 		// subscript alike, and the checker tells them apart by what
-		// stands before it: after a generic function, a layout query and
-		// a reinterpreting cast the name is the builtin type, beside a
+		// stands before it: after a generic function, a layout query, a
+		// reinterpreting cast and the three forms of the C library that
+		// take an element's type, the name is the builtin type, beside a
 		// value of the name too. After a value that has elements it is
 		// the declaration (the use below).
 		return false
@@ -1001,6 +1018,23 @@ func overARegion(name string) string {
 // (partsFor), which is never the declaration's own name.
 var regionRecord = declaration{kind: "generic-record-over-a-region", text: "%N[R]: type = struct { data: View[u8, R], pos: %P }"}
 
+// composedRecord is a record composed of two shapes
+// (docs/spec/40-records.md section 10): a constraint a generic function
+// takes, which the C emitter writes as a sum type of one variant. The
+// variant has no label of its own and shares the declaration's
+// identifier, and the two C names made of it were written from the
+// internal spelling (`oak_len_tag_0own_len`).
+var composedRecord = declaration{kind: "composed-record", text: "Labeled: type = { label: u32 }\nAged: type = { age: u32 }\n%N: type = Labeled & Aged"}
+
+// constrainedBy is a text whose generic function takes every record with
+// the members of the composed record own, called with a struct that has
+// them.
+func constrainedBy(own string) string {
+	return "Stored: type = struct { label: u32, age: u32 }\n" +
+		"age_of[T: " + own + "]: (record: T): u32 = record.age + record.label\n" +
+		block("pub run: (): u32", "stored: Stored = Stored { label: 12, age: 30 }", "age_of(stored)") + "\n"
+}
+
 // composedRows are the rows of ComposedName.
 func composedRows() []Row {
 	var rows []Row
@@ -1049,6 +1083,12 @@ func composedRows() []Row {
 		add(name, sum, "in-the-text-a-formatter-writes", func(own string) map[string]string {
 			return withLibrary(sum.declare(own, made), formatted(own, own+".Left(42)", "Left("))
 		}, []string{"oak___derive_format_" + name})
+		// A composed record's one variant has the type's name: the member
+		// of the tag's enumeration ends in it (the type's own C name
+		// carries a mark where C has the name for something else, `assert`).
+		add(name, composedRecord, "a-constraint-of-a-generic-function", func(own string) map[string]string {
+			return ownText(composedRecord.declare(own, made), constrainedBy(own))
+		}, []string{"_tag_" + name + "\n"})
 	}
 	// A type under a builtin type's name: the argument is inferred, and
 	// the generic record's own name is the declaration.
@@ -1486,6 +1526,19 @@ func labelRows() []Row {
 				own(name, d, "a-type-parameter-under-a-record-in-a-payload", strings.ReplaceAll(ambiguous, "%D", name), strings.ReplaceAll(ambiguous, "%D", OwnName))
 			}
 		}
+	}
+	// A generic type whose parameter is spelled like the type itself,
+	// `u8[u8, B]: type = Hold: u8 | Other: B`: the declaration's name is
+	// the declaration, and every other identifier of the spelling inside
+	// it is the parameter. Read with the parameter's uses, the name kept
+	// the spelling the program wrote while every use of the type took
+	// the name the root gives up, and the program one file accepts was
+	// refused ("unknown type u8").
+	namedLikeItsParameter := declaration{kind: "generic-sum-with-a-parameter-of-its-name", text: "%N[%N, B]: type = Hold: %N | Other: B"}
+	applied := "read: (r: %D[u16, i64]): u16 = r ?\n  | .Hold(s) => s\n  | .Other(o) => u16(0)\n" +
+		block("pub run: (): u32", "r: %D[u16, i64] = .Hold(300)", "u32(read(r)) == 300 ? 42 | 1") + "\n"
+	for _, name := range append(BuiltinNames(), CalledBuiltinNames()...) {
+		own(name, namedLikeItsParameter, "applied-at-two-types", strings.ReplaceAll(applied, "%D", name), strings.ReplaceAll(applied, "%D", OwnName))
 	}
 	// The declaration's own name after a dot, `%D.%D(42)`, is the variant
 	// of a type that is another type (ownVariant; the rows of Rows). The
