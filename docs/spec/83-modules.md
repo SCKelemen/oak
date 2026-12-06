@@ -1257,8 +1257,12 @@ guard and effects, `data` in
 `when data.level < 9 then { data.level = to }`, which the protocol's
 lowering binds in the functions it writes (`112-protocols.md`); beside a
 member `data` of the root it had stepped aside, and such a root refused
-every protocol with data of every package it imports. So does the name
-of a builtin type or a
+every protocol with data of every package it imports; given the name of
+a member `data` of its own package, a guard read that member. One file
+refuses a protocol with data beside a declaration under `data`, `state`
+or `step`, the parameters of the functions the lowering writes
+(`OAK-T1003`); a package does not yet, and reads the protocol's data. So
+does the name of a builtin type or a
 compiler-known library, which means the language's in every package, and
 the name of a floating-point intrinsic; where the root declares a
 function or a binding under one of the last two, the root gives it up.
