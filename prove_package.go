@@ -34,12 +34,14 @@ func loadProofPackage(dir string) (proofPackage, error) {
 	if err != nil {
 		return proofPackage{}, err
 	}
-	if len(pkg.TestFiles) == 0 {
-		return proofPackage{dir: dir, comp: compiler.New().WithPackageDir(dir)}, nil
-	}
-	comp, err := pkg.Compilation()
+	// The program is the package's own to name (testrunner.Package.
+	// ProofCompilation): `oak protocol` reads the same one.
+	comp, err := pkg.ProofCompilation()
 	if err != nil {
 		return proofPackage{}, err
+	}
+	if len(pkg.TestFiles) == 0 {
+		return proofPackage{dir: dir, comp: comp}, nil
 	}
 	theorems := map[string]bool{}
 	for _, theorem := range pkg.Theorems {
@@ -66,6 +68,12 @@ func (p proofPackage) witnesses(comp compiler.Compilation, results []prove.Resul
 		}
 		decided++
 		name := r.Name
+		// The end of the row's name is read here, and not the origin of
+		// its declaration, and no row is taken for another by it: a test
+		// file's theorem is the root's, whose name holds no separator, so
+		// a row that ends as an obligation does and is none, a theorem
+		// `step` of another package (`<path>__step`), is declared by no
+		// test file of this one under either name.
 		if invariant, generated := prove.IsObligation(name); generated {
 			name = invariant
 		}
