@@ -1,0 +1,26 @@
+// The twin of d109-handle-consumed-by-a-method-in-a-field-below-a-guard:
+// the same program without the guard clause, so that no statement is
+// copied. It was refused before the repair and is after it (OAK-B0111).
+// finding: library-language-requests-2026-11 D109
+// roadmap: A8
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/readers-of-the-ordered-node/method-consumes-a-handle-in-a-field-twin-without-the-guard.oak
+// frontend: reject OAK-B0111
+Handle: type = Open: u32 | Closed
+Seen: type = struct { shut: u32, n: u32 }
+
+fn (h: Handle) peek(): u32 = u32(41)
+fn (h: Handle) close(): u32 = u32(1)
+
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  look: Open -> Open via Handle.peek(borrowed receiver)
+  shut: Open -> Closed via Handle.close(consumed receiver)
+}
+
+f: (c: Bool, h: Handle): u32 {
+  s: Seen = Seen{ shut: h.close(), n: u32(0) }
+  s.shut + h.peek()
+}
+
+main: (): i32 = i32_bits_u32(f(false, .Open(u32(7))))

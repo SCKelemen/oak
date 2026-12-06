@@ -3858,3 +3858,180 @@ block adds 1. Whether a deferred statement names what its names mean
 where it runs, wherever that is, or what they mean in the block it was
 written in, is open; `compiler/moved_names_test.go` holds the lanes to
 what they do.
+
+## 17a. A field of a record literal is one node
+
+A record literal holds the value of each field in two views
+(`ast.RecordLiteral`): `FieldOrder`, the fields in the order they were
+written, each with what its declaration carries beside the value (a tag, an
+alignment, a manifest type), and `Fields`, the map a lookup by name reads.
+The parser gives both views the node it parsed (`AddField`). The same node
+is a record value, `Slot{ x: 1, y: 2 }`, and the shape of a record type,
+`struct { x: u32, y: u32 }`, where a field's value is its type.
+
+The stages do not all read one view:
+
+| It reads | Who |
+| --- | --- |
+| the node the map holds | the checker, for the value of each field of a literal and for the check of each field of a declared record; the interpreter; the lowering, which builds from it the literal a backend is handed; the copy of a generic function that is an instance; the native lane |
+| the node the order holds | the checker, for the type a declared record is and for its analyses behind the typing (constant initializers, resource flow, value types, recursive types); the borrow checker; the effect and discipline analyses; the layout model; the C lane and the Lean extraction, which read a value in the literal the lowering built and a record type in its declaration, which the lowering does not rebuild; the language server; a literal's printed form |
+
+**The rule.** The two views hold one node for the value of a field. A tree
+in which they hold two is not a program any more: a stage that changes one
+node leaves the other, and a stage that reads the node the checker did not
+type reads syntax that carries nothing the checker found, neither a type
+nor the binding of a call nor the instance of a generic function.
+
+Both had happened. A copy of syntax copied the two views apart, and a walk
+that puts another value in a place visited the map's place and the ordered
+place apart and made a replacement for each. These programs showed what
+the stages behind then read:
+
+- A function declared in a body under a builtin's name (§17, `83-modules.md`
+  §3.4) was renamed in the node the order holds, in a statement the
+  lowering of a return had copied; the checker read the other, and every
+  lane built the call of the builtin.
+- The lowering gave a binding of a match's arm its own spelling in the node
+  the order holds, in a callee copied for a capturing literal, and built
+  the literal from the node the map holds: every lane read a zero, and both
+  decision procedures of `oak prove` decided the theorem the built program
+  contradicts.
+- The borrow checker read a view in the node the order holds, which had no
+  type, as no borrow, and `oak vet` accepted a read of an array after its
+  block had ended (`OAK-B0109` without the copy). With no copy at all it
+  accepted a block whose value borrows the block's array through a variant
+  written with its type, which a walk had replaced once for each view.
+- The resource analysis read a literal of a typestate-indexed resource in
+  the node the order holds, which had no type, as no construction, and
+  `oak vet` accepted a handle in a state no transition had entered
+  (`OAK-B0121` without the copy, `112-protocols.md` §5a). It read a
+  method call there, whose receiver had no type, as no transition, and
+  `oak vet` accepted a handle used after the method had consumed it
+  (`OAK-B0111` without the copy).
+- The effect analysis read a call of the `c` library in the node the
+  checker had not marked as a call through a value, and refused a
+  function that forbids an effect for a call that performs none
+  (`OAK-E0103`; accepted without the copy).
+- A derive replaced the subject of a refinement in the node the order holds
+  alone, and the checker refused the program for a name that still stood in
+  the map's node.
+- The projection of a protocol copied a line's effect into the function
+  that steps the machine and into its static form. No lane read the node
+  the checker had not read, and the program ran; the census of the index
+  expressions of a checked program found it, unread.
+
+What keeps the rule:
+
+| What makes or changes a field | How it keeps one node |
+| --- | --- |
+| The parser | `AddField` gives both views the node. |
+| A copy of syntax: the parser's, for the statements the lowering of a return or a deferred statement copies (`parser/defer.go`), and the compiler's, for a helper a build expands, a callee copied for a capturing literal, a protocol's data and effects, the public surface and the tree a second checker is held to (`compiler/syntax_walk.go`) | The copy's two views take one copy of the value: of the node the map holds where the map has the field. |
+| A walk that puts another value in a place, by a callback (`transformSyntax`, `syntaxVisitor.walk`, `rewriteValue`, the source inliner's substitution) | It is at a field's value once (below), and the view it did not go through takes the node that stands in the one it did: the ordered place takes the map's node where the walk goes through the map, and the map takes the ordered node where it goes through the order. |
+| A walk that reaches the fields in their written order alone and replaces one (`substituteValue`, the derives of a test) | It gives the map the node it put in the order. |
+| A pass that writes a field by name (the lowering of a return, the source inliner's hoisting, the instance of a derived type, the erasure of regions, the instance of a generic refinement, the lowering, the C backend's sequencing) | It writes both views with one node. |
+
+**The check.** `ast.RecordLiteral.SplitFields` returns the fields of a
+literal whose two views differ. A test reads the tree at each point where
+one stage has finished writing it and the next begins to read
+(`compiler/stages.go`: the parsed tree, each projection and rewrite before
+the checker, the source inliner, the checked tree, the rewrites after
+specialization, the lowered tree, the tree the C backend emitted, and the
+three copies a stage makes for itself) and fails for a field held as two
+nodes with the program, the stage and the field
+(`compiler/record_fields_test.go`): a sample of the tree's programs by
+default, and every directory and file of the repository, as `oak vet` and
+as a build, with `OAK_RECORD_FIELDS=1`. The rule is held by that test and
+not by the type of the node, so a new pass that copies syntax or replaces
+a place by a walk of its own has to keep it, and the test names the stage
+where one does not.
+
+**A walk is at a field's value once.** A walk by reflection goes through
+the fields of a node as the node declares them, so through `Fields` and
+then through `FieldOrder`: it was at the value of a field twice, at a
+value nested in it four times, and at one nested `n` deep `2^n` times.
+`oak vet` of a ten-line program whose one literal is nested 24 deep took
+225 seconds. And a walk that counts counted twice: a capturing literal
+bound to a local and passed once as an argument is the literal at that
+call (`60-effects-allocation.md` §11), the pass that moves it there counts
+the local's mentions, and a call in the value of a field was two
+mentions, so the literal stayed bound and the program was refused
+(`OAK-T0401`) where the same call bound to a local first was built.
+
+A walk asks one of two questions at a record literal (`ast/record_places.go`),
+by how it reads a map:
+
+| The walk reads a map | Where it is at a field's value | What it asks |
+| --- | --- | --- |
+| in the order of its keys, the same from run to run (`transformSyntax`, `syntaxVisitor.walk`, the placing of tokens, the walk of a simulation, the spelling of checked types) | in the map, in the order it was first there before, which is by the fields' names; of each entry of the written order it goes through everything but the value the map holds | `ast.OrderedPlaces` |
+| in Go's own order, another from run to run (every other walk: the shared read-only walk of the compiler, the walk of static claims, the stamps of a context and of generated syntax, the renames, the readers of a program in the checker and the C backend, `rewriteValue`, the source inliner's substitution) | in the written order, which is the visit that was the same from run to run; the map is left out where it holds nothing the order does not | `ast.MapRepeatsOrder` |
+
+**What a compilation says and writes is a function of its source.** Go
+starts the iteration of a map at a place it draws, so a walk that read a
+literal's map in Go's order was first at the literal's fields in an order
+that was another on every run, and what it did at its first visit it did
+in that order. One compiler, run again on one program, printed other
+lines and wrote other C:
+
+- The instances of a generic refinement were made in the order a walk
+  first met their applications. With a record of six fields, each an
+  instance of a generic record that hands its parameter to the
+  refinement, `oak vet` listed the six instances in six orders in twenty
+  runs, and the emitted C held their declarations in the same six orders.
+- Six refused claims (`static_assert`), one in each field of a literal,
+  were said in six orders.
+- The refusal of a function that forbids effects for a call through a
+  function value named the first such call the analysis met: one of six
+  names, by the run.
+
+A walk that reads a map in Go's order goes through the written order
+alone, so each of these is as written on every run. A test compiles the
+three programs twelve times in one process and once in each of six
+processes and holds every compilation to one text
+(`TestTheOutputIsAFunctionOfTheSource`), and a second compiles the
+programs of the tree three times each
+(`TestEveryProgramIsCompiledTheSameEachTime`: a sample by default, every
+directory and file with `OAK_RUN_TO_RUN=1`).
+
+A literal that holds two nodes for a field, or a field in one view alone,
+is walked through both views as before, so nothing a view holds is left
+out. The order of a walk's first visit is kept on purpose: two refusals
+of one literal are said by the names of their fields and not as the
+fields are written, before this rule and after it
+(`TestTwoRefusalsOfOneLiteralComeByTheFieldsNames`); whether a walk should
+be at the fields as written is not settled.
+
+The walks are a closed list, read off the source of the module
+(`TestEveryWalkByReflectionIsAtARecordFieldOnce`): every function that
+switches on the kind of a reflected value with a case for a map and one
+for a struct asks one of the two questions or is listed with the reason
+it does not: the discipline's walk reads a literal's values itself, once
+and as written, and the check of sealed constructions keeps a table of
+what it has visited. Each walk of the compiler, the checker, the
+discipline and the C backend is also run on a literal nested forty deep,
+where a walk through both views does not end, and each walk with a
+callback is handed a value nested seventeen deep once.
+
+**What the rule does not reach.**
+
+- The native lane copies the bodies it expands, unrolls and vectorizes
+  with a copier of its own (`nativegen/inline.go`), which copies the two
+  views apart, and its substitution of a parameter cannot write the map's
+  place. The lane reads the node the map holds. Its copies are its own and
+  no other stage reads them.
+- Three other children are held twice, each by a slice or a pointer that
+  every walk goes through, so no walk can change one and miss the other:
+  a parameter's name of a function literal (`FunctionLiteral.Arguments` and
+  `Parameters`), the name of a record type, of a composition and of an
+  alias, which is the name of its one variant (`ADTType`), and what the
+  lowering of a return records about a captured field
+  (`VariableDeclaration.ReturnField`). A copy without a table of copies
+  makes two nodes of each. They are not held to a rule.
+- Three walks are not held to one visit. The count that bounds what the
+  lowering of a return may copy (`parser/return_paths.go`) counts a field
+  in both views, as it did when each was copied, so that the conditionals
+  that are joined are the ones that were. The prover's walk
+  (`prove/prove.go`) and the native lane's (`nativegen/inline.go`,
+  `nativegen/liveness.go`) go through both views; they are listed for
+  their owners.
+- Whether the map is to stay, where a view that holds no node could
+  neither differ nor be walked, is not settled.

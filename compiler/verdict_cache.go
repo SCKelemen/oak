@@ -710,6 +710,12 @@ func checkedTypeSpelling(types *typechecker.TypeEnvironment, node ast.Node) stri
 			walk(v.Elem())
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
+				if places, ordered := ast.OrderedPlaces(v, i); ordered {
+					for place := range places {
+						walk(place)
+					}
+					continue
+				}
 				if v.Type().Field(i).IsExported() {
 					walk(v.Field(i))
 				}

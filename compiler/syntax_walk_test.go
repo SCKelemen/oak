@@ -16,6 +16,9 @@ import (
 
 // The uncached traversal is an independent compatibility oracle for the field
 // plan. In particular, unexported fields and arrays retain their old behavior.
+// Like the walk it is at the value of a record literal's field once, through
+// the written order, where the literal's map holds nothing else
+// (ast.MapRepeatsOrder): the oracle went through both views when the walk did.
 func walkSyntaxUncached(v reflect.Value, visit func(any) bool) {
 	switch v.Kind() {
 	case reflect.Interface, reflect.Pointer:
@@ -28,7 +31,7 @@ func walkSyntaxUncached(v reflect.Value, visit func(any) bool) {
 		walkSyntaxUncached(v.Elem(), visit)
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
+			if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 				walkSyntaxUncached(v.Field(i), visit)
 			}
 		}
@@ -101,8 +104,9 @@ func TestWalkSyntaxRealTrees(t *testing.T) {
 				walk(reflect.ValueOf(tree), func(node any) bool { out[node]++; return true })
 				return out
 			}
-			// Map fields intentionally keep Go's unspecified order; compare pointer
-			// occurrence counts over the actual parsed trees, not map iteration order.
+			// A map the walk still goes through is read in Go's order, which is
+			// not specified: compare pointer occurrence counts over the actual
+			// parsed trees, not the order of the visits.
 			if got, want := count(walkSyntax), count(walkSyntaxUncached); !reflect.DeepEqual(got, want) {
 				t.Fatal("pointer visits differ from uncached traversal")
 			}
@@ -234,7 +238,10 @@ func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) 
 		r := cloned.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.RecordLiteral)
 		first := r.Fields["value"].(*ast.InvocationExpression)
 		ordered := r.FieldOrder[0].Value.(*ast.InvocationExpression)
-		if first == call || first.Function == call.Function || (first == ordered) != graph {
+		// The copy holds the field's value once, with a table of copies
+		// and without one (record_fields.go): the copy without a table
+		// made a node for each of the literal's two views.
+		if first == call || first.Function == call.Function || first != ordered {
 			t.Fatalf("graph=%t: incorrect identity for a shared call", graph)
 		}
 		if graph && copies[call].Interface() != first {

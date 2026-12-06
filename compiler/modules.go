@@ -2783,6 +2783,9 @@ func stampSemanticContext(value reflect.Value, context string) {
 			return
 		}
 		for _, i := range tokenFields(value.Type()) {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)
@@ -3412,6 +3415,12 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 			// realization resolves to the package's internal name like any
 			// other reference.
 			sv.tag(v.FieldByName("Realization").Addr().Interface().(*string), nil)
+		}
+		// A replacement of a record literal's field is made once, and
+		// stands in both views (compiler/record_fields.go).
+		if literal, isLiteral := recordLiteralAt(v); isLiteral {
+			sv.walkRecordLiteral(literal, v, label)
+			return
 		}
 		for _, vf := range visitorFields(t) {
 			slotLabel := label || vf.alwaysLabel

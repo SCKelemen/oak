@@ -1,0 +1,21 @@
+// The twin of d109-record-over-a-blocks-array-below-a-guard: the same
+// program without the guard clause, so that no statement is copied. It
+// was refused before the repair and is after it (OAK-B0109).
+// finding: library-language-requests-2026-11 D109
+// roadmap: A7
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/borrow-reads-the-ordered-node/cursor-over-a-blocks-local-twin-without-the-return.oak
+// frontend: reject OAK-B0109
+Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+
+read: (c: Bool): u8 {
+  x: u8 = (true ? {
+    a: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+    Cursor { data: view(&a), pos: 0 }
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    Cursor { data: view(&b), pos: 0 }
+  }).data[1]
+  x
+}
+
+main: (): i32 = i32(read(false))

@@ -504,6 +504,9 @@ func eraseRegionsInDeclarations(value reflect.Value, regions map[string]bool, re
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				eraseRegionsInDeclarations(field, regions, records)

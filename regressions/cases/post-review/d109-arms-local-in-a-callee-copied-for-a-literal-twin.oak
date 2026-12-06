@@ -1,0 +1,29 @@
+// The twin of d109-arms-local-in-a-callee-copied-for-a-literal: the
+// argument is a function of the package, so the callee is not copied. It
+// returned 42 before the repair and does after it.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A2, A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/lowering-arm-binder/arm-local-named-like-the-target-twin-no-capture.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided adds_two
+Opt: type = None | Some: u32
+Slot: type = struct { x: u32, y: u32 }
+
+apply: (g: (u32) -> u32, o: Opt): u32 {
+  v: u32 = o ? | .Some(x) => {
+    v: u32 = g(x)
+    Slot{ x: v, y: u32(0) }.x
+  } | .None => u32(0)
+  v
+}
+
+add2: (w: u32): u32 = w + u32(2)
+
+f: (o: Opt): u32 = apply(add2, o)
+
+adds_two: theorem () { f(.Some(u32(40))) == u32(42) }
+
+main: (): i32 = f(.Some(u32(40))) == u32(42) ? 42 | 7

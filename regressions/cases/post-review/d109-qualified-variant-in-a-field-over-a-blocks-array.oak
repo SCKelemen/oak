@@ -1,0 +1,28 @@
+// A block's value may not borrow what the block declares (OAK-B0109,
+// d28-view-of-block-local-field), however the borrow is written: here it
+// is the payload of a variant written with its type, `Wrap.Hold(view(&a))`,
+// that is the whole value of a record literal's field. Nothing in the
+// program is copied. The pass that reads `Type.Variant(payload)` as the
+// variant replaced the field's value once for each of the two views the
+// literal holds it in (docs/spec/90-backend.md section 17a); the checker
+// typed one replacement and the borrow checker read the other, which had
+// no type, as no borrow: `oak vet` accepted the program, where the same
+// program with `.Hold(view(&a))` is refused.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A7
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/no-copier/qualified-variant-in-a-field-only-pos-read.oak
+// frontend: reject OAK-B0109
+Wrap: type = | Hold: []u8
+Holder: type = struct { w: Wrap, pos: u32 }
+
+read: (): u32 {
+  (true ? {
+    a: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+    Holder{ w: Wrap.Hold(view(&a)), pos: 42 }
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    Holder{ w: Wrap.Hold(view(&b)), pos: 7 }
+  }).pos
+}
+
+main: (): i32 = i32_bits_u32(read())

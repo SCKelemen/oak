@@ -65,6 +65,9 @@ func stampSemanticContext(value reflect.Value, context string) {
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)
@@ -1641,7 +1644,7 @@ func walkTemplateSyntax(value reflect.Value, visit func(node any)) {
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
-			if value.Type().Field(i).IsExported() {
+			if value.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(value, i) {
 				walkTemplateSyntax(value.Field(i), visit)
 			}
 		}

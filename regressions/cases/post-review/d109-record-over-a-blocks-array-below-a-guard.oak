@@ -1,0 +1,28 @@
+// A record that holds a view is a borrow (d28-view-of-block-local-field):
+// each arm yields a record over an array it declares, and a field of the
+// conditional's value is read after both arms have ended (OAK-B0109), also
+// where the statement stands below a guard clause. The lowering of the
+// return copies that statement, and the copy held the value of the field
+// `data` twice (docs/spec/90-backend.md section 17a). The checker typed
+// one; the borrow checker read the other, found no type for it, and took
+// the field for one that holds no borrow: `oak vet` accepted the program,
+// which reads an array after its block has ended.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A7
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/borrow-reads-the-ordered-node/cursor-over-a-blocks-local-after-an-early-return.oak
+// frontend: reject OAK-B0109
+Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+
+read: (c: Bool): u8 {
+  c ? { return u8(1) }
+  x: u8 = (true ? {
+    a: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+    Cursor { data: view(&a), pos: 0 }
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    Cursor { data: view(&b), pos: 0 }
+  }).data[1]
+  x
+}
+
+main: (): i32 = i32(read(false))

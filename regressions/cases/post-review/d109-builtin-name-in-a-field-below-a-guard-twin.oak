@@ -1,0 +1,25 @@
+// The twin of d109-builtin-name-in-a-field-below-a-guard: the same
+// program without the guard clause, so that no statement is copied. It
+// returned 42 before the repair and does after it.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/coordinator/builtin-name-in-a-field-twin-without-the-return.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_function_of_its_block
+Slot: type = struct { x: u32, y: u32 }
+
+uses: (c: Bool): u32 {
+  s: Slot = Slot{ x: (true ? {
+    len: (v: [3]u8): u32 = u32(99)
+    a: [3]u8 = [1, 2, 3]
+    len(a)
+  } | { u32(0) }), y: 0 }
+  s.x
+}
+
+calls_the_function_of_its_block: theorem () { uses(false) == u32(99) }
+
+main: (): i32 = uses(false) == 99 ? 42 | 7
