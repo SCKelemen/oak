@@ -132,15 +132,16 @@ entries, and the freeze keeps its questions in the register of §6.
 What to do, and in which order, is §5.
 
 **Since the inventory.** Everything above is the state at `98c4b0fb3`.
-By `30e22f3b7`, at noon of 2026-12-05, with a row in §8 for
+By `e86656bcd`, in the morning of 2026-12-06, with a row in §8 for
 each change that landed:
 
 - **Wrong verdicts and wrong values were found in twenty-five classes
   on 2026-12-01, in five more on 2026-12-02, in nine on 2026-12-03,
   in four in the night after, in eighteen on the day of 2026-12-04,
-  in fourteen in the night after that and in four on the morning
-  of 2026-12-05:
-  seventy-nine. Sixty-four are closed,
+  in fourteen in the night after that, in four on the morning
+  of 2026-12-05, in six in its afternoon and evening and in two in
+  the night after:
+  eighty-seven. Seventy are closed,
   and the verified miscompile is closed for the built program. Three
   are open in the prover and wait on the owner's word for branches of
   the prover session: the provers' half of the program's own `Result`,
@@ -2162,37 +2163,166 @@ each change that landed:
   complement, so that a signed kind takes it and `u64` refuses a
   value it can hold; of 4,026 rows of its agent's table 785 take a
   value outside the kind.
-  In the next chain: the compiler's own calls kept from the
-  program's refinements (#1398), with the native lane's reader of
-  a call bound to a builtin (#1400); the Metal runner held to the
-  language version it states (#1401); the inputs of a trap witness
-  (#1403); a `try` in a package that is not the root (#1404: 474
-  of 1,041 placed modules are told another verdict than the same
-  text as one file). Made and in their gates: the generic
-  package's instance, resolved once in the importer's scope and
-  carried as a marked name (491 of 501 rows as their twins); the
-  value argument held to its kind by one function that every site
-  asks; a variant of a type that is another type keeping its
-  written name in a package (#1402, whose own whole run of the
-  compiler's tests found a sixth reader of that name in the
-  checker); the names a pass declares; `oak test` saying a line
-  for each declaration that reads as a test and is not registered.
-  In work: the source inliner, which copies a helper with its
-  declaration of a function into another body, so that a build
-  refuses or stops on an internal error where `oak vet` accepts
-  (23 of 150 rows), with the rule against shadowing in a generic
-  function of a body; a build reading the expanded program where
-  `oak vet` reads the written one (a loop whose step is a call of
-  a leaf helper is refused by `oak vet` under the strict profile
-  and accepted by a build); the root's declarations seen by other
-  packages; a derive's `Ordering` taken as the smallest name among
-  every package's; a protocol and a literals declaration, which
-  are no members of their package; the diagnostics that carry no
-  place; the commands that refuse a whole module because it holds
-  a generic package.
-  **Waiting on the owner's word**: thirteen branches of the prover
+  Since that noon twenty-three more have landed, in four chains.
+  In the afternoon: the compiler's own calls kept from the
+  program's refinements (#1398: the seventy-first class), with
+  the default prover's reader of a call bound to a builtin
+  (#1400); the Metal runner held to the language version it
+  states (#1401); a trap witness run on the input its
+  counterexample names (#1403); a `try` in a package that is not
+  the root (#1404: the seventy-fifth). In the night: a derive
+  held to the declaration its result names (#1409); a build
+  listing of the two checkers what `oak vet` lists (#1410); the
+  generic package's instance, resolved once in the importer's
+  scope (#1411: the seventy-sixth and the seventy-eighth); a
+  value argument held to its kind at every site that gives one
+  (#1407: the seventy-ninth); the one refusal that named no
+  place (#1408); the rule against shadowing in a generic
+  function (#1416); the interpreter's zero value of every type
+  the checker accepts without a value (#1415: the eighty-first);
+  the variant of a type that is another type, in a package
+  (#1402); the source inliner, which copies no declaration of a
+  function (#1413); the `core/wasm32` lane's refusals under a
+  code and at a place (#1419). In the morning of 2026-12-06: the
+  check after a rewrite, handed what the first check took out of
+  the tree (#1427); an instance of a generic refinement read the
+  same in every order of the declarations (#1430); a protocol's
+  and a literals declaration's projections as members of their
+  package (#1414); one finder of a protocol's theorems (#1429:
+  the eighty-fourth); and four layers of the native lane: a
+  witness that varies the contents of its spans (#1406) and
+  carries a record's leaves (#1412), an instance named by the
+  checker's atom (#1418) and a refinement's construction read in
+  a unit's body (#1423).
+  **Eight classes were found since that noon**, each run by the
+  fix effort on the tip of its hour. An export under a symbol
+  that the unit's own text calls as the host's (`write`) takes
+  that call (the eightieth): the built program writes nothing
+  and ends with 7 where its twin writes and ends with 42. Both
+  provers refuted a theorem that the built program satisfies,
+  for a sum type declared without a value whose first variant's
+  payload the interpreter could not zero (the eighty-first,
+  closed). The protocol generator writes the bound of an
+  effect's index into the line's guard, where the index's name
+  is another binding's (the eighty-second): `legal` says the
+  step is legal and `next` traps on the store; and a store
+  inside an index of a line is made twice, on every lane. An
+  effect runs its statements in order in the program, and `oak
+  protocol --tla` writes them as one assignment over the
+  unprimed record (the eighty-third), so that what TLC decides
+  is decided of another machine. Each tool paired a protocol
+  with its theorems by a rule of its own, in the file it was
+  given (the eighty-fourth, closed): with an invariant that the
+  program breaks stated in another file of the package, `oak
+  prove` of the directory refuted it, the language server's
+  lens said `decided`, and `oak protocol --tla --cfg` wrote a
+  module without it that TLC passed. A parameter or a local
+  under a name its file imports by name is accepted and hides
+  the import (the eighty-fifth), where one file refuses the same
+  binder beside the declaration; by the same test of the
+  checker a package's own `data`, `state` or `step` beside its
+  protocol is accepted where one file refuses, and a record of
+  the root named `data` refuses an imported package's protocol
+  at the package's line. A record literal holds the value of a
+  field in two nodes of the syntax tree, and a pass that changes
+  one leaves the other (the eighty-sixth): a function declared
+  in a body under a builtin's name, in a field of a statement
+  that an early return copies, is called as the builtin (7 for
+  42 on every lane); an arm's local in a copied callee is read
+  as the match's target, and both provers decide the theorem
+  that the build contradicts; and the borrow checker accepts a
+  view of a block's local that outlives the block, a handle made
+  outside its transition and a resource used after it was
+  consumed, each beside a twin it refuses. And the compiler's
+  output differs from run to run (the eighty-seventh): twenty
+  runs of `oak vet` over one program print six texts and twenty
+  emissions six C files, by a walk that visits a record's
+  fields in the order of a map; the value is 42 every time.
+  **The seventy-fourth class is open again**, for a binding and
+  more than a binding. A package with `i16: u32 = 7` and
+  `size_of[i16]()` gives the binding's size where one file gives
+  the builtin type's; of 1,158 rows of a package's own text
+  beside one file, 94 were not their twin's, 14 of them accepted
+  with another value. A field's label in `offset_of`, the
+  subject `value` of a refinement, a protocol's state and a
+  transition's name are read as a member of the package spelled
+  like them. A root that declares `value` refuses every imported
+  package with a refinement, and one that declares `data` every
+  imported protocol with data. Two faces give another value: a
+  package's global record `data` beside its protocol is read by
+  the protocol's guard, and a guard that writes a quantifier
+  form (`count`, `any`, `all`, `none`) beside a function of that
+  name calls the function in a package where one file reads the
+  form; in each `oak vet` accepts, the lanes give one value
+  where the same text as one file gives 42, and both provers
+  refute the true theorem.
+  For the next chain: the interpreter's zero value for storage of
+  a sealed import's type, without which both provers left such
+  theorems open in the words of another case (#1431); the tables
+  that hold what an earlier change closed (#1422, tests alone);
+  a protocol's effect read in order, with the bound of its index
+  behind the line's guard, and refused where the module cannot
+  say it (#1428: the eighty-second and the eighty-third; of
+  1,705 generated effects that ran, 419 are refused, and no
+  protocol of the tree, the library or the examples is); one
+  maker of the zero of storage in the C backend (#1426); a
+  record literal's field kept one node by every copier, with a
+  check after every stage of the compilation (#1432: the first
+  step for the eighty-sixth), and a walk that visits a record
+  literal's field once and as written (#1434: the second step,
+  which closes the eighty-seventh for those walks); and the
+  second change for the C library's macros, which refuses a name
+  of the program that a header defines (#1417: the open half of
+  the sixty-sixth).
+  Made and in their gates: the root giving up a name the
+  language means (#1433), so that no other package and no line of the
+  library reads the root's declaration (the seventy-seventh; its
+  table of 13,693 rows holds on its head, and so does a renaming
+  of the corpus, 6,479 renamed sources of 1,826 files; of 404
+  generated one-file programs that write a protocol's line
+  beside a name the root gives up, 92 were told another thing
+  than on the tip, and their repair is being made before it
+  enters a chain), with the native lane's layer for it (#1424);
+  a package's own text read as one file reads it (#1421, the
+  seventy-fourth, which stands on the change before it); and
+  the names the compiler declares (#1420: a binder the compiler
+  writes takes a spelling no program can write), which lands
+  only together with a branch of the prover session.
+  In work: a binder under a name its scope holds by import (the
+  eighty-fifth: by its agent's table a parameter or a local
+  under a function or a value imported by name is accepted where
+  one file refuses it, 72 rows in each of the seven placements
+  that import the name, and a binder under one of 857 names of
+  the full prelude is accepted in a root that the loader loads);
+  the words a protocol reserves for a payload, which are asked
+  by spelling (a package's payload named `state` beside a root
+  that declares the word is accepted by `oak vet`, stops in the
+  C compiler and gives 42 natively, where one file refuses it);
+  the rest of the eighty-seventh class (511 places of the
+  compiler's own packages iterate a map, and each is being read
+  for whether its order reaches an output; one is known: the two
+  lines of a selective import that names two members a package
+  lacks are printed in an order that differs from run to run); a
+  protocol of a package whose step carries another package's
+  type, which is no member of its package yet, and a refused
+  protocol of a package, which reaches its importer as "no
+  member" without its reason. Listed for the prover session: a
+  theorem whose evaluation writes a global is left open by both
+  provers (`125-verification.md` §3), and 48 rows of one
+  change's table are open for that reason and no other.
+  **Waiting on the owner's word**: eighteen branches of the prover
   session (the thirteenth names a theorem of a nested module or of
-  an imported package as its source does), with the three older
+  an imported package as its source does; the fourteenth and the
+  fifteenth spell the binders of a protocol's projections in the
+  prover written in Oak as the compiler spells them; the
+  sixteenth packs an instance of a generic record in the
+  explorer's protocol data; the seventeenth bounds the liveness
+  search, which did not end and grew without a bound for a
+  protocol with `eventually`, a 16-bit field and a 16-bit
+  payload; the eighteenth makes the prover's walk visit a record
+  literal's field once; a nineteenth is in work: `oak prove
+  --explore` refuses a program with a global named like a local
+  of the explorer's driver), with the three older
   classes of the prover, the half of
   the forty-fifth class that is in `prove/`, the fifty-second,
   the second face of the sixty-second,
@@ -2205,8 +2335,37 @@ each change that landed:
   --cross none` decides two false theorems and refutes two true
   ones, and the default mode refutes a false theorem with a
   counterexample that does not falsify it; with its branches
-  every mode is right on its twelve variants.
-  **Not assigned**: a test of the tree that starts an emulator in
+  every mode is right on its twelve variants. Also with the
+  owner: the refresh of the closure custody pins (#1345), without
+  which two tests of `spec/lean` fail on the tip; and two changes
+  of the fix effort that are made and have no pull request yet
+  (`oak test` saying a line for each declaration that reads as a
+  test and is not registered; the commands that refuse a whole
+  module because it holds a generic package).
+  **Not assigned**: the custody state of `Buffer[T, S]` across a
+  package's boundary, which is another marker where the package
+  has a private member spelled like the state (both forms are
+  refused; the words and the place differ); a refinement whose
+  predicate holds a record literal, and `len(view(&b))` of a
+  `Buffer[i64]` inside an expression, each accepted by `oak vet`
+  and built by no lane, since the C backend writes a helper above
+  the type it names or inside the expression that first needs it;
+  a sum type whose variant carries a sealed import's type,
+  accepted and built by no lane (Q93); a function named `count`,
+  `all`, `any` or `none`, which cannot be called in a protocol's
+  effect or guard; an index of a protocol's line evaluated once
+  (Q89); a nested module that imports a module declared below
+  it, refused in words that are not true of it (`OAK-M0102`);
+  `oak prove --solver self` refusing a file with a nested module;
+  twelve bounds checks that the C backend keeps in the library's
+  text beside a generic refinement of the root spelled `len`;
+  a typed array literal whose element type is written with a
+  qualifier (`[2]a.Peer{ … }`), which does not parse
+  (`OAK-P1001`); a type of the root under a float intrinsic's or
+  a compiler-known library's name (`abs`, `c`, `arm64`, `simd`
+  and seventeen more), which a package that binds nothing under
+  the name reads where a type stands;
+  a test of the tree that starts an emulator in
   no group of its own under a limit the test process holds; `oak
   build --metal` writing its file before the build's check
   refuses the program; the emitted C of a package that imports a
@@ -2233,11 +2392,7 @@ each change that landed:
   which builds as a plain local; the borrow checker refusing a
   value of type `never` where a view or a string is expected
   (`OAK-B0109` for `x: []u32 = k > 200 ? stop() | vw`), which the
-  same sentence of `20-types.md` allows; a type of the program
-  named like a parameter of the
-  testing library (`max`, `index`, `value`, `kind`), for which
-  `oak test` refuses the package at a line of the library
-  (`OAK-T1003`, "already declared in outer scope"); the session's `:lean` stating
+  same sentence of `20-types.md` allows; the session's `:lean` stating
   a loop over a refinement named `u8` with the builtin's wrap; the
   native lane's memory for a remainder at narrow signed types (1.7
   GB for one function, past 6 GB for eight in one program); what
@@ -2255,8 +2410,7 @@ each change that landed:
   function whose result is a sum type or a record, and five shapes
   that are as on the tip); what #1331 leaves (inputs that trap are no
   rows of the catalog sweep, and 72 of its programs are built and
-  not run); what #1307 leaves (a protocol's generated names in the
-  flat program, a root record type spelled like a builtin type);
+  not run);
   `oak prove` refusing a file that imports a package, so that the
   battery cannot hold the package reach, and the battery's pairs for
   the classes closed since #1327; `oak prove` deciding a theorem of a
@@ -3208,8 +3362,8 @@ replaces both with counts on every commit.
 Decisions only the owner can make, with the review's recommendation.
 Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
 because the answer is a rule of the language. Q38 to Q47 came out of the
-inventory of 2026-12-01, and Q48 to Q84 out of the fixes and the
-findings of the same day and the four after it. Their recommendations are the fix effort's and the inventories',
+inventory of 2026-12-01, and Q48 to Q93 out of the fixes and the
+findings of the same day and the five after it. Their recommendations are the fix effort's and the inventories',
 not the review's.
 
 The table below is the part of the register that has a number in this
@@ -3343,6 +3497,15 @@ Q43, Q48 and Q59.
 | Q82 | What a generic package may be given and may hold, from the change that makes its instance mean one thing. (1) Whether a generic package may hand its own parameter on to another (`import(…)[U]` inside `package h[U]`): `83-modules.md` §6.7 is silent, it is refused in every importer (`OAK-M0302`), and 46 rows of the change's table wait on it. (2) Whether the abstract type of a sealed import may be an argument, and whether the instance then sees through it. (3) Whether a member, a local or a function's type parameter of the package may be spelled like the package's own parameter: it is accepted, and a member so named takes the parameter's uses, so that the program gives the member's size where a reader expects the argument's; a generic function refuses the same forms as a limit of its copy (`OAK-T1007`). (4) Whether `never` and `any` are arguments: today only beside a declaration of the importer under the name, which they then do not name. (5) What a method declared on the parameter is where the argument is a builtin type. | (1) Allow it: an instance is a concrete package, and the argument of its import is then its own. (2) Refuse until the sealing rule says what an instance sees. (3) Refuse, as a generic function does. (4) Name them among the primitive types of §6.7, or stop a declaration from opening the door. (5) Refuse until `10-syntax.md` §13 settles a method on a type that is no sum type. |
 | Q83 | Whether a value parameter of a signed kind can be given a value below zero. No form of an argument writes one: a negative literal is a syntax error in a type expression and a constant of the program is no argument, so `[N: i8]` holds 0 to 127 and nothing else. `20-types.md` §11.0 says that this is not settled. | Decide with Q4. A negative literal and a constant of the program as arguments are additive. |
 | Q84 | Whether a package may declare a name that the spliced standard library declares. `83-modules.md` §9 says that a user declaration colliding with a bootstrap export is rejected (`OAK-T1003`); §3.4 puts a declaration of the package before a name of the prelude. The root's declaration is refused and every other package's is accepted and hides the library's in its own text: 5,688 of 8,168 generated programs, a type, a function or a variable under one of 948 names in six placements, among them a package that does not import the library and stands in a build whose root does. No program gives another value than under a name of its own. A selective import that binds such a name is accepted too. Refusing it in every package is one function and refuses no target of the tree; it makes every name the library has, and every name it gains, one that no package of such a build may declare. Allowing it in every package makes the root a package like any other, which is one way to close the seventy-seventh class. | Decide with Q7 and Q74. The agent that counted it recommends the refusal, as §9 reads. The cost of the refusal grows with every name the library adds. |
+| Q85 | Whether a fact is statically evident in the text as written or in the program the compiler lowers. `oak vet`, `oak prove`, the session and the language server read a program as it is written. A build first copies each small private helper that calls nothing into its callers and removes identities (`90-backend.md` §12); since #1410 it lists of the type checker and the borrow checker what `oak vet` lists, and it still runs the resource, discipline, effect and kernel analyses on the second tree alone. So what the bound of a loop is (`85-discipline.md` §3), where the authority over a resource comes from (`112-protocols.md`) and what a function value performs (`60-effects-allocation.md` §2a) are read off two texts. Thirteen programs in five groups are refused by `oak vet` and built, each beside a twin that every command accepts: a loop whose step is a call of a leaf helper or holds an identity (`OAK-D0103`, exit 1 under the strict profile), a kernel that reaches such a loop (`OAK-K0102` under the default profile), a handle passed through a helper (`OAK-B0112`) and a function value returned by one (`OAK-E0105`). Six more are refused by both commands in different words. | Decide which text the three rules name. The agent that measured it finds each command true to its own tree: `oak vet` to the rule's words, a build to what runs. Whichever is chosen, one command then changes its verdict on the thirteen. |
+| Q86 | Whether the direct Wasm lane is held to the compiled lanes' checks, and whether `oak vet` takes a target. `90-backend.md` §5b names the C backend and the native lanes alone. Twelve programs that `oak vet` refuses under those checks are built by the direct Wasm lane, each with the value its source states. | Decide with Q79. If the checks are the lanes' and not the language's, `oak vet` needs a target to say them. |
+| Q87 | Whether `oak prove` of a root decides the theorems of the packages it imports. The prover session's question; its branch that names a theorem of a nested module or of an imported package as the source does waits on the owner's word. | The prover session's to recommend. |
+| Q88 | What an extern binds when a C header's macro rewrites its symbol. `c.extern("stdin")` binds `__stdinp` on one host, and a call through the binding ends in a bus error. The second change for the C library's macros (not landed) refuses a name of the program that a header defines (`OAK-C0601`) and leaves such an extern as it is. | Bind as written, bind as rewritten, or refuse. The fix effort recommends the refusal until a binding can say which it means. |
+| Q89 | What a line of a protocol means where its guard and its effect touch the same state. (1) Whether an effect's statements run in order or at once: the program runs them in order, and `oak protocol --tla` wrote them as one assignment over the unprimed record (the eighty-third class); the change that is made reads the effect in order and refuses what the module cannot say. (2) Whether a guard may store: the checker accepts it, `next` makes the guard's store whether or not the step is taken, and a guard that stores before an index of it lets `legal` say yes where `next` indexes past the array. (3) Where the bound of an index of the guard stands when the index reads a quantifier's binder (`when forall (i: u8) { u32(i) >= 4 \|\| data.cells[u32(i)] == 0 }`) or stands in an arm whose condition protects its arithmetic: the bound is written in front of the guard, where the binder is not in scope (`OAK-T1001`, or another binding of the same spelling is read) and the arm's condition does not hold (`legal` divides by zero). (4) Whether an index of a line is evaluated once: a store inside an index is made twice on every lane, and a call in an index four times. | (1) In order, as the program runs. (2) Refuse a store in a guard. (3) At the head of the quantifier's body and inside the arm. (4) Once, in the effect's order, with the bound taken of that value; the fix effort lists it as one change that ends the family. |
+| Q90 | Which names a program may declare, from the changes for a root's and a package's declarations under a name the language means. (1) A type under a builtin type's name can be constructed and cannot be written: beside `u8: type = u16 where value < 300` the call `u8(293)` makes the program's type, and the name where a type stands is the number (`20-types.md` §11.0c), so that no local, parameter or field can be annotated with it. (2) A generic refinement of the root under a builtin type's name: on the tip the bare name where a type stands is read as the program's and `[4]u8` as the application `u8[4]`, in the library's text too; the change in work reads the builtin in both, as the chapter says. (3) Under `size_of`, `align_of` and `offset_of` a call `Q[T](x)` is the query even beside a generic function of that name, while under `view_as` and `span_as` the function is called. (4) A declaration of the program under a name the compiler writes into a protocol's functions (`data`, `state`, `step`) is refused in one file (`OAK-T1003`) and accepted in a package. | Decide with Q7, Q74 and Q84. The changes that are made keep each reading as its chapter has it and make every placement read as one file does; a rule that refuses a declaration under a name the language means, or under one the compiler writes, would remove the readings. |
+| Q91 | Whether a command given one file of a package reads the package. `oak prove main.oak`, `oak vet main.oak` and `oak protocol --tla Gate main.oak` read the file as a program of its own and say nothing of a second file beside it in which an invariant that the package's program breaks is stated: three theorems are decided for the file and one is refuted for the directory. Since #1429 `oak protocol` takes a directory and the language server's lens reads the package. | Say on standard error that the file was read alone when its directory holds other files of the package; it changes no verdict. |
+| Q92 | Whether the syntax tree holds a record literal's field once. `ast.RecordLiteral` holds the value of a field in a map and in the ordered list; a copier made two nodes of one and a pass that changed one left the other (the eighty-sixth class). The first change keeps them one node by a rule that a test holds after every stage; holding the value once is the repair by construction and reaches `asm`, `nativegen` and `prove`. With it: two diagnostics of one literal are printed in the order of the fields' names and not as written (`Pair{ b: try first(), a: try second() }`), because a walk visits a literal's fields through the map with its keys sorted. | Hold the value once, in one change across the packages after v0.1.0, and visit fields as written. |
+| Q93 | Whether an importing package may hold a sealed type in a type of its own (`83-modules.md` §6.3). A sum type whose variant carries a sealed import's type is accepted by `oak vet` and decided by both provers, and no lane builds it (the C compiler stops on an unknown type name, and the native build stops too); through a plain import the program gives 42. A record with a sealed field is refused by the layout (`OAK-R0305`). | Refuse the variant as the field is refused, until the sealing rule says what an importer's layout may know. |
 
 ## 7. Risks
 
@@ -3711,3 +3874,26 @@ of this note gives the counts.
 | A22, G10 | Not in the review (the sixty-fifth class; D75) | A protocol's shape check, its TLA+ module and configuration and the typed-command derive read a written type as the checker does. The module of 131 of 528 rows was another machine's, and 50 rows were accepted where their reading is refused. | #1391 | the same chain |
 | A22, G10 | Not in the review (the seventy-fourth class; D85) | The module pass leaves a builtin type's name the builtin where a type stands, in a package as in one file, and the checker finds a declaration that reaches its own builtin name in a package. Of 11,545 rows of its agent's table 6,838 are emitted as their twin and 4,705 refused as it; in each placement but the root 1,187 were refused beside an accepted twin and 547 accepted beside a refused one. | #1395 | the same chain |
 | A13, G12 | Not in the review (found beside the sixty-eighth class; D78; Q79) | A value of type `()` is refused where a compiled lane would need storage for it: a parameter, the value a match inspects, an argument that only statements can make. 40 of 125 rows passed `oak vet` and were built by no lane. Nothing that was built is refused. | #1392 | the same chain; the tip's tree after it is the chain's last tree but for two test files and the counters' baseline |
+| A22, G10 | Not in the review (the seventy-first class; D77 of the library's requests) | A call of a builtin in text the compiler generates is the builtin's whatever the program declares under the name: a generator says what each call it writes is a call of, generated text that is parsed is marked where it is parsed, and the checker does not ask of a marked call whether it constructs a refinement and stops the compilation as its own mistake if it binds the call to anything but the builtin. Beside `u8: type = u16 where value > 5` the `u8(0)` that `derive.reserved_zero` writes for a `u8` field was the refinement's construction: `oak vet` accepted the program, it trapped on the C lane, natively and under `oak run`, and both provers refuted its theorem. By its agent's table of 8,679 rows, each a program beside its twin, a refinement is the one of six ways to declare a name at the top of a package that captures such a call, and it did so in every generator that calls a builtin: the derives, the typed-command derive, the codecs, the projections of a protocol and a literal set. A call the program writes means what it meant, and so does the text of a package the program imports (Q74). Left by it: the default mode of `oak prove` still took such a call for the construction, which the row below closes. | #1398 | chain of six on `085ffe38f` (the five that landed and one branch that has no pull request yet): its whole run of the compiler's tests failed two tests of #1403 and nothing else, and its run of the root package two tests on their wall-clock limits, which pass on the same binary and tree with the machine quiet |
+| E, NV, A22, G13 | Landed by the native-validation session in the afternoon of 2026-12-05, gated on the fix effort's chain: what #1398 left of the seventy-first class | The theorem decider of the default `oak prove` asks the checker's binding before it takes a call for a refinement's construction (`guardOf`): a call bound to the builtin is no construction, and a function of the program under the name is no guard. It took a call for the construction wherever the callee's name was a refinement's, so that beside `u8: type = u16 where value > 5` the `u8(0)` of a derived function was the construction and a theorem that holds was refuted or left open, where `oak prove --solver go` decided it. The `prove` lanes of the two cases of D77 come off `regressions/ledger.txt`. | #1400 | the same chain |
+| A22, G10 | Not in the review (what #1387 left, found by a reading of it) | A Metal runner whose probe states no language version is refused, in the words of the refusal of a version too old, where it was taken as it is; the one program of the tree that stated none was the stand-in of the tests that hold a command to ending its programs, and it states one. The runner's own test fails, and does not skip, where the runner is refused for stating none, and the launch test of an empty span asks that the launch is replayed where there is a device. The Metal emitter refuses by name a call that nothing binds, which it read as the call of the program's function under that name: of 6,903 calls asked about over the kernels of the tree each is bound, where ten were not before #1389, each the call the rewrite of an operator wrote. The requests note gives the names table of #1387 as one, 856 words and 6,848 rows: the 128 words found on the device after the table's rows were made were run in the same eight places, where the device rejected the text of 385 of their 1,024 rows with the emitter as it was and of none with it as it is. No wrong value or verdict is known from any of it. | #1401 | the same chain |
+| E, NV, G10 | Landed by the native-validation session in the afternoon of 2026-12-05, gated on the fix effort's chain: the inputs of a trap witness (that session's finding, not counted as a class) | A trap witness runs first on the input that the counterexample of the equality decision names, then on the grid, then on edge inputs (the edges of the types and the constants of the body), and a report of a trap on one side alone names the concrete input the sides disagree on. A witness ran on the grid alone, so a unit and its Oak body that trap on different inputs off the grid were left trusted. A hand-written unit shown on a concrete input to trap where its Oak body yields a value, or the reverse, is refused as a mismatch in the ordinary profile as in the strict one, where it was built as trusted. Not covered: an undecided obligation names no input, the named input carries no span elements, and a vector result has no witness run. | #1403 | the same chain; its two tests are repaired by a commit of tests on its branch, and every landing from it on ran its four tests on its own merged tree |
+| A22, G10 | Not in the review (the seventy-fifth class; D86) | The lowering of a `try` and the reading of a protocol's fallible transition take the name at the head of a function's result from its declaration (`declaredName`), where they compared the text of the identifier, which is the name in the root and nowhere else; the checker's judgment of a `try` is not changed. Of 1,041 modules, the 166 programs of the `try` table placed seven ways, 474 were told another verdict than their root, and ten of the 22 modules of a fallible transition were refused; no built value was apart from its root's. Every module is told its root's verdict: the code, the phase, the place and the words, but for the package a type is printed under. Over the 3,487 targets of the tree `oak vet` says the same lines and the emitted C is the same bytes, but for the seven new cases. One row is accepted in a package where the same text as one file is refused as a declaration that repeats a library export (`OAK-T1003`): that check reads the root's names alone and is not changed here (Q84). | #1404 | the same chain; re-run by the fix effort on the tip after it: the seventy-first and the seventy-fifth classes are closed |
+| A22, G10 | Not in the review (found by the list of readers of #1404; D87) | `derive.compare`, `derive.test_decode` and `derive.format` take the type that the result of their request names from its declaration, where each read the name by its text: a comparison took, of every `Ordering` that any package of the program declares, the one whose internal name sorts first, a decoder compared the head of its result with the text `Option`, and a formatter took any declaration under the name `TextError` for the strings library's. Of the 164 modules of its table, 36 of the 72 of an `Ordering` and 48 of the 68 of an `Option` were refused (`OAK-M0202`), and the six over a `TextError` of the program's own were refused in words about a body the program did not write (`OAK-T1101`); no accepted module returned another value than its row's. The 140 modules of an `Ordering` and of an `Option` return 42, and the six are `OAK-M0202`, once, at the request's name. Over the 36 targets of the tree that hold a derive `oak vet` says the same lines and the emitted C is the same bytes. | #1409 | chain of ten on `9b177be04`: every step passed but one test named Lean (the library's extraction test joins a module and what it imports into one namespace, which #1416 refuses for two modules), repaired by a commit of tests on #1416's branch |
+| A3, A13, G12 | Not in the review (found beside D81; D97) | Once the program as written has been checked, a build reads the check of the tree with its small helpers expanded for its errors alone: what a build lists of the type checker and the borrow checker, and what the strict profile judges, is what `oak vet` lists. `oak build --profile strict` refused a program whose helper matches its parameter and is called in an arm of a match of the argument (`OAK-T0203`, at an arm the helper needs), an assumption about a borrow written as an argument stood twice in a build's model, and a session's `:lean` printed the checker's own name of the borrow, which ends in an address, so that two sessions over one text printed two statements. The strict build builds the three programs it refused, and the payload names the borrow as the diagnostic's texts do, `(argument 2)`. The emitted C is the same, by size and digest, for the 72 programs written for the question and for 2,657 targets of the tree, and no target of the tree is told anything else. Left for the owner: 13 programs that `oak vet` refuses under the default or the strict profile and a build builds, because the analyses after the two checkers read the expanded tree alone (Q85). | #1410 | the same chain |
+| A12, A22, G10 | Not in the review (the seventy-sixth and seventy-eighth classes; D91) | An argument of a generic package is resolved once, in the importer's scope, into names of the flat program that carry a mark, and the instance is made by one substitution that the loader's later walks do not read again; an application of a generic type and an array type have atoms of their own in an instance's name, and a value parameter's argument is held to its kind by the checker. The copy was made of spellings, so that `package g[T, U]` imported at `[U, T]` read the root's `T` where `U` was given, a type of the root under the name of a member of the package was that member, and `[Box[u8]]` and `[Box_u8]` were one instance; no generic package could be imported from a package that is not the root at one of its own types, nor at an imported type (`OAK-M0108`). Of the 513 modules of its table, each beside the same program with the package written out for the argument, 153 were told what the twin is told, 276 were refused where the twin is accepted, 33 were refused with another code than the chapter's, 15 were accepted with another value, 26 were accepted where the chapter refuses and 10 are not settled (Q82); 503 hold and the 10 are counted. Programs that `oak vet` accepted are refused: a value outside its kind or a kind no value parameter has, the package's own text spelling its argument, a method declared on the parameter at a declared type, and the parameter written as a callee inside the scope of a value the function binds under its spelling. No module of the tree, the library or the examples imports a generic package, so no emitted C, no `oak vet` verdict and no API snapshot of the tree moves. | #1411 | the same chain; re-run by the fix effort on the tip after it |
+| A12, G10, G12 | Not in the review (the seventy-ninth class; D95) | Every site that gives a value parameter its argument asks one judgment of the checker (`OAK-T1501`): a call, the name of a generic function as a value, a call of a constrained generic function and a type application, where a call alone asked; a constant of 2^63 and above is the number the program wrote in the judgment, in a diagnostic and in the instance's name. `Buf[N: u8]` applied as `Buf[300]` was a type of 300 bytes in every position a type is written in, and 18446744073709551615 was read as -1, so that `u64` refused it and a signed kind took it, after which every build through C stopped in the C compiler; no two lanes gave two values. Of the 4,026 programs of its table (39 places where an argument is given, the fourteen kinds) 785 took a value its kind cannot hold, 64 refused a value within the kind and 330 were refused in words about another number; 2,934 hold, and 1,092 are rows that no program writes. `oak vet` of the tree's sources that import something or declare a value parameter, of its directories and of the library's packages says what it said, but for the new cases. Left: a value of a signed kind below zero cannot be given (Q83), and the native lane spells an instance's value argument itself, so that it leaves a body with a type at a literal of 2^63 and above to the C backend. | #1407 | the same chain; re-run by the fix effort on the tip after it |
+| T3, G8 | Not in the review (a refusal without a place, found by the table of the seventy-first class; D93) | `OAK-M0304`, for a name that the kernel of a literals declaration declares and the program declares too, stands at the first literals declaration of the program, with a note that says where the program declares the name; it named no file, line or column. The Metal emitter refuses a kernel's parameter of type `()` with the parameter and the type named, where `oak prove` in both modes and a session reach it. By a run on the tip of the two corpora and of eight tables of generated programs, every one of 433 errors in the corpora and 2,551 in the tables names a file, a line and a column and carries a code on `oak vet` and the C lane, and the kernel's `OAK-M0304` was the one error of the two commands without a place. A test holds the cases of the regression corpus that the front end is to reject, 208 cases and 290 errors, to a file, a line, a column and a code that is no fallback of a family, with five cases listed under `OAK-T0000`. | #1408 | the same chain |
+| A22, G10 | Not in the review (found beside the sixty-seventh class; D82) | A generic function without a constraint and a function with an extensible-record parameter are held, where they are declared, to the rule that a parameter or a local repeats no name in scope (`OAK-T1003`): each parameter, each local of the body, and the receiver and the parameters of a function the body declares. Such a function is checked as its instances, each in a scope of its own, so nothing held it to the scope it is written in, in a body or at package level. The change only refuses: of the 420 programs of its table, 72 that were accepted are `OAK-T1003`, each where the function of the same text that is not generic is refused, and 24 that were refused are refused with one line more; no lane disagreed about the programs that were accepted. Over 2,657 targets of the tree no line of the check `oak vet` makes differs. Left to the owner of the rule: the binder of an arm, the parameter of a function literal, a function declared in a body and a type parameter may be spelled like a name in scope. | #1416 | the same chain; from it on every landing ran the tests named Lean of the `compiler` package on its own merged tree |
+| B1, G10, G13 | Not in the review (the eighty-first class; D99) | The interpreter, which a session runs and both provers evaluate a theorem with, makes the zero value of every type the checker accepts in a declaration without a value; it had none for six kinds of type (the application of a generic refinement that an instance hands its parameter to, a view and a span, a vector of the simd library, a type of the c library, a record type written in place and one declared as a composition), bound the name to the unit value and went on. Where there is no zero value the declaration is an error and never a value, and a global declared above its type has its zero value, made at the first read of its name where a package is loaded in the file's order. Of the 201 programs of its table that declare storage without a value, each beside its twin, both provers refuted 12 that the build satisfies and left 48 open where the twin is decided. Both provers move the 12 and the 48 to decided and nothing else, a session stops on 52 fewer and prints another number on 8 fewer, and `oak vet`, the C lane, the native lane and `oak run` say what they said. The emitted C of 2,367 targets is the same bytes, and a sweep of both provers over the 1,264 targets of the tree that state a theorem moves no verdict. | #1415 | the same chain; re-run by the fix effort on the tip after it: refuted before, decided after |
+| A22, G10 | Not in the review (found by the list of readers of #1404; D88) | The module pass gives the one variant of a type that is another type (`Ow: type = u16`) a node of its own for its name, so that the declaration is renamed and the variant keeps the written name, as the variants of every sum type do; every comparison of the two names asks one function. The parser gave the variant the declaration's own identifier node, which carried the internal name of a package's declaration into the variant: in every package but the root `Ow.Ow(v)` was an undefined variable (`OAK-T1001`) and `.Ow(v)` a variant that is not found (`OAK-T1401`). Of the 290 rows of its table, each held to the same text in the root as one file, no row of the 200 outside the two root placements was as one file: 191 were refused where one file is accepted and 9 were refused with another code than one file's; all 290 are as one file. `oak vet` and the emitted C of the 135 directories of the tree's modules that hold Oak source and of the 16 files of the tree that declare such a type are the same bytes. The emitted C of a package that declares such a type differs in the spelling of the variant alone. | #1402 | the same chain |
+| A3, A13, G12 | Not in the review (found beside the sixty-seventh class; D81) | The source inliner copies statements, expressions and scalar locals: a small helper whose body declares a function, a generic function or an extern binding keeps its call, as one that declares a method or a type did. It copied the helper with the functions its body declared, and a declaration means what it means by the body it stands in, so what the checker and the discipline analysis said of the expanded program was not what `oak vet` says of the program. Of the 150 programs of its table with the declaration in the helper's body, a build said other than `oak vet` for 22 (4 that `oak vet` accepts were refused by every build with `OAK-D0101`, and 9 that it accepts and 9 that it refuses stopped every build on `OAK-I0001`), and both refused in other words for 26 more; no program gave a value other than its source states, and the two checks give one answer for all 300 programs of the table. The emitted C moves for a program in which a small helper declares a function and for no other: of 2,657 targets of the tree the C of 87 is smaller, by 113,415 of 147,889,434 bytes in all, and none changes whether it emits. The native lane lowers the caller of such a helper, which it left to the C backend with the copied declaration. | #1413 | the same chain |
+| T3, G8 | Not in the review (found by the run of #1408; D98) | What the `core/wasm32` lane says of a program it does not lower is a diagnostic under `OAK-C0305`, in the lane's words, at the most exact place the refusal holds: the token of the form the lowering stopped at, the clause that asked for generated code, the declaration the lane was lowering, or the file alone. Of the 684 programs of the regression corpus the build for the target failed for 531, for 396 of them in the lane's own words, with no code, no file and no line. Of the cases of the corpus that the front end accepts for the target, 340 are refused under the code, 322 at a line and a column and 18 at the file alone. No program is built that was refused and none refused that was built: the lowering and the emitter are not changed. Left for the lane's owner: 14 checks of the lowering that fire on programs of the corpus, 13 sites that print a type of the compiler, and that the lane builds 12 of the 207 programs `oak vet` refuses, each to the value its source states (Q86). | #1419 | the same chain |
+| A13, G12 | Not in the review (found beside the eighty-first class; D104) | The check a build makes after it rewrites the program is handed, by one function, what the first check took out of the tree: the generic refinements with the instances made of them and the target types of the reinterpreted views, beside the layout queries and the symbols of instances. Four forms stopped every build of a program `oak vet` accepts, as an internal error of the optimization phase, as soon as one identity stood anywhere in the program, and importing the standard library was enough: an instance of a generic record whose field hands its value parameter to a generic refinement, a list literal where a span is expected, a constructor of an indexed sum written without its type, and a view or a span of records as their scalars. It failed closed, and no value came of it. Of the 741 programs of its table, each beside its twin with the form written out, a build's front end refused 231, none of them without a rewrite, and it accepts and emits every one as it does the twin; of the 991 programs of the corpus and of the result differential that build, the second check refused three and accepts each. For the 3,534 targets of the tree what `oak vet` says and the emitted C are the same bytes. | #1427 | chain of four on `90cf49456`; re-run by the fix effort on its head: exit status 70 before, 42 after |
+| A9, G10 | Not in the review (found beside D104; D107) | An instance of a generic refinement is declared where an application first names it, when the check has not reached the statement that declares it, so that a program is read the same in every order of its declarations. A record that holds an instance of a generic record whose field hands its value parameter to a generic refinement was refused at every use of that field (`OAK-T1101`) where it stood above the generic refinement, and accepted with the refinement declared first; the same held of a sum's payload, of an element of an array field, of the declarations of a module of a file and of the files of a package, whose order is that of their names. It failed closed: no order gave another value. Of the 1,180 programs of its table, 141 groups of one program in every order of its top-level declarations, 111 were refused, each in exactly the orders in which the holder stands above the generic refinement; every program is accepted in every order. For the 3,534 targets of the tree what `oak vet` says and the emitted C are the same bytes. | #1430 | the same chain |
+| A22, G10 | Not in the review (found by the list of readers of #1404; D89) | What a protocol and a `literals` declaration project are members of the package that declares them: the module pass enters each projected name as a member with the declaration's `pub` and renames, exports and binds it as it does any member, and a concurrent test's functions take its package's name. The projections of every package stood in the one flat program, so that an importer could not reach a `pub` protocol's projection through the package (`OAK-M0105`) and could name it with no qualifier, with `pub` on the protocol and without, and two packages could not each declare a protocol, a literals declaration or a concurrent test of one name. Of the 223 modules of its table, the 99 of a function, a binding and a type were as the rule, and of the 124 of a projection 36 were refused where the rule accepts and 32 accepted where it refuses, with no accepted module at another value than its twin; all 223 are as the rule. Nothing moves for a root's: over the 63 targets of the tree that declare a protocol, a literals or a concurrent declaration `oak vet` says the same lines and the emitted C is the same bytes, and `oak protocol --tla` writes the same module for each of the 59 protocols. `oak protocol --tla m.Name` projects a protocol of a module nested in the file, and refused a file in which a theorem states an invariant of that protocol from outside the module until the row below. | #1414 | the same chain |
+| B6, T9, G13 | Not in the review (the eighty-fourth class; the first repair of D105) | One function says which theorems are a protocol's, and it is asked of the elaborated program by `oak protocol --tla --cfg`, by `--conform` and by the language server's lens; the command loads the program `oak prove` reads for the same argument, a directory as the package with its test files among them. The command read the parsed file it was given: an invariant stated in another file of the package, in a test file, in the package that encloses or imports the protocol's or in another package was in neither the module nor the configuration, with exit status 0 and no word, so that TLC found no error in a protocol whose invariant the prover refutes; the lens said `decided` over a protocol after the call that refuted an invariant of it in another file. In every row of its table, which places the theorem in every place a program can state it, the module states the invariant, the configuration lists it, TLC refutes it exactly where the prover does, and the lens says what the call's row says. Of the 70 protocols the tree declares, 69 are written as from the parsed file, byte for byte, and one gains the invariant its root states; the emitted C and the rows of `oak prove` do not move. Left: the prover's reader of a protocol's theorems and the explorer's are two more copies of the rule, which agree with the function in every row and do not yet ask it. | #1429 | the same chain; re-run by the fix effort with TLC: the invariant in another file is in the module and refuted; the tip's tree after it is the chain's last tree |
+| E, NV, G10 | Landed by the native-validation session in the morning of 2026-12-06, gated on the fix effort's chain of four: the contents of a witness's spans | A witness's spans are run on several memories: zero, all ones, a prefix pattern, and memories shared between spans. A witness ran a unit over spans whose elements were all zero, so a unit and its Oak body that differ only on the contents of a span were witness-checked as agreeing. The summary of a call keeps a callee's float span a float, so that an element of all ones is a NaN on both sides; without it four float slice units of the standard library were refused on the new memory. Not covered: the named input of a counterexample carries no span elements, and an effect unit's witness is sized as before. | #1406 | chain of four on `0cd68a971`: every step passed |
+| E, NV, G10 | Landed by the native-validation session in the morning of 2026-12-06, gated on the fix effort's chain of four: the leaves of a record on a witness | The edge inputs of a witness stand in each integer leaf of a record parameter, and a trap witness of a body without a loop also runs the inputs that name another memory. The edge inputs stood in scalar parameters alone, so a unit that differs from its Oak body on a field of a record parameter was not run on the inputs that show it. | #1412 | the same chain |
+| E, NV, A22, G10 | Landed by the native-validation session in the morning of 2026-12-06, gated on the fix effort's chain of four: the name of an instance at a wide value, which #1407 left to the native lane (D95) | The native lane asks the checker for the spelling of a value argument (`typechecker.ValueArgumentAtom`), so that a function that names a type at a value from 2^63 to 2^64-1 is a unit of the lane. The lane printed the argument's signed field: `Tag[18446744073709551615]` was named `Tag_-1`, and the function that names it was left to the C backend. The census takes a bracketed number for a length only where it opens a type, and the six cases it left out for this are lowered. | #1418 | the same chain |
+| E, NV, G10 | Landed by the native-validation session in the morning of 2026-12-06, gated on the fix effort's chain of four: a refinement's construction in a unit, and what #1403 left of a trap witness, the upper bits of a narrow argument | The unit verifier reads a construction of a refinement without parameters in a unit's Oak body (`unitGuard`): its argument at the base's width, and a trap where the predicate fails; a refinement with parameters gets no guard and stays as it was. It did not read the construction, so a hand-written unit over one was built as trusted whatever it computed; such a unit that differs from its Oak body is refused. A trap witness gives the register bits above a narrow argument (AArch64, a scalar under 32 bits that is not a Bool) a value, where its machine run was not concrete, and carries a named input whose only named part is those bits: a unit over a narrow argument that traps where its Oak body yields is a mismatch where it was witness-checked. A unit that takes a refinement-typed parameter is refused by the unit checker, as before. Not covered: a caller of a function that constructs a refinement stays not verified, and the grid and the edges do not vary the upper bits. | #1423 | the same chain; the tip's tree after it is the chain's last tree |
