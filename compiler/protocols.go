@@ -434,7 +434,7 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		if q.pred != nil {
 			// The element is bound by name and the predicate, spliced in
 			// after parsing, reads it: `x: Peer = data.peers[i]`.
-			bind = fmt.Sprintf("    %s: %s = data.%s[i]\n", q.binder, q.element, q.field)
+			bind = fmt.Sprintf("    %s: %s = data.%s[i]\n", writtenName(q.binder), writtenName(q.element), q.field)
 			element = "__oak_predicate"
 		}
 		var src string
@@ -456,6 +456,7 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 			continue
 		}
 		if q.pred != nil {
+			bindElement(declaration, q)
 			pred := q.pred
 			rewriteExpressions(declaration, func(e ast.Expression) ast.Expression {
 				if ident, isIdent := e.(*ast.Identifier); isIdent && ident.Value == "__oak_predicate" {
@@ -467,6 +468,50 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		out = append(out, declaration)
 	}
 	return out
+}
+
+// writtenName is a name as the program spelled it where the root gave the
+// name up and it stands in the tree under the spelling of
+// ast.GivenUpName, and the name itself everywhere else.
+func writtenName(name string) string {
+	if written, givenUp := ast.GivenUp(name); givenUp {
+		return written
+	}
+	return name
+}
+
+// bindElement gives the binding of a predicate form's helper, `x: Peer =
+// data.peers[i]`, the spellings the tree has for the binder and for the
+// element's type. The helper is written as text and parsed
+// (quantifierHelpers), and a text holds a name as the program spelled it
+// (writtenName). A binder and a record of the root under a name the root
+// gave up stand under an internal spelling in the tree, the binder with
+// its uses in the predicate, which is spliced in as syntax. Such a
+// spelling is no identifier of a text: written as the tree has it, the
+// line `0own_len: Peer = data.peers[i]` parsed to something else or to
+// nothing. A predicate form over an array of a record `len` of the root
+// lost its helper ("undefined variable: gate_count_peers_p1"), and a
+// binder `len` beside a generic record `len` of the root bound nothing
+// ("undefined variable: len"), where one file builds; beside a value
+// `u8` of the root a binder `u8` was the value in the predicate, and the
+// program was refused for the value's type and not for the name it
+// declares twice.
+func bindElement(helper ast.Statement, q quantifierUse) {
+	binder, element := writtenName(q.binder), writtenName(q.element)
+	if binder == q.binder && element == q.element {
+		return
+	}
+	syntaxStructs(reflect.ValueOf(helper), func(node reflect.Value) {
+		if node.Type() != variableDeclType || !node.CanAddr() {
+			return
+		}
+		binding := node.Addr().Interface().(*ast.VariableDeclaration)
+		typ, isName := binding.Type.(*ast.Identifier)
+		if binding.Name == nil || binding.Name.Value != binder || !isName || typ == nil || typ.Value != element {
+			return
+		}
+		binding.Name.Value, typ.Value = q.binder, q.element
+	})
 }
 
 // predicateOrdinal numbers the next predicate form of the machine.
@@ -494,7 +539,7 @@ func predicateShape(pred ast.Expression, binder string) string {
 		switch n := e.(type) {
 		case *ast.Identifier:
 			if callee {
-				if !conversionNames[n.Value] {
+				if !conversionCallee(n.Value) {
 					reason = fmt.Sprintf("calls %s; only width conversions apply inside it", n.Value)
 				}
 				return
@@ -1055,7 +1100,7 @@ func literalIndex(e ast.Expression) (int64, bool) {
 	case *ast.IntegerLiteral:
 		return n.Value, true
 	case *ast.InvocationExpression:
-		if fn, isIdent := n.Function.(*ast.Identifier); isIdent && conversionNames[fn.Value] && len(n.Arguments) == 1 {
+		if fn, isIdent := n.Function.(*ast.Identifier); isIdent && conversionCallee(fn.Value) && len(n.Arguments) == 1 {
 			return literalIndex(n.Arguments[0])
 		}
 	}

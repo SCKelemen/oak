@@ -404,11 +404,13 @@ func callReadAsTheBuiltins(name string) bool {
 var interfaceDeclType = reflect.TypeOf(ast.InterfaceType{})
 
 // labelsOf are the identifiers under a syntax that are a label and no name
-// in scope (unscopedNames): the field an offset_of query names, and the
+// in scope (unscopedNames): the field an offset_of query names, the
 // names a protocol declaration gives its own vocabulary, a transition, a
-// state, a fact and its markers. The checker and the projection of a
-// protocol read them off the syntax and look none of them up, so the
-// spelling the program wrote is what they mean, beside any declaration.
+// state, a fact and its markers, and the quantifier form of a protocol's
+// line, its callee and the field its two-argument form names. The checker
+// and the projection of a protocol read them off the syntax and look none
+// of them up, so the spelling the program wrote is what they mean, beside
+// any declaration.
 //
 // The walks of this file give a name of the root another spelling, a
 // function's, a callable binder's or a declaration's that gave its name
@@ -422,6 +424,21 @@ var interfaceDeclType = reflect.TypeOf(ast.InterfaceType{})
 // builtin's name it was the same, and a state `Bool` beside a binding
 // `Bool` lost its capital. Each walk asks this set and leaves its
 // identifiers as they are written.
+//
+// The lowering of a protocol reads `count`, `all`, `any` and `none`
+// called in a guard, in an effect and in a side of a liveness property by
+// the callee's spelling, and writes a call of a function it projects in
+// its place (docs/spec/112-protocols.md section 1). `any` is a builtin
+// type's name too, and no construction: a call of it is looked up
+// (meansTheLanguage). Beside a value or a type of the root under `any`,
+// which gives the name up, the callee of `any(data.acks)` took the
+// declaration's spelling, the lowering met no form, and one file that is
+// accepted with the declaration under any other name was refused in the
+// words of a call of the declaration ("attempting to call non-function
+// type: u32"). The second argument of the two-argument form,
+// `all(data.peers, len)`, names a Bool field of the element: read as a
+// value it took the spelling of a function `len`, of a type or of a value
+// of the root, and the form asked for a field the record does not have.
 //
 // The custody state of an owned buffer, `S` in Buffer[T, S], is a marker
 // and keeps its spelling too. The checker looks it up among the
@@ -438,7 +455,7 @@ func labelsOf(syntax reflect.Value) map[*ast.Identifier]bool {
 	note := func(names []unscopedName) {
 		for _, unscoped := range names {
 			switch unscoped.form {
-			case offsetOfField, custodyState, protocolTransition, protocolState, protocolFact:
+			case offsetOfField, custodyState, protocolTransition, protocolState, protocolFact, protocolQuantifier, protocolQuantifierField:
 				labels[unscoped.id] = true
 			}
 		}

@@ -782,6 +782,7 @@ func Rows() []Row {
 	rows = append(rows, composedRows()...)
 	rows = append(rows, queryRows()...)
 	rows = append(rows, labelRows()...)
+	rows = append(rows, quantifierRows()...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Label() < rows[j].Label() })
 	return rows
 }
@@ -1556,6 +1557,126 @@ func labelRows() []Row {
 		for _, name := range CalledBuiltinNames() {
 			own(name, d, "its-own-name-after-a-dot", ownVariant(name), ownVariant(OwnName))
 		}
+	}
+	return rows
+}
+
+// quantifierRows are the rows of a quantifier form of a protocol's line
+// in the root's own text. The lowering of a protocol reads the form off
+// the syntax, in a guard, in an effect and in a side of a liveness
+// property: the callee by its spelling, the second argument of the
+// two-argument form as the label of a Bool field of the element, and in
+// the predicate form a binder and a predicate over it, of which it
+// writes a function as text. It looks none of the first two up
+// (compiler/unscoped_names.go), so each keeps the spelling the program
+// wrote beside any declaration of the root, and the twin's text writes
+// the same spelling beside the twin's declaration.
+//
+// The binder of the predicate form is a binder: it binds its uses in the
+// predicate, and beside a declaration of its spelling it is told what a
+// local of that spelling is told. The twin binds the name of its own.
+// The element's type is a name in scope, which the twin writes as the
+// name of its own.
+func quantifierRows() []Row {
+	var rows []Row
+	own := func(name string, d declaration, use, text, twinText string) {
+		made := partsFor(name)
+		rows = append(rows, Row{
+			Part: RootOwnText, Name: name, Declared: d.kind, Other: InRoot, Use: use,
+			Files: ownText(d.declare(name, made), text),
+			Twin:  ownText(d.declare(OwnName, made), twinText),
+			Alone: alone(d.declare(name, made)),
+		})
+	}
+	machine := func(lines ...string) string {
+		return "Gate: protocol = {\n  " + strings.Join(lines, "\n  ") + "\n}\n"
+	}
+	// legal gives 42 where the step `go` is legal in the initial state,
+	// and taken gives 42 where the step, once taken, has set data.on.
+	legal := "pub run: (): u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 1\n"
+	taken := block("pub run: (): u32", "store: [1]GateData", "data: [*]GateData = span(&store)", "data[0] = gate_initial_data()",
+		"s: GateState = gate_initial()", "s = gate_next(s, data, .Go)", "data[0].on ? 42 | 1") + "\n"
+	// Each form holds of a field of three Bools that are all set.
+	holds := map[string]string{"any": "any(data.acks)", "all": "all(data.acks)", "none": "!none(data.acks)", "count": "count(data.acks) >= 2"}
+	places := []struct {
+		use  string
+		text func(form string) string
+	}{
+		{"a-quantifier-in-a-guard", func(form string) string {
+			return machine("data { acks: [3]Bool }", "init { acks: [3]Bool{ true, true, true } }", "initial Idle", "go: Idle -> Idle when "+form) + legal
+		}},
+		{"a-quantifier-in-an-effect", func(form string) string {
+			return machine("data { acks: [3]Bool, on: Bool }", "init { acks: [3]Bool{ true, true, true }, on: false }", "initial Idle",
+				"go: Idle -> Idle then { data.on = "+form+" }") + taken
+		}},
+		{"a-quantifier-in-a-liveness-side", func(form string) string {
+			return machine("data { acks: [3]Bool }", "init { acks: [3]Bool{ true, true, true } }", "initial Idle", "go: Idle -> Idle", "fair go",
+				"eventually Idle -> "+form) + legal
+		}},
+	}
+	// The callee of a form beside a value, a function, a record, a
+	// refinement, a sum type and a generic refinement of the root under
+	// the form's name.
+	beside := []declaration{valueDeclarations[0], valueDeclarations[1], typeDeclarations[0], typeDeclarations[4], typeDeclarations[5], genericRefinement}
+	for _, form := range QuantifierForms {
+		for _, d := range beside {
+			for _, place := range places {
+				own(form, d, place.use, place.text(holds[form]), place.text(holds[form]))
+			}
+		}
+	}
+	// The second argument of the two-argument form, a field's label, the
+	// binder of the predicate form, and the element's type, each spelled
+	// like a name the root gives up: a builtin type's, a called
+	// builtin's, a layout query's and a reinterpreting cast's.
+	field := func(label string) string {
+		return "Peer: type = struct { " + label + ": Bool }\n" +
+			machine("data { peers: [2]Peer }", "init { peers: [2]Peer{ Peer { "+label+": true }, Peer { "+label+": true } } }", "initial Idle",
+				"go: Idle -> Idle when all(data.peers, "+label+")") + legal
+	}
+	binder := func(name string) string {
+		return "Peer: type = struct { acked: Bool }\n" +
+			machine("data { peers: [2]Peer }", "init { peers: [2]Peer{ Peer { acked: true }, Peer { acked: true } } }", "initial Idle",
+				"go: Idle -> Idle when count(data.peers, "+name+", "+name+".acked) >= 2") + legal
+	}
+	elements := func(name, guard string) string {
+		return machine("data { peers: [2]"+name+" }", "init { peers: [2]"+name+"{ "+name+" { v: true }, "+name+" { v: true } } }", "initial Idle",
+			"go: Idle -> Idle when "+guard) + legal
+	}
+	write := func(name string, declarations []declaration) {
+		for _, d := range declarations {
+			if d.guard {
+				continue
+			}
+			own(name, d, "the-field-of-a-two-argument-quantifier", field(name), field(name))
+			// Beside a function of the root under the name of a builtin
+			// that is called, the binder is held under the function's
+			// internal spelling, which the helper's text then holds: what
+			// that program is told is the request about binders'
+			// (library request D108), and no row here.
+			if !d.function {
+				own(name, d, "the-binder-of-a-predicate-quantifier", binder(name), binder(OwnName))
+			}
+		}
+	}
+	types := append(append([]declaration{}, typeDeclarations...), genericRefinement)
+	for _, b := range builtins {
+		write(b.name, append(append([]declaration{}, types...), valueDeclarations[0]))
+	}
+	called := map[string]bool{}
+	for _, name := range append(CalledBuiltinNames(), QueryNames()...) {
+		if called[name] {
+			continue
+		}
+		called[name] = true
+		write(name, append(append([]declaration{}, types...), valueDeclarations...))
+		// An array of a record of the root under the name: where a type
+		// stands, the name of a builtin that is called is the root's
+		// record, and the helper of a predicate form names it as the
+		// type of the element it binds.
+		record := typeDeclarations[4]
+		own(name, record, "the-elements-of-a-predicate-quantifier", elements(name, "count(data.peers, p, p.v) >= 2"), elements(OwnName, "count(data.peers, p, p.v) >= 2"))
+		own(name, record, "the-elements-of-a-two-argument-quantifier", elements(name, "all(data.peers, v)"), elements(OwnName, "all(data.peers, v)"))
 	}
 	return rows
 }

@@ -1046,3 +1046,127 @@ func TestAMeasuredConstantUnderABuiltinTypesNameIsAskedForByItsName(t *testing.T
 		}
 	}
 }
+
+// The lines of a protocol read some of what they hold by its spelling
+// and look nothing up (docs/spec/112-protocols.md section 1): the callee
+// of a quantifier form, the label its two-argument form names, and a
+// width conversion; and the lowering writes the function of a predicate
+// form as text, with the form's binder and the type of the element it
+// binds. Beside a declaration of the root that stands under an internal
+// spelling, an identifier of a line that is spelled like it took that
+// spelling with the identifiers that mean the declaration, and the line
+// read another program than one file reads: a form was a call of the
+// declaration, a label named a field the record does not have, the text
+// of a helper held a spelling no text can hold, and a conversion beside a
+// refinement under its name was a call the lowering does not know.
+var rootNamesInAProtocolsLine = []struct {
+	name, source string
+	// refused are parts of the lines the program is refused with, in
+	// their order; none where it is accepted and gives 42. was is what
+	// the root's reading made of it before.
+	refused []string
+	was     string
+}{
+	{"a quantifier in a guard beside a value under its name",
+		"any: u32 = 7\n" + protocolOverAcks("go: Idle -> Idle when any(data.acks)") + stepIsLegal, nil,
+		"OAK-T1202, attempting to call non-function type: u32"},
+	{"a quantifier in an effect beside a record under its name",
+		"any: type = struct { v: Bool }\nGate: protocol = {\n  data { acks: [3]Bool, on: Bool }\n  init { acks: [3]Bool{ true, true, true }, on: false }\n  initial Idle\n  go: Idle -> Idle then { data.on = any(data.acks) }\n}\n\n" +
+			"pub run: (): u32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n  s = gate_next(s, data, .Go)\n  data[0].on ? 42 | 1\n}\n", nil,
+		"OAK-T1001, any is a type, and its name stands where a value is evaluated"},
+	{"a quantifier in a liveness side beside a refinement under its name",
+		"any: type = u32 where value < 300\n" + protocolOverAcks("go: Idle -> Idle", "eventually Idle -> any(data.acks)") + stepIsLegal, nil,
+		"OAK-T0000, refinement any checks a u32, got [3]Bool"},
+	{"a quantifier beside a generic refinement under its name",
+		"any[K: u32]: type = u32 where value < K\n" + protocolOverAcks("go: Idle -> Idle when any(data.acks)") + stepIsLegal, nil,
+		"OAK-T1001, undefined variable: any"},
+	{"the field of a two-argument quantifier beside a record under a called builtin's name",
+		"len: type = struct { v: Bool }\n" + protocolOverPeers("len", "go: Idle -> Idle when all(data.peers, len)") + stepIsLegal, nil,
+		"OAK-M0301, all over data.peers, len: Peer has no Bool field len"},
+	{"the field beside a value under a builtin type's name",
+		"u8: u32 = 7\n" + protocolOverPeers("u8", "go: Idle -> Idle when all(data.peers, u8)") + stepIsLegal, nil,
+		"OAK-M0301, all over data.peers, u8: Peer has no Bool field u8"},
+	{"the field beside a function of the root under a builtin's name",
+		"len: (x: u32): u32 = x + 1\n" + protocolOverPeers("len", "go: Idle -> Idle when all(data.peers, len)") + stepIsLegal, nil,
+		"OAK-M0301, all over data.peers, len: Peer has no Bool field len, before this change too"},
+	{"the field beside a function under a layout query's name",
+		"size_of: (x: u32): u32 = x + 1\n" + protocolOverPeers("size_of", "go: Idle -> Idle when all(data.peers, size_of)") + stepIsLegal, nil,
+		"OAK-M0301, all over data.peers, size_of: Peer has no Bool field size_of, before this change too"},
+	{"the binder of a predicate quantifier beside a generic record under a called builtin's name",
+		"len[T]: type = struct { v: T }\n" + protocolOverPeers("acked", "go: Idle -> Idle when count(data.peers, len, len.acked) >= 2") + stepIsLegal, nil,
+		"OAK-T1001, undefined variable: len"},
+	{"the binder beside a value under a builtin type's name declares the name twice",
+		"u8: u32 = 7\n" + protocolOverPeers("acked", "go: Idle -> Idle when count(data.peers, u8, u8.acked) >= 2") + stepIsLegal,
+		[]string{"OAK-T1003", "variable u8 already declared"},
+		"OAK-T1104, index expression not supported for type: u32"},
+	{"the elements of a predicate quantifier are a record under a called builtin's name",
+		"len: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [2]len }\n  init { peers: [2]len{ len { acked: true }, len { acked: true } } }\n  initial Idle\n  go: Idle -> Idle when count(data.peers, p, p.acked) >= 2\n}\n\n" + stepIsLegal, nil,
+		"OAK-T1001, undefined variable: gate_count_peers_p1"},
+	{"a width conversion in a predicate beside a refinement under its name",
+		"u32: type = u16 where value < 300\nPeer: type = struct { acked: Bool, term: u8 }\nGate: protocol = {\n  data { peers: [2]Peer, view: u32 }\n  init { peers: [2]Peer{ Peer { acked: true, term: u8(1) }, Peer { acked: true, term: u8(1) } }, view: u32(1) }\n  initial Idle\n" +
+			"  go: Idle -> Idle when count(data.peers, p, p.acked && u32(p.term) == data.view) >= u32(2)\n}\n\n" + stepIsLegal, nil,
+		"OAK-M0301, the predicate calls u32; only width conversions apply inside it"},
+}
+
+// stepIsLegal gives 42 where the step `go` of the protocol Gate is legal
+// in its initial state.
+const stepIsLegal = "pub run: (): u32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 1\n"
+
+// protocolOverAcks is a protocol Gate over three Bools that are all set,
+// with the lines given.
+func protocolOverAcks(lines ...string) string {
+	return "Gate: protocol = {\n  data { acks: [3]Bool }\n  init { acks: [3]Bool{ true, true, true } }\n  initial Idle\n  " + strings.Join(lines, "\n  ") + "\n}\n\n"
+}
+
+// protocolOverPeers is a protocol Gate over two records whose one Bool
+// field has the label given and is set, with the lines given.
+func protocolOverPeers(label string, lines ...string) string {
+	return "Peer: type = struct { " + label + ": Bool }\nGate: protocol = {\n  data { peers: [2]Peer }\n  init { peers: [2]Peer{ Peer { " + label + ": true }, Peer { " + label + ": true } } }\n  initial Idle\n  " +
+		strings.Join(lines, "\n  ") + "\n}\n\n"
+}
+
+// TestAProtocolsLineBesideAGivenUpNameReadsWhatOneFileReads holds each of
+// them, as a module and as a source compiled without the loader, to its
+// value and its theorem, or to the lines of its refusal in their order.
+func TestAProtocolsLineBesideAGivenUpNameReadsWhatOneFileReads(t *testing.T) {
+	for _, face := range rootNamesInAProtocolsLine {
+		face := face
+		t.Run(strings.ReplaceAll(face.name, " ", "_"), func(t *testing.T) {
+			holdRootNamesFace(t, face.source, face.refused, face.was)
+		})
+	}
+	if len(rootNamesInAProtocolsLine) < 12 {
+		t.Fatalf("%d faces: the list lost some", len(rootNamesInAProtocolsLine))
+	}
+}
+
+// The model checker's module of a protocol tells a width conversion by
+// the spelling of its callee and writes the argument for the call. Beside
+// a refinement of the root under `u32` the checker reads `u32(1)` as the
+// refinement's construction, and the callee stands under the spelling the
+// declaration gave its name up for: the module of a guard that indexes by
+// `u32(1)` was not written ("calls other than width conversions and
+// count/all/any/none do not translate"), where the same file with no
+// pass before the checker gives the module below.
+func TestTheModuleReadsAConversionBesideARefinementUnderItsName(t *testing.T) {
+	source := "u32: type = u16 where value < 300\n" + protocolOverAcks("go: Idle -> Idle when data.acks[u32(1)]") +
+		"main: (): i32 = gate_legal(gate_initial(), gate_initial_data(), .Go) ? 42 | 7\n"
+	model, err := compiler.New().WithSource("gate.oak", source).WithCodegenChecks().SemanticModel().Get()
+	if err != nil {
+		t.Fatalf("the source is refused:\n%v", err)
+	}
+	gate := compiler.ProtocolNamed(model.Tree, "Gate")
+	if gate == nil {
+		t.Fatal("the program has no protocol Gate")
+	}
+	module, err := compiler.ProtocolTLADeclared(gate, "gate.oak", compiler.ProtocolDeclarationsOf(model.Tree.Root), nil)
+	if err != nil {
+		t.Fatalf("the module is not written: %v", err)
+	}
+	if want := "state = \"Idle\" /\\ acks[1] /\\ state' = \"Idle\""; !strings.Contains(module, want) {
+		t.Fatalf("the module lacks %q:\n%s", want, module)
+	}
+	if internal := ast.GivenUpName(""); strings.Contains(module, internal) {
+		t.Fatalf("the module holds the internal spelling %s:\n%s", internal, module)
+	}
+}

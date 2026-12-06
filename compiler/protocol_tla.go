@@ -852,6 +852,26 @@ var tlaOperators = map[string]string{
 
 var conversionNames = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "i8": true, "i16": true, "i32": true, "i64": true}
 
+// conversionCallee reports a callee that the readings of a protocol take
+// for a width conversion: one of conversionNames, as the program spelled
+// it. The lowering, the model checker's module and the reader of an
+// invariant tell a conversion by the spelling of its callee and look
+// nothing up: the index `data.acks[u32(1)]` is a constant one, a
+// predicate form may apply `u32(p.term)`, and the module writes the
+// argument for the call. The checker reads the same call by what the
+// name is bound to, and beside a refinement of the root under `u32` it
+// constructs the refinement (docs/spec/20-types.md section 12): the
+// callee then stands in the tree under the spelling the declaration gave
+// its name up for (ast.GivenUpName). Asked by that spelling, a predicate
+// form that one file accepts was refused ("the predicate calls u32; only
+// width conversions apply inside it"), a constant index was bounded like
+// a computed one, and the module of a guard was not written ("calls
+// other than width conversions and count/all/any/none do not
+// translate").
+func conversionCallee(name string) bool {
+	return conversionNames[writtenName(name)]
+}
+
 // tlaExpr translates the guard/effect expression subset. `payload` is the
 // step's parameter name (or ""); `initial` marks init values, where only
 // literals and conversions of literals are meaningful.
@@ -925,7 +945,7 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 		return field + selector, nil
 	case *ast.InvocationExpression:
 		fn, ok := n.Function.(*ast.Identifier)
-		if ok && conversionNames[fn.Value] && len(n.Arguments) == 1 {
+		if ok && conversionCallee(fn.Value) && len(n.Arguments) == 1 {
 			return tlaExpr(n.Arguments[0], env)
 		}
 		if form, field, sub, binder, pred, isQuantifier := quantifierCallFull(n); isQuantifier && field != "" {

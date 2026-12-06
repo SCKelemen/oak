@@ -1320,8 +1320,11 @@ standard library, which write such a name for the language's (requests
 note, D94). The root's declaration now stands under an internal name
 (`83-modules.md` §3.4, §7), and the spliced library's binders are kept
 off the program's types (`83-modules.md` §9). No code is new and none is
-renumbered. The rows are of a program whose root declares such a name;
-no other program is told another thing.
+renumbered. The rows are of a program whose root declares such a name,
+and the last two of others as well: a label of a protocol's line beside
+a function of the root under a builtin's name, and, in any program, a
+message that prints two types the program spelled alike, which now says
+which of the two each is.
 
 | Was | Is | Condition |
 | --- | --- | --- |
@@ -1341,6 +1344,8 @@ no other program is told another thing.
 | `OAK-T1004` (`u32 takes 1 type argument (u32[T]), got none`) | accepted | In the root's own text: a builtin type's name written where a type stands, beside a generic record the root declares under that name. "A builtin type's name written where a type stands is the builtin type, whatever the program declares under it" (`20-types.md` §11.0c); a package's own text and the same text under any other name were accepted. |
 | `OAK-T1001` (`byte is a type, and its name stands where a value is evaluated`), `OAK-T0901` | `OAK-T1001` (`undefined variable: byte`), `OAK-T1002` | In the root's own text, refused before and after: a record literal, a variant, a pattern, a subscript and a value written with `byte` beside a sum type, or a type that is another type, of the root under `byte`. The checker's first scope holds `byte` as a type's name of its own, and the root is now told what it is told at the other builtin types' names. |
 | `OAK-T1101` (`argument 1: expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)`) | accepted | In the root's own text: a generic function called with a value of a type the root declares under a builtin type's name, `wrap(u8(257))` beside `wrap[T]: (x: T): Box[T]`. The instance's text named its argument by the spelling, and alone that is the builtin type. The instance at the root's type is now another than the instance at the builtin type, and gives what the same program gives with the type under any other name (`83-modules.md` §3.4). |
+| `OAK-M0301` (`all over data.peers, len: Peer has no Bool field len`) | accepted | In the root's own text: the second argument of a two-argument quantifier form of a protocol, which is the label of a field, beside a function of the root under the name of a builtin that is called or of a layout query (`len`, `assert`, `view_as`, `size_of`, `u8_trunc_u32`). The label took the function's internal spelling; the same file with the function and the field under any other name was accepted. |
+| `OAK-T1101` (`argument 1: expected Cmd, got Cmd`) | the same code, `argument 1: expected Cmd (Cmd is a type name with no declaration), got Cmd` | Any program: a message that prints two types whose names the program spelled alike, where one of them stands under an internal name in the flat program, as the name of a text that binds nothing under it does (a nested module that writes a type of the root). The note that tells two types of one spelling apart was given by the spellings of the flat program and is given by the spellings the program wrote. |
 
 ### 2026-12-05: a protocol's theorems are read in the program
 

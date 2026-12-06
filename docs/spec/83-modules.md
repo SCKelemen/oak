@@ -599,6 +599,26 @@ too, where the state stands as an argument of a type application:
 `Buffer[f32, u8]` beside a record `u8` of the root is refused for the
 state.
 
+The lines of a protocol read more of what they hold by its spelling
+(`112-protocols.md` §1). The callee of a quantifier form, `count`,
+`all`, `any` or `none` called in a guard, in an effect or in a side of
+a liveness property that is no state, and the second argument of the
+two-argument form, the label of a Bool field of the element, are such
+labels: `any(data.acks)` is the form beside a value and beside a type
+of the root under `any`, which is a builtin type's name too, and
+`all(data.peers, len)` reads the field `len` of the element beside a
+record and beside a function `len` of the root. The binder of the
+predicate form, `p` in `count(data.peers, p, p.acked)`, is a binder,
+and under a name the root gave up it is what a local of the name is:
+refused beside a record, a refinement or a binding of it. The function
+the compiler writes for a predicate form holds the binder and the type
+of the element as the program spelled them. A width conversion is told
+by the spelling of its callee where a line is read as a constant
+index, as a predicate and into the model checker's module; beside a
+refinement of the root under the conversion's name, where the call
+constructs the refinement, a line reads a conversion there all the
+same, as it does in one file.
+
 A generic refinement (`20-types.md` §12.1) is found by the spelling of
 its applications before any call is read, and that pass reads the
 bracket: integer literals name an instance of the refinement, a name is
