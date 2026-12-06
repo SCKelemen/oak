@@ -1,0 +1,35 @@
+// A value match whose arm declares a local under the name of the binding
+// the match initializes reads that local in the arm
+// (adt-patterns-records f02 and its neighbors), also where the function
+// is the copy a capturing literal's call is given
+// (docs/spec/60-effects-allocation.md section 11). The copy held the value
+// of each field of its record literals twice (docs/spec/90-backend.md
+// section 17a); the lowering gave the arm's local its own spelling in one
+// of the two and built the literal from the other, where the name now
+// meant the binding being initialized: every lane read a zero and the
+// program returned 7, while both decision procedures of `oak prove`
+// decided the theorem below.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A2, A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/lowering-arm-binder/arm-local-named-like-the-target-in-a-cloned-callee-with-a-theorem.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided adds_the_capture
+Opt: type = None | Some: u32
+Slot: type = struct { x: u32, y: u32 }
+
+apply: (g: (u32) -> u32, o: Opt): u32 {
+  v: u32 = o ? | .Some(x) => {
+    v: u32 = g(x)
+    Slot{ x: v, y: u32(0) }.x
+  } | .None => u32(0)
+  v
+}
+
+f: (k: u32, o: Opt): u32 = apply(fn(w: u32): u32 = w + k, o)
+
+adds_the_capture: theorem () { f(u32(2), .Some(u32(40))) == u32(42) }
+
+main: (): i32 = f(u32(2), .Some(u32(40))) == u32(42) ? 42 | 7

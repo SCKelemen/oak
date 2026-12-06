@@ -1,0 +1,33 @@
+// A function a body declares under the name of a builtin is the one its
+// name calls from its declaration to the end of its block
+// (d36-builtin-name-declared-in-a-body), wherever the block stands: here
+// it is the value of a record literal's field, in a statement below a
+// guard clause. The lowering of the return copies that statement, and the
+// copy held the field's value twice, in the literal's written order and in
+// the map a lookup by name reads (docs/spec/90-backend.md section 17a).
+// The rename of the body's function reached the first, the checker read
+// the second, and every lane built the call of the builtin: `len(a)` was 3
+// and the program returned 7.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/coordinator/builtin-name-in-a-field-after-an-early-return.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_function_of_its_block
+Slot: type = struct { x: u32, y: u32 }
+
+uses: (c: Bool): u32 {
+  c ? { return 1 }
+  s: Slot = Slot{ x: (true ? {
+    len: (v: [3]u8): u32 = u32(99)
+    a: [3]u8 = [1, 2, 3]
+    len(a)
+  } | { u32(0) }), y: 0 }
+  s.x
+}
+
+calls_the_function_of_its_block: theorem () { uses(false) == u32(99) }
+
+main: (): i32 = uses(false) == 99 ? 42 | 7
