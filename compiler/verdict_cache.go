@@ -180,7 +180,12 @@ const (
 	// The summary of a call also reads the elements of a callee's float
 	// span as floats, so a caller of a float comparison through a call is
 	// proven where it was witness-checked.
-	verdictCacheNamespace     = "verdict-cache-46-witness-span-contents"
+	//
+	// 47: a witness's edge inputs stand in each integer leaf of a record
+	// parameter, and a trap witness of a body without a loop also runs
+	// the inputs that name another memory (docs/spec/94-assembler.md,
+	// The leaves of a record on a witness).
+	verdictCacheNamespace     = "verdict-cache-47-witness-record-leaves"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

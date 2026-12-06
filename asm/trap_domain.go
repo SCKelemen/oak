@@ -845,7 +845,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		}
 		if _, isVector := vectorShape(sig.ReturnType); !isVector {
 			if env, found := oakTrapsWhereMachineYields(fn, sig, oakBody, exec.resultChunk, exec.hasResult, named); found {
-				return verdictWithCallees(Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnvSorted(env))}, result.Callees)
+				return verdictWithCallees(Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: Oak traps where the machine yields a value", fn.Name, describeWitness(sortedNames(env), env))}, result.Callees)
 			}
 		}
 		return verdictWithCallees(Verdict{
@@ -1625,14 +1625,14 @@ ends:
 // named, the grid, and the edges, each of the last two under the budget.
 func oakTrapsWhereMachineYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool, named map[string]uint64) (map[string]uint64, bool) {
 	evaluated := 0
-	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, sig, named)
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, sig, named)
 	for at, env := range inputs {
-		if at == gridFrom || at == edgesFrom {
+		if at == gridFrom || at == edgesFrom || at == contentsFrom {
 			evaluated = 0
 		}
 		if evaluated >= trapWitnessBudget {
-			if at < edgesFrom {
-				continue // on to the edges
+			if at < contentsFrom {
+				continue // on to the next part
 			}
 			break
 		}
