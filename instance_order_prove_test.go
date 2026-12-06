@@ -19,9 +19,11 @@ import (
 // `oak prove --solver go`. A row that is a package of two files is
 // `oak prove` of a directory.
 //
-// A row marked with a defect's label is one whose theorem the provers
-// leave open for another reason than its order: it may be open, or
-// decided once that defect is closed, and is never refuted.
+// A row whose function stores into a global is marked in the table: a
+// theorem whose evaluation writes package storage is left open by a rule
+// of the provers (docs/spec/125-verification.md section 3), in every
+// order alike. Such a row may be open, or decided should the rule come
+// to reach it, and is never refuted.
 func TestBothProversDecideAnInstanceInEveryOrderOfItsDeclarations(t *testing.T) {
 	dir := t.TempDir()
 	decided, open := 0, 0
@@ -57,5 +59,5 @@ func TestBothProversDecideAnInstanceInEveryOrderOfItsDeclarations(t *testing.T) 
 			}
 		}
 	}
-	t.Logf("%d verdicts decided, %d left open for another defect", decided, open)
+	t.Logf("%d verdicts decided, %d left open by the provers' rule for package storage", decided, open)
 }

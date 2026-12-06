@@ -73,10 +73,9 @@ type Row struct {
 	// Gives is what main returns: 42, and at a named type the size plus
 	// the alignment of the named type.
 	Gives int
-	// Open names the defect for which both provers leave the row's
-	// theorem open where they would decide it, and is "" where they
-	// decide it. The table does not hold those rows to a verdict until
-	// the defect is closed.
+	// Open says why both provers leave the row's theorem open by a rule
+	// of their own, and is "" where they decide it. The one reason is
+	// PackageStorage.
 	Open string
 }
 
@@ -306,20 +305,19 @@ func permutations(items []template, visit func([]template)) {
 	permute(0)
 }
 
-// open names the defect for which the provers leave a row's theorem open.
-// D99: the interpreter makes no zero value of an instance that reaches a
-// generic refinement through a record's field, stores no literal into a
-// global of a generic type, and makes no zero value of a global that
-// stands above a template of its type.
-func open(k kind, place, mode, order string) string {
-	const zeroes = "D99"
-	switch {
-	case place == "global" && mode == "literal":
-		return zeroes
-	case mode != "literal" && k.handsOn && place != "payload" && place != "alias":
-		return zeroes
-	case place == "global" && strings.Index(order, "h") < len(order)-1:
-		return zeroes
+// PackageStorage is the reason a row at a global whose value a literal
+// makes is left open: the function the theorem calls stores into the
+// global, and access to mutable package storage leaves a theorem's
+// evaluation open (docs/spec/125-verification.md section 3). The rule is
+// the provers' and not a matter of the order or of a generic type: a
+// theorem over a function that stores into a `u32` global is left open
+// in the same words.
+const PackageStorage = "its evaluation writes package storage"
+
+// open says why the provers leave a row's theorem open, if they do.
+func open(place, mode string) string {
+	if place == "global" && mode == "literal" {
+		return PackageStorage
 	}
 	return ""
 }
@@ -364,7 +362,7 @@ func Rows() []Row {
 						Name: k.name + "." + place + "." + mode + "." + letters(order),
 						Kind: k.name, Place: place, Mode: mode, Order: letters(order), Canonical: canonical,
 						Files: map[string]string{"main.oak": source}, Gives: gives,
-						Open: open(k, place, mode, letters(order)),
+						Open: open(place, mode),
 					})
 				})
 			}
