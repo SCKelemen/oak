@@ -14,6 +14,7 @@ package compiler
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,6 +146,7 @@ func ProtocolTLAWithDeclarations(decl *ast.ProtocolDeclaration, origin string, d
 // program's records and refinements, and its invariant theorems: the form
 // the `oak protocol` command uses.
 func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls ProtocolDeclarations, theorems []*ast.FunctionStatement) (string, error) {
+	decl, decls, theorems = asSpelled(decl, decls, theorems)
 	var problems []string
 	m, ok := analyzeProtocolDecls(decl, decls, func(code string, node ast.Node, format string, args ...interface{}) {
 		problems = append(problems, fmt.Sprintf(format, args...))
@@ -525,6 +527,7 @@ func ProtocolTLCConfigWithDeclarations(decl *ast.ProtocolDeclaration, decls Prot
 // the specification, TypeOK, an INVARIANT per stated theorem, the liveness
 // property, and a constant per unrefined payload domain.
 func ProtocolTLCConfigDeclared(decl *ast.ProtocolDeclaration, decls ProtocolDeclarations, theorems []*ast.FunctionStatement) string {
+	decl, decls, theorems = asSpelled(decl, decls, theorems)
 	records := decls.Records
 	refined := func(typ ast.Expression) bool {
 		id, isIdent := typ.(*ast.Identifier)
@@ -852,24 +855,103 @@ var tlaOperators = map[string]string{
 
 var conversionNames = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "i8": true, "i16": true, "i32": true, "i64": true}
 
-// conversionCallee reports a callee that the readings of a protocol take
+// conversionCallee reports a callee that the lowering of a protocol takes
 // for a width conversion: one of conversionNames, as the program spelled
-// it. The lowering, the model checker's module and the reader of an
-// invariant tell a conversion by the spelling of its callee and look
-// nothing up: the index `data.acks[u32(1)]` is a constant one, a
-// predicate form may apply `u32(p.term)`, and the module writes the
-// argument for the call. The checker reads the same call by what the
-// name is bound to, and beside a refinement of the root under `u32` it
-// constructs the refinement (docs/spec/20-types.md section 12): the
-// callee then stands in the tree under the spelling the declaration gave
-// its name up for (ast.GivenUpName). Asked by that spelling, a predicate
-// form that one file accepts was refused ("the predicate calls u32; only
-// width conversions apply inside it"), a constant index was bounded like
-// a computed one, and the module of a guard was not written ("calls
-// other than width conversions and count/all/any/none do not
-// translate").
+// it. The lowering tells a conversion by the spelling of its callee and
+// looks nothing up: the index `data.acks[u32(1)]` is a constant one, a
+// predicate form may apply `u32(p.term)`, and the table of a machine
+// without data evaluates `u32(x)` of a payload (evalPayloadGuard). The
+// checker reads the same call by what the name is bound to, and beside a
+// refinement of the root under `u32` it constructs the refinement
+// (docs/spec/20-types.md section 12): the callee then stands in the tree
+// under the spelling the declaration gave its name up for
+// (ast.GivenUpName). Asked by that spelling, a predicate form that one
+// file accepts was refused ("the predicate calls u32; only width
+// conversions apply inside it"), a constant index was bounded like a
+// computed one, and a machine that one file builds as a table was built
+// as a tree of branches that constructs the refinement.
 func conversionCallee(name string) bool {
 	return conversionNames[writtenName(name)]
+}
+
+// asSpelled is a protocol as the program spelled it, for the module's
+// writer: the declaration, the records and the refinements it is read
+// with, and its theorems, in which a name stands under the spelling the
+// program wrote where the tree holds it under the one a declaration of
+// the root gave its name up for (ast.GivenUpName). The writer prints the
+// names of a protocol: a payload and the constant of its domain, a
+// record's fields; and it reads a type, a conversion and a quantifier
+// form by their spellings. A payload `any` beside a generic record `any`
+// of the root is a binder the root's reading renames with its uses, and
+// the module said `CONSTANTS 0own_any` and `\E 0own_any \in 0own_any :
+// Go(0own_any)`; the module of a guard that converts beside a refinement
+// under the conversion's name was not written. Read as the program
+// spelled it, the protocol is the one a file has in which no declaration
+// gives a name up, and the module is that file's.
+//
+// Where no name of the three stands under such a spelling they are
+// returned as they are: nothing is copied.
+func asSpelled(decl *ast.ProtocolDeclaration, decls ProtocolDeclarations, theorems []*ast.FunctionStatement) (*ast.ProtocolDeclaration, ProtocolDeclarations, []*ast.FunctionStatement) {
+	internal := false
+	each := func(node any, visit func(*ast.Identifier)) {
+		walkSyntax(reflect.ValueOf(node), func(node any) bool {
+			if id, isName := node.(*ast.Identifier); isName {
+				visit(id)
+			}
+			return true
+		})
+	}
+	seen := func(id *ast.Identifier) {
+		if _, givenUp := ast.GivenUp(id.Value); givenUp {
+			internal = true
+		}
+	}
+	each(decl, seen)
+	for name, record := range decls.Records {
+		if _, givenUp := ast.GivenUp(name); givenUp {
+			internal = true
+		}
+		each(record, seen)
+	}
+	for name, refinement := range decls.Refinements {
+		if _, givenUp := ast.GivenUp(name); givenUp {
+			internal = true
+		}
+		each(refinement, seen)
+	}
+	for _, theorem := range theorems {
+		each(theorem, seen)
+	}
+	if !internal {
+		return decl, decls, theorems
+	}
+	written := func(id *ast.Identifier) { id.Value = writtenName(id.Value) }
+	spelled := ProtocolDeclarations{}
+	decl = cloneSyntax(reflect.ValueOf(decl)).Interface().(*ast.ProtocolDeclaration)
+	each(decl, written)
+	if decls.Records != nil {
+		spelled.Records = map[string]*ast.RecordLiteral{}
+		for name, record := range decls.Records {
+			record = cloneSyntax(reflect.ValueOf(record)).Interface().(*ast.RecordLiteral)
+			each(record, written)
+			spelled.Records[writtenName(name)] = record
+		}
+	}
+	if decls.Refinements != nil {
+		spelled.Refinements = map[string]*ast.ADTType{}
+		for name, refinement := range decls.Refinements {
+			refinement = cloneSyntax(reflect.ValueOf(refinement)).Interface().(*ast.ADTType)
+			each(refinement, written)
+			spelled.Refinements[writtenName(name)] = refinement
+		}
+	}
+	theorems = append([]*ast.FunctionStatement(nil), theorems...)
+	for i, theorem := range theorems {
+		theorem = cloneSyntax(reflect.ValueOf(theorem)).Interface().(*ast.FunctionStatement)
+		each(theorem, written)
+		theorems[i] = theorem
+	}
+	return decl, spelled, theorems
 }
 
 // tlaExpr translates the guard/effect expression subset. `payload` is the
@@ -945,7 +1027,7 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 		return field + selector, nil
 	case *ast.InvocationExpression:
 		fn, ok := n.Function.(*ast.Identifier)
-		if ok && conversionCallee(fn.Value) && len(n.Arguments) == 1 {
+		if ok && conversionNames[fn.Value] && len(n.Arguments) == 1 {
 			return tlaExpr(n.Arguments[0], env)
 		}
 		if form, field, sub, binder, pred, isQuantifier := quantifierCallFull(n); isQuantifier && field != "" {

@@ -610,14 +610,19 @@ of the root under `any`, which is a builtin type's name too, and
 record and beside a function `len` of the root. The binder of the
 predicate form, `p` in `count(data.peers, p, p.acked)`, is a binder,
 and under a name the root gave up it is what a local of the name is:
-refused beside a record, a refinement or a binding of it. The function
-the compiler writes for a predicate form holds the binder and the type
-of the element as the program spelled them. A width conversion is told
-by the spelling of its callee where a line is read as a constant
-index, as a predicate and into the model checker's module; beside a
-refinement of the root under the conversion's name, where the call
-constructs the refinement, a line reads a conversion there all the
-same, as it does in one file.
+refused beside a record, a refinement or a binding of it, and no fresh
+name where a field of the data has its spelling. The function the
+compiler writes for a predicate form holds the binder and the type of
+the element as the program spelled them, and the model checker's module
+is written from the protocol as the program spelled it: a payload `any`
+beside a generic record `any` of the root is `any` there, and the
+constant of its domain `Any`. A width conversion is told by the
+spelling of its callee where a line is read as a constant index, as a
+predicate, as the guard of a machine that is built as a table
+(`112-protocols.md` §2a) and into the module; beside a refinement of
+the root under the conversion's name, where the call constructs the
+refinement, a line reads a conversion there all the same, as it does in
+one file.
 
 A generic refinement (`20-types.md` §12.1) is found by the spelling of
 its applications before any call is read, and that pass reads the

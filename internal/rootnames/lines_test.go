@@ -1,6 +1,7 @@
 package rootnames_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	oakast "github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/internal/pkgargs"
@@ -54,7 +57,7 @@ const (
 //     builtin that is called, where it took the function's internal
 //     spelling and the form asked for a field the record does not have.
 var lineMoves = map[string]int{
-	"the-builtin-type-beside-a-generic-type": 40,
+	"the-builtin-type-beside-a-generic-type": 48,
 	"a-label-beside-a-function":              5,
 }
 
@@ -82,9 +85,12 @@ func recordedLines(t *testing.T) map[string]recordedLine {
 	return recorded
 }
 
-// lineOutcome is what one file is told and gives: "ok, " and the value
-// of main in the interpreter, or "refused: " and the first error, with
-// the file named as the command names a file it is given alone.
+// lineOutcome is what one file is told and gives: "refused: " and the
+// first error, with the file named as the command names a file it is
+// given alone; or "ok, " and the value of main in the interpreter, the
+// model checker's module of the protocol Gate with its configuration,
+// named by what they hold, and the functions of the machine that are
+// built as a table (docs/spec/112-protocols.md section 2a).
 func lineOutcome(dir string, n int, source string) (out string) {
 	outer := ice.Current()
 	defer func() {
@@ -116,17 +122,52 @@ func lineOutcome(dir string, n int, source string) (out string) {
 	}
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
+	machine := "; " + lineModule(model) + "; " + lineTables(model)
 	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
-		return "ok, stopped: " + e.Message
+		return "ok, stopped: " + e.Message + machine
 	}
 	switch value := evaluator.Eval(oakparser.New(layout.New(scanner.New("main()"))).ParseProgram(), env).(type) {
 	case *object.Error:
-		return "ok, stopped: " + value.Message
+		return "ok, stopped: " + value.Message + machine
 	case *object.Integer:
-		return "ok, " + fmt.Sprint(value.Value)
+		return "ok, " + fmt.Sprint(value.Value) + machine
 	default:
-		return "ok, a value that is no integer"
+		return "ok, a value that is no integer" + machine
 	}
+}
+
+// lineModule names the model checker's module of the protocol Gate and
+// its configuration by what they hold, as `oak protocol --tla Gate`
+// writes them for a file that checks.
+func lineModule(model *compiler.SemanticModel) string {
+	gate := compiler.ProtocolNamed(model.Tree, "Gate")
+	if gate == nil {
+		return "no protocol Gate"
+	}
+	declarations := compiler.ProtocolDeclarationsOf(model.Tree.Root)
+	module, err := compiler.ProtocolTLADeclared(gate, "line.oak", declarations, nil)
+	if err != nil {
+		return "no module: " + strings.Join(strings.Fields(err.Error()), " ")
+	}
+	sum := sha256.Sum256([]byte(module + "\x00" + compiler.ProtocolTLCConfigDeclared(gate, declarations, nil)))
+	return fmt.Sprintf("module %x", sum[:6])
+}
+
+// lineTables lists the functions of the program that are built as a
+// transition table and not as the tree of branches the declaration
+// projects to.
+func lineTables(model *compiler.SemanticModel) string {
+	var tables []string
+	for _, stmt := range model.Tree.Root.Statements {
+		if fn, isFunction := stmt.(*oakast.FunctionStatement); isFunction && fn.Name != nil && fn.Lowering != nil {
+			tables = append(tables, fn.Name.Value)
+		}
+	}
+	if len(tables) == 0 {
+		return "no table"
+	}
+	sort.Strings(tables)
+	return "tables " + strings.Join(tables, " ")
 }
 
 // A protocol's line reads what one file reads. Each file of the table
@@ -139,7 +180,12 @@ func lineOutcome(dir string, n int, source string) (out string) {
 // type of its element and a width conversion beside a refinement of the
 // root took the declaration's internal spelling the same way, and 92 of
 // the first 404 files of this table were told another thing than one
-// file, 71 of them refused where one file gives 42.
+// file, 71 of them refused where one file gives 42. The model checker's
+// module printed a payload under the internal spelling, a machine beside
+// a refinement under a conversion's name was built as branches where one
+// file builds a table, and a binder spelled like a field of the data was
+// taken for a fresh name: each accepted file is held to its module and
+// to its tables as well.
 func TestAProtocolsLineReadsWhatOneFileReads(t *testing.T) {
 	lines := rootnames.ProtocolLines()
 	dir := t.TempDir()

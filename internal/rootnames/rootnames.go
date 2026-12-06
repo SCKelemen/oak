@@ -1678,5 +1678,40 @@ func quantifierRows() []Row {
 		own(name, record, "the-elements-of-a-predicate-quantifier", elements(name, "count(data.peers, p, p.v) >= 2"), elements(OwnName, "count(data.peers, p, p.v) >= 2"))
 		own(name, record, "the-elements-of-a-two-argument-quantifier", elements(name, "all(data.peers, v)"), elements(OwnName, "all(data.peers, v)"))
 	}
+	// The same in a text that is not the root's: a package, a module
+	// nested in the root's file and a package two imports away write the
+	// form, the field and the binder beside a declaration of the root
+	// under the name, and mean what they mean beside any root. The
+	// binder is the other text's own, and keeps its name in the twin.
+	elsewhere := func(part, name string, d declaration, where, use, text string) {
+		made := partsFor(name)
+		rows = append(rows, Row{
+			Part: part, Name: name, Declared: d.kind, Other: where, Use: use,
+			Files: place(where, d.declare(name, made), text, otherArgument(name)),
+			Twin:  place(where, d.declare(OwnName, made), text, otherArgument(name)),
+			Alone: alone(d.declare(name, made)),
+		})
+	}
+	for _, where := range []string{InPackage, InNested, TwoAway} {
+		for _, other := range []struct {
+			part, name string
+			binding    bool
+		}{{BuiltinTypeName, "u8", true}, {BuiltinTypeName, "any", true}, {CalledBuiltin, "len", false}, {CalledBuiltin, "size_of", false}} {
+			declarations := append([]declaration{}, types...)
+			if other.binding {
+				declarations = append(declarations, valueDeclarations[0])
+			}
+			for _, d := range declarations {
+				if d.guard {
+					continue
+				}
+				if other.name == "any" {
+					elsewhere(other.part, other.name, d, where, "a-quantifier-in-a-guard", places[0].text(holds["any"]))
+				}
+				elsewhere(other.part, other.name, d, where, "the-field-of-a-two-argument-quantifier", field(other.name))
+				elsewhere(other.part, other.name, d, where, "the-binder-of-a-predicate-quantifier", binder(other.name))
+			}
+		}
+	}
 	return rows
 }

@@ -1,307 +1,347 @@
+binder-like-a-field-of-the-data/any/function	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/generic-record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/generic-refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/none	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/sum	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/any/value	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds any, which is not a fresh name
+binder-like-a-field-of-the-data/len/function	refused: error[OAK-T1104]: line.oak:7:51: [type error] index expression not supported for type: fn(u32) -> u32
+binder-like-a-field-of-the-data/len/generic-record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/generic-refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/none	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/sum	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/len/value	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds len, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/function	refused: error[OAK-T1104]: line.oak:7:59: [type error] index expression not supported for type: fn(u32) -> u32
+binder-like-a-field-of-the-data/size_of/generic-record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/generic-refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/none	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/sum	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/size_of/value	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds size_of, which is not a fresh name
+binder-like-a-field-of-the-data/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+binder-like-a-field-of-the-data/u8/generic-record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/generic-refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/none	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/sum	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/u8/value	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds u8, which is not a fresh name
+binder-like-a-field-of-the-data/who/function	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/generic-record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/generic-refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/none	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/record	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/refinement	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/sum	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
+binder-like-a-field-of-the-data/who/value	refused: error[OAK-M0301]: line.oak:7:30: transition go: guard: count over data.peers binds who, which is not a fresh name
 binder-of-a-predicate-form/Bool/function	refused: error[OAK-T1003]: 5:5: [type error] variable Bool already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
-binder-of-a-predicate-form/Bool/generic-record	refused: error[OAK-T1004]: line.oak:2:30: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-binder-of-a-predicate-form/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:2:30: refinement Bool takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-binder-of-a-predicate-form/Bool/none	ok, 42
+binder-of-a-predicate-form/Bool/generic-record	refused: error[OAK-T1004]: line.oak:2:30: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42; module 830c2f6d0904; no table	the-builtin-type-beside-a-generic-type
+binder-of-a-predicate-form/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:2:30: refinement Bool takes 1 constant argument(s), got 0	ok, 42; module 830c2f6d0904; no table	the-builtin-type-beside-a-generic-type
+binder-of-a-predicate-form/Bool/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/Bool/record	refused: error[OAK-T1003]: 5:5: [type error] variable Bool already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/Bool/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable Bool already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/Bool/sum	refused: error[OAK-T1401]: line.oak:7:53: [type error] variant acked not found in ADT Bool
 binder-of-a-predicate-form/Bool/value	refused: error[OAK-T1003]: 5:5: [type error] variable Bool already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/any/function	refused: error[OAK-T1003]: 5:5: [type error] variable any already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
-binder-of-a-predicate-form/any/generic-record	ok, 42
-binder-of-a-predicate-form/any/generic-refinement	ok, 42
-binder-of-a-predicate-form/any/none	ok, 42
+binder-of-a-predicate-form/any/generic-record	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/any/generic-refinement	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/any/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/any/record	refused: error[OAK-T1003]: 5:5: [type error] variable any already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/any/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable any already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/any/sum	refused: error[OAK-T1401]: line.oak:7:51: [type error] variant acked not found in ADT any
 binder-of-a-predicate-form/any/value	refused: error[OAK-T1003]: 5:5: [type error] variable any already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/len/function	refused: error[OAK-T1104]: line.oak:7:51: [type error] index expression not supported for type: fn(u32) -> u32
-binder-of-a-predicate-form/len/generic-record	ok, 42
-binder-of-a-predicate-form/len/generic-refinement	ok, 42
-binder-of-a-predicate-form/len/none	ok, 42
+binder-of-a-predicate-form/len/generic-record	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/len/generic-refinement	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/len/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/len/record	refused: error[OAK-T1003]: 5:5: [type error] variable len already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/len/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable len already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/len/sum	refused: error[OAK-T1401]: line.oak:7:51: [type error] variant acked not found in ADT len
 binder-of-a-predicate-form/len/value	refused: error[OAK-T1003]: 5:5: [type error] variable len already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/p/function	refused: error[OAK-T1003]: 5:5: [type error] variable p already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
-binder-of-a-predicate-form/p/generic-record	ok, 42
-binder-of-a-predicate-form/p/generic-refinement	ok, 42
-binder-of-a-predicate-form/p/none	ok, 42
+binder-of-a-predicate-form/p/generic-record	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/p/generic-refinement	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/p/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/p/record	refused: error[OAK-T1003]: 5:5: [type error] variable p already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/p/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable p already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/p/sum	refused: error[OAK-T1401]: line.oak:7:47: [type error] variant acked not found in ADT p
 binder-of-a-predicate-form/p/value	refused: error[OAK-T1003]: 5:5: [type error] variable p already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/size_of/function	refused: error[OAK-T1104]: line.oak:7:59: [type error] index expression not supported for type: fn(u32) -> u32
-binder-of-a-predicate-form/size_of/generic-record	ok, 42
-binder-of-a-predicate-form/size_of/generic-refinement	ok, 42
-binder-of-a-predicate-form/size_of/none	ok, 42
+binder-of-a-predicate-form/size_of/generic-record	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/size_of/generic-refinement	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/size_of/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/size_of/record	refused: error[OAK-T1003]: 5:5: [type error] variable size_of already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/size_of/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable size_of already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/size_of/sum	refused: error[OAK-T1401]: line.oak:7:59: [type error] variant acked not found in ADT size_of
 binder-of-a-predicate-form/size_of/value	refused: error[OAK-T1003]: 5:5: [type error] variable size_of already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-binder-of-a-predicate-form/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-binder-of-a-predicate-form/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-binder-of-a-predicate-form/u8/none	ok, 42
+binder-of-a-predicate-form/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 830c2f6d0904; no table	the-builtin-type-beside-a-generic-type
+binder-of-a-predicate-form/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 830c2f6d0904; no table	the-builtin-type-beside-a-generic-type
+binder-of-a-predicate-form/u8/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/u8/record	refused: error[OAK-T1003]: 5:5: [type error] variable u8 already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/u8/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable u8 already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/u8/sum	refused: error[OAK-T1401]: line.oak:7:49: [type error] variant acked not found in ADT u8
 binder-of-a-predicate-form/u8/value	refused: error[OAK-T1003]: 5:5: [type error] variable u8 already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/view_as/function	refused: error[OAK-T1104]: line.oak:7:59: [type error] index expression not supported for type: fn(u32) -> u32
-binder-of-a-predicate-form/view_as/generic-record	ok, 42
-binder-of-a-predicate-form/view_as/generic-refinement	ok, 42
-binder-of-a-predicate-form/view_as/none	ok, 42
+binder-of-a-predicate-form/view_as/generic-record	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/view_as/generic-refinement	ok, 42; module 830c2f6d0904; no table
+binder-of-a-predicate-form/view_as/none	ok, 42; module 830c2f6d0904; no table
 binder-of-a-predicate-form/view_as/record	refused: error[OAK-T1003]: 5:5: [type error] variable view_as already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/view_as/refinement	refused: error[OAK-T1003]: 5:5: [type error] variable view_as already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
 binder-of-a-predicate-form/view_as/sum	refused: error[OAK-T1401]: line.oak:7:59: [type error] variant acked not found in ADT view_as
 binder-of-a-predicate-form/view_as/value	refused: error[OAK-T1003]: 5:5: [type error] variable view_as already declared; cannot redeclare with type annotation. Use assignment (x = value) instead
-callee-in-a-guard/all/function	ok, 42
-callee-in-a-guard/all/generic-record	ok, 42
-callee-in-a-guard/all/generic-refinement	ok, 42
-callee-in-a-guard/all/none	ok, 42
-callee-in-a-guard/all/record	ok, 42
-callee-in-a-guard/all/refinement	ok, 42
-callee-in-a-guard/all/sum	ok, 42
-callee-in-a-guard/all/value	ok, 42
-callee-in-a-guard/any/function	ok, 42
-callee-in-a-guard/any/generic-record	ok, 42
-callee-in-a-guard/any/generic-refinement	ok, 42
-callee-in-a-guard/any/none	ok, 42
-callee-in-a-guard/any/record	ok, 42
-callee-in-a-guard/any/refinement	ok, 42
-callee-in-a-guard/any/sum	ok, 42
-callee-in-a-guard/any/value	ok, 42
-callee-in-a-guard/count/function	ok, 42
-callee-in-a-guard/count/generic-record	ok, 42
-callee-in-a-guard/count/generic-refinement	ok, 42
-callee-in-a-guard/count/none	ok, 42
-callee-in-a-guard/count/record	ok, 42
-callee-in-a-guard/count/refinement	ok, 42
-callee-in-a-guard/count/sum	ok, 42
-callee-in-a-guard/count/value	ok, 42
-callee-in-a-guard/none/function	ok, 42
-callee-in-a-guard/none/generic-record	ok, 42
-callee-in-a-guard/none/generic-refinement	ok, 42
-callee-in-a-guard/none/none	ok, 42
-callee-in-a-guard/none/record	ok, 42
-callee-in-a-guard/none/refinement	ok, 42
-callee-in-a-guard/none/sum	ok, 42
-callee-in-a-guard/none/value	ok, 42
-callee-in-a-liveness-side/all/function	ok, 42
-callee-in-a-liveness-side/all/generic-record	ok, 42
-callee-in-a-liveness-side/all/generic-refinement	ok, 42
-callee-in-a-liveness-side/all/none	ok, 42
-callee-in-a-liveness-side/all/record	ok, 42
-callee-in-a-liveness-side/all/refinement	ok, 42
-callee-in-a-liveness-side/all/sum	ok, 42
-callee-in-a-liveness-side/all/value	ok, 42
-callee-in-a-liveness-side/any/function	ok, 42
-callee-in-a-liveness-side/any/generic-record	ok, 42
-callee-in-a-liveness-side/any/generic-refinement	ok, 42
-callee-in-a-liveness-side/any/none	ok, 42
-callee-in-a-liveness-side/any/record	ok, 42
-callee-in-a-liveness-side/any/refinement	ok, 42
-callee-in-a-liveness-side/any/sum	ok, 42
-callee-in-a-liveness-side/any/value	ok, 42
-callee-in-a-liveness-side/count/function	ok, 42
-callee-in-a-liveness-side/count/generic-record	ok, 42
-callee-in-a-liveness-side/count/generic-refinement	ok, 42
-callee-in-a-liveness-side/count/none	ok, 42
-callee-in-a-liveness-side/count/record	ok, 42
-callee-in-a-liveness-side/count/refinement	ok, 42
-callee-in-a-liveness-side/count/sum	ok, 42
-callee-in-a-liveness-side/count/value	ok, 42
-callee-in-a-liveness-side/none/function	ok, 42
-callee-in-a-liveness-side/none/generic-record	ok, 42
-callee-in-a-liveness-side/none/generic-refinement	ok, 42
-callee-in-a-liveness-side/none/none	ok, 42
-callee-in-a-liveness-side/none/record	ok, 42
-callee-in-a-liveness-side/none/refinement	ok, 42
-callee-in-a-liveness-side/none/sum	ok, 42
-callee-in-a-liveness-side/none/value	ok, 42
-callee-in-an-effect/all/function	ok, 42
-callee-in-an-effect/all/generic-record	ok, 42
-callee-in-an-effect/all/generic-refinement	ok, 42
-callee-in-an-effect/all/none	ok, 42
-callee-in-an-effect/all/record	ok, 42
-callee-in-an-effect/all/refinement	ok, 42
-callee-in-an-effect/all/sum	ok, 42
-callee-in-an-effect/all/value	ok, 42
-callee-in-an-effect/any/function	ok, 42
-callee-in-an-effect/any/generic-record	ok, 42
-callee-in-an-effect/any/generic-refinement	ok, 42
-callee-in-an-effect/any/none	ok, 42
-callee-in-an-effect/any/record	ok, 42
-callee-in-an-effect/any/refinement	ok, 42
-callee-in-an-effect/any/sum	ok, 42
-callee-in-an-effect/any/value	ok, 42
-callee-in-an-effect/count/function	ok, 42
-callee-in-an-effect/count/generic-record	ok, 42
-callee-in-an-effect/count/generic-refinement	ok, 42
-callee-in-an-effect/count/none	ok, 42
-callee-in-an-effect/count/record	ok, 42
-callee-in-an-effect/count/refinement	ok, 42
-callee-in-an-effect/count/sum	ok, 42
-callee-in-an-effect/count/value	ok, 42
-callee-in-an-effect/none/function	ok, 42
-callee-in-an-effect/none/generic-record	ok, 42
-callee-in-an-effect/none/generic-refinement	ok, 42
-callee-in-an-effect/none/none	ok, 42
-callee-in-an-effect/none/record	ok, 42
-callee-in-an-effect/none/refinement	ok, 42
-callee-in-an-effect/none/sum	ok, 42
-callee-in-an-effect/none/value	ok, 42
+callee-in-a-guard/all/function	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/generic-record	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/generic-refinement	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/none	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/record	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/refinement	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/sum	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/all/value	ok, 42; module b10504aa29dc; no table
+callee-in-a-guard/any/function	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/generic-record	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/generic-refinement	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/none	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/record	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/refinement	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/sum	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/any/value	ok, 42; module 3c65780e2d79; no table
+callee-in-a-guard/count/function	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/generic-record	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/generic-refinement	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/none	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/record	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/refinement	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/sum	ok, 42; module c473209a1179; no table
+callee-in-a-guard/count/value	ok, 42; module c473209a1179; no table
+callee-in-a-guard/none/function	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/generic-record	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/generic-refinement	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/none	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/record	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/refinement	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/sum	ok, 42; module bcec44015bbe; no table
+callee-in-a-guard/none/value	ok, 42; module bcec44015bbe; no table
+callee-in-a-liveness-side/all/function	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/generic-record	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/generic-refinement	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/none	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/record	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/refinement	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/sum	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/all/value	ok, 42; module e37106aa8071; no table
+callee-in-a-liveness-side/any/function	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/generic-record	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/generic-refinement	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/none	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/record	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/refinement	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/sum	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/any/value	ok, 42; module 423abe41c77c; no table
+callee-in-a-liveness-side/count/function	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/generic-record	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/generic-refinement	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/none	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/record	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/refinement	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/sum	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/count/value	ok, 42; module abbb7d53d32c; no table
+callee-in-a-liveness-side/none/function	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/generic-record	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/generic-refinement	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/none	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/record	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/refinement	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/sum	ok, 42; module f07b07f1a650; no table
+callee-in-a-liveness-side/none/value	ok, 42; module f07b07f1a650; no table
+callee-in-an-effect/all/function	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/generic-record	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/generic-refinement	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/none	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/record	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/refinement	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/sum	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/all/value	ok, 42; module 5702d5035b6e; no table
+callee-in-an-effect/any/function	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/generic-record	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/generic-refinement	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/none	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/record	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/refinement	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/sum	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/any/value	ok, 42; module 01fbf14642fc; no table
+callee-in-an-effect/count/function	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/generic-record	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/generic-refinement	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/none	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/record	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/refinement	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/sum	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/count/value	ok, 42; module 97898b544b74; no table
+callee-in-an-effect/none/function	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/generic-record	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/generic-refinement	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/none	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/record	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/refinement	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/sum	ok, 42; module 3079ecacbf06; no table
+callee-in-an-effect/none/value	ok, 42; module 3079ecacbf06; no table
 conversion-as-an-index/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/i16/generic-record	ok, 42
-conversion-as-an-index/i16/generic-refinement	ok, 42
-conversion-as-an-index/i16/none	ok, 42
-conversion-as-an-index/i16/record	ok, 42
-conversion-as-an-index/i16/refinement	ok, 42
-conversion-as-an-index/i16/sum	ok, 42
-conversion-as-an-index/i16/value	ok, 42
+conversion-as-an-index/i16/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i16/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/i32/generic-record	refused: error[OAK-T1004]: line.oak:8:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-as-an-index/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:8:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-as-an-index/i32/none	ok, 42
-conversion-as-an-index/i32/record	ok, 42
-conversion-as-an-index/i32/refinement	ok, 42
-conversion-as-an-index/i32/sum	ok, 42
-conversion-as-an-index/i32/value	ok, 42
+conversion-as-an-index/i32/generic-record	refused: error[OAK-T1004]: line.oak:8:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module 33f9219ee7de; no table	the-builtin-type-beside-a-generic-type
+conversion-as-an-index/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:8:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module 33f9219ee7de; no table	the-builtin-type-beside-a-generic-type
+conversion-as-an-index/i32/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i32/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i32/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i32/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i32/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/i64/generic-record	ok, 42
-conversion-as-an-index/i64/generic-refinement	ok, 42
-conversion-as-an-index/i64/none	ok, 42
-conversion-as-an-index/i64/record	ok, 42
-conversion-as-an-index/i64/refinement	ok, 42
-conversion-as-an-index/i64/sum	ok, 42
-conversion-as-an-index/i64/value	ok, 42
+conversion-as-an-index/i64/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i64/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/i8/generic-record	ok, 42
-conversion-as-an-index/i8/generic-refinement	ok, 42
-conversion-as-an-index/i8/none	ok, 42
-conversion-as-an-index/i8/record	ok, 42
-conversion-as-an-index/i8/refinement	ok, 42
-conversion-as-an-index/i8/sum	ok, 42
-conversion-as-an-index/i8/value	ok, 42
+conversion-as-an-index/i8/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/i8/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/u16/generic-record	ok, 42
-conversion-as-an-index/u16/generic-refinement	ok, 42
-conversion-as-an-index/u16/none	ok, 42
-conversion-as-an-index/u16/record	ok, 42
-conversion-as-an-index/u16/refinement	ok, 42
-conversion-as-an-index/u16/sum	ok, 42
-conversion-as-an-index/u16/value	ok, 42
+conversion-as-an-index/u16/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u16/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/u32/generic-record	ok, 42
-conversion-as-an-index/u32/generic-refinement	ok, 42
-conversion-as-an-index/u32/none	ok, 42
+conversion-as-an-index/u32/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u32/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u32/none	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
-conversion-as-an-index/u32/refinement	ok, 42
-conversion-as-an-index/u32/sum	ok, 42
-conversion-as-an-index/u32/value	ok, 42
+conversion-as-an-index/u32/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u32/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u32/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/u64/generic-record	ok, 42
-conversion-as-an-index/u64/generic-refinement	ok, 42
-conversion-as-an-index/u64/none	ok, 42
-conversion-as-an-index/u64/record	ok, 42
-conversion-as-an-index/u64/refinement	ok, 42
-conversion-as-an-index/u64/sum	ok, 42
-conversion-as-an-index/u64/value	ok, 42
+conversion-as-an-index/u64/generic-record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/generic-refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u64/value	ok, 42; module 33f9219ee7de; no table
 conversion-as-an-index/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-as-an-index/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-as-an-index/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-as-an-index/u8/none	ok, 42
-conversion-as-an-index/u8/record	ok, 42
-conversion-as-an-index/u8/refinement	ok, 42
-conversion-as-an-index/u8/sum	ok, 42
-conversion-as-an-index/u8/value	ok, 42
+conversion-as-an-index/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 33f9219ee7de; no table	the-builtin-type-beside-a-generic-type
+conversion-as-an-index/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 33f9219ee7de; no table	the-builtin-type-beside-a-generic-type
+conversion-as-an-index/u8/none	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u8/record	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u8/refinement	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u8/sum	ok, 42; module 33f9219ee7de; no table
+conversion-as-an-index/u8/value	ok, 42; module 33f9219ee7de; no table
 conversion-in-a-guard/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/i16/generic-record	ok, 42
-conversion-in-a-guard/i16/generic-refinement	ok, 42
-conversion-in-a-guard/i16/none	ok, 42
-conversion-in-a-guard/i16/record	ok, 42
-conversion-in-a-guard/i16/refinement	ok, 42
-conversion-in-a-guard/i16/sum	ok, 42
-conversion-in-a-guard/i16/value	ok, 42
+conversion-in-a-guard/i16/generic-record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/generic-refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/none	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i16/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/i32/generic-record	refused: error[OAK-T1004]: line.oak:8:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-guard/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:8:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-guard/i32/none	ok, 42
-conversion-in-a-guard/i32/record	ok, 42
-conversion-in-a-guard/i32/refinement	ok, 42
-conversion-in-a-guard/i32/sum	ok, 42
-conversion-in-a-guard/i32/value	ok, 42
+conversion-in-a-guard/i32/generic-record	refused: error[OAK-T1004]: line.oak:8:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module 08dd85819396; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-guard/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:8:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module 08dd85819396; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-guard/i32/none	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i32/record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i32/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i32/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i32/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/i64/generic-record	ok, 42
-conversion-in-a-guard/i64/generic-refinement	ok, 42
-conversion-in-a-guard/i64/none	ok, 42
-conversion-in-a-guard/i64/record	ok, 42
-conversion-in-a-guard/i64/refinement	ok, 42
-conversion-in-a-guard/i64/sum	ok, 42
-conversion-in-a-guard/i64/value	ok, 42
+conversion-in-a-guard/i64/generic-record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/generic-refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/none	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/i64/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-in-a-guard/i8/generic-record	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-guard/i8/generic-refinement	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-guard/i8/none	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-guard/i8/record	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
-conversion-in-a-guard/i8/refinement	ok, 42
+conversion-in-a-guard/i8/refinement	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/i8/sum	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-guard/i8/value	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-guard/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/u16/generic-record	ok, 42
-conversion-in-a-guard/u16/generic-refinement	ok, 42
-conversion-in-a-guard/u16/none	ok, 42
-conversion-in-a-guard/u16/record	ok, 42
-conversion-in-a-guard/u16/refinement	ok, 42
-conversion-in-a-guard/u16/sum	ok, 42
-conversion-in-a-guard/u16/value	ok, 42
+conversion-in-a-guard/u16/generic-record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/generic-refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/none	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u16/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/u32/generic-record	ok, 42
-conversion-in-a-guard/u32/generic-refinement	ok, 42
-conversion-in-a-guard/u32/none	ok, 42
+conversion-in-a-guard/u32/generic-record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u32/generic-refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u32/none	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
-conversion-in-a-guard/u32/refinement	ok, 42
-conversion-in-a-guard/u32/sum	ok, 42
-conversion-in-a-guard/u32/value	ok, 42
+conversion-in-a-guard/u32/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u32/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u32/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-guard/u64/generic-record	ok, 42
-conversion-in-a-guard/u64/generic-refinement	ok, 42
-conversion-in-a-guard/u64/none	ok, 42
-conversion-in-a-guard/u64/record	ok, 42
-conversion-in-a-guard/u64/refinement	ok, 42
-conversion-in-a-guard/u64/sum	ok, 42
-conversion-in-a-guard/u64/value	ok, 42
+conversion-in-a-guard/u64/generic-record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/generic-refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/none	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/record	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/refinement	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/sum	ok, 42; module 08dd85819396; no table
+conversion-in-a-guard/u64/value	ok, 42; module 08dd85819396; no table
 conversion-in-a-guard/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-in-a-guard/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
 conversion-in-a-guard/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result	the-builtin-type-beside-a-generic-type
 conversion-in-a-guard/u8/none	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-in-a-guard/u8/record	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
-conversion-in-a-guard/u8/refinement	ok, 42
+conversion-in-a-guard/u8/refinement	ok, 42; module b56a09a7677e; no table
 conversion-in-a-guard/u8/sum	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-in-a-guard/u8/value	refused: error[OAK-T1105]: line.oak:6:32: [type error] cannot widen u16 to u8 (must be same signedness and source must be narrower or equal); narrowing is explicit: u8_trunc_u16(x) wraps, u8_saturating_u16(x) clamps, u8_checked_u16(x) returns Result
 conversion-in-a-predicate/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/i16/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i16 takes 1 type argument (i16[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i16 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i16/none	ok, 42
-conversion-in-a-predicate/i16/record	ok, 42
+conversion-in-a-predicate/i16/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i16 takes 1 type argument (i16[T]), got none	ok, 42; module 381f4f54c417; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i16 takes 1 constant argument(s), got 0	ok, 42; module 381f4f54c417; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i16/none	ok, 42; module 381f4f54c417; no table
+conversion-in-a-predicate/i16/record	ok, 42; module 381f4f54c417; no table
 conversion-in-a-predicate/i16/refinement	refused: error[OAK-T1101]: line.oak:5:8: [type error] record literal: field view expects i16 (type 1 of the 2 spelled this way), got i16 (type 2 of the 2 spelled this way)
-conversion-in-a-predicate/i16/sum	ok, 42
-conversion-in-a-predicate/i16/value	ok, 42
+conversion-in-a-predicate/i16/sum	ok, 42; module 381f4f54c417; no table
+conversion-in-a-predicate/i16/value	ok, 42; module 381f4f54c417; no table
 conversion-in-a-predicate/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/i32/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i32 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i32/none	ok, 42
-conversion-in-a-predicate/i32/record	ok, 42
+conversion-in-a-predicate/i32/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module 97b8dad0f7c3; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module 97b8dad0f7c3; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i32/none	ok, 42; module 97b8dad0f7c3; no table
+conversion-in-a-predicate/i32/record	ok, 42; module 97b8dad0f7c3; no table
 conversion-in-a-predicate/i32/refinement	refused: error[OAK-T1101]: line.oak:5:8: [type error] record literal: field view expects i32 (type 1 of the 2 spelled this way), got i32 (type 2 of the 2 spelled this way)
-conversion-in-a-predicate/i32/sum	ok, 42
-conversion-in-a-predicate/i32/value	ok, 42
+conversion-in-a-predicate/i32/sum	ok, 42; module 97b8dad0f7c3; no table
+conversion-in-a-predicate/i32/value	ok, 42; module 97b8dad0f7c3; no table
 conversion-in-a-predicate/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/i64/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i64 takes 1 type argument (i64[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i64/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i64 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/i64/none	ok, 42
-conversion-in-a-predicate/i64/record	ok, 42
+conversion-in-a-predicate/i64/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i64 takes 1 type argument (i64[T]), got none	ok, 42; module 14c186f95e58; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i64/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i64 takes 1 constant argument(s), got 0	ok, 42; module 14c186f95e58; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/i64/none	ok, 42; module 14c186f95e58; no table
+conversion-in-a-predicate/i64/record	ok, 42; module 14c186f95e58; no table
 conversion-in-a-predicate/i64/refinement	refused: error[OAK-T1101]: line.oak:5:8: [type error] record literal: field view expects i64 (type 1 of the 2 spelled this way), got i64 (type 2 of the 2 spelled this way)
-conversion-in-a-predicate/i64/sum	ok, 42
-conversion-in-a-predicate/i64/value	ok, 42
+conversion-in-a-predicate/i64/sum	ok, 42; module 14c186f95e58; no table
+conversion-in-a-predicate/i64/value	ok, 42; module 14c186f95e58; no table
 conversion-in-a-predicate/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
 conversion-in-a-predicate/i8/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] i8 takes 1 type argument (i8[T]), got none	refused: error[OAK-T1105]: line.oak:7:61: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits	the-builtin-type-beside-a-generic-type
 conversion-in-a-predicate/i8/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement i8 takes 1 constant argument(s), got 0	refused: error[OAK-T1105]: line.oak:7:61: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits	the-builtin-type-beside-a-generic-type
@@ -311,158 +351,302 @@ conversion-in-a-predicate/i8/refinement	refused: error[OAK-T1101]: line.oak:5:8:
 conversion-in-a-predicate/i8/sum	refused: error[OAK-T1105]: line.oak:7:61: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-predicate/i8/value	refused: error[OAK-T1105]: line.oak:7:61: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
 conversion-in-a-predicate/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/u16/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u16 takes 1 type argument (u16[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u16 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u16/none	ok, 42
-conversion-in-a-predicate/u16/record	ok, 42
+conversion-in-a-predicate/u16/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u16 takes 1 type argument (u16[T]), got none	ok, 42; module b76b27b90a07; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u16 takes 1 constant argument(s), got 0	ok, 42; module b76b27b90a07; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u16/none	ok, 42; module b76b27b90a07; no table
+conversion-in-a-predicate/u16/record	ok, 42; module b76b27b90a07; no table
 conversion-in-a-predicate/u16/refinement	refused: error[OAK-T1101]: line.oak:5:8: [type error] record literal: field view expects u16 (type 1 of the 2 spelled this way), got u16 (type 2 of the 2 spelled this way)
-conversion-in-a-predicate/u16/sum	ok, 42
-conversion-in-a-predicate/u16/value	ok, 42
+conversion-in-a-predicate/u16/sum	ok, 42; module b76b27b90a07; no table
+conversion-in-a-predicate/u16/value	ok, 42; module b76b27b90a07; no table
 conversion-in-a-predicate/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/u32/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u32 takes 1 type argument (u32[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u32 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u32/none	ok, 42
+conversion-in-a-predicate/u32/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u32 takes 1 type argument (u32[T]), got none	ok, 42; module 577e0329c8f4; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u32 takes 1 constant argument(s), got 0	ok, 42; module 577e0329c8f4; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u32/none	ok, 42; module 577e0329c8f4; no table
 conversion-in-a-predicate/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
-conversion-in-a-predicate/u32/refinement	ok, 42
-conversion-in-a-predicate/u32/sum	ok, 42
-conversion-in-a-predicate/u32/value	ok, 42
+conversion-in-a-predicate/u32/refinement	ok, 42; module 577e0329c8f4; no table
+conversion-in-a-predicate/u32/sum	ok, 42; module 577e0329c8f4; no table
+conversion-in-a-predicate/u32/value	ok, 42; module 577e0329c8f4; no table
 conversion-in-a-predicate/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/u64/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u64 takes 1 type argument (u64[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u64/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u64 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u64/none	ok, 42
-conversion-in-a-predicate/u64/record	ok, 42
-conversion-in-a-predicate/u64/refinement	ok, 42
-conversion-in-a-predicate/u64/sum	ok, 42
-conversion-in-a-predicate/u64/value	ok, 42
+conversion-in-a-predicate/u64/generic-record	refused: error[OAK-T1004]: line.oak:4:32: [type error] u64 takes 1 type argument (u64[T]), got none	ok, 42; module 6b3d596de868; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u64/generic-refinement	refused: error[OAK-T0602]: line.oak:4:32: refinement u64 takes 1 constant argument(s), got 0	ok, 42; module 6b3d596de868; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u64/none	ok, 42; module 6b3d596de868; no table
+conversion-in-a-predicate/u64/record	ok, 42; module 6b3d596de868; no table
+conversion-in-a-predicate/u64/refinement	ok, 42; module 6b3d596de868; no table
+conversion-in-a-predicate/u64/sum	ok, 42; module 6b3d596de868; no table
+conversion-in-a-predicate/u64/value	ok, 42; module 6b3d596de868; no table
 conversion-in-a-predicate/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-conversion-in-a-predicate/u8/generic-record	refused: error[OAK-T1004]: line.oak:2:42: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u8/generic-refinement	refused: error[OAK-T0602]: line.oak:2:42: refinement u8 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-conversion-in-a-predicate/u8/none	ok, 42
-conversion-in-a-predicate/u8/record	ok, 42
+conversion-in-a-predicate/u8/generic-record	refused: error[OAK-T1004]: line.oak:2:42: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module b52a071f983b; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u8/generic-refinement	refused: error[OAK-T0602]: line.oak:2:42: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module b52a071f983b; no table	the-builtin-type-beside-a-generic-type
+conversion-in-a-predicate/u8/none	ok, 42; module b52a071f983b; no table
+conversion-in-a-predicate/u8/record	ok, 42; module b52a071f983b; no table
 conversion-in-a-predicate/u8/refinement	refused: error[OAK-T1101]: line.oak:5:31: [type error] record literal: field term expects u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)
-conversion-in-a-predicate/u8/sum	ok, 42
-conversion-in-a-predicate/u8/value	ok, 42
-element-of-a-predicate-form/Peer/record	ok, 42
+conversion-in-a-predicate/u8/sum	ok, 42; module b52a071f983b; no table
+conversion-in-a-predicate/u8/value	ok, 42; module b52a071f983b; no table
+conversion-of-a-payload/i16/function	refused: error[OAK-T1003]: line.oak:1:1: i16 names a primitive type, and i16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/i16/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i16/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i32/function	refused: error[OAK-T1003]: line.oak:1:1: i32 names a primitive type, and i32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/i32/generic-record	refused: error[OAK-T1004]: line.oak:6:11: [type error] i32 takes 1 type argument (i32[T]), got none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+conversion-of-a-payload/i32/generic-refinement	refused: error[OAK-T0602]: line.oak:6:11: refinement i32 takes 1 constant argument(s), got 0	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+conversion-of-a-payload/i32/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i32/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i32/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i32/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i32/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/function	refused: error[OAK-T1003]: line.oak:1:1: i64 names a primitive type, and i64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/i64/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i64/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i8/function	refused: error[OAK-T1003]: line.oak:1:1: i8 names a primitive type, and i8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/i8/generic-record	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/i8/generic-refinement	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/i8/none	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/i8/record	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/i8/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/i8/sum	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/i8/value	refused: error[OAK-T1105]: line.oak:4:35: [type error] cannot widen u8 to i8 (must be same signedness and source must be narrower or equal); a same-width change of signedness is explicit: i8_bits_u8(x) reinterprets the bits
+conversion-of-a-payload/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/u16/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u16/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/u32/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
+conversion-of-a-payload/u32/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u32/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/function	refused: error[OAK-T1003]: line.oak:1:1: u64 names a primitive type, and u64(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/u64/generic-record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/generic-refinement	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u64/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+conversion-of-a-payload/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+conversion-of-a-payload/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+conversion-of-a-payload/u8/none	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u8/record	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u8/refinement	ok, stopped: assertion failed; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u8/sum	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+conversion-of-a-payload/u8/value	ok, 42; module 58356b6917a2; tables gate_legal gate_next gate_run
+element-of-a-predicate-form/Peer/record	ok, 42; module 830c2f6d0904; no table
 element-of-a-predicate-form/any/record	refused: error[OAK-T0901]: line.oak:3:20: record type GateData field peers: any (in [2]any) is not a value type: it has no runtime representation (docs/spec/20-types.md section 2)
-element-of-a-predicate-form/assert/record	ok, 42
-element-of-a-predicate-form/len/record	ok, 42
-element-of-a-predicate-form/size_of/record	ok, 42
+element-of-a-predicate-form/assert/record	ok, 42; module 830c2f6d0904; no table
+element-of-a-predicate-form/len/record	ok, 42; module 830c2f6d0904; no table
+element-of-a-predicate-form/size_of/record	ok, 42; module 830c2f6d0904; no table
 element-of-a-predicate-form/u8/record	refused: error[OAK-T1101]: line.oak:4:27: [type error] array element 0: expected type u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)
-element-of-a-predicate-form/view_as/record	ok, 42
-element-of-a-two-argument-form/Peer/record	ok, 42
+element-of-a-predicate-form/view_as/record	ok, 42; module 830c2f6d0904; no table
+element-of-a-two-argument-form/Peer/record	ok, 42; module 157b23ec092a; no table
 element-of-a-two-argument-form/any/record	refused: error[OAK-M0301]: line.oak:6:28: transition go: guard: all over data.peers, acked: any is not a declared record
-element-of-a-two-argument-form/assert/record	ok, 42
-element-of-a-two-argument-form/len/record	ok, 42
-element-of-a-two-argument-form/size_of/record	ok, 42
+element-of-a-two-argument-form/assert/record	ok, 42; module 157b23ec092a; no table
+element-of-a-two-argument-form/len/record	ok, 42; module 157b23ec092a; no table
+element-of-a-two-argument-form/size_of/record	ok, 42; module 157b23ec092a; no table
 element-of-a-two-argument-form/u8/record	refused: error[OAK-M0301]: line.oak:6:28: transition go: guard: all over data.peers, acked: u8 is not a declared record
-element-of-a-two-argument-form/view_as/record	ok, 42
-field-of-a-two-argument-form/Bool/function	ok, 42
-field-of-a-two-argument-form/Bool/generic-record	refused: error[OAK-T1004]: line.oak:2:29: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-field-of-a-two-argument-form/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:2:29: refinement Bool takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-field-of-a-two-argument-form/Bool/none	ok, 42
-field-of-a-two-argument-form/Bool/record	ok, 42
-field-of-a-two-argument-form/Bool/refinement	ok, 42
-field-of-a-two-argument-form/Bool/sum	ok, 42
-field-of-a-two-argument-form/Bool/value	ok, 42
-field-of-a-two-argument-form/acked/function	ok, 42
-field-of-a-two-argument-form/acked/generic-record	ok, 42
-field-of-a-two-argument-form/acked/generic-refinement	ok, 42
-field-of-a-two-argument-form/acked/none	ok, 42
-field-of-a-two-argument-form/acked/record	ok, 42
-field-of-a-two-argument-form/acked/refinement	ok, 42
-field-of-a-two-argument-form/acked/sum	ok, 42
-field-of-a-two-argument-form/acked/value	ok, 42
-field-of-a-two-argument-form/any/function	ok, 42
-field-of-a-two-argument-form/any/generic-record	ok, 42
-field-of-a-two-argument-form/any/generic-refinement	ok, 42
-field-of-a-two-argument-form/any/none	ok, 42
-field-of-a-two-argument-form/any/record	ok, 42
-field-of-a-two-argument-form/any/refinement	ok, 42
-field-of-a-two-argument-form/any/sum	ok, 42
-field-of-a-two-argument-form/any/value	ok, 42
-field-of-a-two-argument-form/assert/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, assert: Peer has no Bool field assert	ok, 42	a-label-beside-a-function
-field-of-a-two-argument-form/assert/generic-record	ok, 42
-field-of-a-two-argument-form/assert/generic-refinement	ok, 42
-field-of-a-two-argument-form/assert/none	ok, 42
-field-of-a-two-argument-form/assert/record	ok, 42
-field-of-a-two-argument-form/assert/refinement	ok, 42
-field-of-a-two-argument-form/assert/sum	ok, 42
-field-of-a-two-argument-form/assert/value	ok, 42
-field-of-a-two-argument-form/len/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, len: Peer has no Bool field len	ok, 42	a-label-beside-a-function
-field-of-a-two-argument-form/len/generic-record	ok, 42
-field-of-a-two-argument-form/len/generic-refinement	ok, 42
-field-of-a-two-argument-form/len/none	ok, 42
-field-of-a-two-argument-form/len/record	ok, 42
-field-of-a-two-argument-form/len/refinement	ok, 42
-field-of-a-two-argument-form/len/sum	ok, 42
-field-of-a-two-argument-form/len/value	ok, 42
-field-of-a-two-argument-form/size_of/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, size_of: Peer has no Bool field size_of	ok, 42	a-label-beside-a-function
-field-of-a-two-argument-form/size_of/generic-record	ok, 42
-field-of-a-two-argument-form/size_of/generic-refinement	ok, 42
-field-of-a-two-argument-form/size_of/none	ok, 42
-field-of-a-two-argument-form/size_of/record	ok, 42
-field-of-a-two-argument-form/size_of/refinement	ok, 42
-field-of-a-two-argument-form/size_of/sum	ok, 42
-field-of-a-two-argument-form/size_of/value	ok, 42
+element-of-a-two-argument-form/view_as/record	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/Bool/function	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/Bool/generic-record	refused: error[OAK-T1004]: line.oak:2:29: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42; module d832a4e691a1; no table	the-builtin-type-beside-a-generic-type
+field-of-a-two-argument-form/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:2:29: refinement Bool takes 1 constant argument(s), got 0	ok, 42; module d832a4e691a1; no table	the-builtin-type-beside-a-generic-type
+field-of-a-two-argument-form/Bool/none	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/Bool/record	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/Bool/refinement	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/Bool/sum	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/Bool/value	ok, 42; module d832a4e691a1; no table
+field-of-a-two-argument-form/acked/function	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/generic-record	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/generic-refinement	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/none	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/record	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/refinement	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/sum	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/acked/value	ok, 42; module 157b23ec092a; no table
+field-of-a-two-argument-form/any/function	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/generic-record	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/generic-refinement	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/none	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/record	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/refinement	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/sum	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/any/value	ok, 42; module 9e6d5aa39696; no table
+field-of-a-two-argument-form/assert/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, assert: Peer has no Bool field assert	ok, 42; module 82fb625cd989; no table	a-label-beside-a-function
+field-of-a-two-argument-form/assert/generic-record	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/generic-refinement	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/none	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/record	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/refinement	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/sum	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/assert/value	ok, 42; module 82fb625cd989; no table
+field-of-a-two-argument-form/len/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, len: Peer has no Bool field len	ok, 42; module b37d4fd023ed; no table	a-label-beside-a-function
+field-of-a-two-argument-form/len/generic-record	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/generic-refinement	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/none	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/record	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/refinement	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/sum	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/len/value	ok, 42; module b37d4fd023ed; no table
+field-of-a-two-argument-form/size_of/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, size_of: Peer has no Bool field size_of	ok, 42; module dc312a367b4a; no table	a-label-beside-a-function
+field-of-a-two-argument-form/size_of/generic-record	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/generic-refinement	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/none	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/record	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/refinement	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/sum	ok, 42; module dc312a367b4a; no table
+field-of-a-two-argument-form/size_of/value	ok, 42; module dc312a367b4a; no table
 field-of-a-two-argument-form/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-field-of-a-two-argument-form/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-field-of-a-two-argument-form/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-field-of-a-two-argument-form/u8/none	ok, 42
-field-of-a-two-argument-form/u8/record	ok, 42
-field-of-a-two-argument-form/u8/refinement	ok, 42
-field-of-a-two-argument-form/u8/sum	ok, 42
-field-of-a-two-argument-form/u8/value	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, u8_trunc_u32: Peer has no Bool field u8_trunc_u32	ok, 42	a-label-beside-a-function
-field-of-a-two-argument-form/u8_trunc_u32/generic-record	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/generic-refinement	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/none	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/record	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/refinement	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/sum	ok, 42
-field-of-a-two-argument-form/u8_trunc_u32/value	ok, 42
-field-of-a-two-argument-form/view_as/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, view_as: Peer has no Bool field view_as	ok, 42	a-label-beside-a-function
-field-of-a-two-argument-form/view_as/generic-record	ok, 42
-field-of-a-two-argument-form/view_as/generic-refinement	ok, 42
-field-of-a-two-argument-form/view_as/none	ok, 42
-field-of-a-two-argument-form/view_as/record	ok, 42
-field-of-a-two-argument-form/view_as/refinement	ok, 42
-field-of-a-two-argument-form/view_as/sum	ok, 42
-field-of-a-two-argument-form/view_as/value	ok, 42
-refinement-of-a-payload/Small/refinement	ok, 42
-refinement-of-a-payload/assert/refinement	ok, 42
-refinement-of-a-payload/len/refinement	ok, 42
-refinement-of-a-payload/size_of/refinement	ok, 42
-refinement-of-a-payload/u8_trunc_u32/refinement	ok, 42
-refinement-of-a-payload/view_as/refinement	ok, 42
-scalar-of-a-payload/Bool/function	ok, 42
-scalar-of-a-payload/Bool/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement Bool takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/Bool/none	ok, 42
-scalar-of-a-payload/Bool/record	ok, 42
-scalar-of-a-payload/Bool/refinement	ok, 42
-scalar-of-a-payload/Bool/sum	ok, 42
-scalar-of-a-payload/Bool/value	ok, 42
+field-of-a-two-argument-form/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 3613ac7b6e1f; no table	the-builtin-type-beside-a-generic-type
+field-of-a-two-argument-form/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 3613ac7b6e1f; no table	the-builtin-type-beside-a-generic-type
+field-of-a-two-argument-form/u8/none	ok, 42; module 3613ac7b6e1f; no table
+field-of-a-two-argument-form/u8/record	ok, 42; module 3613ac7b6e1f; no table
+field-of-a-two-argument-form/u8/refinement	ok, 42; module 3613ac7b6e1f; no table
+field-of-a-two-argument-form/u8/sum	ok, 42; module 3613ac7b6e1f; no table
+field-of-a-two-argument-form/u8/value	ok, 42; module 3613ac7b6e1f; no table
+field-of-a-two-argument-form/u8_trunc_u32/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, u8_trunc_u32: Peer has no Bool field u8_trunc_u32	ok, 42; module e3938b82b4c8; no table	a-label-beside-a-function
+field-of-a-two-argument-form/u8_trunc_u32/generic-record	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/generic-refinement	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/none	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/record	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/refinement	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/sum	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/u8_trunc_u32/value	ok, 42; module e3938b82b4c8; no table
+field-of-a-two-argument-form/view_as/function	refused: error[OAK-M0301]: line.oak:7:28: transition go: guard: all over data.peers, view_as: Peer has no Bool field view_as	ok, 42; module 83b03ef30961; no table	a-label-beside-a-function
+field-of-a-two-argument-form/view_as/generic-record	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/generic-refinement	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/none	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/record	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/refinement	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/sum	ok, 42; module 83b03ef30961; no table
+field-of-a-two-argument-form/view_as/value	ok, 42; module 83b03ef30961; no table
+payload-of-a-record/any/function	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/any/generic-record	ok, 42; module da65bd3cddc9; no table
+payload-of-a-record/any/generic-refinement	ok, 42; module da65bd3cddc9; no table
+payload-of-a-record/any/none	ok, 42; module da65bd3cddc9; no table
+payload-of-a-record/any/record	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/any/refinement	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/any/sum	refused: error[OAK-T1401]: line.oak:7:38: [type error] variant on not found in ADT any
+payload-of-a-record/any/value	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/len/function	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/len/generic-record	ok, 42; module e08591085825; no table
+payload-of-a-record/len/generic-refinement	ok, 42; module e08591085825; no table
+payload-of-a-record/len/none	ok, 42; module e08591085825; no table
+payload-of-a-record/len/record	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/len/refinement	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/len/sum	refused: error[OAK-T1401]: line.oak:7:38: [type error] variant on not found in ADT len
+payload-of-a-record/len/value	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/size_of/function	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/size_of/generic-record	ok, 42; module 0e0b01d8b602; no table
+payload-of-a-record/size_of/generic-refinement	ok, 42; module 0e0b01d8b602; no table
+payload-of-a-record/size_of/none	ok, 42; module 0e0b01d8b602; no table
+payload-of-a-record/size_of/record	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/size_of/refinement	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/size_of/sum	refused: error[OAK-T1401]: line.oak:7:46: [type error] variant on not found in ADT size_of
+payload-of-a-record/size_of/value	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+payload-of-a-record/u8/generic-record	refused: error[OAK-T1004]: line.oak:2:28: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module dbbe160850d3; no table	the-builtin-type-beside-a-generic-type
+payload-of-a-record/u8/generic-refinement	refused: error[OAK-T0602]: line.oak:2:28: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module dbbe160850d3; no table	the-builtin-type-beside-a-generic-type
+payload-of-a-record/u8/none	ok, 42; module dbbe160850d3; no table
+payload-of-a-record/u8/record	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/u8/refinement	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/u8/sum	refused: error[OAK-T1401]: line.oak:7:36: [type error] variant on not found in ADT u8
+payload-of-a-record/u8/value	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/who/function	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/who/generic-record	ok, 42; module e739aeca3025; no table
+payload-of-a-record/who/generic-refinement	ok, 42; module e739aeca3025; no table
+payload-of-a-record/who/none	ok, 42; module e739aeca3025; no table
+payload-of-a-record/who/record	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/who/refinement	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload-of-a-record/who/sum	refused: error[OAK-T1401]: line.oak:7:38: [type error] variant on not found in ADT who
+payload-of-a-record/who/value	refused: error[OAK-T1003]: line.oak:3:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload/any/function	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload/any/generic-record	ok, 42; module eb395b8ce801; no table
+payload/any/generic-refinement	ok, 42; module eb395b8ce801; no table
+payload/any/none	ok, 42; module eb395b8ce801; no table
+payload/any/record	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload/any/refinement	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload/any/sum	ok, 42; module eb395b8ce801; no table
+payload/any/value	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'any' already declared in outer scope; Oak does not allow shadowing
+payload/len/function	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload/len/generic-record	ok, 42; module 71a54d7e093b; no table
+payload/len/generic-refinement	ok, 42; module 71a54d7e093b; no table
+payload/len/none	ok, 42; module 71a54d7e093b; no table
+payload/len/record	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload/len/refinement	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload/len/sum	ok, 42; module 71a54d7e093b; no table
+payload/len/value	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'len' already declared in outer scope; Oak does not allow shadowing
+payload/size_of/function	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload/size_of/generic-record	ok, 42; module a4bada86c625; no table
+payload/size_of/generic-refinement	ok, 42; module a4bada86c625; no table
+payload/size_of/none	ok, 42; module a4bada86c625; no table
+payload/size_of/record	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload/size_of/refinement	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload/size_of/sum	ok, 42; module a4bada86c625; no table
+payload/size_of/value	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'size_of' already declared in outer scope; Oak does not allow shadowing
+payload/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
+payload/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module 8878a0ba3d7e; no table	the-builtin-type-beside-a-generic-type
+payload/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module 8878a0ba3d7e; no table	the-builtin-type-beside-a-generic-type
+payload/u8/none	ok, 42; module 8878a0ba3d7e; no table
+payload/u8/record	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload/u8/refinement	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload/u8/sum	ok, 42; module 8878a0ba3d7e; no table
+payload/u8/value	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'u8' already declared in outer scope; Oak does not allow shadowing
+payload/who/function	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload/who/generic-record	ok, 42; module d76c76a4f3df; no table
+payload/who/generic-refinement	ok, 42; module d76c76a4f3df; no table
+payload/who/none	ok, 42; module d76c76a4f3df; no table
+payload/who/record	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload/who/refinement	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+payload/who/sum	ok, 42; module d76c76a4f3df; no table
+payload/who/value	refused: error[OAK-T1003]: line.oak:2:1: [type error] parameter 'who' already declared in outer scope; Oak does not allow shadowing
+refinement-of-a-payload/Small/refinement	ok, 42; module 26ceb4097c21; no table
+refinement-of-a-payload/assert/refinement	ok, 42; module 26ceb4097c21; no table
+refinement-of-a-payload/len/refinement	ok, 42; module 26ceb4097c21; no table
+refinement-of-a-payload/size_of/refinement	ok, 42; module 26ceb4097c21; no table
+refinement-of-a-payload/u8_trunc_u32/refinement	ok, 42; module 26ceb4097c21; no table
+refinement-of-a-payload/view_as/refinement	ok, 42; module 26ceb4097c21; no table
+scalar-of-a-payload/Bool/function	ok, 42; module 88820c879e16; no table
+scalar-of-a-payload/Bool/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] Bool takes 1 type argument (Bool[T]), got none	ok, 42; module 88820c879e16; no table	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/Bool/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement Bool takes 1 constant argument(s), got 0	ok, 42; module 88820c879e16; no table	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/Bool/none	ok, 42; module 88820c879e16; no table
+scalar-of-a-payload/Bool/record	ok, 42; module 88820c879e16; no table
+scalar-of-a-payload/Bool/refinement	ok, 42; module 88820c879e16; no table
+scalar-of-a-payload/Bool/sum	ok, 42; module 88820c879e16; no table
+scalar-of-a-payload/Bool/value	ok, 42; module 88820c879e16; no table
 scalar-of-a-payload/u16/function	refused: error[OAK-T1003]: line.oak:1:1: u16 names a primitive type, and u16(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-scalar-of-a-payload/u16/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] u16 takes 1 type argument (u16[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement u16 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u16/none	ok, 42
-scalar-of-a-payload/u16/record	ok, 42
+scalar-of-a-payload/u16/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] u16 takes 1 type argument (u16[T]), got none	ok, 42; module a11e609e6f40; tables gate_legal gate_next	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u16/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement u16 takes 1 constant argument(s), got 0	ok, 42; module a11e609e6f40; tables gate_legal gate_next	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u16/none	ok, 42; module a11e609e6f40; tables gate_legal gate_next
+scalar-of-a-payload/u16/record	ok, 42; module a11e609e6f40; tables gate_legal gate_next
 scalar-of-a-payload/u16/refinement	refused: error[OAK-T1101]: line.oak:6:51: [type error] variant Go payload: expected u16 (type 1 of the 2 spelled this way), got u16 (type 2 of the 2 spelled this way)
-scalar-of-a-payload/u16/sum	ok, 42
-scalar-of-a-payload/u16/value	ok, 42
+scalar-of-a-payload/u16/sum	ok, 42; module a11e609e6f40; tables gate_legal gate_next
+scalar-of-a-payload/u16/value	ok, 42; module a11e609e6f40; tables gate_legal gate_next
 scalar-of-a-payload/u32/function	refused: error[OAK-T1003]: line.oak:1:1: u32 names a primitive type, and u32(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-scalar-of-a-payload/u32/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] u32 takes 1 type argument (u32[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement u32 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u32/none	ok, 42
+scalar-of-a-payload/u32/generic-record	refused: error[OAK-T1004]: line.oak:4:9: [type error] u32 takes 1 type argument (u32[T]), got none	ok, 42; module a11e609e6f40; no table	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u32/generic-refinement	refused: error[OAK-T0602]: line.oak:4:9: refinement u32 takes 1 constant argument(s), got 0	ok, 42; module a11e609e6f40; no table	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u32/none	ok, 42; module a11e609e6f40; no table
 scalar-of-a-payload/u32/record	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
 scalar-of-a-payload/u32/refinement	refused: error[OAK-T0902]: line.oak:1:1: [type error] recursive value type u32 has infinite size (u32 -> u32); use a view, span, or index handle for indirection
-scalar-of-a-payload/u32/sum	ok, 42
-scalar-of-a-payload/u32/value	ok, 42
+scalar-of-a-payload/u32/sum	ok, 42; module a11e609e6f40; no table
+scalar-of-a-payload/u32/value	ok, 42; module a11e609e6f40; no table
 scalar-of-a-payload/u8/function	refused: error[OAK-T1003]: line.oak:1:1: u8 names a primitive type, and u8(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)
-scalar-of-a-payload/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42	the-builtin-type-beside-a-generic-type
-scalar-of-a-payload/u8/none	ok, 42
-scalar-of-a-payload/u8/record	ok, 42
+scalar-of-a-payload/u8/generic-record	refused: error[OAK-T1004]: 1:34: [type error] u8 takes 1 type argument (u8[T]), got none	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u8/generic-refinement	refused: error[OAK-T0602]: 1:34: refinement u8 takes 1 constant argument(s), got 0	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run	the-builtin-type-beside-a-generic-type
+scalar-of-a-payload/u8/none	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run
+scalar-of-a-payload/u8/record	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run
 scalar-of-a-payload/u8/refinement	refused: error[OAK-T1101]: line.oak:6:50: [type error] variant Go payload: expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)
-scalar-of-a-payload/u8/sum	ok, 42
-scalar-of-a-payload/u8/value	ok, 42
+scalar-of-a-payload/u8/sum	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run
+scalar-of-a-payload/u8/value	ok, 42; module a11e609e6f40; tables gate_legal gate_next gate_run

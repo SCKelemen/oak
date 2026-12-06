@@ -169,6 +169,38 @@ func ProtocolLines() []Line {
 		add("element-of-a-two-argument-form", name, "record", record+"  go: Idle -> Idle when all(data.peers, acked)\n}\n"+lineMain)
 		add("element-of-a-predicate-form", name, "record", record+"  go: Idle -> Idle when count(data.peers, p, p.acked) >= u32(2)\n}\n"+lineMain)
 	}
+	// A payload under the name: a binder, which the model checker's
+	// module prints with the constant of its domain; of a scalar and of
+	// a record.
+	for _, name := range []string{"len", "u8", "any", "size_of", "who"} {
+		for _, kind := range lineKinds {
+			declared := lineDeclaration(kind, name, "u32")
+			add("payload", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  data { level: u16 }\n  init { level: 9 }\n  initial Idle\n  go(%[1]s: u16): Idle -> Idle when %[1]s < 3 then { data.level = %[1]s }\n}\n", name)+
+				"main: (): i32 = gate_legal(gate_initial(), gate_initial_data(), .Go(1)) ? 42 | 7\n")
+			add("payload-of-a-record", name, kind, declared+
+				fmt.Sprintf("Cmd: type = struct { slot: u8, on: Bool }\nGate: protocol = {\n  data { level: u8 }\n  init { level: 9 }\n  initial Idle\n  go(%[1]s: Cmd): Idle -> Idle when %[1]s.on then { data.level = %[1]s.slot }\n}\n", name)+
+				"main: (): i32 = gate_legal(gate_initial(), gate_initial_data(), .Go(Cmd { slot: 1, on: true })) ? 42 | 7\n")
+			// The binder of a predicate form is no fresh name where a
+			// field of the data has its spelling.
+			add("binder-like-a-field-of-the-data", name, kind, declared+
+				fmt.Sprintf("Peer: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [2]Peer, %[1]s: u32 }\n  init { peers: [2]Peer{ Peer { acked: true }, Peer { acked: true } }, %[1]s: 0 }\n  initial Idle\n  go: Idle -> Idle when count(data.peers, %[1]s, %[1]s.acked) >= u32(2)\n}\n", name)+lineMain)
+		}
+	}
+	// A width conversion of a payload in a machine without data, which
+	// is built as a table where its guards can be evaluated for every
+	// value of the payload: beside a refinement under the conversion's
+	// name that refuses the value the step is taken with.
+	for _, name := range conversions {
+		for _, kind := range lineKinds {
+			declared := lineDeclaration(kind, name, over(name))
+			if kind == "refinement" {
+				declared = name + ": type = " + over(name) + " where value < 100\n"
+			}
+			add("conversion-of-a-payload", name, kind, declared+
+				fmt.Sprintf("Gate: protocol = {\n  initial Idle\n  go(x: u8): Idle -> Idle when %s(x) < 200\n}\nmain: (): i32 = gate_legal(gate_initial(), .Go(150)) ? 42 | 7\n", name))
+		}
+	}
 	// A payload of a refinement of the root.
 	for _, name := range []string{"len", "assert", "u8_trunc_u32", "size_of", "view_as", "Small"} {
 		add("refinement-of-a-payload", name, "refinement",

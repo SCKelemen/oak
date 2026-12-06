@@ -191,7 +191,7 @@ func isCounterDeclaration(s *ast.VariableDeclaration) bool {
 	}
 	value := s.Value
 	if call, isCall := value.(*ast.InvocationExpression); isCall && len(call.Arguments) == 1 {
-		if fn, ok := call.Function.(*ast.Identifier); ok && conversionCallee(fn.Value) {
+		if fn, ok := call.Function.(*ast.Identifier); ok && conversionNames[fn.Value] {
 			value = call.Arguments[0]
 		}
 	}
@@ -316,7 +316,7 @@ func stripConversions(expr ast.Expression) ast.Expression {
 			return expr
 		}
 		fn, ok := call.Function.(*ast.Identifier)
-		if !ok || !conversionCallee(fn.Value) {
+		if !ok || !conversionNames[fn.Value] {
 			return expr
 		}
 		expr = call.Arguments[0]

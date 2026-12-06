@@ -1102,6 +1102,11 @@ var rootNamesInAProtocolsLine = []struct {
 	{"the elements of a predicate quantifier are a record under a called builtin's name",
 		"len: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [2]len }\n  init { peers: [2]len{ len { acked: true }, len { acked: true } } }\n  initial Idle\n  go: Idle -> Idle when count(data.peers, p, p.acked) >= 2\n}\n\n" + stepIsLegal, nil,
 		"OAK-T1001, undefined variable: gate_count_peers_p1"},
+	{"the binder is no fresh name beside a field of the data that is spelled like it",
+		"len[T]: type = struct { v: T }\nPeer: type = struct { acked: Bool }\nGate: protocol = {\n  data { peers: [2]Peer, len: u32 }\n  init { peers: [2]Peer{ Peer { acked: true }, Peer { acked: true } }, len: 0 }\n  initial Idle\n" +
+			"  go: Idle -> Idle when count(data.peers, len, len.acked) >= 2\n}\n\n" + stepIsLegal,
+		[]string{"OAK-M0301", "count over data.peers binds len, which is not a fresh name"},
+		"accepted, 42"},
 	{"a width conversion in a predicate beside a refinement under its name",
 		"u32: type = u16 where value < 300\nPeer: type = struct { acked: Bool, term: u8 }\nGate: protocol = {\n  data { peers: [2]Peer, view: u32 }\n  init { peers: [2]Peer{ Peer { acked: true, term: u8(1) }, Peer { acked: true, term: u8(1) } }, view: u32(1) }\n  initial Idle\n" +
 			"  go: Idle -> Idle when count(data.peers, p, p.acked && u32(p.term) == data.view) >= u32(2)\n}\n\n" + stepIsLegal, nil,
@@ -1135,7 +1140,7 @@ func TestAProtocolsLineBesideAGivenUpNameReadsWhatOneFileReads(t *testing.T) {
 			holdRootNamesFace(t, face.source, face.refused, face.was)
 		})
 	}
-	if len(rootNamesInAProtocolsLine) < 12 {
+	if len(rootNamesInAProtocolsLine) < 13 {
 		t.Fatalf("%d faces: the list lost some", len(rootNamesInAProtocolsLine))
 	}
 }
@@ -1168,5 +1173,67 @@ func TestTheModuleReadsAConversionBesideARefinementUnderItsName(t *testing.T) {
 	}
 	if internal := ast.GivenUpName(""); strings.Contains(module, internal) {
 		t.Fatalf("the module holds the internal spelling %s:\n%s", internal, module)
+	}
+}
+
+// The module prints the names of a protocol: a payload, and the constant
+// of its domain, which is the payload's name with an initial capital. A
+// payload is a binder, and beside a declaration of the root that gave its
+// name up the root's reading renames a binder of that name with its uses.
+// The module of `go(any: u16)` beside a generic record `any` said
+// `CONSTANTS 0own_any` and `\E 0own_any \in 0own_any : Go(0own_any)`.
+func TestTheModulePrintsAPayloadAsTheProgramSpelledIt(t *testing.T) {
+	source := "any[T]: type = struct { slot: T }\nGate: protocol = {\n  data { level: u16 }\n  init { level: 9 }\n  initial Idle\n  go(any: u16): Idle -> Idle when any < 3 then { data.level = any }\n}\n" +
+		"main: (): i32 = gate_legal(gate_initial(), gate_initial_data(), .Go(1)) ? 42 | 7\n"
+	model, err := compiler.New().WithSource("gate.oak", source).WithCodegenChecks().SemanticModel().Get()
+	if err != nil {
+		t.Fatalf("the source is refused:\n%v", err)
+	}
+	gate := compiler.ProtocolNamed(model.Tree, "Gate")
+	if gate == nil {
+		t.Fatal("the program has no protocol Gate")
+	}
+	declarations := compiler.ProtocolDeclarationsOf(model.Tree.Root)
+	module, err := compiler.ProtocolTLADeclared(gate, "gate.oak", declarations, nil)
+	if err != nil {
+		t.Fatalf("the module is not written: %v", err)
+	}
+	configuration := compiler.ProtocolTLCConfigDeclared(gate, declarations, nil)
+	for _, want := range []string{"CONSTANTS Any\n", "Go(any) ==\n", "(any < 3)", "level' = any", "(\\E any \\in Any : Go(any))"} {
+		if !strings.Contains(module, want) {
+			t.Fatalf("the module lacks %q:\n%s", want, module)
+		}
+	}
+	if !strings.Contains(configuration, "Any") {
+		t.Fatalf("the configuration names no constant Any:\n%s", configuration)
+	}
+	if internal := ast.GivenUpName(""); strings.Contains(module, internal) || strings.Contains(configuration, internal) {
+		t.Fatalf("the module or its configuration holds the internal spelling %s:\n%s\n%s", internal, module, configuration)
+	}
+}
+
+// A machine without data is built as a table where every guard can be
+// evaluated for every value of the payload
+// (docs/spec/112-protocols.md section 2a), and the evaluator tells a
+// width conversion by the spelling of its callee. Beside a refinement of
+// the root under the conversion's name the callee stands under the
+// spelling the declaration gave its name up for: the guard was not
+// evaluated, and the machine was built as the tree of branches, which
+// constructs the refinement, where one file builds the table.
+func TestAMachineIsATableBesideARefinementUnderAConversionsName(t *testing.T) {
+	source := "u16: type = u32 where value < 100\nGate: protocol = {\n  initial Idle\n  go(x: u8): Idle -> Idle when u16(x) < 200\n}\n" +
+		"main: (): i32 = gate_legal(gate_initial(), .Go(150)) ? 42 | 7\n"
+	model, err := compiler.New().WithSource("gate.oak", source).WithCodegenChecks().SemanticModel().Get()
+	if err != nil {
+		t.Fatalf("the source is refused:\n%v", err)
+	}
+	tables := 0
+	for _, stmt := range model.Tree.Root.Statements {
+		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Lowering != nil {
+			tables++
+		}
+	}
+	if tables == 0 {
+		t.Fatal("no function of the machine is built as a table")
 	}
 }

@@ -351,7 +351,7 @@ func (m *protocolMachine) checkQuantifiers(node ast.Node, where string, report f
 			// The predicate form: the binder is a fresh name, and the
 			// predicate reads only the element and data (no payload, no
 			// nested quantifier), so the helper's one parameter suffices.
-			if binder == "data" || binder == "state" || binder == "step" || fieldTypes[binder] != nil {
+			if binder == "data" || binder == "state" || binder == "step" || fieldTypes[writtenName(binder)] != nil {
 				report(CodeProtocolShape, e, "%s: %s over data.%s binds %s, which is not a fresh name", where, form, field, binder)
 				ok = false
 				return nil
@@ -2371,13 +2371,13 @@ func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width 
 			if !isIdent || len(x.Arguments) != 1 {
 				return 0, false
 			}
-			switch name.Value {
+			switch writtenName(name.Value) {
 			case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 				v, ok := num(x.Arguments[0])
 				if !ok {
 					return 0, false
 				}
-				switch name.Value {
+				switch writtenName(name.Value) {
 				case "u8", "i8":
 					return v & 0xFF, true
 				case "u16", "i16":
