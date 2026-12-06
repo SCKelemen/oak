@@ -1005,7 +1005,7 @@ func visitIndexExpressions(node ast.Node, f func(*ast.IndexExpression)) {
 			}
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}
@@ -1767,7 +1767,7 @@ func mentionsIdentifier(node ast.Node, name string) bool {
 			walk(v.Elem())
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}
@@ -1807,7 +1807,7 @@ func renameIdentifier(node ast.Node, from, to string) ast.Node {
 			walk(v.Elem())
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}

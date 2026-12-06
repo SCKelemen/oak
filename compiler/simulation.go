@@ -118,6 +118,14 @@ func walkSimulation(v reflect.Value, visit func(any) error) error {
 		return walkSimulation(v.Elem(), visit)
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
+			if places, ordered := ast.OrderedPlaces(v, i); ordered {
+				for place := range places {
+					if err := walkSimulation(place, visit); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if v.Type().Field(i).IsExported() {
 				if err := walkSimulation(v.Field(i), visit); err != nil {
 					return err
