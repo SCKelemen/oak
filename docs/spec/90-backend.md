@@ -3904,7 +3904,14 @@ the stages behind then read:
 - The resource analysis read a literal of a typestate-indexed resource in
   the node the order holds, which had no type, as no construction, and
   `oak vet` accepted a handle in a state no transition had entered
-  (`OAK-B0121` without the copy, `112-protocols.md` §5a).
+  (`OAK-B0121` without the copy, `112-protocols.md` §5a). It read a
+  method call there, whose receiver had no type, as no transition, and
+  `oak vet` accepted a handle used after the method had consumed it
+  (`OAK-B0111` without the copy).
+- The effect analysis read a call of the `c` library in the node the
+  checker had not marked as a call through a value, and refused a
+  function that forbids an effect for a call that performs none
+  (`OAK-E0103`; accepted without the copy).
 - A derive replaced the subject of a refinement in the node the order holds
   alone, and the checker refused the program for a name that still stood in
   the map's node.
