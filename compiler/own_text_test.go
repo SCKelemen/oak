@@ -494,6 +494,90 @@ func ownTextSubjectShapes() map[string]map[string]string {
 	}
 }
 
+// ownTextDataShapes are programs of more than one package in which one
+// package declares something under `data` and ANOTHER holds a protocol
+// with data: the spelling of the member is @M@, and the data a guard and
+// an effect read is no declaration of any package. Each gives 42.
+func ownTextDataShapes() map[string]map[string]string {
+	const protocol = "Gate: protocol = {\n  data { level: u16 }\n  init { level: u16(9) }\n  initial Idle\n" +
+		"  set(to: u16): Idle -> Idle when data.level < u16(100) then { data.level = to }\n}\n"
+	const run = "run: (): u32 {\n  store: [1]GateData\n  cells: [*]GateData = span(&store)\n  cells[0] = gate_initial_data()\n" +
+		"  s: GateState = gate_initial()\n  s = gate_next(s, cells, .Set(u16(42)))\n  u32(cells[0].level)\n}\n"
+	module := "module " + ownTextPath + "\noak 0.1.0\n"
+	library := "package p\n\n" + protocol + "pub " + run
+	imports := func(pkg string) string { return "import(\"" + ownTextPath + "/" + pkg + "\")\n\n" }
+	indented := func(text string) string {
+		var out []string
+		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			out = append(out, "  "+line)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	return map[string]map[string]string{
+		// A root that declares a value and a function under the
+		// spelling, beside a package with a protocol. Beside a root's
+		// RECORD under it the protocol is refused by another rule, which
+		// is not this test's: the functions the lowering writes take a
+		// parameter `data`, and the rule against shadowing reads the
+		// root's record through the package's boundary (OAK-T1003).
+		"root-value-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@ - 7)\n",
+		},
+		"root-function-beside-a-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"main.oak": "package main\n\n" + imports("p") + "@M@: (): u32 = 7\nmain: (): i32 = i32_bits_u32(p.run() + @M@() - 7)\n",
+		},
+		// The protocol in a module declared inside the root's file.
+		"root-value-beside-a-nested-module": {
+			"oak.mod":  module,
+			"main.oak": "package main\n\n@M@: u32 = 7\n\nmodule m {\n" + indented(protocol) + indented("pub "+run) + "}\n\nmain: (): i32 = i32_bits_u32(m.run() + @M@ - 7)\n",
+		},
+		// The protocol two imports away from the root.
+		"root-value-two-imports-away": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "pub run: (): u32 = p.run()\n",
+			"main.oak": "package main\n\n" + imports("q") + "@M@: u32 = 7\nmain: (): i32 = i32_bits_u32(q.run() + @M@ - 7)\n",
+		},
+		// A package that is not the root declares the value; another
+		// holds the protocol.
+		"package-value-beside-another-package": {
+			"oak.mod": module, "p/p.oak": library,
+			"q/q.oak":  "package q\n\n" + imports("p") + "@M@: u32 = 7\npub run: (): u32 = p.run() + @M@ - 7\n",
+			"main.oak": "package main\n\n" + imports("q") + "main: (): i32 = i32_bits_u32(q.run())\n",
+		},
+	}
+}
+
+// ownTextShapesAccepted checks each shape with its declaration under the
+// spelling and under a name nothing else spells.
+func ownTextShapesAccepted(t *testing.T, shapes map[string]map[string]string, spelling string) {
+	t.Helper()
+	names := make([]string, 0, len(shapes))
+	for name := range shapes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for _, member := range []string{spelling, "amount"} {
+			dir := t.TempDir()
+			for file, text := range shapes[name] {
+				path := filepath.Join(dir, filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(strings.ReplaceAll(text, "@M@", member)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if verdict := ownTextCheck(dir); verdict != "ok" {
+				t.Errorf("%s, the declaration under %s: %s", name, member, verdict)
+			}
+		}
+	}
+	t.Logf("%d shapes, each with the declaration under %s and under another name: accepted", len(names), spelling)
+}
+
 // TestTheSubjectOfAPredicateIsNoDeclaration holds the subject of a
 // refinement's predicate across packages (library request D103). The
 // checker binds the value a refinement holds for its predicate under the
@@ -512,28 +596,22 @@ func ownTextSubjectShapes() map[string]map[string]string {
 // TestAPackagesOwnTextIsReadAsOneFile hold the same beside a member of
 // the refinement's own package, in the five placements.
 func TestTheSubjectOfAPredicateIsNoDeclaration(t *testing.T) {
-	shapes := ownTextSubjectShapes()
-	names := make([]string, 0, len(shapes))
-	for name := range shapes {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		for _, member := range []string{typechecker.RefinementSubject, "amount"} {
-			dir := t.TempDir()
-			for file, text := range shapes[name] {
-				path := filepath.Join(dir, filepath.FromSlash(file))
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(strings.ReplaceAll(text, "@M@", member)), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if verdict := ownTextCheck(dir); verdict != "ok" {
-				t.Errorf("%s, the declaration under %s: %s", name, member, verdict)
-			}
-		}
-	}
-	t.Logf("%d shapes, each with the declaration under %s and under another name: accepted", len(names), typechecker.RefinementSubject)
+	ownTextShapesAccepted(t, ownTextSubjectShapes(), typechecker.RefinementSubject)
+}
+
+// TestTheDataOfAProtocolIsNoDeclaration holds the data of a protocol
+// across packages (library request D103). A transition's guard and
+// effects read the protocol's data by the fixed spelling `data`, which
+// the protocol's lowering binds in the functions it writes
+// (protocolDataName). The walk that gives a package's declarations their
+// internal names took that `data` for a name, and beside a member `data`
+// of the ROOT every other package's stepped aside for it: a root with any
+// declaration under `data` refused every protocol with data of every
+// package it imports (OAK-T1001, `undefined variable: data`). The data
+// keeps its spelling (compiler/unscoped_names.go).
+//
+// Each shape is checked with the declaration under `data` and under a
+// name nothing else spells, and both are accepted.
+func TestTheDataOfAProtocolIsNoDeclaration(t *testing.T) {
+	ownTextShapesAccepted(t, ownTextDataShapes(), protocolDataName)
 }
