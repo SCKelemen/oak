@@ -116,6 +116,10 @@ cases/post-review/d109-builtin-name-in-a-field-below-a-guard.oak	built	42	e3b0c4
 cases/post-review/d109-catch-all-in-a-callee-copied-for-a-literal.oak	built	42	e3b0c44298
 cases/post-review/d109-effect-holds-a-record-literal-over-a-field-twin.oak	built	42	e3b0c44298
 cases/post-review/d109-effect-holds-a-record-literal-over-a-field.oak	built	42	e3b0c44298
+cases/post-review/d109-handle-consumed-by-a-method-in-a-field-below-a-guard-twin.oak	refused-oak	-	-
+cases/post-review/d109-handle-consumed-by-a-method-in-a-field-below-a-guard.oak	refused-oak	-	-
+cases/post-review/d109-library-call-in-a-field-under-a-forbids-clause-twin.oak	built	42	e3b0c44298
+cases/post-review/d109-library-call-in-a-field-under-a-forbids-clause.oak	built	42	e3b0c44298
 cases/post-review/d109-qualified-variant-in-a-field-over-a-blocks-array-twin.oak	refused-oak	-	-
 cases/post-review/d109-qualified-variant-in-a-field-over-a-blocks-array.oak	refused-oak	-	-
 cases/post-review/d109-record-over-a-blocks-array-below-a-guard-twin.oak	refused-oak	-	-

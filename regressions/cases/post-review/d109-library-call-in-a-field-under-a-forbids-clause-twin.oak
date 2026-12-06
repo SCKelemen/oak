@@ -1,0 +1,21 @@
+// The twin of d109-library-call-in-a-field-under-a-forbids-clause: the
+// same program without the guard clause, so that no statement is copied.
+// It was accepted and returned 42 before the repair and does after it.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A10
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/readers-of-the-ordered-node/library-call-in-a-field-under-a-forbids-clause-twin-without-the-guard.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided converts_in_the_field
+Slot: type = struct { x: i32, y: i32 }
+
+hot: (stop: Bool): i32 forbids { Os.Syscall } = {
+  s: Slot = Slot{ x: i32(c.Int(42)), y: 0 }
+  s.x
+}
+
+converts_in_the_field: theorem () { hot(false) == 42 }
+
+main: (): i32 = hot(false) == 42 ? 42 | 7

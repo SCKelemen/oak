@@ -35,8 +35,11 @@ import (
 //   - The borrow checker read the node the order holds, which the checker
 //     had never typed, took a view in it for no borrow, and `oak vet`
 //     accepted a read of an array after its block had ended. The resource
-//     analysis read a literal there as one of no typestate, and `oak vet`
-//     accepted a handle in a state no transition had entered.
+//     analysis read a literal there as one of no typestate and a method
+//     call as no transition, and `oak vet` accepted a handle in a state
+//     no transition had entered and a handle used after it was consumed.
+//     The effect analysis read a call of the c library there as a call
+//     through a value and refused a program its twin is not refused for.
 //   - A derive replaced the subject of a refinement in the node the order
 //     holds, and the checker refused the program for a name the map's
 //     node still held.
@@ -832,6 +835,31 @@ forge: (c: Bool): u32 {
   b.n
 }
 main: (): i32 = i32_bits_u32(forge(false))
+`},
+	{name: "a handle used after a method consumed it in a field below a guard clause", refused: "OAK-B0111", source: `Handle: type = Open: u32 | Closed
+Seen: type = struct { shut: u32, n: u32 }
+fn (h: Handle) peek(): u32 = u32(41)
+fn (h: Handle) close(): u32 = u32(1)
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  look: Open -> Open via Handle.peek(borrowed receiver)
+  shut: Open -> Closed via Handle.close(consumed receiver)
+}
+f: (c: Bool, h: Handle): u32 {
+  c ? { return u32(1) }
+  s: Seen = Seen{ shut: h.close(), n: u32(0) }
+  s.shut + h.peek()
+}
+main: (): i32 = i32_bits_u32(f(false, .Open(u32(7))))
+`},
+	{name: "a call of the c library in a field below a guard clause, in a function that forbids an effect", exit: 42, source: `Slot: type = struct { x: i32, y: i32 }
+hot: (stop: Bool): i32 forbids { Os.Syscall } = {
+  stop ? { return 1 }
+  s: Slot = Slot{ x: i32(c.Int(42)), y: 0 }
+  s.x
+}
+main: (): i32 = hot(false) == 42 ? 42 | 7
 `},
 	{name: "a variant written with its type, over an array of its block, as a field's whole value", refused: "OAK-B0109", source: `Wrap: type = | Hold: []u8
 Holder: type = struct { w: Wrap, pos: u32 }
