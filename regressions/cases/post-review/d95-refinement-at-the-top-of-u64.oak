@@ -1,0 +1,25 @@
+// A generic refinement's parameter of kind `u64` takes the top of its
+// kind, and its predicate reads that number (docs/spec/20-types.md
+// sections 11.0 and 12.1): `Under[18446744073709551615]` holds every
+// `u64` but the last. Found after the review: the application refused
+// every literal of 2^63 and above, "literal 18446744073709551615 does not
+// fit in type u64".
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_a_value_below
+// prove: refuted|open takes_the_top
+Under[L: u64]: type = u64 where value < L
+
+probe: (v: u64): u64 {
+  x: Under[18446744073709551615] = Under[18446744073709551615](v)
+  x
+}
+
+keeps_a_value_below: theorem () { probe(u64(18446744073709551614)) == u64(18446744073709551614) }
+
+takes_the_top: theorem () { probe(u64(18446744073709551615)) == u64(18446744073709551615) }
+
+main: (): i32 = probe(u64(18446744073709551614)) == u64(18446744073709551614) ? 42 | 7

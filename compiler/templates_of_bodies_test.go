@@ -219,6 +219,28 @@ var nativeReachesThroughATemplate = map[string]string{
 	"function-value": "step is named by the template alone",
 }
 
+// nativeAssignsThroughATemplate are the things whose template stores to
+// an array of the package that nothing else assigns, in a program where
+// a body the native lane lowers reads the array. The lane keeps an array
+// of the package that the program never assigns as a constant table of
+// its own object, and it asks the program as written whether one is
+// assigned, the declaration of a template among the rest (nativegen).
+// So with the store in a template that nothing instantiates the array is
+// the C backend's variable, which the lowered body addresses, and with
+// the template emptied it is a table of the object. The code of the body
+// is the same in both, and no value moves. The question is the native
+// lane's and is not changed here; the record leaves when the lane asks
+// it of what a lane lowers.
+//
+// The record came with the rule that a helper which declares a function
+// keeps its call (inlinableBodyWithScalarLocals). Until then `f` was
+// copied into `main` with its template, a body that holds a function
+// statement is left to the C backend, and the lane lowered no body that
+// reads the array.
+var nativeAssignsThroughATemplate = map[string]string{
+	"global-array-store": "table is assigned by the template alone, and main reads it",
+}
+
 // TestNoStageAfterTheCheckerReadsATemplateOfABody holds it for the
 // generated programs: a template that holds each thing a stage looks for,
 // in every place a body can declare one, never instantiated, instantiated
@@ -246,6 +268,9 @@ func TestNoStageAfterTheCheckerReadsATemplateOfABody(t *testing.T) {
 		}
 		compared++
 		_, reaches := nativeReachesThroughATemplate[program.Thing]
+		if _, assigns := nativeAssignsThroughATemplate[program.Thing]; assigns {
+			reaches = true
+		}
 		reaches = reaches && native && program.Instances == 0
 		reached := false
 		for _, read := range reads {

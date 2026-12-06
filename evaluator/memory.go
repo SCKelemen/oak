@@ -99,7 +99,8 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		if !found {
 			return newError("atomic cell not found: %s", ident.Value), true
 		}
-		stored = bound
+		// The name is read here, as lookupCached reads one.
+		stored = readBound(bound)
 	} else {
 		stored = Eval(args[0], env)
 		if isAbrupt(stored) {

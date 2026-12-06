@@ -1,0 +1,39 @@
+// Two generic functions with a constraint, one declared in the body of a
+// helper and one that calls the helper, are templates like any other
+// (docs/spec/20-types.md section 11.2): `h[Has]` calls `f`, `f` calls
+// `g[Has]` and `g[Has]` calls `h[Has]`, a cycle of tail calls of three
+// functions of the program (docs/spec/85-discipline.md section 2), and the
+// program exits 42 after five million turns. Found after the review: `oak
+// vet` accepted the program and every build stopped on an internal error
+// (OAK-I0001): a build copied the helper `f` into the generic function `h`
+// with its declaration of `g`, and the instances of the copy had no place
+// in a body that is a template's. A helper that declares a function keeps
+// its call (docs/spec/90-backend.md section 12).
+// finding: library-language-requests-2026-11 D81
+// roadmap: A3
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d81/table/programs/constrained.tail.constrained-function.body/main.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided counts_three
+// prove: refuted|open counts_four
+Shape: type = { v: u32 }
+Has: type = struct { v: u32 }
+
+h[U: Shape]: (p: U, n: u32, acc: u32): u32 {
+  b: Has = Has { v: p.v }
+  f(b, n, acc + 1)
+}
+
+f: (p: Has, n: u32, acc: u32): u32 {
+  g[T: Shape]: (q: T, m: u32, total: u32): u32 = m == 0 ? total | h(Has { v: 0 }, m - 1, total)
+  g(p, n, acc)
+}
+
+check: (): u32 = f(Has { v: 0 }, u32(3), u32(0))
+
+counts_three: theorem () { check() == u32(3) }
+
+counts_four: theorem () { check() == u32(4) }
+
+main: (): i32 = f(Has { v: 0 }, u32(5000000), u32(0)) == u32(5000000) ? 42 | 1

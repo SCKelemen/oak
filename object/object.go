@@ -379,8 +379,9 @@ type Environment struct {
 	derived *derivedGlobals
 	// installed, when set, holds the checker's answers that are read
 	// through the chain (checkerAnswers). Only the scope the checker was
-	// installed on holds it: LayoutValue and ListLiteralBorrow read through
-	// the chain, so opening a scope copies nothing.
+	// installed on holds it: LayoutValue, ListLiteralBorrow and
+	// RefinementInstanceBase read through the chain, so opening a scope
+	// copies nothing.
 	installed *checkerAnswers
 	// control, when set, is what a session holds over the evaluation in
 	// the scope and inside it (Control). Only the scope it was installed on
@@ -401,6 +402,12 @@ type checkerAnswers struct {
 	// view or a span of its own storage and left without a shape
 	// (docs/spec/10-syntax.md section 2c).
 	literalBorrows func(*ast.ArrayLiteral) (writable, borrowed bool)
+	// refinementBases reports the base type of the instance the checker
+	// recorded for an application of a generic refinement to literal
+	// arguments, `Under[41]` (docs/spec/20-types.md section 12.1). The
+	// checker names its instances and declares them where it finds them;
+	// an evaluation that needs one asks for it here and spells no name.
+	refinementBases func(ast.Expression) (base string, recorded bool)
 }
 
 // Control is what a session holds over the evaluation under a scope
@@ -1032,7 +1039,23 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	}); ok {
 		answers.literalBorrows = literals.ListLiteralBorrow
 	}
-	if answers.layoutValues != nil || answers.literalBorrows != nil {
+	// A checker that specializes generic refinements says which instance
+	// an application names and what that instance refines
+	// (typechecker.RefinementApplicationName, typechecker.Refinement).
+	if refinements, ok := checker.(interface {
+		RefinementApplicationName(ast.Expression) (string, bool)
+		Refinement(string) (string, ast.Expression, bool)
+	}); ok {
+		answers.refinementBases = func(application ast.Expression) (string, bool) {
+			instance, recorded := refinements.RefinementApplicationName(application)
+			if !recorded {
+				return "", false
+			}
+			base, _, declared := refinements.Refinement(instance)
+			return base, declared
+		}
+	}
+	if answers.layoutValues != nil || answers.literalBorrows != nil || answers.refinementBases != nil {
 		e.installed = &answers
 	}
 }
@@ -1061,6 +1084,21 @@ func (e *Environment) ListLiteralBorrow(literal *ast.ArrayLiteral) (writable, bo
 		}
 	}
 	return false, false
+}
+
+// RefinementInstanceBase reports the base type of the instance the checker
+// recorded for an application of a generic refinement to literal
+// arguments (`Under[41]` under `Under[N: u8]: type = u64 where value !=
+// N` has the base u64), if a checker is installed in this environment or
+// an enclosing one. It reports false for any other expression, and for an
+// application the checker made no instance of.
+func (e *Environment) RefinementInstanceBase(application ast.Expression) (base string, recorded bool) {
+	for env := e; env != nil; env = env.outer {
+		if env.installed != nil && env.installed.refinementBases != nil {
+			return env.installed.refinementBases(application)
+		}
+	}
+	return "", false
 }
 
 // ScalarViewLayout returns the checked field order and scalars per record.

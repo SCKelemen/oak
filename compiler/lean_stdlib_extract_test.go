@@ -338,16 +338,39 @@ check_orders: (aa: Ordering, bb: Ordering, cc: Ordering, ab: Ordering, ba: Order
 // being extracted must not call the member.
 //
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
+//
+// A generic function is held to the scope it is declared in, as a function
+// that is not generic always was (docs/notes/library-language-requests-2026-11.md,
+// D82), so its parameters and locals count too. bufio: the functions over
+// `LineReader[N]` name a parameter `pending` and locals `begin` and `rest`,
+// and stream exports all three.
 var leanDepRenames = map[string]map[string][]string{
 	"crdt":           {"bytes": {"order"}},
-	"bufio":          {"stream": {"advance", "read_full", "write"}},
+	"bufio":          {"stream": {"advance", "begin", "pending", "read_full", "rest", "write"}},
 	"testing/iotest": {"stream": {"read", "write"}},
+}
+
+// leanPreludeRenames is the same for the prelude, which stands in front of
+// every extraction program: a name the extracted package declares at top
+// level and the prelude uses for a parameter, a local or a field would be
+// a redeclaration in the one namespace. The rename is applied to the
+// prelude's own text only, consistently, and the package being extracted
+// must not name a member of the prelude so spelled.
+//
+// utf8_vector: the package exports `count`, and the prelude's generic
+// collections name a parameter, locals and a field `count`.
+var leanPreludeRenames = map[string][]string{
+	"utf8_vector": {"count"},
 }
 
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {
 	t.Helper()
 	var source strings.Builder
-	source.WriteString(stdlib.Prelude)
+	prelude := stdlib.Prelude
+	for _, member := range leanPreludeRenames[name] {
+		prelude = regexp.MustCompile(`\b`+regexp.QuoteMeta(member)+`\b`).ReplaceAllString(prelude, "prelude_"+member)
+	}
+	source.WriteString(prelude)
 	source.WriteString("\n")
 	for _, dep := range deps {
 		text, ok := stdlib.FlatText(dep)
