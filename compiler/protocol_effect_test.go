@@ -834,6 +834,24 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u32): Idle -> Idle then { data.more[to - 1] = 1; data.other = swap(span(&data.cells), to) }"},
 			main:  effectStep("data[0].more[2] == 1 && data[0].cells[0] == 3 && data[0].other == 2", ".Set(3)")},
 
+		// A guard that stores, in a block or through a reference it hands
+		// to a call, is evaluated as it is written, and the bounds of its
+		// indexes stand in front of it: an index of the guard that reads
+		// what the guard stored before it is bounded by the record before
+		// that store. Where the bound of a guard's index stands is the
+		// owner's question; the rows hold what the program does today.
+		{name: "an index of the guard reads a field that a block of the guard stores before it", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) && data.more[data.cells[0]] == 0 then { data.other = to }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "the bound of the guard's index stands in front of the guard and reads the record before the guard's own store: name_legal indexes past the array", gives: "stopped: array index out of bounds: 6 (length: 3)"},
+		{name: "an index of the guard reads a field that a call of the guard stores before it, through a reference", before: effectSwap, data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when swap(span(&data.cells), to) == 2 && data.more[data.cells[0]] == 0 then { data.other = to }"},
+			main:  []string{"gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)) }", "42"},
+			open:  "the bound of the guard's index stands in front of the guard and reads the record before the call's store: name_legal indexes past the array", gives: "stopped: array index out of bounds: 6 (length: 3)"},
+		{name: "an index of the effect reads a field that a block of the guard stores", data: effectSpanned, init: effectSpannedInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[0] = to; true } | { false }) then { data.more[data.cells[0]] = 1 }"},
+			main:  effectEdge(out)},
+
 		// A name is what it was when the scope that binds it again has
 		// ended. The binder of an arm and of a quantifier may be spelled
 		// as a name around it (docs/spec/90-backend.md section 17,
