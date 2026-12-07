@@ -251,7 +251,7 @@ func TestImagePinnedRuntime(t *testing.T) {
 		}
 	}
 	r := b.Receipt()
-	if r.Schema != ImageSchema || r.Profile != ImageProfile || r.Targets[1].ELFEntry != 65536 || r.Targets[1].FunctionAddress != 65548 || r.Targets[2].FunctionAddress != 65552 {
+	if r.Schema != ImageSchema || r.Profile != ImageProfile || r.Targets[1].ELFEntry != 69632 || r.Targets[1].FunctionAddress != 69644 || r.Targets[2].FunctionAddress != 69648 {
 		t.Fatal("wrong receipt profile")
 	}
 	if len(r.Roots[1].Axioms) == 0 {

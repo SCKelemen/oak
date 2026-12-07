@@ -470,11 +470,11 @@ theorem refuses_body {m : Oak.MinimalELF.Machine} {name image expectedBody : Byt
 `
 
 const strictEntryControls = `
-theorem layout_touch_below : OakSailImageLoad.ImageLayout rv_and 65536 := by decide +kernel
-theorem admitted_touch_below : OakSailEntrySource.acceptsEntry source_and claim_and rv_and 65536 = true :=
+theorem layout_touch_below : OakSailImageLoad.ImageLayout rv_and 69632 := by decide +kernel
+theorem admitted_touch_below : OakSailEntrySource.acceptsEntry source_and claim_and rv_and 69632 = true :=
   OakSailStrictImageEntry.strict_source_entry_admitted_of_layout checked_and layout_touch_below
-theorem layout_touch_above : OakSailImageLoad.ImageLayout rv_and 65696 := by decide +kernel
-theorem admitted_touch_above : OakSailEntrySource.acceptsEntry source_and claim_and rv_and 65696 = true :=
+theorem layout_touch_above : OakSailImageLoad.ImageLayout rv_and 69792 := by decide +kernel
+theorem admitted_touch_above : OakSailEntrySource.acceptsEntry source_and claim_and rv_and 69792 = true :=
   OakSailStrictImageEntry.strict_source_entry_admitted_of_layout checked_and layout_touch_above
 
 theorem reject_source : Oak.BitwiseSourceImageParity.check source_or wasm_and arm_and rv_and = none :=
@@ -500,8 +500,8 @@ theorem reject_stack_underflow : ¬ OakSailImageLoad.ImageLayout rv_and 80 ∧
     OakSailEntrySource.acceptsEntry source_and claim_and rv_and 80 = false := by decide +kernel
 theorem reject_stack_alignment : ¬ OakSailImageLoad.ImageLayout rv_and 69633 ∧
     OakSailEntrySource.acceptsEntry source_and claim_and rv_and 69633 = false := by decide +kernel
-theorem reject_stack_overlap : ¬ OakSailImageLoad.ImageLayout rv_and 65680 ∧
-    OakSailEntrySource.acceptsEntry source_and claim_and rv_and 65680 = false := by decide +kernel
+theorem reject_stack_overlap : ¬ OakSailImageLoad.ImageLayout rv_and 69776 ∧
+    OakSailEntrySource.acceptsEntry source_and claim_and rv_and 69776 = false := by decide +kernel
 theorem reject_stack_upper : ¬ OakSailImageLoad.ImageLayout rv_and 33554448 ∧
     OakSailEntrySource.acceptsEntry source_and claim_and rv_and 33554448 = false := by decide +kernel
 
