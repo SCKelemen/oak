@@ -43,6 +43,9 @@ const (
 
 	// defaultProofBudget bounds in-process proving triggered from the editor.
 	defaultProofBudget = 2 * time.Second
+
+	// maxProofCacheEntries bounds resident memory held by the in-process proof cache.
+	maxProofCacheEntries = 512
 )
 
 type proofCacheKey struct {
@@ -53,6 +56,7 @@ type proofCacheKey struct {
 type proverState struct {
 	mu     sync.Mutex
 	cache  map[proofCacheKey]prove.Result
+	order  []proofCacheKey
 	budget time.Duration
 }
 
@@ -112,6 +116,24 @@ func (ps *proverState) store(key proofCacheKey, r prove.Result) {
 	}
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	if _, exists := ps.cache[key]; !exists {
+		for len(ps.cache) >= maxProofCacheEntries && len(ps.order) > 0 {
+			oldest := ps.order[0]
+			ps.order[0] = proofCacheKey{}
+			ps.order = ps.order[1:]
+			delete(ps.cache, oldest)
+		}
+		if len(ps.cache) >= maxProofCacheEntries {
+			clear(ps.cache)
+			ps.order = nil
+		}
+		if len(ps.order) > 0 && cap(ps.order) > 2*maxProofCacheEntries {
+			compacted := make([]proofCacheKey, len(ps.order), maxProofCacheEntries)
+			copy(compacted, ps.order)
+			ps.order = compacted
+		}
+		ps.order = append(ps.order, key)
+	}
 	ps.cache[key] = r
 }
 
@@ -192,6 +214,14 @@ func (s *Server) proveInProcess(ctx context.Context, model *compiler.SemanticMod
 func (s *Server) onDidSave(path string) {
 	dir := filepath.Dir(path)
 	overlay, open := s.snapshotPackage(dir)
+	if guardErr := validatePackageDir(dir, overlay); guardErr != nil {
+		s.mu.Lock()
+		s.models[dir] = &analysis{err: guardErr}
+		s.mu.Unlock()
+		compilerDiags := collectCompilerDiagnostics(nil, guardErr, open)
+		s.publishPackageDiagnostics(dir, compilerDiags, open, nil)
+		return
+	}
 	model, err := s.checkPackage(dir, overlay)
 	s.mu.Lock()
 	s.models[dir] = &analysis{model: model, err: err}
@@ -490,7 +520,7 @@ func protocolProperties(model *compiler.SemanticModel, decl *ast.ProtocolDeclara
 func (s *Server) codeLenses(path string) []wireCodeLens {
 	text, ok := s.document(path)
 	if !ok {
-		data, err := os.ReadFile(path)
+		data, err := safeReadSourceFile(path)
 		if err != nil {
 			return []wireCodeLens{}
 		}
@@ -691,6 +721,14 @@ func (s *Server) runProveCommand(path, theoremName string) (interface{}, *rpcErr
 	overlay, open := s.snapshotPackage(dir)
 	if !containsPath(open, path) {
 		open = append(open, path)
+	}
+	if guardErr := validatePackageDir(dir, overlay); guardErr != nil {
+		s.mu.Lock()
+		s.models[dir] = &analysis{err: guardErr}
+		s.mu.Unlock()
+		compilerDiags := collectCompilerDiagnostics(nil, guardErr, open)
+		s.publishPackageDiagnostics(dir, compilerDiags, open, nil)
+		return nil, &rpcError{code: -32000, message: fmt.Sprintf("package validation failed: %v", guardErr)}
 	}
 	model, err := s.checkPackage(dir, overlay)
 	s.mu.Lock()
@@ -1008,11 +1046,7 @@ func textMentionsAnyOther(text, self string, names map[string]bool) bool {
 }
 
 func readRegularFile(path string) ([]byte, bool) {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxMessageBytes {
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
+	data, err := safeReadSourceFile(path)
 	if err != nil {
 		return nil, false
 	}

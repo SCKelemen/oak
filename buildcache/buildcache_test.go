@@ -1,8 +1,10 @@
 package buildcache
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -51,5 +53,65 @@ func TestKeyStoreLookupClean(t *testing.T) {
 	}
 	if _, ok := Lookup(a); ok {
 		t.Fatal("disabled cache must miss")
+	}
+}
+
+func TestBuildCacheEnforcesPrivacy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permissions test")
+	}
+	root := t.TempDir()
+	t.Setenv("OAKCACHE", root)
+	key := Key("privacy-check")
+	source := filepath.Join(t.TempDir(), "prog")
+	if err := os.WriteFile(source, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Store(key, source); err != nil {
+		t.Fatal(err)
+	}
+	path, err := entryPath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shard := filepath.Dir(path)
+	if info, err := os.Lstat(shard); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("shard mode = %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+	cached, ok := Lookup(key)
+	if !ok {
+		t.Fatal("private entry must hit")
+	}
+	// Group-writable cached binary must be refused.
+	if err := os.Chmod(cached, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Lookup(key); ok {
+		t.Fatal("group-writable binary must miss")
+	}
+	if err := os.Chmod(cached, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Group-writable manifest must be refused.
+	if err := os.Chmod(path+".json", 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Lookup(key); ok {
+		t.Fatal("group-writable manifest must miss")
+	}
+	if err := os.Chmod(path+".json", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// World-writable shard directory must fail both Lookup and Store.
+	if err := os.Chmod(shard, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o700) })
+	if _, ok := Lookup(key); ok {
+		t.Fatal("world-writable shard must miss")
+	}
+	var untrusted *UntrustedError
+	if err := Store(key, source); !errors.As(err, &untrusted) {
+		t.Fatalf("Store in world-writable shard = %v; want UntrustedError", err)
 	}
 }

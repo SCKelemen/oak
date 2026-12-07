@@ -73,6 +73,11 @@ type Manifest struct {
 	// Frameworks lists the macOS frameworks this module links (`framework
 	// <Name>`), in declaration order; other hosts ignore them with a note.
 	Frameworks []string
+	// AllowLinks lists the dependency module paths that the root module
+	// explicitly authorizes to contribute native `link` and `framework`
+	// inputs (`allow-link <module-path>`, docs/spec/83-modules.md section
+	// 4.6). Only the root manifest's `allow-link` directives take effect.
+	AllowLinks []string
 	// Lines says where each directive stands, so that a diagnostic about
 	// one names its line of oak.mod (docs/spec/15-diagnostics.md section
 	// 10). The key is the directive as written, single-spaced, and also
@@ -150,6 +155,7 @@ var Profiles = map[string]bool{"default": true, "strict": true}
 //	admit <diagnostic-code>
 //	link <path>
 //	framework <Name>
+//	allow-link <module-path>
 //	// comment
 //
 // Unknown directives, malformed lines, duplicate `module`/`oak`/`replace`
@@ -315,6 +321,22 @@ func ParseManifest(text string) (Manifest, error) {
 				}
 			}
 			manifest.Frameworks = append(manifest.Frameworks, fields[1])
+		case "allow-link":
+			if len(fields) != 2 {
+				return Manifest{}, fmt.Errorf("oak.mod:%d: allow-link directive has the form `allow-link <module-path>`", lineNumber)
+			}
+			if err := ValidateImportPath(fields[1]); err != nil {
+				return Manifest{}, fmt.Errorf("oak.mod:%d: allow-link %s: %v", lineNumber, fields[1], err)
+			}
+			if IsStandardLibraryPath(fields[1]) {
+				return Manifest{}, fmt.Errorf("oak.mod:%d: standard library path %q cannot be named in allow-link", lineNumber, fields[1])
+			}
+			for _, prior := range manifest.AllowLinks {
+				if prior == fields[1] {
+					return Manifest{}, fmt.Errorf("oak.mod:%d: duplicate allow-link of %q", lineNumber, fields[1])
+				}
+			}
+			manifest.AllowLinks = append(manifest.AllowLinks, fields[1])
 		default:
 			return Manifest{}, fmt.Errorf("oak.mod:%d: unknown directive %q", lineNumber, fields[0])
 		}

@@ -12,6 +12,7 @@
 #define _FILE_OFFSET_BITS 64
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <dirent.h>
@@ -26,7 +27,13 @@ enum {
     OAK_IO_PATH_MAX = 4096
 };
 
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+static _Thread_local int64_t oak_io_last_errno = 0;
+#elif defined(__GNUC__) || defined(__clang__)
+static __thread int64_t oak_io_last_errno = 0;
+#else
 static int64_t oak_io_last_errno = 0;
+#endif
 
 static int64_t oak_io_fail(int err) {
     oak_io_last_errno = err;
@@ -124,24 +131,32 @@ int64_t oak_io_host_aligned(const uint8_t *buf, size_t len, size_t align) {
     return ((uintptr_t)buf % (uintptr_t)align) == 0 ? 1 : 0;
 }
 
+static int oak_io_fd_ok(int64_t fd) {
+    return fd >= 0 && fd <= (int64_t)INT_MAX;
+}
+
 int64_t oak_io_host_close(int64_t fd) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     if (close((int)fd) != 0) return oak_io_fail(errno);
     return 0;
 }
 
 int64_t oak_io_host_pread(int64_t fd, uint8_t *buf, size_t len, int64_t offset) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     ssize_t n = pread((int)fd, buf, len, (off_t)offset);
     if (n < 0) return oak_io_fail(errno);
     return (int64_t)n;
 }
 
 int64_t oak_io_host_pwrite(int64_t fd, const uint8_t *buf, size_t len, int64_t offset) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     ssize_t n = pwrite((int)fd, buf, len, (off_t)offset);
     if (n < 0) return oak_io_fail(errno);
     return (int64_t)n;
 }
 
 int64_t oak_io_host_fsync(int64_t fd, uint32_t data_only) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     int rc;
 #if defined(__APPLE__)
     // Darwin's fsync flushes to the drive without asking the drive to
@@ -187,6 +202,7 @@ int64_t oak_io_host_create(const uint8_t *path, size_t len) {
 }
 
 int64_t oak_io_host_truncate(int64_t fd, int64_t size) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     if (size < 0) return -OAK_IO_ERR_TOO_LARGE;
     if (ftruncate((int)fd, (off_t)size) != 0) return oak_io_fail(errno);
     return 0;
@@ -234,6 +250,7 @@ int64_t oak_io_host_rename(const uint8_t *buf, size_t len, size_t from_len) {
 
 // The file's size in bytes.
 int64_t oak_io_host_stat(int64_t fd) {
+    if (!oak_io_fd_ok(fd)) return oak_io_fail(EBADF);
     struct stat st;
     if (fstat((int)fd, &st) != 0) return oak_io_fail(errno);
     if (st.st_size < 0) return -OAK_IO_ERR_IO_FAILED;

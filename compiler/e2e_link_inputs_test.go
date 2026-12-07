@@ -120,9 +120,9 @@ main: (): i32 {
 }
 
 // A dependency module's `link` and `framework` lines join the build when
-// the root reaches its packages: the root's inputs come first, then each
-// dependency's in module-path order, objects before frameworks within a
-// module.
+// the root reaches its packages AND explicitly opts in with `allow-link`:
+// the root's inputs come first, then each dependency's in module-path order,
+// objects before frameworks within a module.
 func TestE2ELinkInputsFromDependencyInOrder(t *testing.T) {
 	dep := writeModule(t, map[string]string{
 		"oak.mod": "module example.com/dep\nlink native/libdep.a\nframework Foundation\n",
@@ -138,7 +138,7 @@ pub twice: (x: i32): i32 {
 	})
 	nativeArchive(t, dep, "native/libdep.a", "int oak_e2_dep_twice(int x) { return 2 * x; }\n")
 	root := writeModule(t, map[string]string{
-		"oak.mod": "module example.com/app\nrequire example.com/dep 1.0.0\nreplace example.com/dep => " + dep + "\nlink native/libhello.a\n",
+		"oak.mod": "module example.com/app\nrequire example.com/dep 1.0.0\nreplace example.com/dep => " + dep + "\nallow-link example.com/dep\nlink native/libhello.a\n",
 		"main.oak": `package main
 
 import("example.com/dep/ops")
@@ -172,6 +172,127 @@ main: (): i32 {
 	if code := buildLinkedAndRun(t, comp); code != 42 {
 		t.Fatalf("exit = %d, want 42", code)
 	}
+}
+
+// Dependency modules (direct or transitive) may not inject native `link`
+// archives/objects or `framework` flags unless the root module's oak.mod
+// explicitly authorizes them with `allow-link <module-path>`. An intermediate
+// dependency's own `allow-link` cannot authorize a transitive dependency.
+func TestE2ELinkInputsDependencyRequiresRootAllowLink(t *testing.T) {
+	t.Run("direct dependency link refused without root allow-link", func(t *testing.T) {
+		dep := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/dep\nlink native/libdep.a\n",
+			"ops/ops.oak": `package ops
+
+dep_twice: (x: c.Int): c.Int = c.extern("oak_e2_dep_twice")
+
+pub twice: (x: i32): i32 {
+  doubled: c.Int = dep_twice(c.Int(x))
+  i32(doubled)
+}
+`,
+		})
+		nativeArchive(t, dep, "native/libdep.a", "int oak_e2_dep_twice(int x) { return 2 * x; }\n")
+		root := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/app\nrequire example.com/dep 1.0.0\nreplace example.com/dep => " + dep + "\n",
+			"main.oak": `package main
+
+import("example.com/dep/ops")
+
+main: (): i32 = ops.twice(21)
+`,
+		})
+		_, err := New().WithPackageDir(root).LinkInputs()
+		if err == nil || !strings.Contains(err.Error(), CodeManifest) || !strings.Contains(err.Error(), "allow-link example.com/dep") || !strings.Contains(err.Error(), "native/libdep.a") {
+			t.Fatalf("expected OAK-M0112 requiring root allow-link for link, got: %v", err)
+		}
+		if _, err := New().WithPackageDir(root).EmitC().Get(); err == nil || !strings.Contains(err.Error(), CodeManifest) {
+			t.Fatalf("expected EmitC to fail closed with OAK-M0112, got: %v", err)
+		}
+	})
+
+	t.Run("direct dependency framework refused without root allow-link", func(t *testing.T) {
+		dep := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/dep\nframework Foundation\n",
+			"ops/ops.oak": `package ops
+
+pub answer: (): i32 = 42
+`,
+		})
+		root := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/app\nrequire example.com/dep 1.0.0\nreplace example.com/dep => " + dep + "\n",
+			"main.oak": `package main
+
+import("example.com/dep/ops")
+
+main: (): i32 = ops.answer()
+`,
+		})
+		_, err := New().WithPackageDir(root).LinkInputs()
+		if err == nil || !strings.Contains(err.Error(), CodeManifest) || !strings.Contains(err.Error(), "allow-link example.com/dep") || !strings.Contains(err.Error(), "framework Foundation") {
+			t.Fatalf("expected OAK-M0112 requiring root allow-link for framework, got: %v", err)
+		}
+	})
+
+	t.Run("transitive dependency cannot be authorized by intermediate dependency", func(t *testing.T) {
+		leaf := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/leaf\nlink native/libleaf.a\nframework Foundation\n",
+			"leaf/leaf.oak": `package leaf
+
+leaf_inc: (x: c.Int): c.Int = c.extern("oak_e2_leaf_inc")
+
+pub inc: (x: i32): i32 {
+  res: c.Int = leaf_inc(c.Int(x))
+  i32(res)
+}
+`,
+		})
+		nativeArchive(t, leaf, "native/libleaf.a", "int oak_e2_leaf_inc(int x) { return x + 1; }\n")
+		// Intermediate module attempts to self-authorize leaf via allow-link;
+		// only the root module's allow-link may grant native link authority.
+		mid := writeModule(t, map[string]string{
+			"oak.mod": "module example.com/mid\nrequire example.com/leaf 1.0.0\nallow-link example.com/leaf\n",
+			"mid/mid.oak": `package mid
+
+import("example.com/leaf/leaf")
+
+pub bump: (x: i32): i32 = leaf.inc(x)
+`,
+		})
+		baseMod := "module example.com/app\nrequire example.com/mid 1.0.0\nreplace example.com/mid => " + mid + "\nrequire example.com/leaf 1.0.0\nreplace example.com/leaf => " + leaf + "\n"
+		mainSrc := `package main
+
+import("example.com/mid/mid")
+
+main: (): i32 = mid.bump(41)
+`
+		// Even allowing mid does NOT transitively allow leaf.
+		unapprovedRoot := writeModule(t, map[string]string{
+			"oak.mod":  baseMod + "allow-link example.com/mid\n",
+			"main.oak": mainSrc,
+		})
+		_, err := New().WithPackageDir(unapprovedRoot).LinkInputs()
+		if err == nil || !strings.Contains(err.Error(), CodeManifest) || !strings.Contains(err.Error(), "allow-link example.com/leaf") {
+			t.Fatalf("expected transitive leaf link/framework to be rejected unless root allows example.com/leaf, got: %v", err)
+		}
+
+		// Explicitly allowlisting leaf in root oak.mod succeeds and links cleanly.
+		approvedRoot := writeModule(t, map[string]string{
+			"oak.mod":  baseMod + "allow-link example.com/leaf\n",
+			"main.oak": mainSrc,
+		})
+		comp := New().WithPackageDir(approvedRoot)
+		inputs, err := comp.LinkInputs()
+		if err != nil {
+			t.Fatalf("approved transitive dependency failed: %v", err)
+		}
+		if len(inputs) != 2 || inputs[0].Module != "example.com/leaf" || inputs[0].Kind != "object" || inputs[1].Module != "example.com/leaf" || inputs[1].Kind != "framework" || inputs[1].Path != "Foundation" {
+			t.Fatalf("unexpected link inputs for approved transitive dependency: %+v", inputs)
+		}
+		if code := buildLinkedAndRun(t, comp); code != 42 {
+			t.Fatalf("exit = %d, want 42", code)
+		}
+	})
 }
 
 // A `link` operand that leaves the module — by `..`, by an absolute path,

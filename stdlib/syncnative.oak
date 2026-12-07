@@ -166,7 +166,10 @@ pub rw_read_lock: (m: [*]sync.RwMutex): () {
 // rw_read_unlock drops a read lock; the last reader out wakes a waiting
 // writer.
 pub rw_read_unlock: (m: [*]sync.RwMutex): () {
-  sync.rw_read_unlock(m) ? { wake(sync.rw_key(m) + u64(1), u32(1)) }
+  sync.rw_read_unlock(m) ? {
+    key: u64 = sync.rw_key(m)
+    key != u64(0) ? { wake(key + u64(1), u32(1)) }
+  }
 }
 
 rw_write_lock_slow: (m: [*]sync.RwMutex): () {
@@ -192,8 +195,10 @@ pub rw_write_unlock: (m: [*]sync.RwMutex): () {
   flags: u32 = sync.rw_write_unlock(m)
   flags != u32(0) ? {
     key: u64 = sync.rw_key(m)
-    (flags & sync.RW_WAKE_WRITER) != u32(0) ? { wake(key + u64(1), u32(1)) }
-    (flags & sync.RW_WAKE_READERS) != u32(0) ? { wake(key, sync.WAKE_ALL) }
+    key != u64(0) ? {
+      (flags & sync.RW_WAKE_WRITER) != u32(0) ? { wake(key + u64(1), u32(1)) }
+      (flags & sync.RW_WAKE_READERS) != u32(0) ? { wake(key, sync.WAKE_ALL) }
+    }
   }
 }
 
