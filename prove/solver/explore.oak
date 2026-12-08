@@ -80,13 +80,15 @@ proto_of_state_type: (rx: []u32, raw: Raw, sid: u32): u32 {
   found
 }
 
-// candidate_proto: the protocol a theorem is an invariant candidate of
+// candidate_proto: the protocol an explicit invariant belongs to
 // (parameters exactly (s: NameState) or (s: NameState, d: NameData)), or NONE.
 candidate_proto: (rx: []u32, raw: Raw, fi: u32): u32 {
   nparams: u32 = rf_word(rx, raw, fi, u32(2))
   pstart: u32 = rf_word(rx, raw, fi, u32(1))
   out: u32 = NONE
-  (fn_is_theorem(rx, raw, fi) && nparams >= u32(1) && nparams <= u32(2)) ? {
+  // docs/spec/125-verification.md section 2a: a universal theorem must
+  // never be replaced by induction, even with projected parameter types.
+  (fn_is_theorem(rx, raw, fi) && (rf_word(rx, raw, fi, u32(5)) & RAW_FLAG_INVARIANT) != u32(0) && (rf_word(rx, raw, fi, u32(5)) & (RAW_PROOF_OBLIGATION | RAW_PROOF_GUARD)) == u32(0) && nparams >= u32(1) && nparams <= u32(2)) ? {
     t0: u32 = rp_word(rx, raw, pstart, u32(1))
     rt_kind(rx, raw, t0) == RAW_TYPE_NAME ? {
       pi: u32 = proto_of_state_type(rx, raw, rt_a(rx, raw, t0))

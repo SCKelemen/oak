@@ -2010,7 +2010,7 @@ step_type_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
 
 // --- functions ------------------------------------------------------------------------------------------------
 
-// Function frame: 2 name, 3 theorem flag, 4 parameter start, 5 parameter
+// Function frame: 2 name, 3 declaration flags, 4 parameter start, 5 parameter
 // count, 6 result type, 7 group names base, 8 body.
 FP_START: u32 = 0
 FP_GROUP: u32 = 1
@@ -2109,8 +2109,8 @@ step_func_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
     // FP_BODIED
     is_theorem: Bool = w[at + u32(3)] != u32(0)
     (is_theorem && w[at + u32(6)] != NONE) ? { px_fail(p, w, u32(357)) } | {
-      // Flag bit 2 marks a theorem for the shell's ladder.
-      px_add_func(p, w, w[at + u32(2)], w[at + u32(4)], w[at + u32(5)], w[at + u32(6)], ret, is_theorem ? { u32(2) } | { u32(0) })
+      // Preserve the explicit invariant bit as well as the theorem bit.
+      px_add_func(p, w, w[at + u32(2)], w[at + u32(4)], w[at + u32(5)], w[at + u32(6)], ret, w[at + u32(3)])
       px_set_span(p, w, w[at + u32(9)])
       px_deliver(p, w, NONE)
     }
@@ -2603,11 +2603,14 @@ step_stmt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       pk == T_COLON ? {
         px_advance(p, w)
         px_advance(p, w)
-        (cur_is_word(p, w, src, u64(0x6D65726F656874), u64(0), u32(7)) && peek_kind(p, w) == T_LPAREN) ? {
+        ((cur_is_word(p, w, src, u64(0x6D65726F656874), u64(0), u32(7)) || cur_is_word(p, w, src, u64(0x6E61697261766E69), u64(0x74), u32(9))) && peek_kind(p, w) == T_LPAREN) ? {
           pst(p, w, PS_BLOCK_DEPTH) > u32(0) ? { px_fail(p, w, u32(382)) } | {
+            // docs/spec/125-verification.md section 2a: only the
+            // explicit marker grants reachable-state semantics.
+            flags: u32 = cur_is_word(p, w, src, u64(0x6E61697261766E69), u64(0x74), u32(9)) ? { u32(2) | RAW_FLAG_INVARIANT } | { u32(2) }
             px_advance(p, w)
             w[at + u32(1)] = SP_DEFINED
-            px_push(p, w, P_FUNC, name, u32(1))
+            px_push(p, w, P_FUNC, name, flags)
             w[pfr_at(p, pst(p, w, PS_SP) - u32(1)) + u32(9)] = w[at + u32(7)]
           }
         } | {
@@ -3092,6 +3095,38 @@ is_refinement_name: (p: Par, w: [*]u32, name: u32): Bool {
   name < p.cap_strings && w[p.refmarks_at + name] != u32(0)
 }
 
+// Canonicalize only explicit invariants to (state, data), as the
+// frontend does (compiler.NormalizeInvariantParameters). Parameter names
+// and order are not authority; ordinary theorem signatures are untouched.
+normalize_invariant_parameters: (p: Par, w: [*]u32): () {
+  fi: u32 = 0
+  while fi < pst(p, w, PS_NFUNCS) {
+    f: u32 = p.funcs_at + fi * u32(8)
+    ((w[f + u32(5)] & RAW_FLAG_INVARIANT) != u32(0) && w[f + u32(2)] == u32(2)) ? {
+      a: u32 = p.params_at + w[f + u32(1)] * u32(4)
+      t0: u32 = p.types_at + w[a + u32(1)] * u32(4)
+      t1: u32 = p.types_at + w[a + u32(5)] * u32(4)
+      (w[t0] == RAW_TYPE_NAME && w[t1] == RAW_TYPE_NAME) ? {
+        pi: u32 = 0
+        while pi < pst(p, w, PS_NPROTOS) {
+          proto: u32 = p.protos_at + pi * PROTO_WORDS
+          (w[proto + u32(4)] != NONE && w[t0 + u32(1)] == w[proto + u32(4)] && w[t1 + u32(1)] == w[proto + u32(2)]) ? {
+            k: u32 = 0
+            while k < u32(4) {
+              saved: u32 = w[a + k]
+              w[a + k] = w[a + u32(4) + k]
+              w[a + u32(4) + k] = saved
+              k = k + u32(1)
+            }
+          } | { }
+          pi = pi + u32(1)
+        }
+      } | { }
+    } | { }
+    fi = fi + u32(1)
+  }
+}
+
 // parse_source lexes and parses a source file (n bytes, four per word)
 // into the raw table at out from out_at, within out_cap words: the word
 // count, or 0 with the reason in the state.
@@ -3108,7 +3143,7 @@ parse_source: (p: Par, w: [*]u32, src: []u32, n: u32, out: [*]u32, out_at: u32, 
     px_push(p, w, P_BLOCK, u32(2), u32(0))
     px_run(p, w, src)
   }
-  px_failed(p, w) ? { } | { lower_qualified_variants(p, w) }
+  px_failed(p, w) ? { } | { normalize_invariant_parameters(p, w); lower_qualified_variants(p, w) }
   (!px_failed(p, w) && px_table_words(p, w) > out_cap) ? { px_fail(p, w, u32(298)) } | { }
   px_failed(p, w) ? { u32(0) } | { px_write_table(p, w, out, out_at) }
 }
