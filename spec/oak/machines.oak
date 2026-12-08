@@ -16,7 +16,7 @@ Turnstile: protocol = {
   push: Locked -> Locked
 }
 
-paid: theorem (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
+paid: invariant (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
 
 // A scheduler quantum over a u32 budget: the inductive step decides at the
 // bit level, the liveness entries over the three reachable states.
@@ -37,7 +37,7 @@ Quantum: protocol = {
   eventually Running -> data.budget == u32(1)
 }
 
-bounded: theorem (s: QuantumState, d: QuantumData) { d.budget >= u32(1) && d.budget <= u32(2) }
+bounded: invariant (s: QuantumState, d: QuantumData) { d.budget >= u32(1) && d.budget <= u32(2) }
 
 // An intermittently enabled step needs strong fairness to reach Done.
 Toggle: protocol = {
@@ -60,6 +60,6 @@ Irq: protocol = {
   program(compare: u8): Idle -> Idle
 }
 
-never_stuck: theorem (s: IrqState) { s == .Idle || s == .Pending || s == .Active }
+never_stuck: invariant (s: IrqState) { s == .Idle || s == .Pending || s == .Active }
 
 main: (): i32 = 0

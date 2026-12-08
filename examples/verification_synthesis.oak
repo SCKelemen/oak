@@ -10,6 +10,6 @@ Counters: protocol = {
   }
 }
 
-ordered: theorem (s: CountersState, d: CountersData) { d.x <= d.y }
+ordered: invariant (s: CountersState, d: CountersData) { d.x <= d.y }
 
 main: (): i32 = 0

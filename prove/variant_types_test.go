@@ -34,7 +34,7 @@ Valve: protocol = {
   close: Open -> Closed
 }
 
-never_open: theorem (s: ValveState, d: ValveData) { s != .Open }
+never_open: invariant (s: ValveState, d: ValveData) { s != .Open }
 
 main: (): i32 = 0
 `
@@ -55,7 +55,7 @@ Valve: protocol = {
   close: Open -> Closed
 }
 
-valve_never_open: theorem (s: ValveState, d: ValveData) { !(s == .Open) }
+valve_never_open: invariant (s: ValveState, d: ValveData) { !(s == .Open) }
 
 main: (): i32 = 0
 `
@@ -79,7 +79,7 @@ Valve: protocol = {
   eventually Open
 }
 
-opened_counts: theorem (s: ValveState, d: ValveData) { s == .Closed || d.n > u8(0) }
+opened_counts: invariant (s: ValveState, d: ValveData) { s == .Closed || d.n > u8(0) }
 
 main: (): i32 = 0
 `
@@ -118,7 +118,7 @@ Door: protocol = {
   open: Closed -> Open
   close: Open -> Closed
 }
-door_never_open: theorem (s: DoorState) { s != .Open }
+door_never_open: invariant (s: DoorState) { s != .Open }
 main: (): i32 = 0
 `
 	lampFile = `package main
@@ -127,7 +127,7 @@ Lamp: protocol = {
   open: Closed -> Open
   close: Open -> Closed
 }
-lamp_never_open: theorem (s: LampState) { s != .Open }
+lamp_never_open: invariant (s: LampState) { s != .Open }
 `
 
 	// A sum type instantiated at an argument that has no name, alone and
@@ -330,7 +330,7 @@ func TestSharedVariantNamesKeepTheirCheckedTypes(t *testing.T) {
 	// The repository's own exposure: RingState and RingDemonState both
 	// have a state Running. The planted invariant is false, the ring runs.
 	ringNeverRuns := strings.Replace(string(ring), "\nmain: (): i32 = 0\n",
-		"\nnever_runs: theorem (s: RingState, d: RingData) { s != .Running }\n\nmain: (): i32 = 0\n", 1)
+		"\nnever_runs: invariant (s: RingState, d: RingData) { s != .Running }\n\nmain: (): i32 = 0\n", 1)
 	if ringNeverRuns == string(ring) {
 		t.Fatal("golden/quint/ewd426.oak no longer ends with its main; plant the invariant another way")
 	}

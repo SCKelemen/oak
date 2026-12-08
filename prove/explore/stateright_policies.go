@@ -246,11 +246,11 @@ Remap: protocol = {
   }
 }
 
-acknowledged_before_reclaim: theorem (s: RemapState, d: RemapData) {
+acknowledged_before_reclaim: invariant (s: RemapState, d: RemapData) {
   d.phase != u8(5) || (d.obs[u32(0)].acknowledged && d.obs[u32(1)].acknowledged)
 }
 
-no_old_reference_after_reclaim: theorem (s: RemapState, d: RemapData) {
+no_old_reference_after_reclaim: invariant (s: RemapState, d: RemapData) {
   d.phase != u8(5) || (
     d.obs[u32(0)].visible != Descriptor.DescOld &&
     d.obs[u32(0)].cached != OptPage.PageOld &&
@@ -261,7 +261,7 @@ no_old_reference_after_reclaim: theorem (s: RemapState, d: RemapData) {
   )
 }
 
-no_access_to_reclaimed_page: theorem (s: RemapState, d: RemapData) {
+no_access_to_reclaimed_page: invariant (s: RemapState, d: RemapData) {
   !d.stale_access
 }
 

@@ -84,6 +84,13 @@ const (
 
 	// Statements.
 	CodeBreakOutsideLoop = "OAK-T1601" // a break outside a loop body (docs/spec/85-discipline.md section 3a)
+
+	// CodeLawNotEstablished reports a law-dependent reduction whose declared
+	// law has not been established for the exact operator semantics
+	// (docs/spec/10-syntax.md section 14a). It is a warning in an ordinary
+	// build, which keeps the exact named order, and the strict and verified
+	// profiles reject it.
+	CodeLawNotEstablished = "OAK-T1602"
 )
 
 // addCodedError is addError with a stable code: the message, its "[type

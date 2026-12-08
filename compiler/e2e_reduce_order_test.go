@@ -52,7 +52,7 @@ main: (): i32 = {
   }
   tree5: u32 = ((1 * 31 + 2) * 31 + (3 * 31 + 4)) * 31 + 5
   left5: u32 = ((((0 * 31 + 1) * 31 + 2) * 31 + 3) * 31 + 4) * 31 + 5
-  bare == tree5 && treed == tree5 + tree5 && folded == left5 && tf == 16777218.0 && lf == 16777216.0 && total == 6 && bf == 16777216.0 && exact == 16777218.0 ? 42 | 1
+  bare == tree5 && treed == tree5 + tree5 && folded == left5 && tf == 16777218.0 && lf == 16777216.0 && total == 6 && bf == 16777218.0 && exact == 16777218.0 ? 42 | 1
 }
 `
 
@@ -67,7 +67,7 @@ func TestE2EOrderScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each call is rewritten to the order its scope named.
-	for _, want := range []string{"oak_reduce__tree_u32(", "oak_reduce__left_u32(", "oak_reduce__left_f32(", "oak_reduce__tree_f32(", "oak_reduce__chain_Sum(", "oak_reduce__chain_f32("} {
+	for _, want := range []string{"oak_reduce__tree_u32(", "oak_reduce__left_u32(", "oak_reduce__left_f32(", "oak_reduce__tree_f32(", "oak_reduce__chain_Sum("} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("missing %q in the C:\n%s", want, emitted)
 		}

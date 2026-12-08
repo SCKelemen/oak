@@ -323,7 +323,7 @@ func TestProverProtocolCodeLensAndDiagnostics(t *testing.T) {
 		"  eventually Open",
 		"}",
 		"",
-		"door_ok: theorem (s: DoorState, d: DoorData) { d.count <= u8(1) }", // line 12
+		"door_ok: invariant (s: DoorState, d: DoorData) { d.count <= u8(1) }", // line 12
 		"",
 		"main: (): i32 = 0",
 		"",

@@ -64,7 +64,7 @@ main: (): i32 = 0
 func TestProtocolObligationsRequireGeneratorOrigin(t *testing.T) {
 	src := `
 Gate: protocol = { initial Closed; stay: Closed -> Closed }
-false_claim: theorem (s: GateState) = false
+false_claim: invariant (s: GateState) = false
 false_claim__base: theorem () = true
 false_claim__step: theorem () = true
 main: (): i32 = 0

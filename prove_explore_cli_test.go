@@ -44,7 +44,7 @@ TwoPhase: protocol = {
   commits(p: Participant): Aborted -> Aborted when data.commit_sent then { data.stages[u32(p)] = u8(2) }
 }
 
-consistency: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+consistency: invariant (s: TwoPhaseState, d: TwoPhaseData) {
   ok: Bool = true
   i: u32 = 0
   while i < u32(%d) {
@@ -470,7 +470,7 @@ Peterson: protocol = {
 %s  eventually data.pc0 == u8(1) -> data.pc0 == u8(3)
   eventually data.pc1 == u8(1) -> data.pc1 == u8(3)
 }
-mutex: theorem (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
+mutex: invariant (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
 main: (): i32 = 0
 `, extra)
 	}

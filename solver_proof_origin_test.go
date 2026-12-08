@@ -45,11 +45,11 @@ Gate: protocol = {
   unlock(n: u8): Closed -> Unreachable when n < u8(0)
   stay: Unreachable -> Unreachable
 }
-closed: theorem (s: GateState) = s == .Closed
+closed: invariant (s: GateState) = s == .Closed
 `, 0, []string{"decided   closed: invariant", "decided   closed__base:", "decided   closed__step:"}},
 		{"collision", `
 Gate: protocol = { initial Closed; stay: Closed -> Closed }
-closed: theorem (s: GateState) = s == .Closed
+closed: invariant (s: GateState) = s == .Closed
 closed__base: theorem () = true
 `, 2, []string{reserved}},
 	}

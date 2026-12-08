@@ -43,7 +43,7 @@ Gate: protocol = {
   eventually Open
 }
 
-gate_inductive: theorem (s: GateState, d: GateData) { d.count <= u8(2) }
+gate_inductive: invariant (s: GateState, d: GateData) { d.count <= u8(2) }
 
 main: (): i32 = 0
 `
@@ -337,7 +337,7 @@ Counter: protocol = {
   init { n: u8(0) }
   step: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
 }
-bounded: theorem (s: CounterState, d: CounterData) { d.n <= u8(3) }
+bounded: invariant (s: CounterState, d: CounterData) { d.n <= u8(3) }
 main: (): i32 = 0
 `
 		model := checkCertModel(t, "ind.oak", src)
@@ -430,7 +430,7 @@ C: protocol = {
   init { n: u8(0) }
   inc: S -> S when data.n < u8(1) then { data.n = data.n + u8(1) }
 }
-ok: theorem (s: CState, d: CData) { d.n <= u8(1) }
+ok: invariant (s: CState, d: CData) { d.n <= u8(1) }
 main: (): i32 = 0
 `
 	indModel := checkCertModel(t, "i.oak", indSrc)
@@ -1001,7 +1001,7 @@ Door: protocol = {
   init { count: u8(0) }
   bump: Closed -> Closed when data.count < u8(5) then { data.count = data.count + u8(1) }
 }
-bad_inv: theorem (s: DoorState, d: DoorData) { d.count == u8(0) }
+bad_inv: invariant (s: DoorState, d: DoorData) { d.count == u8(0) }
 bad_inv__base: theorem () { true }
 bad_inv__step: theorem () { true }
 main: (): i32 = 0

@@ -103,7 +103,7 @@ func TestProtocolArithmeticOverflow(t *testing.T) {
     data.copy = u8_saturating_add(k, 1)
   }
 }
-consistent: theorem (s: CounterState, d: CounterData) { d.n == d.copy }
+consistent: invariant (s: CounterState, d: CounterData) { d.n == d.copy }
 main: (): i32 = 0
 `}
 	solve, checker := evidenceTestSolver(t)
@@ -179,7 +179,7 @@ func TestProductProtocolVersions(t *testing.T) {
     data.copy = data.n
   }
 }
-consistent: theorem (s: CounterState, d: CounterData) { d.n == d.copy }
+consistent: invariant (s: CounterState, d: CounterData) { d.n == d.copy }
 main: (): i32 = 0
 `, operation)
 			source := compiler.SourceText{Path: "counter.oak", Text: src}

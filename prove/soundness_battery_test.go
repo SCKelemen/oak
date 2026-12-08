@@ -213,7 +213,7 @@ Counter: protocol = {
   initial On
   inc: On -> On when data.n < u32(10) then { data.n = data.n + u32(1) }
 }
-counter_bound: theorem (s: CounterState, d: CounterData) { d.n <= u32(10) }
+counter_bound: invariant (s: CounterState, d: CounterData) { d.n <= u32(10) }
 
 // 7. Refutations (wrapping & trapping)
 refute_u32_inc: theorem (x: u32) { x + u32(1) > x }

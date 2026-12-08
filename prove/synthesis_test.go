@@ -19,7 +19,7 @@ Counters: protocol = {
     data.y = data.y + u8(1)
   }
 }
-ordered: theorem (s: CountersState, d: CountersData) { d.x <= d.y }
+ordered: invariant (s: CountersState, d: CountersData) { d.x <= d.y }
 main: (): i32 = 0
 `
 
@@ -68,7 +68,7 @@ Flags: protocol = {
   initial Running
   tick: Running -> Running then { data.y = data.x; data.x = true }
 }
-ordered: theorem (s: FlagsState, d: FlagsData) { true }
+ordered: invariant (s: FlagsState, d: FlagsData) { true }
 main: (): i32 = 0
 `
 	got := synthesize(t, source, SynthesisOptions{Candidates: []string{"!d.x", "!d.y"}})
@@ -131,7 +131,7 @@ Choice: protocol = {
   tick: Running -> Running when data.x < u8(1)
   tick: Running -> Running ` + secondGuard + `
 }
-ordered: theorem (s: ChoiceState, d: ChoiceData) { true }
+ordered: invariant (s: ChoiceState, d: ChoiceData) { true }
 main: (): i32 = 0
 `
 		got := synthesize(t, source, SynthesisOptions{})
@@ -147,7 +147,7 @@ Choice: protocol = {
   tick: Running -> Running when data.x < u8(1)
   tick: Running -> Running when data.x >= u8(1)
 }
-ordered: theorem (s: ChoiceState, d: ChoiceData) { true }
+ordered: invariant (s: ChoiceState, d: ChoiceData) { true }
 main: (): i32 = 0
 `
 	got := synthesize(t, source, SynthesisOptions{Candidates: []string{}})
@@ -163,7 +163,7 @@ Switch: protocol = {
   on: Off -> On
   off: On -> Off
 }
-ordered: theorem (state: SwitchState) { state == .Off || state == .On }
+ordered: invariant (state: SwitchState) { state == .Off || state == .On }
 main: (): i32 = 0
 `
 	// Enumerate the complete small state/action domains. The bit-level rung

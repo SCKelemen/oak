@@ -28,21 +28,95 @@ import (
 // is the domain when one is written, the others become guards. Anything
 // else — a call, an `if`, a store — leaves the theorem to the prover.
 
-// InvariantTheorems lists the theorems over decl's projected state and data,
-// in program order.
+// InvariantParameterRole names the positions of a protocol's state and
+// data in an explicit invariant's parameter list. Parameter order and
+// names carry no meaning: an invariant may be written `(d: NameData, s:
+// NameState)` and is still about the same reachable states.
+type InvariantParameterRole struct {
+	State   int
+	Data    int // -1 when the protocol has no data
+	HasData bool
+}
+
+// InvariantParameterRoles reports whether fn is an explicit invariant of
+// decl and, if so, which parameter is the state and which the data. It
+// matches the projected types, never the parameter spellings, so
+// reordering or renaming parameters cannot change the classification.
+func InvariantParameterRoles(fn *ast.FunctionStatement, decl *ast.ProtocolDeclaration) (InvariantParameterRole, bool) {
+	role := InvariantParameterRole{State: -1, Data: -1}
+	if fn == nil || decl == nil || decl.Name == nil || !fn.Invariant || fn.ProtocolProof != nil ||
+		fn.Name == nil || len(fn.TypeParams) != 0 || len(fn.Parameters) < 1 || len(fn.Parameters) > 2 {
+		return role, false
+	}
+	role.HasData = decl.Data != nil
+	if role.HasData != (len(fn.Parameters) == 2) {
+		return role, false
+	}
+	stateType := ProtocolProjection(decl, "State")
+	dataType := ProtocolProjection(decl, "Data")
+	for i, param := range fn.Parameters {
+		if param == nil {
+			return role, false
+		}
+		ident, isIdent := param.Type.(*ast.Identifier)
+		if !isIdent {
+			return role, false
+		}
+		switch ident.Value {
+		case stateType:
+			role.State = i
+		case dataType:
+			if !role.HasData {
+				return role, false
+			}
+			role.Data = i
+		default:
+			return role, false
+		}
+	}
+	if role.State < 0 || (role.HasData && role.Data < 0) {
+		return role, false
+	}
+	return role, true
+}
+
+// NormalizeInvariantParameters puts each explicit invariant's parameters
+// in the protocol's canonical (state, data) order, preserving their names
+// and body. The order a user writes carries no meaning, so the obligation
+// generator and the explorers can read one shape.
+func NormalizeInvariantParameters(program *ast.Program, decls []*ast.ProtocolDeclaration) {
+	if program == nil {
+		return
+	}
+	for _, stmt := range program.Statements {
+		fn, isFn := stmt.(*ast.FunctionStatement)
+		if !isFn || !fn.Invariant {
+			continue
+		}
+		for _, decl := range decls {
+			role, ok := InvariantParameterRoles(fn, decl)
+			if !ok {
+				continue
+			}
+			if role.HasData && role.State == 1 && role.Data == 0 {
+				fn.Parameters[0], fn.Parameters[1] = fn.Parameters[1], fn.Parameters[0]
+			}
+			break
+		}
+	}
+}
+
+// InvariantTheorems lists the explicit invariants of decl, in program
+// order.
 //
-// It is the one place that says which theorems are a protocol's
-// (docs/spec/112-protocols.md section 4, library request D105), and it is
-// asked of the elaborated program: there a theorem stands with its
-// package's others whichever file or package states it, and its
-// parameters' types are the names the program gives the projections
-// (ProtocolProjection), however the package wrote them, through the name
-// of a module or of an import, or with none under a selective or an open
-// import. The command that writes the model checker's module and the
-// language server's lens ask it there, with the declaration the program
-// holds (ProtocolNamed). A parsed file is handed to it only where there
-// is no program, one that does not check, and the asker says so: the
-// theorems are then those that stand beside the declaration alone.
+// It is the one place that says which declarations are a protocol's
+// invariants (docs/spec/112-protocols.md section 4, library request
+// D105), and it is asked of the elaborated program: there a declaration
+// stands with its package's others whichever file or package states it,
+// and its parameters' types are the names the program gives the
+// projections (ProtocolProjection), however the package wrote them.
+// A plain `theorem` is universal and is not an invariant, whatever its
+// parameters are named (docs/spec/125-verification.md section 2a).
 //
 // A theorem the compiler generated for a protocol, the two obligations of
 // an invariant and the exclusivity of two guards, is none.
@@ -53,22 +127,11 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 	var theorems []*ast.FunctionStatement
 	for _, stmt := range program.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || !fn.Theorem || fn.ProtocolProof != nil || fn.Name == nil || len(fn.Parameters) == 0 || len(fn.Parameters) > 2 {
+		if !isFn || !fn.Invariant || fn.ProtocolProof != nil || fn.Name == nil {
 			continue
 		}
-		state, isIdent := fn.Parameters[0].Type.(*ast.Identifier)
-		if !isIdent || state.Value != ProtocolProjection(decl, "State") {
+		if _, ok := InvariantParameterRoles(fn, decl); !ok {
 			continue
-		}
-		hasData := decl.Data != nil
-		if hasData != (len(fn.Parameters) == 2) {
-			continue
-		}
-		if hasData {
-			data, isIdent := fn.Parameters[1].Type.(*ast.Identifier)
-			if !isIdent || data.Value != ProtocolProjection(decl, "Data") {
-				continue
-			}
 		}
 		theorems = append(theorems, fn)
 	}
@@ -81,12 +144,31 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 // package, a constant or a function its body reads, is spelled there as a
 // diagnostic spells it, by the package's path, and not by the name the
 // program gives it (docs/spec/15-diagnostics.md section 4).
-func tlaInvariant(fn *ast.FunctionStatement, base *tlaEnv) (string, error) {
+func tlaInvariant(fn *ast.FunctionStatement, decl *ast.ProtocolDeclaration, base *tlaEnv) (string, error) {
+	if fn == nil || !fn.Invariant {
+		return "", fmt.Errorf("not an explicit invariant of the protocol")
+	}
+	role, ok := InvariantParameterRoles(fn, decl)
+	if !ok {
+		// The command that writes a module reads an elaborated invariant
+		// through a declaration spelled as its source wrote it: the
+		// parameter types may be the package's internal names while the
+		// declaration's name is not. The compiler normalized explicit
+		// invariants to (state, data) before that reading, so the
+		// canonical positions are the roles here.
+		if fn.Name == nil || len(fn.Parameters) < 1 || len(fn.Parameters) > 2 || len(fn.TypeParams) != 0 {
+			return "", fmt.Errorf("not an explicit invariant of the protocol")
+		}
+		role = InvariantParameterRole{State: 0, Data: -1, HasData: len(fn.Parameters) == 2}
+		if role.HasData {
+			role.Data = 1
+		}
+	}
 	env := base.with("", false)
-	env.stateVar = fn.Parameters[0].Name.Value
+	env.stateVar = fn.Parameters[role.State].Name.Value
 	env.dataRoot = "\x00none"
-	if len(fn.Parameters) == 2 {
-		env.dataRoot = fn.Parameters[1].Name.Value
+	if role.HasData {
+		env.dataRoot = fn.Parameters[role.Data].Name.Value
 	}
 	env.boundVars = map[string]bool{}
 	statements, ok := theoremStatements(fn.Body)

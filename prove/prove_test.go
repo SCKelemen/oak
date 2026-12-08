@@ -309,8 +309,8 @@ Turnstile: protocol = {
   push: Locked -> Locked
 }
 
-paid: theorem (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
-counted: theorem (s: TurnstileState, d: TurnstileData) { d.coins == d.coins }
+paid: invariant (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
+counted: invariant (s: TurnstileState, d: TurnstileData) { d.coins == d.coins }
 
 Irq: protocol = {
   initial Idle
@@ -320,7 +320,7 @@ Irq: protocol = {
   program(compare: u8): Idle -> Idle
 }
 
-never_stuck: theorem (s: IrqState) { s == .Idle || s == .Pending || s == .Active }
+never_stuck: invariant (s: IrqState) { s == .Idle || s == .Pending || s == .Active }
 
 main: (): i32 = 0
 `
@@ -557,8 +557,8 @@ Quantum: protocol = {
   resume: Yielded -> Running
 }
 
-bounded: theorem (s: QuantumState, d: QuantumData) { d.budget >= u32(1) && d.budget <= u32(2) }
-always_full: theorem (s: QuantumState, d: QuantumData) { d.budget == u32(2) }
+bounded: invariant (s: QuantumState, d: QuantumData) { d.budget >= u32(1) && d.budget <= u32(2) }
+always_full: invariant (s: QuantumState, d: QuantumData) { d.budget == u32(2) }
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -601,7 +601,7 @@ Peterson: protocol = {
   tick: Run -> Run then { data.ticks = data.ticks + u8(1) }
 }
 
-mutex: theorem (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
+mutex: invariant (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
 
 main: (): i32 = 0
 `

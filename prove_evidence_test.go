@@ -291,7 +291,7 @@ func TestSelfProtocolBudgetAndReplay(t *testing.T) {
   initial Start
   stamp(value: u32): Start -> Start
 }
-safe: theorem (s: MachineState) { false }
+safe: invariant (s: MachineState) { false }
 main: (): i32 = 0
 `
 	dir = writeTree(t, map[string]string{"initial.oak": initialViolation})

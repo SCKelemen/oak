@@ -35,7 +35,7 @@ func TestResultLocationsSingleFileAndProtocols(t *testing.T) {
 		"  eventually Open", // line 17
 		"}",
 		"",
-		"door_bounded: theorem (s: DoorState, d: DoorData) { d.count <= u8(2) }", // line 20
+		"door_bounded: invariant (s: DoorState, d: DoorData) { d.count <= u8(2) }", // line 20
 		"",
 		"Pair: type = { v: u8 }",
 		"operator(+) pair_add: (a: Pair, b: Pair): Pair laws { commutative } = Pair{ v: a.v + b.v }", // line 23

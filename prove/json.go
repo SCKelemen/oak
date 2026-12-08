@@ -476,6 +476,7 @@ func proveWithContext(ctx context.Context, model *compiler.SemanticModel, cases 
 	if cases <= 0 {
 		cases = DefaultCases
 	}
+	compiler.NormalizeInvariantParameters(model.Tree.Root, compiler.Protocols(model.Tree))
 
 	allTheorems := typechecker.Theorems(model.Tree.Root)
 	var theorems []*ast.FunctionStatement

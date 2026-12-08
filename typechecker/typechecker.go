@@ -575,6 +575,14 @@ type TypeChecker struct {
 	operatorBindings map[string]string
 	operatorLaws     []OperatorLaw
 	lawLowerings     []LawLowering
+	// lawGate is the compiler's law-soundness gate (docs/spec/10-syntax.md
+	// section 14a): when set, `order bounded` consumes a declared law only
+	// when lawVerdicts proves it for the exact operator semantics. Without
+	// the gate a type checker used on its own keeps the declaration-only
+	// behavior; the compiler always sets it.
+	lawGate       bool
+	lawFailClosed bool // the verified profile: an unproved law is an error
+	lawVerdicts   map[LawKey]LawVerdict
 	// kernels names the program's kernel declarations (docs/spec/56-kernels.md);
 	// test_launch (110-testing.md, "Launch targets") takes one.
 	kernels map[string]bool
@@ -1684,11 +1692,49 @@ func (tc *TypeChecker) currentOrder() string {
 	return tc.orderScopes[len(tc.orderScopes)-1]
 }
 
+// LawStatus is what the compiler established about a declared law before
+// a transformation may consume it (docs/spec/10-syntax.md section 14a).
+type LawStatus int
+
+const (
+	// LawUnproved means no decider established the law for the exact
+	// operator semantics; it must not license a regrouping.
+	LawUnproved LawStatus = iota
+	// LawProven means the law was decided for the exact operator semantics.
+	LawProven
+	// LawRefuted means the law is false for the operator as written.
+	LawRefuted
+)
+
+// LawKey identifies one law of one function.
+type LawKey struct {
+	Function string
+	Law      string
+}
+
+// LawVerdict is a law's status and, when refuted or unproved, the
+// counterexample or reason.
+type LawVerdict struct {
+	Status LawStatus
+	Detail string
+}
+
+// SetLawGate configures the compiler's law-soundness gate. A gated checker
+// consumes a declared law only when verdicts proves it for the exact
+// operator semantics; failClosed makes an unproved or refuted law an
+// error (the verified profile), while an ordinary build keeps the exact
+// named order and records a warning.
+func (tc *TypeChecker) SetLawGate(gated, failClosed bool, verdicts map[LawKey]LawVerdict) {
+	tc.lawGate = gated
+	tc.lawFailClosed = failClosed
+	tc.lawVerdicts = verdicts
+}
+
 // LawLowering records one reduce.reduce call site resolved to a named
 // order (docs/spec/55-parallelism.md section 4): the block's `tree` or
 // `left`, or under `order bounded` the regrouping to reduce.chain that the
-// combine's declared law licenses (docs/spec/10-syntax.md section 14a; the
-// ml pilot's F3 and RFC 0004).
+// combine's established law licenses (docs/spec/10-syntax.md section 14a;
+// the ml pilot's F3 and RFC 0004).
 type LawLowering struct {
 	Token    token.Token
 	Function string // the operator function whose law licensed the lowering
@@ -1733,6 +1779,31 @@ func (tc *TypeChecker) lowerAssociativeTree(expr *ast.InvocationExpression) {
 			return
 		}
 		target = "chain"
+		if tc.lawGate {
+			verdict := tc.lawVerdicts[LawKey{Function: combine.Value, Law: "associative"}]
+			if verdict.Status != LawProven {
+				// A declared law is not an established one: the exact
+				// operator may refute it (u32 subtraction is not
+				// associative), or no decider may have settled it. The
+				// conservative order is the exact tree; strict and
+				// verified profiles fail closed.
+				why := "is not established for the exact operator semantics"
+				if verdict.Status == LawRefuted {
+					why = "is refuted for the exact operator semantics"
+				}
+				detail := ""
+				if verdict.Detail != "" {
+					detail = ": " + verdict.Detail
+				}
+				title := fmt.Sprintf("reduce in an `order bounded` block needs the associative law of %s to be established, but it %s%s; the reduction keeps the exact order", combine.Value, why, detail)
+				if tc.lawFailClosed {
+					tc.addCodedError(expr.Arguments[2], CodeLawNotEstablished, "%s", title)
+					return
+				}
+				tc.addTypeWarning(expr.Arguments[2], CodeLawNotEstablished, title)
+				target = "tree"
+			}
+		}
 	}
 	lowered := modules.Mangle(path, target)
 	function := ""

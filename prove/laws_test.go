@@ -1,8 +1,12 @@
 package prove
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/compiler"
 )
 
 // Declared operator laws are theorems (docs/spec/10-syntax.md section 14a):
@@ -81,5 +85,53 @@ main: (): i32 = 0
 		if r, ok := status[name]; !ok || r.Status != Refuted {
 			t.Fatalf("%s: got %+v, want refuted", name, r)
 		}
+	}
+}
+
+// A valid law is decided and the compiler consumes it: the bounded
+// reduction is lowered to the chain, exactly as the declaration permits.
+func TestProvedLawEnablesBoundedRewrite(t *testing.T) {
+	src := `package main
+r := import("reduce")
+plus: (a: u32, b: u32): u32 laws { associative } = a + b
+main: (): i32 = {
+  xs: [4]u32 = [4]u32{ 100, 10, 5, 1 }
+  out: u32 = 0
+  order bounded {
+    out = r.reduce(view(&xs), u32(0), plus)
+  }
+  out == u32(116) ? 0 | 9
+}
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "oak.mod"), []byte("module example.com/lawcheck\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model, err := compiler.New().WithPackageDir(dir).WithSyntaxRewrite(Obligations).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := Theorems(model, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided := false
+	for _, r := range results {
+		if r.Name == "law_plus_associative" {
+			decided = r.Status == Decided
+		}
+	}
+	if !decided {
+		t.Fatalf("the valid law was not decided: %+v", results)
+	}
+	emitted, err := compiler.New().WithPackageDir(dir).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emitted, "oak_reduce__chain_u32(") {
+		t.Fatalf("a proved law must enable the bounded chain:\n%s", emitted)
 	}
 }

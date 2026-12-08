@@ -93,7 +93,7 @@ func protocolProgram(s Spelling, position string) string {
 		b.WriteString("}\n")
 	}
 	main := func(theorem string, body ...string) string {
-		fmt.Fprintf(&b, "kept: theorem (s: GateState, d: GateData) { %s }\n", theorem)
+		fmt.Fprintf(&b, "kept: invariant (s: GateState, d: GateData) { %s }\n", theorem)
 		b.WriteString("main: (): i32 {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  s: GateState = gate_initial()\n")
 		for _, line := range body {
 			b.WriteString("  " + line + "\n")

@@ -66,17 +66,17 @@ NoiseChannel: protocol = {
 
 // receive_peer establishes the handshake evidence before authenticate brings
 // the traffic keys to life. Carry that evidence across both phases of induction.
-noise_established_has_authenticated_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
+noise_established_has_authenticated_keys: invariant (s: NoiseChannelState, d: NoiseChannelData) {
   ((s != .AwaitingAuthentication && s != .Established) ||
     (d.local_ephemeral_ready && d.remote_ephemeral_valid && d.dh_ready && d.transcript_bound)) &&
   (s != .Established || (d.peer_authenticated && d.send_chain_live && d.recv_chain_live))
 }
 
-noise_closed_has_no_live_traffic_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
+noise_closed_has_no_live_traffic_keys: invariant (s: NoiseChannelState, d: NoiseChannelData) {
   !(s == .Closed) || (!d.send_chain_live && !d.recv_chain_live)
 }
 
-noise_pre_auth_has_no_traffic_keys: theorem (s: NoiseChannelState, d: NoiseChannelData) {
+noise_pre_auth_has_no_traffic_keys: invariant (s: NoiseChannelState, d: NoiseChannelData) {
   !((s == .New) || (s == .AwaitingPeer) || (s == .AwaitingAuthentication)) ||
     (!d.send_chain_live && !d.recv_chain_live)
 }

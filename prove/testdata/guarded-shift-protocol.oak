@@ -7,5 +7,5 @@ Bits: protocol = {
     data.copy = data.bits
   }
 }
-consistent: theorem (s: BitsState, d: BitsData) { d.bits == d.copy }
+consistent: invariant (s: BitsState, d: BitsData) { d.bits == d.copy }
 main: (): i32 = 0

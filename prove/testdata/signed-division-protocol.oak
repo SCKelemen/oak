@@ -6,5 +6,5 @@ Divider: protocol = {
     data.q = i8_bits_u8(k) / i8(-2)
   }
 }
-nonpositive: theorem (s: DividerState, d: DividerData) { d.q <= i8(0) }
+nonpositive: invariant (s: DividerState, d: DividerData) { d.q <= i8(0) }
 main: (): i32 = 0

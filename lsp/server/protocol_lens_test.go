@@ -194,11 +194,11 @@ func TestTheLensCountsAnInvariantOfAnotherFile(t *testing.T) {
 			"  initial Run",
 			"  up: Run -> Run when data.n < u8(5) then { data.n = data.n + u8(1) }",
 			"}",
-			"kept: theorem (s: GateState, d: GateData) { d.n <= u8(5) }",
+			"kept: invariant (s: GateState, d: GateData) { d.n <= u8(5) }",
 			"main: (): i32 = 42",
 			"",
 		}, "\n"),
-		"laws.oak": "package main\n\nbroken: theorem (s: GateState, d: GateData) { d.n <= u8(3) }\n",
+		"laws.oak": "package main\n\nbroken: invariant (s: GateState, d: GateData) { d.n <= u8(3) }\n",
 	}
 	session := openDocuments(t, files, "main.oak")
 	// One theorem proved alone: the protocol's other invariant has no
@@ -299,7 +299,7 @@ func TestTheLensOfAPackageBehindARootReadsItsOwnPackage(t *testing.T) {
 	}
 	line := 0
 	for number, text := range strings.Split(row.Files["main.oak"], "\n") {
-		if strings.HasPrefix(text, invariantplaces.Theorem+": theorem") {
+		if strings.HasPrefix(text, invariantplaces.Theorem+": invariant") {
 			line = number + 1
 		}
 	}

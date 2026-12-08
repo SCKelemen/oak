@@ -29,8 +29,8 @@ Sign: protocol = {
   fair compute
   eventually Done
 }
-sign_clear: theorem (s: SignState, d: SignData) { (d.bits >> u64(63)) == u64(0) }
-sign_set: theorem (s: SignState, d: SignData) { s == SignState.Idle || (d.bits >> u64(63)) == u64(1) }
+sign_clear: invariant (s: SignState, d: SignData) { (d.bits >> u64(63)) == u64(0) }
+sign_set: invariant (s: SignState, d: SignData) { s == SignState.Idle || (d.bits >> u64(63)) == u64(1) }
 
 // A guard branches on the sign of a NaN the data holds: the reachable
 // states themselves depend on the NaN, and so does liveness.
@@ -47,7 +47,7 @@ Branch: protocol = {
   eventually Positive
   eventually Negative
 }
-never_negative: theorem (s: BranchState, d: BranchData) { s != BranchState.Negative }
+never_negative: invariant (s: BranchState, d: BranchData) { s != BranchState.Negative }
 
 // The exploration itself reads nothing of the NaN an effect stores; the
 // predicates on its states do, or do not.
@@ -60,8 +60,8 @@ Hold: protocol = {
   eventually Made
   eventually Made -> (u64_bits_f64(data.x) >> u64(63)) == u64(1)
 }
-held_sign: theorem (s: HoldState, d: HoldData) { (u64_bits_f64(d.x) >> u64(63)) == u64(0) }
-held_is_nan: theorem (s: HoldState, d: HoldData) { s == HoldState.Start || is_nan(d.x) }
+held_sign: invariant (s: HoldState, d: HoldData) { (u64_bits_f64(d.x) >> u64(63)) == u64(0) }
+held_is_nan: invariant (s: HoldState, d: HoldData) { s == HoldState.Start || is_nan(d.x) }
 
 // A guard reads a package global computed at load from which NaN 0/0 is.
 GI: u64 = u64_bits_f64(f64(0.0) / f64(0.0))
@@ -87,7 +87,7 @@ Quiet: protocol = {
   eventually Flagged
   eventually Missed
 }
-never_missed: theorem (s: QuietState, d: QuietData) { s != QuietState.Missed }
+never_missed: invariant (s: QuietState, d: QuietData) { s != QuietState.Missed }
 
 // No floats at all.
 Quantum: protocol = {

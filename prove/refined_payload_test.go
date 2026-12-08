@@ -27,7 +27,7 @@ Repl: protocol = {
   commit(n: Count): Normal -> Normal when n > data.commit[u32(0)] && n <= data.logs[u32(0)].len && data.logs[u32(1)].len >= n then { data.commit[u32(0)] = u8(n) }
   learn(n: Count): Normal -> Normal when n <= data.commit[u32(0)] && n <= data.logs[u32(1)].len && n > data.commit[u32(1)] then { data.commit[u32(1)] = u8(n) }
 }
-agreement: theorem (s: ReplState, d: ReplData) {
+agreement: invariant (s: ReplState, d: ReplData) {
   ok: Bool = true
   a: u32 = 0
   while a < u32(2) {
@@ -45,7 +45,7 @@ agreement: theorem (s: ReplState, d: ReplData) {
   }
   ok
 }
-commit_leq_op: theorem (s: ReplState, d: ReplData) = d.commit[u32(0)] <= d.logs[u32(0)].len && d.commit[u32(1)] <= d.logs[u32(1)].len
+commit_leq_op: invariant (s: ReplState, d: ReplData) = d.commit[u32(0)] <= d.logs[u32(0)].len && d.commit[u32(1)] <= d.logs[u32(1)].len
 main: (): i32 = 0
 `
 

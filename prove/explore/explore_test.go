@@ -51,7 +51,7 @@ TwoPhase: protocol = {
   commits(p: Participant): Aborted -> Aborted when data.commit_sent then { data.stages[u32(p)] = u8(2) }
 }
 
-consistency: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+consistency: invariant (s: TwoPhaseState, d: TwoPhaseData) {
   ok: Bool = true
   i: u32 = 0
   while i < u32(%d) {
@@ -171,7 +171,7 @@ paxos_chosen_in: (d: PaxosData, b: u32): Bool {
 }
 
 // Agreement: no two distinct values can both be chosen across ballots.
-paxos_agreement: theorem (s: PaxosState, d: PaxosData) {
+paxos_agreement: invariant (s: PaxosState, d: PaxosData) {
   !(paxos_chosen_in(d, u32(0)) && paxos_chosen_in(d, u32(1)) && d.m2a_val[u32(0)] != d.m2a_val[u32(1)])
 }
 
@@ -264,7 +264,7 @@ raft_has_quorum: (d: RaftElectionData, s: u32): Bool {
 }
 
 // ElectionSafety: at most one leader can be elected in any given term.
-election_safety: theorem (s: RaftElectionState, d: RaftElectionData) {
+election_safety: invariant (s: RaftElectionState, d: RaftElectionData) {
   ok: Bool = true
   i: u32 = u32(0)
   while i < u32(3) {
@@ -617,7 +617,7 @@ Peterson: protocol = {
 %s  eventually data.pc0 == u8(1) -> data.pc0 == u8(3)
   eventually data.pc1 == u8(1) -> data.pc1 == u8(3)
 }
-mutex: theorem (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
+mutex: invariant (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
 main: (): i32 = 0
 `, extra)
 		}
@@ -934,7 +934,7 @@ RichMachine: protocol = {
   }
 }
 
-acc_bounded: theorem (s: RichMachineState, d: RichMachineData) {
+acc_bounded: invariant (s: RichMachineState, d: RichMachineData) {
   d.acc <= i16(6) && d.slots[u32(0)].delta <= i8(0)
 }
 

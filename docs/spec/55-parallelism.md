@@ -94,9 +94,10 @@ reducing function — an operator definition or a plain binary function
 associativity the tree equals the left fold from the first element, which
 is what licenses a backend to choose any grouping for such an operation,
 and the type checker uses it where a block asks for it (`order bounded`,
-below): there `reduce.reduce` over a function declaring the law is lowered
-to `reduce.chain`, that left fold (`tree_eq_chainFold`). Without the law,
-and outside such a block, it computes the tree named.
+below): there `reduce.reduce` over a function whose law the compiler has
+established is lowered to `reduce.chain`, that left fold
+(`tree_eq_chainFold`). A declared but unproved or refuted law does not
+license it, and outside such a block it computes the tree named.
 
 **An order is a function.** When a program needs a second order beside
 the one it computes with — the fused attention's online-softmax merge,
@@ -138,38 +139,44 @@ holds, and over floats one of the groupings `Oak.FloatBounds` bounds.
 reduction inside it, so a routine says it once rather than at each call:
 
 ```oak
-plus: (a: f32, b: f32): f32 laws { associative, commutative, identity(0.0) } = a + b
+plus: (a: u32, b: u32): u32 laws { associative, commutative, identity(u32(0)) } = a + b
 
 order left {                       // every reduce.reduce here is the left fold
-  s: f32 = r.reduce(view(&xs), zero, plus)
+  s: u32 = r.reduce(view(&xs), zero, plus)
 }
-order bounded {                    // permission to regroup — needs the claim
-  t: f32 = r.reduce(view(&xs), zero, plus)   // plus declares associative
+order bounded {                    // permission to regroup — needs the established law
+  t: u32 = r.reduce(view(&xs), zero, plus)   // plus's associative law is decided
 }
 ```
 
 `reduce.reduce(xs, zero, f)` is the reduction whose order the enclosing
 `order` block names: `tree` (the binary-counter tree), `left` (the
 sequential fold), or `bounded` — the permission to regroup, which lowers
-the call to `reduce.chain` and is **refused** unless `f` declares
-`laws { associative }` (`10-syntax.md` §14a; an operator definition or a
-plain binary function such as `plus` above): without the claim the
-checker reports the call and names the two spellings that state the
-intent. There is no unchecked order — a result nobody can check is not a
+the call to `reduce.chain` when the compiler has established `f`'s
+`laws { associative }` for the exact operator (`10-syntax.md` §14a; an
+operator definition or a plain binary function such as `plus` above). The
+block is **refused** when `f` declares no law, and a declared law that is
+refuted or unproved does not regroup: an ordinary build keeps the exact
+tree and records `OAK-T1602`, while the strict and verified profiles fail
+closed. There is no unchecked order — a result nobody can check is not a
 result the language returns (the ml pilot's RFC 0004, "declared order").
 Outside every order block `reduce.reduce` is `tree`: **the exact order is
 the default**, and nothing regroups unless a block says `bounded` and the
-function carries the claim. The innermost block wins; an explicit
-`reduce.tree` or `reduce.left` keeps its name inside any block and outside
-every one. The checker rewrites each call to the order it resolved to, so
-the C backend, the interpreter, and the extraction see a named order (the
-semantic model lists the rewrites, `LawLowerings`; `Oak.Reduce.resolve` is
-the rule, with `resolve_default_exact`, `resolve_bounded_needs_claim`, and
-`resolve_regroups_only_bounded`), and the theorems above relate the orders
-— `tree_eq_chainFold` is what `bounded` rests on (`bounded_sound`). The
-precise reading for floating point: under `order bounded`, a reduction
-over an `f32` add declared associative computes *some* grouping's value —
-a **bounded** quantity, which is the block's name — while `order tree`,
+function carries an established law. The innermost block wins; an
+explicit `reduce.tree` or `reduce.left` keeps its name inside any block and
+outside every one. The checker rewrites each call to the order it resolved
+to, so the C backend, the interpreter, and the extraction see a named
+order (the semantic model lists the rewrites, `LawLowerings`;
+`Oak.Reduce.resolve` is the rule, with `resolve_default_exact`,
+`resolve_bounded_needs_claim`, and `resolve_regroups_only_bounded`), and
+the theorems above relate the orders — `tree_eq_chainFold` is what
+`bounded` rests on (`bounded_sound`). The precise reading for floating
+point: under `order bounded`, a reduction over an `f32` add whose
+associative law is established computes *some* grouping's value — a
+**bounded** quantity, which is the block's name. The compiler does not
+establish float laws today (IEEE `==` is no equality of values), so a
+declared float law keeps the exact tree; the bound is what an established
+permission would allow — while `order tree`,
 `order left`, and the default compute the exact named grouping bit for
 bit. The bound is a theorem
 (`Oak.FloatBounds`, over the rounding model of `Oak.Floats`: a value is an

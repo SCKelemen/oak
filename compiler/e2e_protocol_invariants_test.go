@@ -18,7 +18,7 @@ import (
 // configuration, so TLC and `oak prove` check the same statement.
 func TestProtocolInvariantTheoremsInModule(t *testing.T) {
 	agree := `
-agree: theorem (s: ReplState, d: ReplData) {
+agree: invariant (s: ReplState, d: ReplData) {
   ok: Bool = u32(d.replicas[u32(0)].len) <= u32(d.leader.len) && u32(d.replicas[u32(1)].len) <= u32(d.leader.len)
   i: u32 = 0
   while i < u32(2) {
@@ -31,8 +31,8 @@ agree: theorem (s: ReplState, d: ReplData) {
   }
   ok
 }
-sealed_state: theorem (s: ReplState, d: ReplData) { s == .Normal || d.leader.len > u8(0) }
-opaque: theorem (s: ReplState, d: ReplData) { helper(d) }
+sealed_state: invariant (s: ReplState, d: ReplData) { s == .Normal || d.leader.len > u8(0) }
+opaque: invariant (s: ReplState, d: ReplData) { helper(d) }
 helper: (d: ReplData): Bool = true
 main: (): i32 = 0
 `
@@ -109,8 +109,8 @@ main: (): i32 = 0
 		t.Fatalf("TLC on the true invariants:\n%s", out)
 	}
 	// A false theorem is violated in TLC exactly as the prover refutes it.
-	broken := strings.Replace(replicaLogsSource+agree, "sealed_state: theorem (s: ReplState, d: ReplData) { s == .Normal || d.leader.len > u8(0) }",
-		"sealed_state: theorem (s: ReplState, d: ReplData) { d.replicas[u32(0)].len == d.leader.len }", 1)
+	broken := strings.Replace(replicaLogsSource+agree, "sealed_state: invariant (s: ReplState, d: ReplData) { s == .Normal || d.leader.len > u8(0) }",
+		"sealed_state: invariant (s: ReplState, d: ReplData) { d.replicas[u32(0)].len == d.leader.len }", 1)
 	tree, err = New().WithSource("repl.oak", broken).Parse().Get()
 	if err != nil {
 		t.Fatal(err)
@@ -123,5 +123,55 @@ main: (): i32 = 0
 	}
 	if out := run(module, ProtocolTLCConfigFull(decl, records, theorems)); !strings.Contains(out, "Invariant Invariant_sealed_state is violated") {
 		t.Fatalf("TLC on the false invariant:\n%s", out)
+	}
+}
+
+// F7: a theorem over protocol state/data is universal; only an explicit
+// `invariant` declaration is a protocol invariant. Parameter names and
+// order do not change the classification (docs/spec/125-verification.md
+// section 2a).
+func TestInvariantClassificationIgnoresTheoremParameterSpelling(t *testing.T) {
+	src := `
+Ring: protocol = {
+  data { buf: [4]u8, head: u32, len: u32 }
+  init { buf: [4]u8{ 0, 0, 0, 0 }, head: u32(0), len: u32(0) }
+  initial Ready
+  push: Ready -> Ready when data.len < u32(4) then { data.buf[data.len] = u8(1); data.len = data.len + u32(1) }
+  pop: Ready -> Ready when data.len > u32(0) then { data.len = data.len - u32(1) }
+}
+universal: theorem (s: RingState, d: RingData) { d.len <= u32(4) }
+universal_reordered: theorem (d: RingData, s: RingState) { d.len <= u32(4) }
+reachable: invariant (s: RingState, d: RingData) { d.len <= u32(4) }
+reachable_reordered: invariant (d: RingData, s: RingState) { d.len <= u32(4) }
+main: (): i32 = 0
+`
+	tree, err := New().WithSource("ring.oak", src).Parse().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := Protocols(tree)[0]
+	theorems := InvariantTheorems(tree.Root, decl)
+	var names []string
+	for _, fn := range theorems {
+		names = append(names, fn.Name.Value)
+	}
+	if len(names) != 2 || names[0] != "reachable" || names[1] != "reachable_reordered" {
+		t.Fatalf("invariant classification = %v", names)
+	}
+	module, err := ProtocolTLAFull(decl, "ring.oak", RecordDeclarations(tree.Root), theorems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Invariant_reachable ==", "Invariant_reachable_reordered =="} {
+		if !strings.Contains(module, want) {
+			t.Fatalf("module lacks %q:\n%s", want, module)
+		}
+	}
+	if strings.Contains(module, "Invariant_universal") {
+		t.Fatalf("a universal theorem must not reach the model checker as an invariant:\n%s", module)
+	}
+	cfg := ProtocolTLCConfigFull(decl, RecordDeclarations(tree.Root), theorems)
+	if strings.Contains(cfg, "Invariant_universal") {
+		t.Fatalf("a universal theorem must not be an INVARIANT:\n%s", cfg)
 	}
 }

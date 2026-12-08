@@ -154,6 +154,9 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if cases <= 0 {
 		cases = DefaultCases
 	}
+	// An explicit invariant's parameter order is not meaning; normalize
+	// it before the obligations and the reachable-state explorer read it.
+	compiler.NormalizeInvariantParameters(model.Tree.Root, compiler.Protocols(model.Tree))
 	theorems := typechecker.Theorems(model.Tree.Root)
 	liveness := 0
 	for _, decl := range compiler.Protocols(model.Tree) {

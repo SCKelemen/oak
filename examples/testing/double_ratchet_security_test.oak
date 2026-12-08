@@ -40,11 +40,11 @@ SkippedKeys: protocol = {
   }
 }
 
-skipped_keys_count_bounded: theorem (s: SkippedKeysState, d: SkippedKeysData) {
+skipped_keys_count_bounded: invariant (s: SkippedKeysState, d: SkippedKeysData) {
   d.live <= u8(4)
 }
 
-skipped_keys_closed_empty: theorem (s: SkippedKeysState, d: SkippedKeysData) {
+skipped_keys_closed_empty: invariant (s: SkippedKeysState, d: SkippedKeysData) {
   !(s == .Closed) || d.live == u8(0)
 }
 
@@ -118,15 +118,15 @@ DoubleRatchet: protocol = {
   }
 }
 
-double_ratchet_established_has_live_root: theorem (s: DoubleRatchetState, d: DoubleRatchetData) {
+double_ratchet_established_has_live_root: invariant (s: DoubleRatchetState, d: DoubleRatchetData) {
   !(s == .Established) || (d.root_ready && d.send_chain_live && d.recv_chain_live)
 }
 
-double_ratchet_closed_has_no_live_keys: theorem (s: DoubleRatchetState, d: DoubleRatchetData) {
+double_ratchet_closed_has_no_live_keys: invariant (s: DoubleRatchetState, d: DoubleRatchetData) {
   !(s == .Closed) || (!d.root_ready && !d.send_chain_live && !d.recv_chain_live)
 }
 
-double_ratchet_epochs_agree: theorem (s: DoubleRatchetState, d: DoubleRatchetData) {
+double_ratchet_epochs_agree: invariant (s: DoubleRatchetState, d: DoubleRatchetData) {
   d.send_epoch == d.recv_epoch
 }
 

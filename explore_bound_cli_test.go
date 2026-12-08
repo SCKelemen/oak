@@ -27,7 +27,7 @@ Wrap: protocol = {
   twice: Run -> Run then { data.k = data.k * u8(2) }
 %s}
 
-k_small: theorem (s: WrapState, d: WrapData) { d.k < u8(2) }
+k_small: invariant (s: WrapState, d: WrapData) { d.k < u8(2) }
 
 main: (): i32 = 0
 `

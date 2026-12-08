@@ -1750,7 +1750,14 @@ type FunctionStatement struct {
 	// (docs/spec/125-verification.md): a Bool-valued function whose
 	// parameters are universally quantified. It is checked and compiled as
 	// an ordinary function; `oak prove` discharges it.
-	Theorem       bool
+	Theorem bool
+	// Invariant marks an explicit protocol invariant declaration
+	// `name: invariant (params) { Bool }` (docs/spec/125-verification.md
+	// section 2a). It is a theorem (Theorem is true) whose claim is about
+	// the protocol's reachable states; the protocol machinery generates its
+	// induction obligations. A plain `theorem` is always universal, whatever
+	// its parameters are named or how they are ordered.
+	Invariant     bool
 	ProtocolProof *ProtocolProofOrigin // nil for source declarations
 	// ExternSymbol, when non-empty, marks an extern C binding
 	// (docs/spec/92-ffi.md section 2.3): the definition was
@@ -1931,7 +1938,11 @@ func (fs *FunctionStatement) String() string {
 		}
 		out.WriteString(": ")
 		if fs.Theorem {
-			out.WriteString("theorem ")
+			if fs.Invariant {
+				out.WriteString("invariant ")
+			} else {
+				out.WriteString("theorem ")
+			}
 		}
 	}
 	out.WriteRune('(')
