@@ -252,6 +252,10 @@ const ringsGlobalStorageProgram = `package main
 
 import("rings")
 
+unwrap_or[T]: (item: Option[T], fallback: T): T = item ?
+  | .Some(value) => value
+  | .None => fallback
+
 spsc_state: [1]rings.SpscCursor
 spsc_data: [4]u32
 mpsc_state: [1]rings.MpscCursor
@@ -269,8 +273,8 @@ main: (): i32 {
   assert(rings.spsc_push[u32](sc, sd, u32(11)))
   assert(rings.spsc_push[u32](sc, sd, u32(12)))
   assert(rings.spsc_count(sc) == u32(2))
-  a: u32 = option_or[u32](rings.spsc_pop[u32](sc, sd), u32(0))
-  b: u32 = option_or[u32](rings.spsc_pop[u32](sc, sd), u32(0))
+  a: u32 = unwrap_or[u32](rings.spsc_pop[u32](sc, sd), u32(0))
+  b: u32 = unwrap_or[u32](rings.spsc_pop[u32](sc, sd), u32(0))
   assert(a == u32(11) && b == u32(12))
 
   mc: [*]rings.MpscCursor = span(&mpsc_state)
@@ -279,8 +283,8 @@ main: (): i32 {
   rings.mpsc_init(mc, ms)
   assert(rings.mpsc_push[u32](mc, ms, md, u32(21)))
   assert(rings.mpsc_push[u32](mc, ms, md, u32(22)))
-  c: u32 = option_or[u32](rings.mpsc_pop[u32](mc, ms, md), u32(0))
-  d: u32 = option_or[u32](rings.mpsc_pop[u32](mc, ms, md), u32(0))
+  c: u32 = unwrap_or[u32](rings.mpsc_pop[u32](mc, ms, md), u32(0))
+  d: u32 = unwrap_or[u32](rings.mpsc_pop[u32](mc, ms, md), u32(0))
   assert(c == u32(21) && d == u32(22))
 
   qc: [*]rings.MpmcCursor = span(&mpmc_state)
@@ -288,7 +292,7 @@ main: (): i32 {
   qd: [*]u32 = span(&mpmc_data)
   rings.mpmc_init(qc, qs)
   assert(rings.mpmc_push[u32](qc, qs, qd, u32(31)))
-  e: u32 = option_or[u32](rings.mpmc_pop[u32](qc, qs, qd), u32(0))
+  e: u32 = unwrap_or[u32](rings.mpmc_pop[u32](qc, qs, qd), u32(0))
   assert(e == u32(31))
 
   lc: [*]rings.IntrusiveCursor = span(&node_state)
@@ -326,14 +330,18 @@ const ringsReadmeDriver = `package main
 
 import("rings")
 
+unwrap_or[T]: (item: Option[T], fallback: T): T = item ?
+  | .Some(value) => value
+  | .None => fallback
+
 main: (): i32 {
   produce(u32(3))
   cursor: [*]rings.SpscCursor = span(&state)
   storage: [*]u32 = span(&data)
-  a: u32 = option_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
-  b: u32 = option_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
-  c: u32 = option_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
-  d: u32 = option_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
+  a: u32 = unwrap_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
+  b: u32 = unwrap_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
+  c: u32 = unwrap_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
+  d: u32 = unwrap_or[u32](rings.spsc_pop[u32](cursor, storage), u32(99))
   a == u32(0) && b == u32(1) && c == u32(2) && d == u32(99) ? 42 | 7
 }
 `

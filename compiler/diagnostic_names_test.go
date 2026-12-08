@@ -258,9 +258,10 @@ func TestLibraryDiagnosticsNameTheLibraryFile(t *testing.T) {
 }
 
 // The core prelude that a program importing a library package splices in
-// is std.oak as written: its diagnostics name `<stdlib>/std.oak`, beside
-// those of the package, which always named their file.
-func TestCorePreludeDiagnosticsNameStdOak(t *testing.T) {
+// is core.oak. It has no loops, so this program's diagnostics are the
+// package's; a diagnostic the core ever gains must name core.oak, beside
+// the package's file, and never the spliced text's own name.
+func TestCorePreludeDiagnosticsNameCoreOak(t *testing.T) {
 	const source = "import(\"sort\")\n\nmain: (): i32 {\n  xs: [2]u64 = [u64(2), u64(1)]\n  sort.sort_insertion[u64](span(&xs))\n  0\n}\n"
 	rendered, diagnostics, _ := checkedDiagnostics(t, programOf(t, source))
 	prelude, pkg := 0, 0
@@ -281,7 +282,7 @@ func TestCorePreludeDiagnosticsNameStdOak(t *testing.T) {
 			t.Errorf("the spliced text's own name is printed: %s", rendered[i])
 		}
 	}
-	if prelude == 0 || pkg == 0 {
-		t.Fatalf("want diagnostics of the core prelude and of the package, got %d and %d:\n%s", prelude, pkg, strings.Join(rendered, "\n"))
+	if prelude != 0 || pkg == 0 {
+		t.Fatalf("want no diagnostics of the core prelude and some of the package, got %d and %d:\n%s", prelude, pkg, strings.Join(rendered, "\n"))
 	}
 }

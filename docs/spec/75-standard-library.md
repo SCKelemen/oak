@@ -158,12 +158,22 @@ They use one nominal declaration, including its constructor tags and generated
 C representation. Existing functions can take one spelling and return the
 other. New APIs use `Optional[T]`.
 
-The bootstrap prelude also exports byte and collection operations unqualified. That is implementation
-history, not the v1 boundary. Byte sequences, bounded bitsets, fixed-width
-byte-order conversion, contiguous byte queues/builders, and bounded array lists
-now have qualified `bytes`, `bitset`, `endian`, `buffer`, and `array_list`
-packages specified by `76-bytes.md` through `81-array-list.md`, with flat
-spellings derived only for compatibility.
+The core prelude is `core.oak`: `Option`/`Optional`, `Result`, `Ordering`,
+and `Overflow`, and nothing else. A qualified package import loads that core
+alone, so it does not reserve the names of unrelated standard library
+packages in the importing package. Unqualified standard library names are
+available only through `import(std)` (or an explicit compatibility alias).
+
+`import(std)` keeps the historical flat spellings as a compatibility
+surface. When a package is also loaded qualified in the same compilation,
+the flat splice omits that package's duplicate declarations and resolves
+its flat names to the package's canonical declarations, so the two import
+styles share one nominal identity. A program that uses only `import(std)`
+keeps the previous flattened implementation. Byte sequences, bounded
+bitsets, fixed-width byte-order conversion, contiguous byte queues/builders,
+and bounded array lists have qualified `bytes`, `bitset`, `endian`,
+`buffer`, and `array_list` packages specified by `76-bytes.md` through
+`81-array-list.md`, with flat spellings derived only for compatibility.
 Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.

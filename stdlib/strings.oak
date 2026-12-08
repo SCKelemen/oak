@@ -11,6 +11,13 @@ pub TextScalar: type = struct { value: u32, next: u32 }
 pub TextRange: type = struct { start: u32, end: u32 }
 pub TextSplitCursor: type = struct { next: u32, done: Bool }
 
+// The core prelude keeps only the canonical types; the optional fallback
+// helper is private to this package (docs/spec/75-standard-library.md
+// section 5).
+text_option_or[T]: (item: Option[T], fallback: T): T = item ?
+  | .Some(value) => value
+  | .None => fallback
+
 pub unicode_is_scalar: (value: u32): Bool = utf8.is_scalar(value)
 pub unicode_is_space: (value: u32): Bool = (value >= u32(9) && value <= u32(13)) || value == u32(32) || value == u32(133) || value == u32(160) || value == u32(5760) || (value >= u32(8192) && value <= u32(8202)) || value == u32(8232) || value == u32(8233) || value == u32(8239) || value == u32(8287) || value == u32(12288)
 pub ascii_lower: (value: u8): u8 = value >= u8(65) && value <= u8(90) ? value + u8(32) | value
@@ -941,7 +948,7 @@ pub text_split_next: (cursor: [*]TextSplitCursor, src: []u8, separator: []u8): R
       cursor[0].done ? { .Err(.Empty) } | {
         start: u32 = cursor[0].next
         found: Option[u32] = text_find_from(src, separator, start)
-        end: u32 = option_or(found, len(src))
+        end: u32 = text_option_or(found, len(src))
         !first_call && !is_valid_utf8(src[start:end]) ? { .Err(.InvalidEncoding) } | {
           end == len(src) ? { cursor[0].done = true } | { cursor[0].next = end + len(separator) }
           .Ok(TextRange { start: start, end: end })
@@ -1116,8 +1123,8 @@ pub text_equal_fold: (left: []u8, right: []u8): Bool {
   same: Bool = true
   finished: Bool = false
   while same && !finished {
-    x: u32 = option_or(text_fold_next(a, left), u32(4294967295))
-    y: u32 = option_or(text_fold_next(b, right), u32(4294967295))
+    x: u32 = text_option_or(text_fold_next(a, left), u32(4294967295))
+    y: u32 = text_option_or(text_fold_next(b, right), u32(4294967295))
     same = x == y
     finished = x == u32(4294967295)
   }
@@ -1130,7 +1137,7 @@ pub text_replace: (dst: [*]u8, src: []u8, old: []u8, replacement: []u8): Result[
     total: u64 = 0
     at: u32 = 0
     while at < len(src) {
-      found: u32 = option_or(text_find_from(src, old, at), len(src))
+      found: u32 = text_option_or(text_find_from(src, old, at), len(src))
       total = total + u64(found - at)
       found < len(src) ? {
         total = total + u64(len(replacement))
@@ -1143,7 +1150,7 @@ pub text_replace: (dst: [*]u8, src: []u8, old: []u8, replacement: []u8): Result[
       out: u32 = 0
       at = u32(0)
       while at < len(src) {
-        found: u32 = option_or(text_find_from(src, old, at), len(src))
+        found: u32 = text_option_or(text_find_from(src, old, at), len(src))
         while at < found {
           dst[out] = src[at]
           at = at + u32(1)
@@ -1252,7 +1259,7 @@ pub text_split: (dst: [*]TextRange, src: []u8, separator: []u8): Result[u32, Tex
     at: u32 = 0
     searching: Bool = true
     while searching {
-      found: u32 = option_or(text_find_from(src, separator, at), len(src))
+      found: u32 = text_option_or(text_find_from(src, separator, at), len(src))
       searching = found != len(src)
       searching ? { total = total + u64(1)
         at = found + len(separator)
@@ -1264,7 +1271,7 @@ pub text_split: (dst: [*]TextRange, src: []u8, separator: []u8): Result[u32, Tex
       i: u32 = 0
       while i < u32_trunc_u64(total) {
         start: u32 = cursor[0].next
-        end_offset: u32 = option_or(text_find_from(src, separator, start), len(src))
+        end_offset: u32 = text_option_or(text_find_from(src, separator, start), len(src))
         dst[i] = TextRange { start: start, end: end_offset }
         end_offset != len(src) ? { cursor[0].next = end_offset + len(separator) }
         i = i + u32(1)

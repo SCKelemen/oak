@@ -8,7 +8,17 @@ import (
 	"sync"
 )
 
-// baseSource is the opt-in bootstrap module loaded by import(std).
+// coreSource is the bootstrap core prelude a qualified standard library
+// package loads unqualified (docs/spec/75-standard-library.md section 5):
+// Optional/Option, Result, Ordering, and Overflow. import(std) adds the
+// legacy flat surface below.
+//
+//go:embed core.oak
+var coreSource string
+
+// baseSource is the legacy bootstrap module import(std) begins with: the
+// core plus the collection helpers that have not yet moved into qualified
+// packages.
 //
 //go:embed std.oak
 var baseSource string
@@ -626,11 +636,12 @@ var NativeShims = map[string]NativeShim{
 	"syncnative": {File: "oak_sync_host.c", Source: syncHostShimSource},
 }
 
-// Prelude is the bootstrap core (std.oak): Option, Result, Ordering, Overflow, and the
-// helpers not yet cut into qualified packages. Every standard library package
-// builds on it unqualified, and the loader splices it into any program that
-// imports a library package.
-var Prelude = baseSource
+// Prelude is the bootstrap core (core.oak): Option/Optional, Result,
+// Ordering, and Overflow. Every standard library package builds on it
+// unqualified, and the loader splices it into any program that imports a
+// library package. The legacy helpers of import(std) live in std.oak and
+// are not part of this core.
+var Prelude = coreSource
 
 // FlatSource returns the legacy flat prelude of `import(std)`: the core plus
 // every library package flattened — package clauses and imports dropped,
@@ -650,45 +661,100 @@ func FlatSource() string {
 	return flatSourceValue
 }
 
-// flatParts are the library files the flat prelude is made of, in the order
-// it holds them, each with the text it contributes and the derivation that
-// produced that text from the file. FlatSource joins the texts; a Splice
-// (splice.go) reads the same list to say which file a line of the prelude
-// came from.
+// flatPartSpec is one library file's contribution to the flat prelude:
+// the file's name under stdlib/, its source, and the derivation that
+// produces its flat spelling. A nil derive means the file is spliced as
+// written.
+type flatPartSpec struct {
+	file   string
+	text   string
+	derive func(string) string
+}
+
+var (
+	flatSpecsOnce sync.Once
+	flatSpecs     []flatPartSpec
+)
+
+// flatPartSpecs lists the library files the flat prelude is made of, in
+// the order it holds them. The list is data only: deriving a part is left
+// to the caller, so a command that needs one package's aliases does not
+// flatten the whole library.
+func flatPartSpecs() []flatPartSpec {
+	flatSpecsOnce.Do(func() {
+		legacy := func(file, text string) flatPartSpec {
+			return flatPartSpec{file: file, text: text, derive: flattenLegacy}
+		}
+		flatSpecs = []flatPartSpec{
+			{file: "std.oak", text: baseSource},
+			{file: "bytes.oak", text: bytesSource, derive: flattenBytes},
+			{file: "bitset.oak", text: bitsetSource, derive: flattenBitset},
+			{file: "endian.oak", text: endianSource, derive: flattenEndian},
+			// The utf8 leaf, as flattenUtf8 derives it: the Table 3-7 kernel,
+			// then the scalar file under its flat names.
+			{file: "utf8_table.oak", text: utf8TableSource, derive: flatten},
+			{file: "utf8_scalar.oak", text: utf8ScalarSource, derive: func(text string) string {
+				text = flatten(text)
+				return utf8ScalarFlatName.ReplaceAllStringFunc(text, utf8FlatName)
+			}},
+			{file: "strconv.oak", text: strconvSource, derive: flattenStrconv},
+			{file: "buffer.oak", text: bufferSource, derive: flattenBuffer},
+			{file: "array_list.oak", text: arrayListSource, derive: flattenArrayList},
+			legacy("causal_frontier.oak", causalFrontierSource),
+			legacy("unicode.oak", unicodeSource),
+			{file: "strings.oak", text: stringsSource, derive: func(text string) string {
+				return flattenLegacy(flatStringOps(text))
+			}},
+			legacy("json.oak", jsonSource),
+			legacy("filters.oak", filtersSource),
+			legacy("hash_table.oak", hashTableSource),
+			legacy("bitset_algebra.oak", bitsetAlgebraSource),
+			legacy("encoding.oak", encodingSource),
+			legacy("sort.oak", sortSource),
+			legacy("varint.oak", varintSource),
+			legacy("random.oak", randomSource),
+			legacy("url.oak", urlSource),
+			legacy("uuid.oak", uuidSource),
+			legacy("path.oak", pathSource),
+			legacy("grapheme.oak", graphemeSource),
+			legacy("float.oak", floatSource),
+			legacy("normalize.oak", normalizeSource),
+		}
+	})
+	return flatSpecs
+}
+
+// flatParts derives the library files the flat prelude is made of, each
+// with the text it contributes and the derivation that produced that text
+// from the file. FlatSource joins the texts; a Splice (splice.go) reads
+// the same list to say which file a line of the prelude came from.
 func flatParts() []*splicePart {
-	legacy := func(file, text string) *splicePart { return derivedPart(file, text, flattenLegacy) }
-	return []*splicePart{
-		writtenPart("std.oak", baseSource),
-		derivedPart("bytes.oak", bytesSource, flattenBytes),
-		derivedPart("bitset.oak", bitsetSource, flattenBitset),
-		derivedPart("endian.oak", endianSource, flattenEndian),
-		// The utf8 leaf, as flattenUtf8 derives it: the Table 3-7 kernel,
-		// then the scalar file under its flat names.
-		derivedPart("utf8_table.oak", utf8TableSource, flatten),
-		derivedPart("utf8_scalar.oak", utf8ScalarSource, func(text string) string {
-			text = flatten(text)
-			return utf8ScalarFlatName.ReplaceAllStringFunc(text, utf8FlatName)
-		}),
-		derivedPart("strconv.oak", strconvSource, flattenStrconv),
-		derivedPart("buffer.oak", bufferSource, flattenBuffer),
-		derivedPart("array_list.oak", arrayListSource, flattenArrayList),
-		legacy("causal_frontier.oak", causalFrontierSource),
-		legacy("unicode.oak", unicodeSource),
-		derivedPart("strings.oak", stringsSource, func(text string) string { return flattenLegacy(flatStringOps(text)) }),
-		legacy("json.oak", jsonSource),
-		legacy("filters.oak", filtersSource),
-		legacy("hash_table.oak", hashTableSource),
-		legacy("bitset_algebra.oak", bitsetAlgebraSource),
-		legacy("encoding.oak", encodingSource),
-		legacy("sort.oak", sortSource),
-		legacy("varint.oak", varintSource),
-		legacy("random.oak", randomSource),
-		legacy("url.oak", urlSource),
-		legacy("uuid.oak", uuidSource),
-		legacy("path.oak", pathSource),
-		legacy("grapheme.oak", graphemeSource),
-		legacy("float.oak", floatSource),
-		legacy("normalize.oak", normalizeSource),
+	specs := flatPartSpecs()
+	parts := make([]*splicePart, 0, len(specs))
+	for _, spec := range specs {
+		var part *splicePart
+		if spec.derive == nil {
+			part = writtenPart(spec.file, spec.text)
+		} else {
+			part = derivedPart(spec.file, spec.text, spec.derive)
+		}
+		part.pkg = flatPackageOf(spec.file)
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+// flatPackageOf names the standard library package a flat-prelude file
+// belongs to. The two utf8 files are one package; std.oak is the legacy
+// prelude itself and has no qualified package.
+func flatPackageOf(file string) string {
+	switch file {
+	case "std.oak":
+		return ""
+	case "utf8_table.oak", "utf8_scalar.oak":
+		return "utf8"
+	default:
+		return strings.TrimSuffix(file, ".oak")
 	}
 }
 

@@ -1,6 +1,7 @@
 package stdlib
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf16"
@@ -22,6 +23,13 @@ type Splice struct {
 type splicePart struct {
 	// file is the library file, as it is named under stdlib/.
 	file string
+	// pkg is the import path of the standard library package the file
+	// belongs to, for a part derived from a qualified package. It is empty
+	// for the core, the legacy prelude, and the testing module. A flat
+	// import(std) omits the parts of the packages the program also loads
+	// qualified: their declarations are the canonical ones, and the flat
+	// spellings alias them instead of duplicating them.
+	pkg string
 	// original is the file as written; flat is the text it contributes.
 	original, flat string
 	// derive produced flat from original (a flattener of source.go). It is
@@ -66,9 +74,26 @@ var (
 // text is the one the compiler has always parsed: FlatSource or Prelude,
 // then a newline and TestingSource.
 func Spliced(prelude string, testing bool) *Splice {
+	return SplicedPackages(prelude, testing, nil)
+}
+
+// SplicedPackages is Spliced for a program that also loads the standard
+// library packages in loaded. For import(std), a loaded package's flat
+// declarations are left out of the splice: the package's own qualified
+// declarations are canonical, and the compiler aliases the flat spellings
+// to them instead of declaring a second nominal identity.
+func SplicedPackages(prelude string, testing bool, loaded map[string]bool) *Splice {
 	key := [2]string{prelude, ""}
 	if testing {
 		key[1] = "testing"
+	}
+	if len(loaded) != 0 {
+		names := make([]string, 0, len(loaded))
+		for name := range loaded {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		key[1] += "\x00" + strings.Join(names, "\x00")
 	}
 	splicesMu.Lock()
 	defer splicesMu.Unlock()
@@ -80,11 +105,14 @@ func Spliced(prelude string, testing bool) *Splice {
 	case SpliceFull:
 		FlatSource()
 		for _, part := range flatSourceParts {
+			if part.pkg != "" && loaded[part.pkg] && FlatAliasCompatible(part.pkg) && len(FlatAliases(part.pkg)) != 0 {
+				continue
+			}
 			// Each splice keeps its own line numbers.
-			parts = append(parts, &splicePart{file: part.file, original: part.original, flat: part.flat, derive: part.derive})
+			parts = append(parts, &splicePart{file: part.file, pkg: part.pkg, original: part.original, flat: part.flat, derive: part.derive})
 		}
 	case SpliceCore:
-		parts = append(parts, writtenPart("std.oak", baseSource))
+		parts = append(parts, writtenPart("core.oak", coreSource))
 	default:
 		// The text of the testing module alone begins with the newline
 		// that otherwise ends the prelude: an empty first line.

@@ -4,9 +4,17 @@ package bytes
 pub CopyError: type = | DestinationTooSmall
 pub RangeError: type = | OutOfBounds
 
-// The core prelude's non-wrapping range predicate under its package name:
-// offset + width is never formed, so it cannot wrap.
-pub range_fits: (length: u32, offset: u32, width: u32): Bool = index_range_fits(length, offset, width)
+// Non-wrapping range predicate: offset + width is never formed, so it
+// cannot wrap (docs/spec/75-standard-library.md section 8). It lives here
+// rather than in the core prelude so a qualified import loads only the
+// canonical core types.
+range_fits_impl: (length: u32, offset: u32, width: u32): Bool {
+  offset > length ? false | width <= length - offset
+}
+
+// range_fits is the package spelling of the non-wrapping range
+// predicate: offset + width is never formed, so it cannot wrap.
+pub range_fits: (length: u32, offset: u32, width: u32): Bool = range_fits_impl(length, offset, width)
 
 // Copies the whole source or leaves the destination unchanged.
 pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {

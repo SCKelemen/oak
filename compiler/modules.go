@@ -2602,7 +2602,13 @@ func (l *moduleLoader) splicedLibrary() *ast.Program {
 	if !spliced {
 		return nil
 	}
-	library, err := New().WithSource(splicedLibraryFile, stdlib.Spliced(prelude, testing).Text()).Parse().Get()
+	loaded := map[string]bool{}
+	for path, pkg := range l.packages {
+		if pkg.Dir == "<stdlib>" {
+			loaded[path] = true
+		}
+	}
+	library, err := New().WithSource(splicedLibraryFile, stdlib.SplicedPackages(prelude, testing, loaded).Text()).Parse().Get()
 	if err != nil {
 		return nil
 	}
@@ -3166,16 +3172,23 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	}
 	program.Statements = append(program.Statements, root.Statements...)
 	public := &ast.Program{Statements: append([]ast.Statement(nil), root.Statements...)}
-	// The library sugar's route to package members (section 9): the exported
-	// members of the sugar packages under their own spelling, and the
-	// compatibility spellings of the others. Nothing else is in the table,
-	// and only compiler-generated syntax is resolved through it, so importing
-	// a package never binds an unqualified name in the importer.
+	// The library sugar's route to package members (section 9): every flat
+	// spelling of a loaded package (so import(std) compatibility aliases
+	// resolve to the canonical declaration), the exported members of the
+	// sugar packages under their own spelling, and the compatibility
+	// spellings of the others. Only compiler-generated syntax and the
+	// explicit import(std) aliases are resolved through this table, so a
+	// qualified import alone still binds only its alias.
 	libraryNames := map[string]string{}
 	for _, path := range order {
 		pkg := l.packages[path]
 		if pkg.Dir != "<stdlib>" {
 			continue
+		}
+		if stdlib.HasFlatPackage(path) && stdlib.FlatAliasCompatible(path) {
+			for _, alias := range stdlib.FlatAliases(path) {
+				libraryNames[alias.Flat] = modules.Mangle(path, alias.Member)
+			}
 		}
 		if sugarPackage(path) {
 			for name, member := range pkg.Exports {

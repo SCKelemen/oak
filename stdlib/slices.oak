@@ -1,5 +1,12 @@
 package slices
 
+// Non-wrapping range predicate, private to this leaf package so the
+// qualified core prelude stays the canonical types alone
+// (docs/spec/75-standard-library.md section 8).
+slices_range_fits: (length: u32, offset: u32, width: u32): Bool {
+  offset > length ? false | width <= length - offset
+}
+
 matching_prefix_len[T]: (left: []T, right: []T): u32 {
   n: u32 = len(right)
   i: u32 = 0
@@ -72,7 +79,7 @@ pub order_by[A, B]: (left: []A, right: []B, compare: (A, B) -> Ordering effects 
 // Match a complete pattern at an element offset, relative to the supplied view.
 pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
   n: u32 = len(needle)
-  !index_range_fits(len(src), offset, n) ? { return false }
+  !slices_range_fits(len(src), offset, n) ? { return false }
   equal(subslice(src, offset, n), needle)
 }
 
@@ -85,7 +92,7 @@ pub has_suffix[T]: (src: []T, suffix: []T): Bool =
 // equality over storage floats. Arguments to same are (source, pattern).
 pub match_at_by[T]: (src: []T, needle: []T, offset: u32, same: (T, T) -> Bool effects { }): Bool {
   n: u32 = len(needle)
-  !index_range_fits(len(src), offset, n) ? { return false }
+  !slices_range_fits(len(src), offset, n) ? { return false }
   equal_by(subslice(src, offset, n), needle, same)
 }
 
@@ -167,7 +174,7 @@ move_elements[T]: (storage: [*]T, dst: u32, src: u32, count: u32): () {
 // Move elements between two ranges of the same exclusive span. Validate both
 // ranges before writing, including empty ranges and moves to the same offset.
 pub move_within[T]: (storage: [*]T, dst: u32, src: u32, count: u32): Result[u32, RangeError] {
-  !index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count) ? {
+  !slices_range_fits(len(storage), dst, count) || !slices_range_fits(len(storage), src, count) ? {
     return .Err(.OutOfBounds)
   }
   dst == src || count == u32(0) ? { return .Ok(count) }
@@ -193,7 +200,7 @@ pub copy_prefix[T]: (dst: [*]T, src: []T): u32 = copy_available(dst, u32(0), src
 
 // Copy the complete source at an element offset, or fail before any store.
 pub copy_at[T]: (dst: [*]T, offset: u32, src: []T): Result[u32, RangeError] {
-  !index_range_fits(len(dst), offset, len(src)) ? { return .Err(.OutOfBounds) }
+  !slices_range_fits(len(dst), offset, len(src)) ? { return .Err(.OutOfBounds) }
   .Ok(copy_available(dst, offset, src))
 }
 
@@ -211,7 +218,7 @@ pub fill[T]: (dst: [*]T, value: T): () {
 // Set count elements starting at offset. Return .Ok(count) on success
 // or .Err(.OutOfBounds) before writing if the interval exceeds dst.
 pub fill_at[T]: (dst: [*]T, offset: u32, count: u32, value: T): Result[u32, RangeError] {
-  !index_range_fits(len(dst), offset, count) ? { return .Err(.OutOfBounds) }
+  !slices_range_fits(len(dst), offset, count) ? { return .Err(.OutOfBounds) }
   window: [*]T = subslice(dst, offset, count)
   fill(window, value)
   .Ok(count)

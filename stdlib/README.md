@@ -10,6 +10,12 @@ idempotent; conflicting declarations, aliases and unknown imports are rejected.
 Standard-library files also load as qualified packages; new code should prefer
 those package APIs as each bootstrap area migrates.
 
+A qualified import loads only `stdlib/core.oak` (`Option`/`Optional`, `Result`,
+`Ordering`, `Overflow`) unqualified; it does not reserve unrelated flat
+standard-library names. `import(std)` keeps the flat compatibility surface, and
+when a package is also loaded qualified its flat names alias that package's
+canonical declarations, so both import styles share one nominal identity.
+
 The experimental crypto packages `crypto/subtle`, `crypto/hmac`, and
 `crypto/hkdf` are qualified imports only. See [CRYPTO.md](CRYPTO.md) for their
 contracts, Go-inspired package plan, RFC tests, Tamarin models, and outstanding
@@ -857,7 +863,7 @@ optimization level, and what is proved.
 | `bytes.match_at(src, pattern, offset)` | True when the complete binary pattern matches at the view-relative byte offset. An offset past the end returns false. |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
 | `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
-| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
+| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end |
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |
 | `bytes.move_within(storage, dst, src, count)` | Overlap-safe move within one exclusive span or atomic failure |
