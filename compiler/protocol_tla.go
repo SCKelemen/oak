@@ -55,6 +55,13 @@ type tlaEnv struct {
 	// emitted anywhere in the module.
 	finiteSets bool
 	root       *tlaEnv
+	// refinements are the program's refinement declarations: a call the
+	// checker binds to one is a checked construction, not a width conversion.
+	// defined collects the conditions under which the translated expressions
+	// are defined (a refinement's predicate); a step is enabled only where
+	// every construction in its guard and effects passes.
+	refinements map[string]*ast.ADTType
+	defined     *[]string
 }
 
 func (env *tlaEnv) with(payload string, initial bool) *tlaEnv {
@@ -62,7 +69,28 @@ func (env *tlaEnv) with(payload string, initial bool) *tlaEnv {
 	if root == nil {
 		root = env
 	}
-	return &tlaEnv{payload: payload, initial: initial, bound: env.bound, dataRoot: env.dataRoot, stateVar: env.stateVar, boundVars: env.boundVars, binders: env.binders, lengths: env.lengths, records: env.records, root: root}
+	return &tlaEnv{payload: payload, initial: initial, bound: env.bound, dataRoot: env.dataRoot, stateVar: env.stateVar, boundVars: env.boundVars, binders: env.binders, lengths: env.lengths, records: env.records, finiteSets: env.finiteSets, root: root, refinements: env.refinements, defined: env.defined}
+}
+
+// collecting is env with a fresh set of definedness conditions, for the
+// expression of one line, one init value, or one invariant.
+func (env *tlaEnv) collecting() *tlaEnv {
+	inner := env.with(env.payload, env.initial)
+	inner.defined = &[]string{}
+	return inner
+}
+
+func (env *tlaEnv) addDefined(condition string) {
+	if env.defined != nil {
+		*env.defined = append(*env.defined, condition)
+	}
+}
+
+func (env *tlaEnv) takeDefined() []string {
+	if env.defined == nil {
+		return nil
+	}
+	return *env.defined
 }
 
 // withBinder is env with one more bound element name.
@@ -168,7 +196,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 			signed = true
 		}
 	}
-	env := &tlaEnv{lengths: map[string]int64{}, records: m.records}
+	env := &tlaEnv{lengths: map[string]int64{}, records: m.records, refinements: m.refinements}
 	for _, f := range fields {
 		if length, _, ok := arrayShape(f.Value); ok {
 			env.lengths[f.Name] = length
@@ -245,13 +273,15 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 	fmt.Fprintf(&b, "States == {%s}\n\n", strings.Join(quoted, ", "))
 	initTerms := []string{fmt.Sprintf("state = %q", m.initial)}
 	if decl.Init != nil {
+		initEnv := env.with("", true).collecting()
 		for _, f := range fields {
-			value, err := tlaInitValue(decl.Init.Fields[f.Name], f.Value, env)
+			value, err := tlaInitValue(decl.Init.Fields[f.Name], f.Value, initEnv)
 			if err != nil {
 				return "", fmt.Errorf("protocol %s: init %s: %v", m.name, f.Name, err)
 			}
 			initTerms = append(initTerms, fmt.Sprintf("%s = %s", f.Name, value))
 		}
+		initTerms = append(initTerms, initEnv.takeDefined()...)
 	}
 	fmt.Fprintf(&b, "Init ==\n    %s\n\n", strings.Join(initTerms, "\n    /\\ "))
 	var nextTerms []string
@@ -271,14 +301,17 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 		fmt.Fprintf(&b, "%s ==\n", head)
 		for i, line := range step.lines {
 			terms := []string{fmt.Sprintf("state = %q", line.From.Value)}
+			guardEnv := env.with(payload, false).collecting()
 			if effective := m.lineGuard(guardSynth, line); effective != nil {
-				guard, err := tlaExpr(effective, env.with(payload, false))
+				guard, err := tlaExpr(effective, guardEnv)
 				if err != nil {
 					return "", fmt.Errorf("protocol %s: %s from %s: guard: %v", m.name, step.name, line.From.Value, err)
 				}
 				terms = append(terms, guard)
 			}
+			terms = append(terms, guardEnv.takeDefined()...)
 			terms = append(terms, fmt.Sprintf("state' = %q", line.To.Value))
+			effectEnv := env.with(payload, false).collecting()
 			assigned := map[string]bool{}
 			if line.Effects != nil {
 				// Whole-field stores become `field' = value`; element stores
@@ -290,11 +323,11 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 					if !isStore {
 						return "", fmt.Errorf("protocol %s: %s from %s: effects: only `data.field = expr` and `data.field[i] = expr` translate", m.name, step.name, line.From.Value)
 					}
-					value, err := tlaExpr(store.Value, env.with(payload, false))
+					value, err := tlaExpr(store.Value, effectEnv)
 					if err != nil {
 						return "", fmt.Errorf("protocol %s: %s from %s: effect: %v", m.name, step.name, line.From.Value, err)
 					}
-					field, selector, err := tlaDataPath(store.Target, env.with(payload, false))
+					field, selector, err := tlaDataPath(store.Target, effectEnv)
 					if err != nil {
 						return "", fmt.Errorf("protocol %s: %s from %s: effects: %v", m.name, step.name, line.From.Value, err)
 					}
@@ -323,6 +356,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 					assigned[field] = true
 				}
 			}
+			terms = append(terms, effectEnv.takeDefined()...)
 			var unchanged []string
 			for _, f := range fields {
 				if !assigned[f.Name] {
@@ -536,7 +570,7 @@ func ProtocolTLCConfigDeclared(decl *ast.ProtocolDeclaration, decls ProtocolDecl
 	}
 	var b strings.Builder
 	b.WriteString("SPECIFICATION Spec\nINVARIANT TLCTypeOK\n")
-	env := &tlaEnv{lengths: map[string]int64{}, records: records}
+	env := &tlaEnv{lengths: map[string]int64{}, records: records, refinements: decls.Refinements}
 	for _, theorem := range theorems {
 		if _, err := tlaInvariant(theorem, env); err == nil {
 			fmt.Fprintf(&b, "INVARIANT Invariant_%s\n", theorem.Name.Value)
@@ -924,8 +958,24 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 		}
 		return field + selector, nil
 	case *ast.InvocationExpression:
-		fn, ok := n.Function.(*ast.Identifier)
-		if ok && conversionNames[fn.Value] && len(n.Arguments) == 1 {
+		// A call the checker binds to a refinement is a checked construction:
+		// the module has no trap, so the construction's predicate is a
+		// definedness condition of the expression, conjoined to the step's
+		// guard (or to Init). The value is the argument, as TLA+ integers are
+		// unbounded.
+		if refinement, refined := protocolRefinement(n, env.refinements); refined && len(n.Arguments) == 1 {
+			argument, err := tlaExpr(n.Arguments[0], env)
+			if err != nil {
+				return "", err
+			}
+			predicate, err := tlaExpr(refinement.Refinement, env.withBinder("value", argument))
+			if err != nil {
+				return "", fmt.Errorf("refinement %s: predicate: %v", protocolCalleeName(n), err)
+			}
+			env.addDefined("(" + predicate + ")")
+			return argument, nil
+		}
+		if protocolConversion(n, env.refinements) && len(n.Arguments) == 1 {
 			return tlaExpr(n.Arguments[0], env)
 		}
 		if form, field, sub, binder, pred, isQuantifier := quantifierCallFull(n); isQuantifier && field != "" {
@@ -935,19 +985,25 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 			if !known {
 				return "", fmt.Errorf("%s over data.%s, which is not an array field", form, field)
 			}
+			bound := fmt.Sprintf("k \\in 0..%d", length-1)
 			element := fmt.Sprintf("%s[k]", field)
 			if sub != "" {
 				element += "." + sub
 			}
 			if pred != nil {
-				// The predicate form: the predicate over the element at k.
-				translated, err := tlaExpr(pred, env.withBinder(binder, element))
+				// The predicate form: the predicate over the element at k. A
+				// construction in it is defined for every element, because the
+				// generated helper evaluates every element.
+				inner := env.withBinder(binder, element).collecting()
+				translated, err := tlaExpr(pred, inner)
 				if err != nil {
 					return "", err
 				}
+				for _, condition := range inner.takeDefined() {
+					env.addDefined(fmt.Sprintf("(\\A %s : %s)", bound, condition))
+				}
 				element = translated
 			}
-			bound := fmt.Sprintf("k \\in 0..%d", length-1)
 			switch form {
 			case "count":
 				env.useFiniteSets()
