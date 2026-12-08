@@ -167,21 +167,21 @@ func compileBinaryChecked(stdout, stderr io.Writer, comp compiler.Compilation, b
 // build's own, which silences clang's warning about the parenthesized
 // comparisons the emitter writes. -lm links the C99 math library the float
 // intrinsics lower to. The optimization level is cOptLevel's (`--opt`,
-// OAKOPT; default 1).
+// OAKOPT; default 2).
 var ccFlags = append(toolchain.SemanticFlags(), "-Wno-parentheses-equality")
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3
 // (docs/spec/05-ergonomics-and-cost.md, "The mechanical backend"): the
 // -O0 versus -O2 delta on a hot loop measures what the C compiler expressed
-// and Oak did not. Set by `--opt`, else OAKOPT, else 1 — the level the
-// build has always used.
+// and Oak did not. Set by `--opt`, else OAKOPT, else 2 — the level the
+// shipped build uses.
 var cOptLevel = defaultOptLevel()
 
 func defaultOptLevel() int {
 	if level, ok := parseOptLevel(os.Getenv("OAKOPT")); ok {
 		return level
 	}
-	return 1
+	return 2
 }
 
 // parseOptLevel reads an optimization level: one of "0", "1", "2", "3".

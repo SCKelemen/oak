@@ -7,7 +7,7 @@ Oak's own backends and the external ones:
 
 | Lane | Route | Default? | Runs here? |
 | --- | --- | --- | --- |
-| `c` | C backend, host C compiler (default `--opt 1`) | yes | yes |
+| `c` | C backend, host C compiler (default `--opt 2`) | yes | yes |
 | `c-opt0` | C backend with `oak build --opt 0` | opt-in (`--lanes`) | yes |
 | `c-opt2` | C backend with `oak build --opt 2` | opt-in (`--lanes`) | yes |
 | `c-sanitize` | C backend with `oak build --sanitize` (ASan + UBSan) | opt-in (`--lanes`) | yes |

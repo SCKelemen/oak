@@ -60,12 +60,12 @@ func CPUFlag(fs *clix.FlagSet, value *string) {
 // OptFlag registers --opt, the C compiler's optimization level for
 // executables (docs/spec/05-ergonomics-and-cost.md, the mechanical
 // backend), read from OAKOPT when the flag is absent. Empty keeps the
-// level the build has always used, 1.
+// default release level, 2.
 func OptFlag(fs *clix.FlagSet, value *string) {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:   "opt",
-			Usage:  "<level> C compiler optimization level 0..3 (env OAKOPT; default 1)",
+			Usage:  "<level> C compiler optimization level 0..3 (env OAKOPT; default 2)",
 			EnvVar: "OAKOPT",
 			Validate: func(level string) error {
 				switch level {

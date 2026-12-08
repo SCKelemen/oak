@@ -63,7 +63,7 @@ package directly requires it to declare `main` (or `--entry`).
 | `-o`, `--output <path>` | derived | Output file: an executable, or C source when ending in `.c` |
 | `--target <os/arch>` | `$OAKOS/$OAKARCH` or host | Target platform (e.g. `darwin/arm64`, `linux/riscv64`, `freestanding/arm`, `wasip1/wasm32`, `core/wasm32`) |
 | `--cpu <name>` | `$OAKCPU` or target default | Processor for `-mcpu` (e.g. `cortex_m0`, `cortex_m4`) |
-| `--opt <0..3>` | `$OAKOPT` or `1` | C compiler optimization level |
+| `--opt <0..3>` | `$OAKOPT` or `2` | C compiler optimization level (`oak test` compiles its harness at `-O1`) |
 | `--entry <name>` | `main` | Process entry function of type `(): i32` |
 | `--profile <default\|strict>` | `default` | Discipline profile (`docs/spec/85-discipline.md`) |
 | `--emit-c` | `false` | Write generated C instead of compiling an executable |
@@ -405,7 +405,7 @@ Run `oak env` to inspect the resolved values of all standard variables, or
 | `OAK_CC` | auto-resolved | C compiler targeting `OAKOS`/`OAKARCH` and `oak test --cc` (default: host `cc`, else `zig cc`, `clang` with `OAK_SYSROOT`, or a GNU cross compiler) |
 | `OAK_CFLAGS` | empty | Extra C compiler arguments (whitespace-split), used with `OAK_CC` |
 | `OAK_CC_ENV` | empty | Additional whitespace-separated environment variable names that the C compiler reads, folded into build-cache keys |
-| `OAKOPT` | `1` | Default C compiler optimization level (`0`..`3`) when `--opt` is omitted |
+| `OAKOPT` | `2` | Default C compiler optimization level (`0`..`3`) when `--opt` is omitted |
 | `OAKCPU` | target default | Default processor for `-mcpu` when `--cpu` is omitted (e.g. `cortex_m4` for `freestanding/arm`) |
 | `OAK_SYSROOT` | empty | Sysroot passed to cross `clang` targeting a hosted platform or WASI |
 | `OAK_EMULATOR` | `qemu-<arch>` | User-mode emulator `oak run` uses for foreign Linux targets (`OAK_EMULATOR_ARGS` appends extra arguments) |

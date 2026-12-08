@@ -69,12 +69,12 @@ var variables = []variable{
 	}},
 	{"OAK_CFLAGS", "extra C compiler arguments, split on whitespace (with OAK_CC)", func() string { return os.Getenv("OAK_CFLAGS") }},
 	{"OAK_CC_ENV", "names of more environment variables the C compiler reads, split on whitespace: the build cache keys on their values, as on those of the variables it knows compilers to read", func() string { return os.Getenv("OAK_CC_ENV") }},
-	{"OAKOPT", "C compiler optimization level for executables when --opt is not given, 0..3 (default 1)", func() string {
+	{"OAKOPT", "C compiler optimization level for executables when --opt is not given, 0..3 (default 2)", func() string {
 		switch level := os.Getenv("OAKOPT"); level {
 		case "0", "1", "2", "3":
 			return level
 		}
-		return "1"
+		return "2"
 	}},
 	{"OAKCPU", "processor for -mcpu when --cpu is not given (default: the target's, e.g. cortex_m4 for freestanding/arm)", func() string {
 		if cpu := os.Getenv("OAKCPU"); cpu != "" {

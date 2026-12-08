@@ -127,7 +127,7 @@ target decides is:
   the Oak assembler into a static ELF executable (Linux and freestanding
   targets on both lanes) with no C compiler and no system linker
   (`94-assembler.md` §9). The C compiler's `-O` level (`oak build --opt`,
-  default 1) is a property of the mechanical layer — register allocation,
+  default 2) is a property of the mechanical layer — register allocation,
   scheduling, selection — never of the program's meaning: no level passes
   fast-math or contraction, and the `-O0` to `-O2` delta on a hot loop
   measures what the C compiler expressed that Oak has not.
