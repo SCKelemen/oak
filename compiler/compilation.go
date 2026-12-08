@@ -1324,6 +1324,12 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 	}
 	return comp.Lower().Then(func(lowered *LoweredProgram) (CBuildOutput, error) {
 		ice.Enter(ice.Codegen)
+		// The verified profile is an output gate, not a property of the
+		// linking lane: C emission is an output too, so hold it to the same
+		// refusal before any C is produced (docs/spec/94-assembler.md §9).
+		if err := comp.verifiedProfile(lowered); err != nil {
+			return CBuildOutput{}, err
+		}
 		for _, stmt := range lowered.Root.Statements {
 			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
 				return CBuildOutput{}, fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
