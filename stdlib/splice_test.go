@@ -93,6 +93,9 @@ func between(line string) string {
 // libraryFile is the text of a file of the library by its name under
 // stdlib/, for the files a splice is made of.
 func libraryFile(name string) (string, bool) {
+	if name == "core.oak" {
+		return coreSource, true
+	}
 	for _, splice := range []*Splice{Spliced(SpliceFull, true)} {
 		for _, part := range splice.parts {
 			if part.file == name {

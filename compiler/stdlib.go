@@ -58,8 +58,11 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	}
 	// The spliced text is parsed as one file, and it knows which library
 	// file each of its lines came from: a diagnostic inside it is placed in
-	// that file (compiler/diagnostic_names.go).
-	tree.library = stdlib.Spliced(prelude, testingImported)
+	// that file (compiler/diagnostic_names.go). A package the program
+	// loads qualified is left out of the flat splice: its declarations are
+	// the canonical ones.
+	loaded := loadedPackageSet(tree)
+	tree.library = stdlib.SplicedPackages(prelude, testingImported, loaded)
 	lib, err := New().WithSource(splicedLibraryFile, tree.library.Text()).Parse().Get()
 	if err != nil {
 		return fmt.Errorf("standard library: %w", err)
@@ -85,6 +88,12 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	}
 	exports := map[string]bool{}
 	if imported {
+		// The flat compatibility surface is the same whether or not a
+		// package is also loaded qualified: import(std) still provides
+		// every legacy spelling, and a root declaration may not shadow one.
+		for name := range stdlib.FlatNames() {
+			exports[name] = true
+		}
 		// Codec entry points are contextual syntax: lowerDerivedCodecs
 		// leaves ordinary declarations alone. They are not library exports
 		// and must not reserve names in an importing package (ml F23).
@@ -111,6 +120,10 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		}
 	}
 	yieldLanguageNames(tree, lib.Root, user)
+	if aliases := flatCompatibilityAliases(imported, loaded); len(aliases) != 0 {
+		rewriteFlatAliases(lib.Root, aliases)
+		rewriteFlatAliases(&ast.Program{Statements: user}, aliases)
+	}
 	tree.Root.Statements = append(declarations, user...)
 	if imported || coreOnly {
 		templates := make(map[string]bool)
@@ -138,8 +151,114 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	return nil
 }
 
+// loadedPackageSet is the set of import paths the module loader loaded.
+// A bare source has no loader and no packages.
+func loadedPackageSet(tree *SyntaxTree) map[string]bool {
+	if tree.Modules == nil {
+		return nil
+	}
+	loaded := make(map[string]bool, len(tree.Modules.Packages))
+	for _, path := range tree.Modules.Packages {
+		loaded[path] = true
+	}
+	return loaded
+}
+
+// flatCompatibilityAliases maps the flat spellings of import(std) to the
+// internal names of the qualified declarations they alias. It exists only
+// for import(std): a qualified import alone binds its alias and nothing
+// else. Packages are visited in path order so a spelling two packages
+// share resolves deterministically.
+func flatCompatibilityAliases(imported bool, loaded map[string]bool) map[string]string {
+	if !imported || len(loaded) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(loaded))
+	for path := range loaded {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	aliases := map[string]string{}
+	for _, path := range paths {
+		if !stdlib.HasFlatPackage(path) || !stdlib.FlatAliasCompatible(path) {
+			continue
+		}
+		for _, alias := range stdlib.FlatAliases(path) {
+			aliases[alias.Flat] = modules.Mangle(path, alias.Member)
+		}
+	}
+	return aliases
+}
+
+// rewriteFlatAliases resolves the flat compatibility spellings of
+// import(std) to the canonical declarations of the packages the program
+// loaded. Only references are rewritten: a name the program declares or
+// binds is left as written, and a flat spelling that is also a local
+// binder keeps its local meaning, as the library sugar's generated names
+// do (libraryNames.apply).
+func rewriteFlatAliases(program *ast.Program, aliases map[string]string) {
+	if program == nil || len(aliases) == 0 {
+		return
+	}
+	skip := aliasRewriteSkipNames(program)
+	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+		if label || id.Token.Synthetic || skip[id.Value] {
+			return
+		}
+		if internal, ok := aliases[id.Value]; ok {
+			id.Value = internal
+		}
+	}}).walk(reflect.ValueOf(program), false)
+}
+
+// aliasRewriteSkipNames collects every name the program declares or binds.
+// The walk is deliberately broad: a name used as any declaration's name,
+// a field label, a parameter, a local, or a type parameter is left alone
+// everywhere. That is the same conservative rule the generated library
+// sugar applies, and it never rewrites a binding or a declaration.
+func aliasRewriteSkipNames(program *ast.Program) map[string]bool {
+	names := boundNames(program)
+	for name := range typeParameterNames(program) {
+		names[name] = true
+	}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Interface, reflect.Pointer:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Struct:
+			t := v.Type()
+			if t == tokenType {
+				return
+			}
+			if field := v.FieldByName("Name"); field.IsValid() && field.CanInterface() {
+				if id, ok := field.Interface().(*ast.Identifier); ok && id != nil {
+					names[id.Value] = true
+				}
+			}
+			for i := 0; i < v.NumField(); i++ {
+				if t.Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				walk(v.MapIndex(key))
+			}
+		}
+	}
+	walk(reflect.ValueOf(program))
+	return names
+}
+
 // splicedPrelude says which prelude a program splices: the flat one where
-// a package imports std, else the core one (std.oak) where the program
+// a package imports std, else the core one (core.oak) where the program
 // loads a library package, which builds on it unqualified
 // (docs/spec/83-modules.md section 9), else none; and whether the program
 // splices anything, the testing library included. The module loader asks
@@ -344,6 +463,7 @@ func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
 // program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
 	names := libraryNames{}
+	names.flat = tree.Prelude == "full"
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
 		names.packages = tree.Modules.PreludeCore
@@ -378,16 +498,26 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 type libraryNames struct {
 	internal map[string]string
 	packages bool
+	// flat says the full import(std) compatibility prelude is in scope.
+	// A name no loaded package owns is then the flat declaration's, not an
+	// error: the prelude supplies it. A qualified import alone leaves it
+	// false, so a name whose package was not imported fails closed.
+	flat bool
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
-// standard library package the program did not import.
+// standard library package the program did not import and import(std) is
+// not providing the flat compatibility spelling.
 func (n libraryNames) resolve(flat string) (string, error) {
-	if !n.packages {
-		return flat, nil
-	}
 	if internal, loaded := n.internal[flat]; loaded {
 		return internal, nil
+	}
+	if n.flat {
+		if _, provided := stdlib.FlatNames()[flat]; provided {
+			return flat, nil
+		}
+	} else if !n.packages {
+		return flat, nil
 	}
 	if owner, isLibrary := sugarOwner(flat); isLibrary {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
@@ -418,6 +548,11 @@ func (n libraryNames) apply(program *ast.Program) error {
 		if internal, loaded := n.internal[id.Value]; loaded {
 			id.Value = internal
 			return
+		}
+		if n.flat {
+			if _, provided := stdlib.FlatNames()[id.Value]; provided {
+				return
+			}
 		}
 		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
 			failure = sugarImportError(id, fmt.Sprintf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner))

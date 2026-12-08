@@ -460,6 +460,10 @@ const ringTicketWrapProgram = `package main
 
 import("rings")
 
+unwrap_or[T]: (item: Option[T], fallback: T): T = item ?
+  | .Some(value) => value
+  | .None => fallback
+
 main: (): i32 {
   state: [1]rings.MpscCursor
   cells: [4]rings.SeqCell
@@ -486,11 +490,11 @@ main: (): i32 {
   assert(rings.mpsc_publish[u32](seqs, storage, third, u32(12)))
   assert(rings.mpsc_publish[u32](seqs, storage, second, u32(20)))
   assert(rings.mpsc_publish[u32](seqs, storage, first, u32(10)))
-  a: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
-  b: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
-  c: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  a: u32 = unwrap_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  b: u32 = unwrap_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  c: u32 = unwrap_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
   assert(a == u32(10) && b == u32(20) && c == u32(12))
-  assert(option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(7)) == u32(7))
+  assert(unwrap_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(7)) == u32(7))
   i32_bits_u32(a + b + c)
 }
 `

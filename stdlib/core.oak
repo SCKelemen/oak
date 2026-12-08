@@ -1,0 +1,15 @@
+// The bootstrap core prelude (docs/spec/75-standard-library.md section 5).
+//
+// A qualified standard library package loads this file and nothing else
+// unqualified. It holds exactly the canonical types independent packages
+// must share: Optional/Option, Result, Ordering, and Overflow. Every other
+// standard library name lives in a qualified package; import(std) provides
+// the legacy flat spellings as compatibility aliases to those packages.
+pub Option[T]: type = Some: T | None
+// Both public spellings resolve to the same nominal type in the core prelude.
+pub Optional[T]: type = Option[T]
+pub Result[T, E]: type = Ok: T | Err: E
+// The one three-way comparison outcome (docs/spec/84-cmp.md). Its operations
+// live in the qualified cmp package.
+pub Ordering: type = Less | Equal | Greater
+pub Overflow: type = | Overflow

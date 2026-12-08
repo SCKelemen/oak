@@ -95,8 +95,7 @@ func TestADeclarationThatRepeatsALibraryNameIsADiagnostic(t *testing.T) {
 // append_text belongs to the standard library package "strings"; add
 // import("strings")`. It is a diagnostic at the name after the dot.
 func TestAFluentCallWithoutItsImportIsADiagnostic(t *testing.T) {
-	const source = "import(std)\n" +
-		"import(\"host\")\n\n" +
+	const source = "import(\"host\")\n\n" +
 		"main: (): i32 {\n" +
 		"  storage: [32]u8\n" +
 		"  dst: [*]u8 = span(&storage)\n" +
@@ -123,9 +122,9 @@ func TestAFluentCallWithoutItsImportIsADiagnostic(t *testing.T) {
 		if want := `fluent call .append_text: append_text belongs to the standard library package "strings"; add import("strings")`; d.Title != want {
 			t.Errorf("%s: says %q, want %q", stage, d.Title, want)
 		}
-		line := strings.Split(source, "\n")[6]
-		if d.File != "main.oak" || d.Range.Start.Line != 6 || d.Range.Start.Character != strings.Index(line, "append_text") {
-			t.Errorf("%s: at %v in %q, want `append_text` on line 7 of main.oak: %s", stage, d.Range, d.File, d.PlainText())
+		line := strings.Split(source, "\n")[5]
+		if d.File != "main.oak" || d.Range.Start.Line != 5 || d.Range.Start.Character != strings.Index(line, "append_text") {
+			t.Errorf("%s: at %v in %q, want `append_text` on line 6 of main.oak: %s", stage, d.Range, d.File, d.PlainText())
 		}
 	}
 }

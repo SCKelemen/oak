@@ -1496,16 +1496,18 @@ buffer) are packages only: their names
 (`exp`, `log`, `sha256`, …) are too common to enter every program
 unqualified, so they are never part of the flat prelude below. `import("json")`
 loads json, strings, bytes, unicode, utf8, and the **core prelude**
-(`std.oak`: Option, Result, Overflow, the range predicate `index_range_fits`,
-and remaining bootstrap helpers), which every
-library package builds on unqualified — and nothing else. The legacy flat
-prelude of `import(std)` is *derived* from the same sources at build time:
-clauses and imports dropped, cross-references de-qualified, concatenated in
-dependency order. One source, two spellings; the flat one cannot drift from
-the packages. The direction of those imports is itself checked: the layers
-of `75-standard-library.md` §6 are held by `stdlib/layering_test.go`. A program may use both: the core types are shared, so a value
+(`core.oak`: `Option`/`Optional`, `Result`, `Ordering`, `Overflow`), which
+every library package builds on unqualified — and nothing else. The legacy
+flat prelude of `import(std)` is *derived* from the same sources at build
+time: clauses and imports dropped, cross-references de-qualified,
+concatenated in dependency order. One source, two spellings; the flat one
+cannot drift from the packages. The direction of those imports is itself
+checked: the layers of `75-standard-library.md` §6 are held by
+`stdlib/layering_test.go`. A program may use both: when a package is loaded
+qualified, the flat splice omits that package's duplicate declarations and
+resolves its flat names to the package's canonical declarations, so a value
 from `strings.utf8_decode` and one from the flat `utf8_decode` have the same
-`Result` type.
+`Result` type and the same nominal types throughout.
 
 **Builtin namespaces.** One standard library package names language
 builtins: with `import("atomic")`, a reference `atomic.M` to a name the
@@ -1528,14 +1530,14 @@ naming the import to add (`encode` needs `import("json")`, text needs
 `import("strings")`). The diagnostic is `OAK-M0118`: at the name after the
 dot of a fluent call, and at the clause that asked for generated code. The flat prelude keeps the flat names.
 
-This resolution is the **compiler's internal route** and applies only to
-syntax the compiler generated. Its table is closed: the exported members of
-the sugar packages (`json`, `strings`), whose names carry their package's
-prefix, and the listed compatibility spellings of other packages' members
-(`bytes_range_fits` for `bytes.range_fits`; `append_bytes` and `append_byte`
-for the fluent byte builder of `buffer`). An identifier written in source
-text is never resolved through it: with `import("bytes")`, neither
-`range_fits` nor `bytes_range_fits` names anything in the importer
+This resolution is the **compiler's internal route**. Its table holds the
+flat aliases of every loaded standard library package, the exported members
+of the sugar packages (`json`, `strings`) under their own spelling, and the
+listed compatibility spellings of other packages' members. Only
+compiler-generated syntax is resolved through it; an identifier written in
+source text is resolved through it only where `import(std)` explicitly
+provides the flat compatibility spelling. With `import("bytes")` alone,
+neither `range_fits` nor `bytes_range_fits` names anything in the importer
 (`OAK-M0117`, section 3.4). Only `import(std)` provides flat names.
 
 **What the spliced library names.** The spliced text is a package of its
@@ -1553,11 +1555,10 @@ scope unqualified in every package of that program and, because Oak has no
 shadowing, a package-level declaration of the root package that repeats one
 of its names is rejected, exactly as for `import(std)`. A library
 *package's* exports reserve nothing: they are qualified. The reserved set is
-therefore the declarations of `std.oak`, which today is larger than the v1
-core of `75-standard-library.md` section 5 (it still carries bootstrap
-helpers not yet cut into packages); shrinking it to the v1 core is the
-recorded migration of that section, and each name moved out of the prelude
-into a package stops being reserved.
+therefore the declarations of `core.oak`, which is the v1 core of
+`75-standard-library.md` section 5. The legacy helpers are not in the core:
+they remain in the flat compatibility prelude of `import(std)` and stop
+being reserved for programs that import only qualified packages.
 
 A program that names `is_valid_utf8` or `str_from_utf8` loads `utf8`
 (`70-strings.md` §8), and with it the core prelude, whether it is given as
