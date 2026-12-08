@@ -544,9 +544,8 @@ func bitsBuildAndRun(t *testing.T, compiler, code string, flags ...string) int {
 }
 
 // Boundaries, every u8 operand, and a short random stream, through the
-// interpreter and through the C backend at -O0, -O1 (the build default),
-// and -O2, in both C forms: the builtins and the Oak bodies compute what
-// math/bits does.
+// interpreter and through the C backend at -O0, -O1, and -O2, in both C
+// forms: the builtins and the Oak bodies compute what math/bits does.
 func TestE2EStdlibBitsPackage(t *testing.T) {
 	comp := bitsModule(t, true, []int{8}, 24)
 	output, err := comp.EmitC().Get()
@@ -1011,7 +1010,7 @@ func bitsCheckSelection(t *testing.T, context, assembly string, pins []bitsSelec
 }
 
 // The AArch64 instruction of each operation, pinned for every available
-// clang at -O1 — the `oak build` default — and at -O2
+// clang at -O1 and at -O2, the `oak build` default
 // (docs/spec/74-bits.md section 3).
 //
 // The counts, the carry and borrow, and the 64-bit product are builtin

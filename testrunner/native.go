@@ -343,10 +343,10 @@ int main(int argc, char **argv) {
 	// What the C means is the C lane's one dialect, the list `oak build`
 	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
 	// so a test exercises the program that ships. The harness's own flags
-	// follow it and change no meaning: the optimization level `oak build`
-	// defaults to, debug information, and OAK_CHECK_DISPATCH, under which a
-	// dispatched function compares its realization with its meaning
-	// (docs/spec/93-simd.md section 6.2).
+	// follow it and change no meaning: -O1 keeps test compiles quick (a
+	// shipped `oak build` defaults to -O2), debug information, and
+	// OAK_CHECK_DISPATCH, under which a dispatched function compares its
+	// realization with its meaning (docs/spec/93-simd.md section 6.2).
 	flags := append(toolchain.SemanticFlags(), "-O1", "-g", "-DOAK_CHECK_DISPATCH=1")
 	versionArgs := []string{"--version"}
 	// The host's compiler is --cc's word, and what it is is not known.

@@ -496,7 +496,7 @@ Not selected, and why:
   the emitted builtin forms to their Lean transliteration and the keying
   to the embedded package. `benchmarks/stdlib` (`bits/*`) refuses to time a
   workload whose Oak and Go checksums differ. Against Go's `math/bits` at
-  `-O1`, the build default, five of the six workloads measured 0.92× to
+  `-O1`, five of the six workloads measured 0.92× to
   1.15× of Go's time with Apple clang 21 and LLVM 23 (before the builtin
   forms: `count_ones` 1.8×, `mul_wide` 1.8× to 1.9×, `carry` 1.2×); the
   sixth, `zeros`, measured 2.1× to 2.4× (before: 2.6× to 3.1×) and is then
