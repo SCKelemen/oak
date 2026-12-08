@@ -74,6 +74,29 @@ func TestE2EVerifiedProfileRefusesTrustedBodies(t *testing.T) {
 	}
 }
 
+// The profile is an output gate, not a property of the linking lane: the
+// C emitter holds a build to the same refusal as the executable emitters,
+// so `oak build --verified -o out.c` and `--emit-c` cannot bypass it.
+func TestE2EVerifiedProfileRefusesCEmission(t *testing.T) {
+	tgt := target.Target{OS: target.OSDarwin, Arch: target.ArchArm64}
+	_, err := New().WithSource("verified.oak", verifiedProfileHeldProgram).WithTarget(tgt).WithVerifiedProfile().EmitC().Get()
+	if err == nil {
+		t.Fatal("C emission ignored the verified profile")
+	}
+	for _, want := range []string{"verified profile: 1 bodies are not proven", "trusted: every path traps (1): held"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q:\n%s", want, err)
+		}
+	}
+	code, err := New().WithSource("verified.oak", verifiedProfileProgram).WithTarget(tgt).WithVerifiedProfile().EmitC().Get()
+	if err != nil {
+		t.Fatalf("a proven program's C was refused: %v", err)
+	}
+	if code == "" {
+		t.Fatal("a proven program emitted no C")
+	}
+}
+
 // The verified profile and the Oak linker hold the bodies main reaches
 // (Options.VerifiedProfile, Options.EntryReachable): a body no entry point
 // reaches is not lowered, not in the image, and does not refuse the build,
