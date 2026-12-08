@@ -178,6 +178,13 @@ PS_SNAP_CUR: u32 = 28
 PS_SNAP_FIRST: u32 = 29
 // The laws recorded (after the snapshot words, PS_SNAP_FIRST + SNAP_WORDS).
 PS_NLAWS: u32 = 48
+// The names the file declares as refinements (`Name: type = Base where
+// pred`) are marked by interned name before the parse, so a call of one
+// reads as the construction the checker binds even where the declaration
+// comes after its use (docs/spec/20-types.md section 11.0c). The parser
+// skips the declaration itself (px_recover), and the solver must not take
+// the name for the primitive conversion it is spelled like. The marks are
+// one word per interned name, indexed by the name's id.
 
 // Frame kinds.
 P_EXPR: u32 = 0
@@ -212,6 +219,7 @@ Par: type = struct {
   pextra_at: u32,
   protos_at: u32,
   skips_at: u32,
+  refmarks_at: u32,
   laws_at: u32,
   state_at: u32,
   total: u32,
@@ -273,7 +281,8 @@ par_layout_for: (n: u32): Par {
   pextra_at: u32 = acc_at + cap_acc
   protos_at: u32 = pextra_at + PX_PEXTRA
   skips_at: u32 = protos_at + PX_PROTOS * PROTO_WORDS
-  laws_at: u32 = skips_at + cap_skips * u32(2)
+  refmarks_at: u32 = skips_at + cap_skips * u32(2)
+  laws_at: u32 = refmarks_at + cap_strings
   state_at: u32 = laws_at + PX_LAWS * LAW_WORDS
   Par {
     tokens_at: tokens_at,
@@ -294,6 +303,7 @@ par_layout_for: (n: u32): Par {
     protos_at: protos_at,
     state_at: state_at,
     skips_at: skips_at,
+    refmarks_at: refmarks_at,
     laws_at: laws_at,
     total: state_at + PX_STATE_WORDS,
     out_total: RAW_HEADER + cap_strings * u32(2) + cap_pool + cap_types * u32(4) + cap_funcs * u32(8) + cap_params * u32(4) + cap_records * u32(4) + cap_fields * u32(4) + cap_adts * u32(4) + cap_variants * u32(4) + cap_nodes * u32(8) + cap_lists + PX_PROTOS * PROTO_WORDS,
@@ -2954,6 +2964,10 @@ px_write_table: (p: Par, w: [*]u32, out: [*]u32, out_at: u32): u32 {
   // The protocols section (docs/spec/125-verification.md section 2a):
   // per protocol PROTO_WORDS words, after the lists.
   at = px_copy(w, p.protos_at, out, at, pst(p, w, PS_NPROTOS) * PROTO_WORDS)
+  // The refinement marks (scan_refinement_names): one word per interned
+  // name, at its id, so a call of a marked name is the refinement's
+  // construction, which this solver declines.
+  at = px_copy(w, p.refmarks_at, out, at, pst(p, w, PS_NSTRINGS))
   at - out_at
 }
 
@@ -3031,7 +3045,51 @@ lower_qualified_variants: (p: Par, w: [*]u32): () {
 
 // px_table_words: the raw table's size in words, before it is written.
 px_table_words: (p: Par, w: [*]u32): u32 {
-  RAW_HEADER + pst(p, w, PS_NSTRINGS) * u32(2) + (pst(p, w, PS_POOL) + u32(3)) / u32(4) + pst(p, w, PS_NTYPES) * u32(4) + pst(p, w, PS_NFUNCS) * u32(8) + pst(p, w, PS_NPARAMS) * u32(4) + pst(p, w, PS_NRECORDS) * u32(4) + pst(p, w, PS_NFIELDS) * u32(4) + pst(p, w, PS_NADTS) * u32(4) + pst(p, w, PS_NVARIANTS) * u32(4) + pst(p, w, PS_NNODES) * u32(8) + pst(p, w, PS_NLISTS) + pst(p, w, PS_NPROTOS) * PROTO_WORDS
+  RAW_HEADER + pst(p, w, PS_NSTRINGS) * u32(2) + (pst(p, w, PS_POOL) + u32(3)) / u32(4) + pst(p, w, PS_NTYPES) * u32(4) + pst(p, w, PS_NFUNCS) * u32(8) + pst(p, w, PS_NPARAMS) * u32(4) + pst(p, w, PS_NRECORDS) * u32(4) + pst(p, w, PS_NFIELDS) * u32(4) + pst(p, w, PS_NADTS) * u32(4) + pst(p, w, PS_NVARIANTS) * u32(4) + pst(p, w, PS_NNODES) * u32(8) + pst(p, w, PS_NLISTS) + pst(p, w, PS_NPROTOS) * PROTO_WORDS + pst(p, w, PS_NSTRINGS)
+}
+
+// token_is_word reports whether token i is the identifier word.
+token_is_word: (p: Par, w: [*]u32, src: []u32, i: u32, lo: u64, hi: u64, n: u32): Bool {
+  tok_kind(p, w, i) == T_IDENT && is_name(src_name(src, tok_start(p, w, i), tok_len(p, w, i)), lo, hi, n)
+}
+
+// scan_refinement_names marks every top-level `Name: type = Base where
+// pred`, in any order, before any declaration is parsed: the parser
+// declines a refinement (px_recover), but the checker binds a call of the
+// name to the refinement wherever it stands (docs/spec/20-types.md
+// section 11.0c), so the protocol lowering and the serializer must know
+// the name. The mark is one word per interned name, at its id, so the
+// readers are one load.
+scan_refinement_names: (p: Par, w: [*]u32, src: []u32): () {
+  n: u32 = pst(p, w, PS_NTOKENS)
+  i: u32 = 0
+  while i < n {
+    start: u32 = i
+    tok_kind(p, w, i) == T_PUB ? { i = i + u32(1) } | { }
+    (i + u32(3) < n && line_start(p, w, src, start) && tok_kind(p, w, i) == T_IDENT && tok_kind(p, w, i + u32(1)) == T_COLON && tok_kind(p, w, i + u32(2)) == T_TYPE && tok_kind(p, w, i + u32(3)) == T_ASSIGN) ? {
+      j: u32 = i + u32(4)
+      found: Bool = false
+      while j < n && !found {
+        kj: u32 = tok_kind(p, w, j)
+        kj == T_EOF ? { j = n } | {
+          token_is_word(p, w, src, j, u64(0x6572656877), u64(0), u32(5)) ? { found = true } | {
+            (j > i + u32(4) && line_start(p, w, src, j)) ? { j = n } | { j = j + u32(1) }
+          }
+        }
+      }
+      found ? {
+        name: u32 = px_intern_token(p, w, src, i)
+        name < p.cap_strings ? { w[p.refmarks_at + name] = u32(1) } | { }
+      } | { }
+    } | { }
+    i = start + u32(1)
+  }
+}
+
+// is_refinement_name reports whether name is one the file declares as a
+// refinement (marked by scan_refinement_names).
+is_refinement_name: (p: Par, w: [*]u32, name: u32): Bool {
+  name < p.cap_strings && w[p.refmarks_at + name] != u32(0)
 }
 
 // parse_source lexes and parses a source file (n bytes, four per word)
@@ -3045,6 +3103,7 @@ parse_source: (p: Par, w: [*]u32, src: []u32, n: u32, out: [*]u32, out_at: u32, 
   }
   set_pst(p, w, PS_SRC_LEN, n)
   px_lex(p, w, src, n)
+  px_failed(p, w) ? { } | { scan_refinement_names(p, w, src) }
   px_failed(p, w) ? { } | {
     px_push(p, w, P_BLOCK, u32(2), u32(0))
     px_run(p, w, src)
