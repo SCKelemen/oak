@@ -19,12 +19,24 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
+// pendingRefinement is a refinement whose typedef is emitted with the
+// types but whose guard is held until every type and helper it can name
+// has a definition.
+type pendingRefinement struct {
+	adt   *ast.ADTType
+	cName string
+	tc    *typechecker.TypeChecker
+}
+
 // CodeGenerator generates C code from Oak AST
 type CodeGenerator struct {
 	// refinementName resolves an application of a generic refinement to
 	// literals (IrqId[4]) in a re-substituted template field to its
 	// specialization's name (typechecker.RefinementApplicationName).
 	refinementName func(ast.Expression) (string, bool)
+	// pendingRefinements are the guards waiting for the definitions their
+	// predicates name (emitRefinementGuards).
+	pendingRefinements []pendingRefinement
 	// equalityTypes caches the aggregates whose equality functions the
 	// program needs (typechecker.EqualityTypes); nil until first asked.
 	equalityTypes map[string]bool
@@ -368,6 +380,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		cg.refinementName = tc.RefinementApplicationName
 	}
 	cg.output.Reset()
+	cg.pendingRefinements = nil
 	cg.sliceHelpers = make(map[string]string)
 	cg.types = make(map[string]bool)
 	cg.stringLiterals = []string{}
@@ -562,6 +575,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.emitStaticAsserts(program, tc)
 	cg.emitLayoutAgreement(tc)
 	cg.emitAsmUnits()
+	cg.emitRefinementGuards()
 	cg.liftedOffset = cg.output.Len()
 
 	// Emit function definitions
@@ -782,6 +796,10 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 	// Collect from all top-level statements
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
+		case *ast.ADTType:
+			// A refinement's predicate is emitted with the type; its
+			// string literals and field accessors belong to the unit.
+			collectFromExpr(s.Refinement)
 		case *ast.FunctionStatement:
 			collectFromExpr(s.Body)
 		case *ast.ExpressionStatement:
@@ -1078,10 +1096,13 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	}
 
 	// A refinement declaration is a typedef of its base and a guard
-	// (typechecker/refinements.go, docs/spec/20-types.md section 12).
+	// (typechecker/refinements.go, docs/spec/20-types.md section 12). The
+	// typedef is emitted with the types; the guard waits until every type
+	// and helper its predicate can name has a definition.
 	if adt.Refinement != nil {
 		cg.types[cName] = true
-		cg.emitRefinement(adt, cName, tc)
+		cg.emitRefinementType(adt, cName)
+		cg.pendingRefinements = append(cg.pendingRefinements, pendingRefinement{adt: adt, cName: cName, tc: tc})
 		return
 	}
 	// A record type declaration (one record-literal variant) is a struct,
@@ -1227,25 +1248,39 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	cg.emitADTEquality(typeName, cName, tc)
 }
 
-// emitRefinement emits a refinement type: the base's typedef, so values
-// carry the base representation everywhere, and the construction guard
-// `oak_refine_Name`, which traps on a value outside the predicate. The
-// predicate is emitted by the ordinary expression emitter over `value`.
-func (cg *CodeGenerator) emitRefinement(adt *ast.ADTType, cName string, tc *typechecker.TypeChecker) {
+// emitRefinementType emits the typedef of a refinement: values carry the
+// base representation everywhere (docs/spec/20-types.md section 12). The
+// guard is emitted separately, after the definitions its predicate names.
+func (cg *CodeGenerator) emitRefinementType(adt *ast.ADTType, cName string) {
 	base := cg.parsePayloadType(adt.Variants[0].Payload)
 	cg.write(fmt.Sprintf("typedef %s %s;\n", base, cName))
-	saved := cg.output
-	cg.output = strings.Builder{}
-	// The predicate's `value` is the guard's parameter, whatever else the
-	// program calls value: bound like a local, it is not read as a
-	// function of that name.
-	unbind := cg.bindMatchContainer("value", adt.Variants[0].Payload)
-	cg.emitExpressionFragment(adt.Refinement, tc)
-	unbind()
-	predicate := cg.output.String()
-	cg.output = saved
-	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
-		cName, cName, base, predicate))
+}
+
+// emitRefinementGuards writes the construction guards. Every refinement
+// gets a prototype first, so a predicate may construct another refinement
+// whatever the order of the definitions. The guards themselves follow the
+// types, globals and helpers their predicates name.
+func (cg *CodeGenerator) emitRefinementGuards() {
+	for _, pending := range cg.pendingRefinements {
+		base := cg.parsePayloadType(pending.adt.Variants[0].Payload)
+		cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value );\n",
+			pending.cName, pending.cName, base))
+	}
+	for _, pending := range cg.pendingRefinements {
+		base := cg.parsePayloadType(pending.adt.Variants[0].Payload)
+		saved := cg.output
+		cg.output = strings.Builder{}
+		// The predicate's `value` is the guard's parameter, whatever else the
+		// program calls value: bound like a local, it is not read as a
+		// function of that name.
+		unbind := cg.bindMatchContainer("value", pending.adt.Variants[0].Payload)
+		cg.emitExpressionFragment(pending.adt.Refinement, pending.tc)
+		unbind()
+		predicate := cg.output.String()
+		cg.output = saved
+		cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
+			pending.cName, pending.cName, base, predicate))
+	}
 }
 
 // equalityTerm is the C expression comparing two values of typ held in l
@@ -2559,23 +2594,32 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 		if cg.typeChecker == nil {
 			return
 		}
-		if ast.ViewedSpan(call) != nil {
-			// An inline projection, e.g. len(view(s)), may be the only
-			// use of []T in a program that declares only [*]T.
+		id, ok := builtinCallee(call)
+		if !ok {
+			return
+		}
+		if id.Value == "view" || id.Value == "span" {
+			// An inline projection, e.g. len(view(&owner)), may be the
+			// only use of []T or [*]T in a program that declares only
+			// the owner. Both spellings name their result type through
+			// the checker, whether the argument is a name or &owner.
 			typ, _ := cg.typeChecker.ExpressionTypeAt(call.Token)
-			if view, ok := typ.(*typechecker.ArrayType); ok {
-				element, known := checkedTypeExpression(view.ElementType)
+			if array, ok := typ.(*typechecker.ArrayType); ok {
+				element, known := checkedTypeExpression(array.ElementType)
 				if !known {
-					element, known = typechecker.ArgumentSpelling(view.ElementType)
+					element, known = typechecker.ArgumentSpelling(array.ElementType)
 				}
 				if known {
-					cg.emitViewType(cg.elementCType(element))
+					if id.Value == "view" {
+						cg.emitViewType(cg.elementCType(element))
+					} else {
+						cg.emitSpanType(cg.elementCType(element))
+					}
 				}
 			}
 			return
 		}
-		id, ok := builtinCallee(call)
-		if !ok || id.Value != "view_as" && id.Value != "span_as" {
+		if id.Value != "view_as" && id.Value != "span_as" {
 			return
 		}
 		if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
@@ -2589,6 +2633,18 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 		// A function type that is a result is named here, at file scope,
 		// before any prototype writes it (resultCType).
 		cg.resultCType(result)
+	}, func(literal *ast.ArrayLiteral) {
+		if cg.typeChecker == nil {
+			return
+		}
+		typ, ok := cg.typeChecker.ExpressionTypeAt(literal.Token)
+		if !ok {
+			return
+		}
+		typeExpr, ok := checkedTypeExpression(typ)
+		if ok {
+			emit(typeExpr)
+		}
 	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
@@ -7327,6 +7383,27 @@ func (cg *CodeGenerator) emitIfStatement(stmt *ast.IfStatement, tc *typechecker.
 
 // emitArrayLiteral emits an array literal
 func (cg *CodeGenerator) emitArrayLiteral(expr *ast.ArrayLiteral, tc *typechecker.TypeChecker) {
+	// A literal the lowering did not annotate still has the checker's
+	// type. In a refinement predicate the bare literal is a view of its
+	// own storage (docs/spec/90-backend.md section 6a), so it needs the
+	// same compound literal a body writes, not a bare initializer.
+	if expr.Type == nil {
+		if info := cg.localContainerOf(expr); info.kind == containerView || info.kind == containerSpan {
+			viewType := fmt.Sprintf("oak_view_%s", cg.elementIdent(info.element))
+			if info.kind == containerSpan {
+				viewType = fmt.Sprintf("oak_span_%s", cg.elementIdent(info.element))
+			}
+			cg.output.WriteString(fmt.Sprintf("(%s){ (%s[]){ ", viewType, info.element))
+			for i, elem := range expr.Elements {
+				if i > 0 {
+					cg.output.WriteString(", ")
+				}
+				cg.emitExpressionFragment(elem, tc)
+			}
+			cg.output.WriteString(fmt.Sprintf(" }, %d }", len(expr.Elements)))
+			return
+		}
+	}
 	// A typed literal is a C99 compound literal of the wrapper struct, so it
 	// is a value in any expression position (argument, return, assignment,
 	// record field); an untyped literal is a bare initializer.
