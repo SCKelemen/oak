@@ -322,7 +322,7 @@ Wide: protocol = {
   ignore: Ready -> Ready
   select(p: Pair): Ready -> Failed when p.first == u16(0xffff) && p.last == u16(0xfffe)
 }
-safe: theorem (s: WideState) { s == .Ready }
+safe: invariant (s: WideState) { s == .Ready }
 main: (): i32 = 0
 `
 	source := compiler.SourceText{Path: "large-action.oak", Text: src}

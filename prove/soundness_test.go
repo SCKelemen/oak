@@ -76,7 +76,7 @@ func TestInvariantRowsComeOnlyFromGeneratedObligations(t *testing.T) {
 // generator's own error for a name that is taken (appendGeneratedTheorems),
 // which is unchanged and is to be held from below the loader.
 func TestObligationNameTakenByAUserTheoremIsAnError(t *testing.T) {
-	const src = "Door: protocol = {\n  initial Shut\n  open: Shut -> Open\n  close: Open -> Shut\n}\n\nsane: theorem (s: DoorState) { true }\n\nsane__base: theorem () { true }\n\nmain: (): i32 = 0\n"
+	const src = "Door: protocol = {\n  initial Shut\n  open: Shut -> Open\n  close: Open -> Shut\n}\n\nsane: invariant (s: DoorState) { true }\n\nsane__base: theorem () { true }\n\nmain: (): i32 = 0\n"
 	rejectedByTheFrontEnd(t, compiler.New().WithSyntaxRewrite(Obligations).WithSource("theorems.oak", src), "sane__base")
 }
 

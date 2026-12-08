@@ -26,7 +26,7 @@ Valve: protocol = {
   close: Open -> Closed then { data.armed = true }
 }
 
-never_armed: theorem (s: ValveState, d: ValveData) { s != .Open || !d.armed }
+never_armed: invariant (s: ValveState, d: ValveData) { s != .Open || !d.armed }
 
 main: (): i32 = 0
 `
@@ -107,7 +107,7 @@ Choice: protocol = {
   tock: Running -> Running when data.x < u8(1)
   tock: Running -> Running
 }
-ordered: theorem (s: ChoiceState, d: ChoiceData) { true }
+ordered: invariant (s: ChoiceState, d: ChoiceData) { true }
 main: (): i32 = 0
 `
 	const want = "determinism not established: unguarded alternatives for tick/Running"

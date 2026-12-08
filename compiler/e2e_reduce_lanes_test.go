@@ -39,7 +39,8 @@ main: (): i32 = {
   // One lane is the left fold.
   one: u32 = r.lanes(view(&xs), u32(0), combine, 1, 1)
   lft: u32 = r.left(view(&xs), u32(0), combine)
-  // Floats: 2^24 + 1 rounds to 2^24; the three orders are three values.
+  // Floats: a declared law is unproved, so bounded keeps the exact tree;
+  // the lane rule, the tree, and the bounded fallback are two values.
   laned: f32 = r.lanes(view(&fs), zero, plus, 4, 1)
   treed: f32 = r.tree(view(&fs), zero, plus)
   chained: f32 = 0.0
@@ -50,7 +51,7 @@ main: (): i32 = {
   empty: [0]f32 = []
   seven: f32 = 7.0
   none: f32 = r.lanes(view(&empty), seven, plus, 8, 3)
-  got4 == four && got22 == combine(m0, m1) && one == lft && laned == 16777218.0 && treed == 16777220.0 && chained == 16777216.0 && none == 56.0 ? 42 | 1
+  got4 == four && got22 == combine(m0, m1) && one == lft && laned == 16777218.0 && treed == 16777220.0 && chained == 16777220.0 && none == 56.0 ? 42 | 1
 }
 `
 

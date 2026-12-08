@@ -11,12 +11,14 @@ import (
 	"github.com/SCKelemen/oak/scanner"
 )
 
-// Protocol invariants (docs/spec/125-verification.md §2a). A theorem whose
-// parameters are exactly a protocol's projected state and data — `(s:
-// NameState, d: NameData)`, or `(s: NameState)` for a machine without data
-// — is an invariant candidate. The prover writes the two obligations the
-// declaration determines, as ordinary theorems over the projections, and
-// checks them on the same ladder:
+// Protocol invariants (docs/spec/125-verification.md §2a). An explicit
+// `invariant` declaration whose parameter types are the protocol's
+// projected state and data — in either order — is an invariant candidate.
+// A plain `theorem` is universal, whatever its parameters are named; it
+// is never inferred to be an invariant from the spelling of its types.
+// The prover writes the two obligations the declaration determines, as
+// ordinary theorems over the projections, and checks them on the same
+// ladder:
 //
 //	inv__base: theorem () { inv(name_initial(), name_initial_data()) }
 //	inv__step: theorem (s: NameState, d: NameData, step: NameStep) {
@@ -34,40 +36,23 @@ const (
 	StepSuffix = "__step"
 )
 
-// invariantCandidates pairs each candidate theorem with its protocol.
+// invariantCandidates pairs each explicit invariant with its protocol.
+// The protocol is found by the projected parameter types, not by a suffix
+// of their spellings, and parameter order is irrelevant.
 func invariantCandidates(tree *compiler.SyntaxTree) map[string]*ast.ProtocolDeclaration {
-	protocols := map[string]*ast.ProtocolDeclaration{}
-	for _, decl := range compiler.Protocols(tree) {
-		if decl.Name != nil {
-			protocols[decl.Name.Value] = decl
-		}
-	}
+	protocols := compiler.Protocols(tree)
 	candidates := map[string]*ast.ProtocolDeclaration{}
 	for _, stmt := range tree.Root.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || !fn.Theorem || fn.Name == nil || len(fn.Parameters) == 0 || len(fn.Parameters) > 2 {
+		if !isFn || !fn.Invariant || fn.ProtocolProof != nil || fn.Name == nil {
 			continue
 		}
-		state, isIdent := fn.Parameters[0].Type.(*ast.Identifier)
-		if !isIdent || !strings.HasSuffix(state.Value, "State") {
-			continue
-		}
-		name := strings.TrimSuffix(state.Value, "State")
-		decl, isProtocol := protocols[name]
-		if !isProtocol {
-			continue
-		}
-		hasData := decl.Data != nil
-		if hasData != (len(fn.Parameters) == 2) {
-			continue
-		}
-		if hasData {
-			data, isIdent := fn.Parameters[1].Type.(*ast.Identifier)
-			if !isIdent || data.Value != name+"Data" {
-				continue
+		for _, decl := range protocols {
+			if _, ok := compiler.InvariantParameterRoles(fn, decl); ok {
+				candidates[fn.Name.Value] = decl
+				break
 			}
 		}
-		candidates[fn.Name.Value] = decl
 	}
 	return candidates
 }
@@ -98,6 +83,9 @@ func obligationSource(theorem string, decl *ast.ProtocolDeclaration) string {
 // every invariant candidate to the program, in source order of the
 // candidates, right after the last declaration.
 func ProtocolObligations(tree *compiler.SyntaxTree) error {
+	// The order an invariant's parameters are written in is not meaning:
+	// canonicalize it before generating the obligations.
+	compiler.NormalizeInvariantParameters(tree.Root, compiler.Protocols(tree))
 	candidates := invariantCandidates(tree)
 	if len(candidates) == 0 {
 		return nil

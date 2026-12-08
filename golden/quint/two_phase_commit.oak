@@ -45,7 +45,7 @@ TwoPhase: protocol = {
 
 // Quint `consistency`: no participant commits while another aborts.
 // Quint reports it holds, and that it is not inductive on its own.
-consistency: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+consistency: invariant (s: TwoPhaseState, d: TwoPhaseData) {
   ok: Bool = true
   i: u32 = 0
   while i < u32(3) {
@@ -62,7 +62,7 @@ consistency: theorem (s: TwoPhaseState, d: TwoPhaseData) {
 // Quint `agreement`: consistency with the auxiliary invariants that make it
 // inductive (stageDomain and votesSubset hold by construction here: the
 // arrays have exactly three slots).
-agreement: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+agreement: invariant (s: TwoPhaseState, d: TwoPhaseData) {
   // commitMsg, abortMsg
   ok: Bool = d.commit_sent == (s == .Committed) && d.abort_sent == (s == .Aborted)
   j: u32 = 0
@@ -93,7 +93,7 @@ agreement: theorem (s: TwoPhaseState, d: TwoPhaseData) {
 // Quint `allCommitted` as an observation: the run where every participant
 // commits exists, so its negation is refuted, and the refutation is the
 // witness (Quint's idiom of an invariant expected to fail).
-never_all_committed: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+never_all_committed: invariant (s: TwoPhaseState, d: TwoPhaseData) {
   !(d.stages[0] == u8(2) && d.stages[1] == u8(2) && d.stages[2] == u8(2))
 }
 

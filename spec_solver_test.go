@@ -175,8 +175,8 @@ func TestOakShellInvariantSuccessorData(t *testing.T) {
   initial Idle
   tick: Idle -> Done when data.value == u32(0) then { data.value = u32(1) }
 }
-bounded: theorem (s: CounterState, d: CounterData) { d.value <= u32(1) }
-unchanged: theorem (s: CounterState, d: CounterData) { d.value == u32(0) }
+bounded: invariant (s: CounterState, d: CounterData) { d.value <= u32(1) }
+unchanged: invariant (s: CounterState, d: CounterData) { d.value == u32(0) }
 `
 	file := filepath.Join(t.TempDir(), "counter.oak")
 	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {

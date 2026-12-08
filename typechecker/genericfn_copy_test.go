@@ -100,6 +100,7 @@ var specializedDeclarationFields = map[string]string{
 	"ReturnType":      "rebuilt",
 	"Body":            "rebuilt",
 	"Theorem":         "a generic theorem is refused (OAK-V0001)",
+	"Invariant":       "a generic invariant is a generic theorem, refused (OAK-V0001)",
 	"ProtocolProof":   "set by the protocol projection, on declarations it writes",
 	"ExternSymbol":    "a generic extern is refused",
 	"AsmBacked":       "set by the compilation for a declaration an asm unit backs",

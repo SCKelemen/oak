@@ -5533,6 +5533,38 @@ func (p *Parser) parseIdentLedStatement() ast.Statement {
 		return fn
 	}
 
+	// Protocol invariant: name: invariant (params) { Bool } (docs/spec/
+	// 125-verification.md section 2a). `invariant` is contextual like
+	// `theorem`: only IDENT ':' invariant '(' reads as one. It is a theorem
+	// with explicit reachable-state semantics; a plain theorem is universal
+	// whatever its parameter types are named.
+	if p.currentTokenIs(token.IDENT) && p.currentToken.Literal == "invariant" && p.peekTokenIs(token.LPAREN) {
+		kind := p.currentToken
+		p.nextToken()
+		fn := p.parseFunctionDefinitionFromName(name)
+		if fn == nil {
+			return nil
+		}
+		if fn.ReturnType != nil {
+			p.addErrorAtToken(&kind, "an invariant's result is Bool; it declares no return type")
+			return nil
+		}
+		if fn.Body == nil {
+			p.addErrorAtToken(&kind, "an invariant states a Bool expression; it has no definition-less form")
+			return nil
+		}
+		boolToken := kind
+		boolToken.TokenKind = token.IDENT
+		boolToken.Literal = "Bool"
+		fn.ReturnType = &ast.Identifier{Token: boolToken, Value: "Bool"}
+		fn.Theorem = true
+		fn.Invariant = true
+		if len(typeParams) > 0 {
+			fn.TypeParams = typeParams
+		}
+		return fn
+	}
+
 	if p.currentTokenIs(token.INTERFACE) {
 		if decl := p.parseInterfaceTypeFromName(name, typeParams); decl != nil {
 			return decl

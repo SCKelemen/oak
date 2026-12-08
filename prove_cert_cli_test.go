@@ -34,7 +34,7 @@ func TestProveCertCLIRequireCertificate(t *testing.T) {
 		"  eventually Open",
 		"}",
 		"",
-		"door_ok: theorem (s: DoorState, d: DoorData) { d.count <= u8(2) }",
+		"door_ok: invariant (s: DoorState, d: DoorData) { d.count <= u8(2) }",
 		"",
 		"main: (): i32 = 0",
 		"",

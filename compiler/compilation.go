@@ -764,6 +764,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err != nil {
 			return nil, err
 		}
+		// An explicit invariant's parameter order is not part of its
+		// meaning: put every one in the protocol's canonical (state, data)
+		// order before the prover or a tool reads it.
+		NormalizeInvariantParameters(tree.Root, Protocols(tree))
 		// Literals declarations (compiler/literals.go) project into the
 		// scanner's tables and functions over the standard library kernel.
 		if err := lowerLiterals(tree); err != nil {
@@ -848,6 +852,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// symbol of an instance into the tree.
 		comp.names.written = writtenNames(tree.Root)
 		comp.names.generated = generatedNames(tree.Root)
+		// lawGate is false while the compiler establishes the declared laws on a
+		// checked copy of the program, and true for every check whose output a
+		// backend may consume (docs/spec/10-syntax.md section 14a).
+		lawGate := false
+		var lawVerdicts map[typechecker.LawKey]typechecker.LawVerdict
 		newTypeChecker := func() *typechecker.TypeChecker {
 			tc := typechecker.NewWithPlatformSizes(object.NewEnvironment(), comp.options.IntSize, comp.options.PtrSize)
 			comp.names.observe(tc)
@@ -865,6 +874,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
 			tc.SetElisionAudit(comp.options.ElisionAudit)
+			tc.SetLawGate(lawGate, comp.options.VerifiedProfile, lawVerdicts)
 			if comp.checkerObserver != nil {
 				comp.checkerObserver(tc)
 			}
@@ -881,6 +891,13 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				tc.CheckSignatureObligations(tree.Modules.Obligations)
 				tc.CheckParameterObligations(tree.Modules.Parameters)
 			}
+		}
+		// `order bounded` is the one consumer of a declared law. Establish
+		// the laws before the check whose tree a backend reads; a program
+		// with no bounded block needs no proof pass.
+		if treeHasBoundedOrder(tree.Root) {
+			lawVerdicts = comp.verifyLawVerdicts(tree, newTypeChecker, checkTypes)
+			lawGate = true
 		}
 		// Inline a leaf only across a checked source call, after asm stitching.
 		// Keep the pre-specialization syntax so caller facts can still reach

@@ -7,5 +7,5 @@ Widths: protocol = {
     data.copy = i64(data.small)
   }
 }
-consistent: theorem (s: WidthsState, d: WidthsData) { i64(d.small) == d.copy }
+consistent: invariant (s: WidthsState, d: WidthsData) { i64(d.small) == d.copy }
 main: (): i32 = 0

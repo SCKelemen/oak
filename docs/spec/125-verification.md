@@ -101,16 +101,23 @@ each fails closed on its own subset and says so in the status.
 
 ### 2a. Protocol invariants
 
-A protocol (`112-protocols.md`) is the model. A theorem whose parameters
-are exactly its projected state and data — `(s: NameState, d: NameData)`,
-or `(s: NameState)` for a machine without data — is an **invariant
-candidate**, and `oak prove` reads it as a claim about the reachable
-states rather than about every state. Before checking, the prover adds
-the two obligations the declaration determines, as ordinary theorems over
-the projections (`prove/protocols.go`):
+A protocol (`112-protocols.md`) is the model. A **theorem is always
+universal**: its body must hold for every assignment of its parameters,
+whatever their names or order. A parameter called `s` of type
+`TurnstileState` does not turn it into a statement about reachable states,
+and neither does writing the state first or second. The reachable-state
+reading is explicit: an `invariant` declaration names the protocol through
+its projected parameter types — `(s: NameState, d: NameData)`, or
+`(s: NameState)` for a machine without data — and `oak prove` reads that
+declaration as a claim about reachable states rather than every state.
+The protocol is found by those types, never by the parameter spellings,
+and parameter order carries no meaning; the compiler canonicalizes it to
+state then data before generating obligations. Before checking, the
+prover adds the two obligations the declaration determines, as ordinary
+theorems over the projections (`prove/protocols.go`):
 
 ```oak
-paid: theorem (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
+paid: invariant (s: TurnstileState, d: TurnstileData) { s == .Locked || d.coins > u8(0) }
 
 // generated
 paid__base: theorem () { paid(turnstile_initial(), turnstile_initial_data()) }

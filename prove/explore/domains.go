@@ -381,10 +381,12 @@ func analyzeProtocolSpec(model *compiler.SemanticModel, env *object.Environment,
 		spec.WordsPerState = (spec.TotalBits + 63) / 64
 	}
 
-	// Discover invariant candidate theorems targeting this protocol.
+	// Discover explicit invariants targeting this protocol. A plain
+	// theorem is universal and is not an invariant, whatever its parameter
+	// types are named (docs/spec/125-verification.md section 2a).
 	for _, stmt := range model.Tree.Root.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || !fn.Theorem || fn.Name == nil || fn.ProtocolProof != nil {
+		if !isFn || !fn.Invariant || fn.Name == nil || fn.ProtocolProof != nil {
 			continue
 		}
 		if matchesProtocolPredicateSignature(fn, spec) {
@@ -396,27 +398,11 @@ func analyzeProtocolSpec(model *compiler.SemanticModel, env *object.Environment,
 }
 
 func matchesProtocolPredicateSignature(fn *ast.FunctionStatement, spec *protocolSpec) bool {
-	if fn == nil || len(fn.TypeParams) != 0 {
+	if fn == nil || !fn.Invariant || len(fn.TypeParams) != 0 {
 		return false
 	}
-	wantParams := 1
-	if spec.WithData {
-		wantParams = 2
-	}
-	if len(fn.Parameters) != wantParams {
-		return false
-	}
-	p0, ok := fn.Parameters[0].Type.(*ast.Identifier)
-	if !ok || p0.Value != spec.StateType {
-		return false
-	}
-	if spec.WithData {
-		p1, ok := fn.Parameters[1].Type.(*ast.Identifier)
-		if !ok || p1.Value != spec.DataType {
-			return false
-		}
-	}
-	return true
+	_, ok := compiler.InvariantParameterRoles(fn, spec.Decl)
+	return ok
 }
 
 // domainEnumerator enumerates finite domains matching prove/domains.go exactly.

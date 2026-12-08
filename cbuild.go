@@ -31,6 +31,7 @@ import (
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // asmVerdicts prints the assembler's verification verdicts
@@ -60,6 +61,7 @@ type buildReports struct {
 	stderr   io.Writer
 	verdicts func(*diagnostic.Diagnostic)
 	recorded []string
+	law      []string
 }
 
 func newBuildReports(stderr io.Writer) *buildReports {
@@ -68,6 +70,16 @@ func newBuildReports(stderr io.Writer) *buildReports {
 
 func (r *buildReports) sink(d *diagnostic.Diagnostic) {
 	r.verdicts(d)
+	// A law-dependent transformation the ordinary profile conservatively
+	// did not perform (docs/spec/10-syntax.md section 14a) is said on a
+	// successful build, like the other recorded assumptions; a strict
+	// profile's rejection of it is the build's error.
+	if d.Code == typechecker.CodeLawNotEstablished && d.Severity == diagnostic.SeverityWarning {
+		if text := d.Rendered(modules.DemangleText); !slices.Contains(r.law, text) {
+			r.law = append(r.law, text)
+		}
+		return
+	}
 	if d.Code != string(discipline.CodeTailRecursionObligation) || d.Severity != diagnostic.SeverityWarning {
 		return
 	}
@@ -81,7 +93,11 @@ func (r *buildReports) flush() {
 	for _, text := range r.recorded {
 		fmt.Fprintln(r.stderr, text)
 	}
+	for _, text := range r.law {
+		fmt.Fprintln(r.stderr, text)
+	}
 	r.recorded = nil
+	r.law = nil
 }
 
 // defaultAsmMode: asm units are encoded by the Oak assembler on AArch64

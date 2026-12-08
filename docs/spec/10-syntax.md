@@ -1473,11 +1473,11 @@ type too, and `identity` needs its element to be of that type — an
 `identity` without an element, or an element on any other law, is a
 diagnostic. `associative` with `identity(e)` is the declaration of a
 monoid; adding `commutative` makes it commutative, and `idempotent` a
-join-semilattice (`docs/notes/algebraic-semantics-2026-09.md` §3). A law
-is a **permission, not an optimization hint**: it is the only
-ground a backend or a library has to regroup or reorder applications of the
-operator (`55-parallelism.md` section 4). Without a declared law, the
-grouping a program names is the grouping computed — floating-point `+`
+join-semilattice (`docs/notes/algebraic-semantics-2026-09.md` §3). An
+established law is a **permission, not an optimization hint**: it is the
+only ground a backend or a library has to regroup or reorder applications
+of the operator (`55-parallelism.md` section 4). Without a declared law,
+the grouping a program names is the grouping computed — floating-point `+`
 declares nothing, so `reduce.tree` over floats yields the same bits on every
 target.
 
@@ -1488,12 +1488,14 @@ declared on a function written at the type.
 **The consumer.** A block declares the order once with `order tree { }`,
 `order left { }`, or `order bounded { }` for the `reduce.reduce` calls
 inside it (`55-parallelism.md` §4). Inside `order bounded` a
-`reduce.reduce(xs, zero, f)` whose `f` declares `associative` is lowered to
-`reduce.chain(xs, zero, f)` — the left fold from the first element, `zero`
-only for the empty view, no stack of partials — by
+`reduce.reduce(xs, zero, f)` whose `f` has an established `associative`
+law is lowered to `reduce.chain(xs, zero, f)` — the left fold from the
+first element, `zero` only for the empty view, no stack of partials — by
 `Oak.Reduce.tree_eq_chainFold`: under associativity the binary-counter
 tree and the chain are one value on every input. `bounded` is refused when
-`f` declares no law, and there is no unchecked order. The lowering is a
+`f` declares no law; a declared but unproved or refuted law keeps the
+exact tree with a diagnostic, or fails closed under the strict and
+verified profiles, and there is no unchecked order. The lowering is a
 rewrite of the call site in the type checker, so the C backend, the
 interpreter, and the extraction all compute the chain, and the semantic
 model lists every resolved site (`LawLowerings`: the combine, the call
@@ -1502,9 +1504,9 @@ grouping it names wherever it stands, law or no law, and so is a kernel's
 reduction (`56-kernels.md` §7): the grouping named is the grouping
 computed, and the law is consumed only where a block asks.
 
-Laws are declared, not checked by the type checker: like `effects { }` on
-an extern, the declaration is the author's claim. The tooling keeps it
-visible and discharges what it can. `oak vet` lists declared laws with
+Laws are declared by the author, but a transformation consumes only one
+the compiler has established for the exact operator semantics: a
+declaration is a claim, not a proof. `oak vet` lists declared laws with
 their elements. `oak prove` (`125-verification.md` §3) states each law as a
 theorem named `law_<function>_<law>` — `law_merge_associative`,
 `law_merge_identity_left`, `law_merge_identity_right`,
@@ -1515,20 +1517,27 @@ runs the discharge ladder on each: an operand small enough for `--cases`
 is decided exhaustively, a larger one at the bit level, a false law is
 refuted with the counterexample operands (`minus` over `u32` declared
 associative: `counterexample a=0, b=1, c=1`), and one the ladder does not
-settle stays open for Lean. A float operand's laws, and a record's with a
-float or view field, are not stated: IEEE `==` is no equality of values (a
-NaN equals nothing), and a float law is the permission to regroup that the
-paragraphs above describe; the REPL's `:lean` states them. The REPL's `:lean` states the same
-theorems over the extracted definition (`95-extraction.md`), each with the
-shape its law fixes (`identity` binds the element through the fuel monad
-before the application), so the claim can be proved rather than repeated.
-Declaring a false law makes a regrouped result differ
-from the named grouping — floating-point addition declared associative
-turns `reduce.reduce` under `order bounded` over `[2^24, 1, 1, 1]` from the
-tree's `2^24 + 2` into the chain's `2^24`
-(`compiler/e2e_laws_consumer_test.go`); the bound on that difference is
-`Oak.FloatBounds` (`55-parallelism.md` §4), and nothing else in the
-language depends on the law.
+settle stays open for Lean. The compiler runs the same bit-level decider
+on the laws a program declares before it consumes one. A float operand's
+laws, and a record's with a float or view field, are not stated: IEEE `==`
+is no equality of values (a NaN equals nothing), so a float law is
+unproved, and the REPL's `:lean` states it. The REPL's `:lean` states the
+same theorems over the extracted definition (`95-extraction.md`), each
+with the shape its law fixes (`identity` binds the element through the
+fuel monad before the application), so the claim can be proved rather than
+repeated.
+
+A refuted or unproved law never drives a rewrite. `order bounded` over a
+combine whose associative law is not established keeps the exact named
+order in an ordinary build and records an `OAK-T1602` diagnostic; the
+strict and verified profiles fail closed on that diagnostic
+(`compiler/e2e_laws_consumer_test.go`). `order bounded` over a proved law
+still lowers to `reduce.chain`. Declaring a false law therefore cannot
+change a reduction's grouping: floating-point addition declared
+associative keeps the tree's `2^24 + 2` rather than the chain's `2^24`
+over `[2^24, 1, 1, 1]` unless the law is established. The bound on the
+difference an established float permission allows is `Oak.FloatBounds`
+(`55-parallelism.md` §4).
 
 ### 14b. Processor-feature realizations
 

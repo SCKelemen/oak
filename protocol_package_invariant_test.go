@@ -47,7 +47,7 @@ func TestAnInvariantOfAPackagesProtocolStaysAnInvariant(t *testing.T) {
   fair up
   eventually Done
 }
-bounded: theorem (s: MeterState, d: MeterData) { d.n <= u8(3) }
+bounded: invariant (s: MeterState, d: MeterData) { d.n <= u8(3) }
 `
 	indented := "  " + strings.ReplaceAll(strings.TrimSuffix(protocol, "\n"), "\n", "\n  ") + "\n"
 	for _, placed := range []struct {

@@ -343,7 +343,7 @@ func outsideRows() []placedRow {
 			"}",
 		}
 	}
-	const bounded = "bounded: theorem (s: %sGateState, d: %sGateData) { d.n <= u8(3) }"
+	const bounded = "bounded: invariant (s: %sGateState, d: %sGateData) { d.n <= u8(3) }"
 	theorem := func(qualifier string) string {
 		return strings.ReplaceAll(bounded, "%s", qualifier)
 	}
@@ -415,7 +415,7 @@ func outsideRows() []placedRow {
 			"main.oak": file(m(), []string{
 				"GateState: type = struct { k: u8 }",
 				"GateData: type = struct { n: u8 }",
-				"own: theorem (s: GateState, d: GateData) { d.n == d.n }",
+				"own: invariant (s: GateState, d: GateData) { d.n == d.n }",
 			}, one),
 		}},
 		{name: "a theorem over the data alone", arguments: module(false), files: map[string]string{
@@ -592,7 +592,7 @@ func TestAFileThatDoesNotCheckSaysWhatWasNotRead(t *testing.T) {
 	write(t, dir, map[string]string{
 		"oak.mod": heldManifest,
 		"main.oak": "package main\n\n" + gateModule("") +
-			"bounded: theorem (s: m.GateState, d: m.GateData) { d.n <= u8(3) }\n" +
+			"bounded: invariant (s: m.GateState, d: m.GateData) { d.n <= u8(3) }\n" +
 			"main: (): i32 = missing\n",
 	})
 	t.Chdir(dir)
@@ -660,8 +660,8 @@ func TestTwoInvariantsOfOneNameAreRefusedByName(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
 		"oak.mod": heldManifest,
-		"main.oak": "package main\n\n" + gateModule("  bounded: theorem (s: GateState, d: GateData) { d.n <= u8(3) }\n") +
-			"bounded: theorem (s: m.GateState, d: m.GateData) { d.n <= u8(4) }\n" +
+		"main.oak": "package main\n\n" + gateModule("  bounded: invariant (s: GateState, d: GateData) { d.n <= u8(3) }\n") +
+			"bounded: invariant (s: m.GateState, d: m.GateData) { d.n <= u8(4) }\n" +
 			"main: (): i32 = m.run()\n",
 	})
 	t.Chdir(dir)
@@ -704,13 +704,13 @@ func TestATheoremOutsideTheSubsetIsSaidInTheModule(t *testing.T) {
 		name, source, target, protocol, comment string
 	}{
 		{"one file", "package main\n\nGate: protocol = {\n  data { n: u8 }\n  init { n: u8(0) }\n  initial Run\n  up: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }\n}\n" +
-			"limit: (): u8 = u8(3)\nbounded: theorem (s: GateState, d: GateData) { d.n <= limit() }\nmain: (): i32 = 42\n",
+			"limit: (): u8 = u8(3)\nbounded: invariant (s: GateState, d: GateData) { d.n <= limit() }\nmain: (): i32 = 42\n",
 			"main.oak", "Gate", "\\* theorem bounded is outside the invariant subset (calls other than width conversions and count/all/any/none do not translate); `oak prove` decides it alone.\n"},
 		{"the enclosing package", "package main\n\n" + gateModule("") +
-			"limit: (): u8 = u8(3)\nbounded: theorem (s: m.GateState, d: m.GateData) { d.n <= limit() }\nmain: (): i32 = m.run()\n",
+			"limit: (): u8 = u8(3)\nbounded: invariant (s: m.GateState, d: m.GateData) { d.n <= limit() }\nmain: (): i32 = m.run()\n",
 			"main.oak", "m.Gate", "\\* theorem bounded is outside the invariant subset (calls other than width conversions and count/all/any/none do not translate); `oak prove` decides it alone.\n"},
 		{"a module beside it", "package main\n\n" + gateModule("") +
-			"module u {\n  import(\"example.com/held/m\")\n  limit: u8 = u8(3)\n  bounded: theorem (s: m.GateState, d: m.GateData) { d.n <= limit }\n  pub run_u: (): i32 = 42\n}\n" +
+			"module u {\n  import(\"example.com/held/m\")\n  limit: u8 = u8(3)\n  bounded: invariant (s: m.GateState, d: m.GateData) { d.n <= limit }\n  pub run_u: (): i32 = 42\n}\n" +
 			"main: (): i32 = (m.run() + u.run_u()) / 2\n",
 			"main.oak", "m.Gate", "\\* theorem bounded is outside the invariant subset (identifier example.com/held/u.limit is not the payload or a data field); `oak prove` decides it alone.\n"},
 	} {
@@ -759,7 +759,7 @@ func TestATheoremOverASealedImportIsNoInvariant(t *testing.T) {
 	write(t, dir, map[string]string{
 		"oak.mod": heldManifest,
 		"main.oak": "package main\n\n" + gateModule("") +
-			"module u {\n  h: { GateState: type, GateData: type } = import(\"example.com/held/m\")\n  bounded: theorem (s: h.GateState, d: h.GateData) { true }\n  pub run_u: (): i32 = 42\n}\n" +
+			"module u {\n  h: { GateState: type, GateData: type } = import(\"example.com/held/m\")\n  bounded: invariant (s: h.GateState, d: h.GateData) { true }\n  pub run_u: (): i32 = 42\n}\n" +
 			"main: (): i32 = (m.run() + u.run_u()) / 2\n",
 	})
 	t.Chdir(dir)

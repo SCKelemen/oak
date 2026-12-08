@@ -6,5 +6,5 @@ Cycle: protocol = {
   advance: Run -> Run when data.n == u8(2) then { data.n = u8(0) }
   advance: Run -> Run when data.n == u8(1) then { data.n = u8(3) }
 }
-bounded: theorem (s: CycleState, d: CycleData) { d.n <= u8(2) }
+bounded: invariant (s: CycleState, d: CycleData) { d.n <= u8(2) }
 main: (): i32 = 0

@@ -388,7 +388,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 	// widens those domains while TypeOK remains the source-width statement.
 	fmt.Fprintf(&b, "TLCTypeOK ==\n    %s\n\n", strings.Join(tlcTypeTerms, "\n    /\\ "))
 	for _, theorem := range theorems {
-		body, err := tlaInvariant(theorem, env)
+		body, err := tlaInvariant(theorem, decl, env)
 		if err != nil {
 			fmt.Fprintf(&b, "\\* theorem %s is outside the invariant subset (%v); `oak prove` decides it alone.\n\n", theorem.Name.Value, err)
 			continue
@@ -572,7 +572,7 @@ func ProtocolTLCConfigDeclared(decl *ast.ProtocolDeclaration, decls ProtocolDecl
 	b.WriteString("SPECIFICATION Spec\nINVARIANT TLCTypeOK\n")
 	env := &tlaEnv{lengths: map[string]int64{}, records: records, refinements: decls.Refinements}
 	for _, theorem := range theorems {
-		if _, err := tlaInvariant(theorem, env); err == nil {
+		if _, err := tlaInvariant(theorem, decl, env); err == nil {
 			fmt.Fprintf(&b, "INVARIANT Invariant_%s\n", theorem.Name.Value)
 		}
 	}

@@ -23,7 +23,7 @@ Repl: protocol = {
   replicate(who: u8): Normal -> Normal when u32(who) < u32(2) && data.replicas[u32(who)].len < data.leader.len then { data.replicas[u32(who)].log[u32(data.replicas[u32(who)].len)] = data.leader.log[u32(data.replicas[u32(who)].len)]; data.replicas[u32(who)].len = data.replicas[u32(who)].len + u8(1) }
 }
 
-agree: theorem (s: ReplState, d: ReplData) {
+agree: invariant (s: ReplState, d: ReplData) {
   ok: Bool = u32(d.replicas[u32(0)].len) <= u32(d.leader.len) && u32(d.replicas[u32(1)].len) <= u32(d.leader.len)
   i: u32 = 0
   while i < u32(2) {

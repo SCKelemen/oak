@@ -77,12 +77,12 @@ RingDemon: protocol = {
 }
 
 // Quint `tokenInv`: some node always holds a token once the ring runs.
-token_exists: theorem (s: RingState, d: RingData) {
+token_exists: invariant (s: RingState, d: RingData) {
   s != .Running || d.x[0] == d.x[2] || d.x[1] != d.x[0] || d.x[2] != d.x[1]
 }
 
 // The values stay in 0..K-1.
-values_in_range: theorem (s: RingState, d: RingData) {
+values_in_range: invariant (s: RingState, d: RingData) {
   d.x[0] < u8(3) && d.x[1] < u8(3) && d.x[2] < u8(3)
 }
 

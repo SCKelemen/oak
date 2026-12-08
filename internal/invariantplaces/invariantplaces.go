@@ -108,7 +108,7 @@ func Rows(broken bool) []Row {
 		return indent + strings.Join(lines, "\n"+indent) + "\n"
 	}
 	theorem := func(indent, qualifier string) string {
-		return fmt.Sprintf("%s%s: theorem (s: %sGateState, d: %sGateData) { d.n <= u8(3) }\n", indent, Theorem, qualifier, qualifier)
+		return fmt.Sprintf("%s%s: invariant (s: %sGateState, d: %sGateData) { d.n <= u8(3) }\n", indent, Theorem, qualifier, qualifier)
 	}
 	const imported = `import("` + module + `/m")`
 	nested := func(inside string) string {

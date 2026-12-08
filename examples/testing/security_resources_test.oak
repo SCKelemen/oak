@@ -76,11 +76,11 @@ RatchetKey: protocol = {
   }
 }
 
-ratchet_key_live_iff_message_state: theorem (s: RatchetKeyState, d: RatchetKeyData) {
+ratchet_key_live_iff_message_state: invariant (s: RatchetKeyState, d: RatchetKeyData) {
   (s == .MessageReady) == d.message_live
 }
 
-ratchet_key_destroyed_has_no_message: theorem (s: RatchetKeyState, d: RatchetKeyData) {
+ratchet_key_destroyed_has_no_message: invariant (s: RatchetKeyState, d: RatchetKeyData) {
   !(s == .Destroyed) || !d.message_live
 }
 
@@ -146,11 +146,11 @@ Authorization: protocol = {
   }
 }
 
-authorization_requires_bound_auth: theorem (s: AuthorizationState, d: AuthorizationData) {
+authorization_requires_bound_auth: invariant (s: AuthorizationState, d: AuthorizationData) {
   !(s == .Authorized) || (d.authenticated && d.bound && d.authorized)
 }
 
-authorization_locked_has_no_live_evidence: theorem (s: AuthorizationState, d: AuthorizationData) {
+authorization_locked_has_no_live_evidence: invariant (s: AuthorizationState, d: AuthorizationData) {
   !(s == .Locked) || !d.authorized
 }
 

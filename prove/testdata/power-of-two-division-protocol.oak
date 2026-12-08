@@ -8,7 +8,7 @@ Split: protocol = {
     data.original = k
   }
 }
-consistent: theorem (s: SplitState, d: SplitData) {
+consistent: invariant (s: SplitState, d: SplitData) {
   d.rem < u8(8) && d.quot * u8(8) + d.rem == d.original
 }
 main: (): i32 = 0

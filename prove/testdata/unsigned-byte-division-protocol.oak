@@ -6,5 +6,5 @@ Divider: protocol = {
     data.q = u8(255) / k
   }
 }
-bounded: theorem (s: DividerState, d: DividerData) { d.q < u8(64) }
+bounded: invariant (s: DividerState, d: DividerData) { d.q < u8(64) }
 main: (): i32 = 0

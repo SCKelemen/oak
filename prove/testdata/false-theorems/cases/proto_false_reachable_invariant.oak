@@ -8,5 +8,5 @@ Step: protocol = {
   initial Run
   inc: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
 }
-too_tight: theorem (s: StepState, d: StepData) { d.n < u8(2) }
+too_tight: invariant (s: StepState, d: StepData) { d.n < u8(2) }
 main: (): i32 = 0

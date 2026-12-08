@@ -41,7 +41,7 @@ module m {
   }
 }
 
-bounded: theorem (s: m.StepState, d: m.StepData) { d.n <= u8(3) }
+bounded: invariant (s: m.StepState, d: m.StepData) { d.n <= u8(3) }
 
 held: (s: m.VirtualIrqState): i32 = s ? | .Idle => 1 | .Pending => 19
 

@@ -492,16 +492,19 @@ own, so regenerating never overwrites hand-written properties. The
 generated header names the source it came from. Conformance (§4a)
 compares the machine and skips `Spec` and `Liveness`.
 
-**Invariant theorems reach TLC.** A theorem whose parameters are the
-projected state and data (`125-verification.md` §2a) is stated in the
-module as `Invariant_<name>` and listed in the configuration as an
-`INVARIANT` when its body is in the **invariant subset**: a Bool
-expression over the state (`s == .Locked` is `state = "Locked"`), data
-paths, literals, conversions, arithmetic and comparisons — the guard
-subset — or the accumulator form of bounded loops,
+**Invariants reach TLC.** An explicit `invariant` declaration whose
+parameter types are the protocol's projected state and data
+(`125-verification.md` §2a) — in either order, found by those types and
+not by parameter names — is stated in the module as `Invariant_<name>`
+and listed in the configuration as an `INVARIANT` when its body is in the
+**invariant subset**: a Bool expression over the state (`s == .Locked` is
+`state = "Locked"`), data paths, literals, conversions, arithmetic and
+comparisons — the guard subset — or the accumulator form of bounded loops.
+A plain `theorem` is universal and never reaches the module as an
+invariant, whatever its parameters are named,
 
 ```oak
-agree: theorem (s: ReplState, d: ReplData) {
+agree: invariant (s: ReplState, d: ReplData) {
   ok: Bool = u32(d.replicas[u32(0)].len) <= u32(d.leader.len)
   i: u32 = 0
   while i < u32(2) {

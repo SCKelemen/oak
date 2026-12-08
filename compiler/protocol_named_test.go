@@ -243,7 +243,7 @@ Gate: protocol = {
   initial Idle
   set(to: u8): Idle -> Idle then { data.level = u16(to) }
 }
-level_stays_high: theorem (s: GateState, d: GateData) { d.level > u16(5) }
+level_stays_high: invariant (s: GateState, d: GateData) { d.level > u16(5) }
 main: (): i32 = 42
 `
 	const record = `u8: type = u16 where value > 5

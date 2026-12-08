@@ -83,7 +83,7 @@ main: (): i32 = 0
   press: Idle -> Idle then { data.on = true }
 }
 
-dark: theorem (s: LampState, d: LampData) { !d.on }
+dark: invariant (s: LampState, d: LampData) { !d.on }
 
 main: (): i32 = 0
 `,
