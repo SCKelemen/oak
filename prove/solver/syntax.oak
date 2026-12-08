@@ -49,6 +49,8 @@ RAW_TYPE_SLICE: u32 = 3
 
 RAW_HEADER: u32 = 16
 RAW_FLAG_UNUSABLE: u32 = 1
+// Explicit reachable-state authority, separate from the theorem bit (2).
+RAW_FLAG_INVARIANT: u32 = 16
 
 // Capacities of the serializer's tables.
 SR_FUNCS: u32 = 256
