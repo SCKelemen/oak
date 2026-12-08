@@ -360,6 +360,9 @@ func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Targe
 		}
 	}
 	// JSON gives unambiguous field boundaries and sorts source-map keys.
+	// The solver is compiled by the same driver as a build, so the
+	// environment that changes that compiler's output is part of its key
+	// (toolchain.EnvironmentIdentity, including OAK_CC_ENV's names).
 	inputs, err := json.Marshal(struct {
 		Version                          string
 		Compiler, CCompiler, Target, Asm string
@@ -367,8 +370,9 @@ func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Targe
 		Flags                            []string
 		Native                           bool
 		Settings                         map[string]string
+		Environment                      string
 		Sources                          map[string]string
-	}{"oak-solver-cache-v3", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, settings, sources})
+	}{"oak-solver-cache-v4", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, settings, toolchain.EnvironmentIdentity(drv.Kind, os.Environ()), sources})
 	if err != nil {
 		return "", err
 	}

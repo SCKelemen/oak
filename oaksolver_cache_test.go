@@ -54,6 +54,45 @@ func TestOakSolverCacheBuildSettings(t *testing.T) {
 	}
 }
 
+// The solver is compiled by the C driver, so the environment that changes
+// that compiler's output is part of its cache key, as it is for an
+// ordinary build (toolchain.EnvironmentIdentity, including OAK_CC_ENV).
+func TestOakSolverCacheKeyHoldsCompilerEnvironment(t *testing.T) {
+	key := func() string {
+		t.Helper()
+		value, err := oakSolverCacheKey("oak", "cc", target.Host(), toolchain.Driver{Kind: "clang"}, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	t.Setenv("OAK_CC_ENV", "")
+	t.Setenv("SDKROOT", "")
+	empty := key()
+	t.Setenv("SDKROOT", "/sdk")
+	set := key()
+	if empty == set {
+		t.Fatal("SDKROOT did not change the solver cache key")
+	}
+	t.Setenv("SDKROOT", "")
+	if key() != empty {
+		t.Fatal("restoring SDKROOT did not restore the solver cache key")
+	}
+
+	t.Setenv("OAK_CC_ENV", "STANDIN_MODE")
+	t.Setenv("STANDIN_MODE", "fast")
+	fast := key()
+	t.Setenv("STANDIN_MODE", "slow")
+	if fast == key() {
+		t.Fatal("a variable OAK_CC_ENV names did not change the solver cache key")
+	}
+	slow := key()
+	t.Setenv("UNRELATED", "value")
+	if key() != slow {
+		t.Fatal("an unrelated environment variable changed the solver cache key")
+	}
+}
+
 func TestOakSolverCacheIntegrity(t *testing.T) {
 	for _, fault := range []string{"unchanged", "modified", "truncated", "missing", "symlink", "not-executable", "missing-manifest", "malformed-manifest", "wrong-key", "path-digest", "unknown-field", "trailing-data"} {
 		t.Run(fault, func(t *testing.T) {

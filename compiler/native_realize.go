@@ -68,6 +68,7 @@ type realizationSearch struct {
 	symbols      map[string]bool
 	declarations string
 	cacheDir     string
+	cacheFresh   bool
 	lane         nativegen.Lane
 	verified     *int
 	fromCache    *int
@@ -216,7 +217,11 @@ func (s *realizationSearch) verify(lowered *asm.Function, against *ast.FunctionS
 	if s.cacheDir != "" {
 		key = verdictCacheKey(lowered, against, current, s.declarations)
 	}
-	verdict, cached := cachedVerdict(s.cacheDir, key, current)
+	verdict := asm.Verdict{}
+	cached := false
+	if !s.cacheFresh {
+		verdict, cached = cachedVerdict(s.cacheDir, key, current)
+	}
 	if cached {
 		*s.fromCache++
 	} else {

@@ -97,9 +97,9 @@ type Options struct {
 	// verified asm function and realized like an asm unit; the rest keep
 	// the C backend (docs/spec/94-assembler.md §9).
 	NativeBodies bool
-	// VerifyFresh verifies every native body anew, bypassing the verdict
-	// cache (compiler/verdict_cache.go): the full check, for a release or
-	// a doubt about the cache.
+	// VerifyFresh verifies every native body anew, ignoring the verdict
+	// cache and replacing its entries (compiler/verdict_cache.go): the
+	// full check, for a release or a doubt about the cache.
 	VerifyFresh bool
 	// ElisionAudit keeps every element check the checker proved
 	// unnecessary, in every backend (typechecker.SetElisionAudit;
@@ -552,7 +552,7 @@ func (comp Compilation) WithEntryReachable() Compilation {
 }
 
 // WithVerifyFresh returns a compilation that verifies every native body
-// anew, ignoring the verdict cache.
+// anew, ignoring the cached verdicts and replacing them.
 func (comp Compilation) WithVerifyFresh() Compilation {
 	comp.options.VerifyFresh = true
 	return comp

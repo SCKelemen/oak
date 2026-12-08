@@ -10528,7 +10528,9 @@ edited function and the functions that reach it, no other; a changed
 compiler (the SHA-256 of its executable's contents)
 invalidates everything. The build reports `N of M verdicts from the
 verdict cache`; `oak build --verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
-it for the full check. `TestVerdictCache` pins the cold build, the warm
+it for the full check, and `--verify-fresh` clears it first and publishes
+the verdicts it reaches, so a later ordinary build does not take an entry
+the fresh run replaced. `TestVerdictCache` pins the cold build, the warm
 build with identical verdicts, the callee change that re-verifies the
 callee, its caller, and `main` but not an unrelated body, and the
 bypass. On the prover a warm rebuild takes 30 seconds where the cold

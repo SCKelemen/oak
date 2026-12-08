@@ -95,11 +95,19 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// the lane's candidate search, shared by every body.
 	//
 	// Verified-profile builds (--verified) always verify every body fresh and
-	// never admit an executable on the strength of an unsigned .verdict file
-	// on disk (docs/notes/v1-roadmap-2026-11.md B7, cli-dx 2).
+	// never read or write the verdict cache: they must not admit an
+	// executable on the strength of an unsigned .verdict file on disk
+	// (docs/notes/v1-roadmap-2026-11.md B7, cli-dx 2). --verify-fresh also
+	// verifies every body anew: it clears the cached verdicts first and
+	// publishes the verdicts it reaches, so a later ordinary build does
+	// not take an entry the fresh run replaced.
 	cacheDir := verdictCacheDir()
-	if comp.options.VerifyFresh || comp.options.VerifiedProfile {
+	cacheFresh := false
+	if comp.options.VerifiedProfile {
 		cacheDir = ""
+	} else if comp.options.VerifyFresh {
+		cacheFresh = true
+		clearVerdictCache(cacheDir)
 	}
 	report := &opt.Report{}
 	search, searchErr := nativeSearch(comp.options.Target.AsmArch(), report)
@@ -155,7 +163,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// adds to it. The search's own verdicts are tallied apart from the
 	// bodies'.
 	searched, searchedFromCache := 0, 0
-	realizer := &realizationSearch{functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, symbols: symbols, declarations: declarations, cacheDir: cacheDir, lane: baseLane, verified: &searched, fromCache: &searchedFromCache}
+	realizer := &realizationSearch{functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, symbols: symbols, declarations: declarations, cacheDir: cacheDir, cacheFresh: cacheFresh, lane: baseLane, verified: &searched, fromCache: &searchedFromCache}
 	realizations, written := realizer.realize(func(fn *ast.FunctionStatement) bool {
 		return fn.Body != nil && !fn.AsmBacked && len(fn.Dispatch) == 0 && (live == nil || live[fn.Name.Value]) && (selected == nil || selected(fn.Name.Value))
 	})
@@ -308,6 +316,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			symbols:       symbols,
 			declarations:  declarations,
 			cacheDir:      cacheDir,
+			cacheFresh:    cacheFresh,
 			verdicts:      map[*asm.Function]asm.Verdict{},
 		}
 		// The driver of the body as written with its calls kept (see
@@ -341,6 +350,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 				symbols:       symbols,
 				declarations:  declarations,
 				cacheDir:      cacheDir,
+				cacheFresh:    cacheFresh,
 				verdicts:      map[*asm.Function]asm.Verdict{},
 			}
 		}
