@@ -226,6 +226,8 @@ Raw: type = struct {
   theorem: u32,
   protos_at: u32,
   nprotos: u32,
+  refmarks_at: u32,
+  nstrings: u32,
   globals: u32,
   nglobals: u32
 }
@@ -249,6 +251,10 @@ raw_layout: (rx: []u32): Raw {
   // The protocols section follows the lists (tree.oak px_write_table).
   protos_at: u32 = lists_at + rx[u32(4)]
   nprotos: u32 = rx[u32(12)]
+  // The refinement marks (tree.oak scan_refinement_names): one word per
+  // interned name, at its id, after the protocols.
+  refmarks_at: u32 = protos_at + nprotos * u32(20)
+  nstrings: u32 = rx[u32(0)]
   // The top-level statements past the functions, types and protocols, the
   // global declarations among them: a list (tree.oak PS_GLOBALS).
   globals: u32 = rx[u32(13)]
@@ -271,6 +277,8 @@ raw_layout: (rx: []u32): Raw {
     theorem: theorem_fn,
     protos_at: protos_at,
     nprotos: nprotos,
+    refmarks_at: refmarks_at,
+    nstrings: nstrings,
     globals: globals,
     nglobals: nglobals
   }
@@ -307,6 +315,15 @@ rs_segment: (rx: []u32, raw: Raw, id: u32, begin: u32, n: u32): Name16 {
 }
 
 rs_name: (rx: []u32, raw: Raw, id: u32): Name16 = rs_segment(rx, raw, id, u32(0), rs_len(rx, raw, id))
+
+// raw_refinement_name reports whether the interned name is one the file
+// declares as a refinement (tree.oak scan_refinement_names). A call of
+// such a name is the refinement's construction, which this solver does
+// not lower, not the primitive conversion it may be spelled like
+// (docs/spec/20-types.md section 11.0c).
+raw_refinement_name: (rx: []u32, raw: Raw, name: u32): Bool {
+  name < raw.nstrings && rx[raw.refmarks_at + name] != u32(0)
+}
 
 is_name: (nm: Name16, lo: u64, hi: u64, n: u32): Bool = nm.n == n && nm.lo == lo && nm.hi == hi
 
@@ -1631,7 +1648,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
             } | {
               nargs != u32(1) ? { sr_fail(s, w, u32(113)) } | {
                 cv: Conv = conversion_target(rx, raw, name)
-                !cv.ok ? { sr_fail(s, w, u32(114)) } | {
+                (raw_refinement_name(rx, raw, name) || !cv.ok) ? { sr_fail(s, w, u32(114)) } | {
                   w[at + u32(5)] = cv.width
                   w[at + u32(6)] = cv.signed
                   w[at + u32(7)] = cv.is_float

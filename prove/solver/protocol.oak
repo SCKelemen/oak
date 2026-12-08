@@ -696,7 +696,11 @@ guard_evaluable: (p: Par, w: [*]u32, node: u32, payload: u32): Bool {
     } | {
     kind == RAW_CALL ? {
       callee: u32 = a
-      ok = c == u32(1) && pn_kind(p, w, callee) == RAW_IDENT && is_constructor_name(str_name(p, w, pn_a(p, w, callee)))
+      // A name the file declares as a refinement is a construction, not
+      // the primitive conversion it is spelled like (docs/spec/20-types.md
+      // section 11.0c): the construction may trap, so the guard is not
+      // evaluable here and the lowering falls back to the branch tree.
+      ok = c == u32(1) && pn_kind(p, w, callee) == RAW_IDENT && is_constructor_name(str_name(p, w, pn_a(p, w, callee))) && !is_refinement_name(p, w, pn_a(p, w, callee))
       stack[sp] = w[p.lists_at + b]
       sp = sp + u32(1)
     } | { ok = false } } } } }

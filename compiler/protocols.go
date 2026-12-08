@@ -2170,7 +2170,7 @@ func (m *protocolMachine) lowering() *ast.ProtocolLowering {
 				continue
 			}
 			if line.Guard != nil {
-				holds, evaluable := evalPayloadGuard(line.Guard, payloadName(step), payload, widths[i])
+				holds, evaluable := evalPayloadGuard(line.Guard, payloadName(step), payload, widths[i], m.refinements)
 				if !evaluable {
 					return 0, false, false
 				}
@@ -2245,7 +2245,7 @@ func (m *protocolMachine) lowering() *ast.ProtocolLowering {
 					if line.Guard == nil {
 						continue
 					}
-					holds, evaluable := evalPayloadGuard(line.Guard, step.payload.Name.Value, value, widths[i])
+					holds, evaluable := evalPayloadGuard(line.Guard, step.payload.Name.Value, value, widths[i], m.refinements)
 					if !evaluable {
 						return nil
 					}
@@ -2307,9 +2307,13 @@ func loweringKind(l *ast.ProtocolLowering, kind string) *ast.ProtocolLowering {
 // Arithmetic is unsigned modulo 2^64 with the result masked to the payload
 // width (`width` is the payload type's mask: 0xFF for u8, 0xFFFF for u16),
 // matching the total machine arithmetic of 20-types.md; division by zero
-// is not evaluable (it would trap at run time). Anything else is reported
-// not evaluable and the lowering falls back to the branch tree.
-func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width uint64) (bool, bool) {
+// is not evaluable (it would trap at run time). A call of a name the
+// program declares as a refinement is a construction, not a width
+// conversion (docs/spec/20-types.md section 11.0c): it is not evaluable
+// here either, since the construction may trap, and the lowering falls
+// back to the branch tree, whose code constructs it as the program does.
+// Anything else is reported not evaluable the same way.
+func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width uint64, refinements map[string]*ast.ADTType) (bool, bool) {
 	var num func(e ast.Expression) (uint64, bool)
 	var boolean func(e ast.Expression) (bool, bool)
 	num = func(e ast.Expression) (uint64, bool) {
@@ -2324,6 +2328,9 @@ func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width 
 		case *ast.InvocationExpression:
 			name, isIdent := x.Function.(*ast.Identifier)
 			if !isIdent || len(x.Arguments) != 1 {
+				return 0, false
+			}
+			if _, isRefinement := refinements[name.Value]; isRefinement {
 				return 0, false
 			}
 			switch name.Value {
