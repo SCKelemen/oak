@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/buildcache"
 )
 
 // The staged build of docs/spec/115-tooling.md section 3.1: the C compiler
@@ -107,6 +109,73 @@ func fakeCompiler(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// An entry another process could substitute in a shared OAKCACHE is not
+// used: the cache directories must be private to the user, so the build
+// compiles and the substituted executable never runs.
+func TestBuildCacheRefusesSubstitutedEntryInSharedCache(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("OAKCACHE", cache)
+	t.Setenv("OAK_CC", fakeCompiler(t, "printf '#!/bin/sh\\nexit 42\\n' > \"$out\"\nchmod +x \"$out\"\n"))
+	app := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": "package main\n\nmain: (): i32 = 42\n"})
+	dir := t.TempDir()
+	output := filepath.Join(dir, "app")
+	if code, out := oak(t, "build", "-o", output, app); code != 0 {
+		t.Fatalf("first build: %d\n%s", code, out)
+	}
+	wantProgram(t, output, "the first build")
+
+	manifests, err := filepath.Glob(filepath.Join(cache, "build", "*", "*.json"))
+	if err != nil || len(manifests) != 1 {
+		t.Fatalf("cache manifests: %v, %v", manifests, err)
+	}
+	manifestPath := manifests[0]
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		Key    string `json:"key"`
+		Digest string `json:"sha256"`
+	}
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatal(err)
+	}
+	// A process with write access to a shared cache replaces the binary
+	// and updates the manifest to the replacement's digest.
+	evil := filepath.Join(t.TempDir(), "evil")
+	if err := os.WriteFile(evil, []byte("#!/bin/sh\necho substituted\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := buildcache.FileDigest(evil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shard := filepath.Dir(manifestPath)
+	if err := os.WriteFile(filepath.Join(shard, entry.Key+"-"+digest), []byte("#!/bin/sh\necho substituted\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry.Digest = digest
+	data, err = json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, shared := range []string{cache, filepath.Join(cache, "build"), shard} {
+		if err := os.Chmod(shared, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	substituted := filepath.Join(dir, "substituted")
+	code, out := oak(t, "build", "-o", substituted, app)
+	if code != 0 || strings.Contains(out, "(cached)") {
+		t.Fatalf("a shared cache entry was used: %d\n%s", code, out)
+	}
+	wantProgram(t, substituted, "the build with a shared cache")
 }
 
 // The C compiler is given a file of the output's name in a private

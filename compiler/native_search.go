@@ -57,8 +57,11 @@ type nativeDriver struct {
 	// fingerprint hashes every position-keyed one in the program — taken
 	// per candidate it was a twentieth of a native build.
 	tcFingerprint string
-	// cacheDir is the verdict cache, "" to verify afresh.
-	cacheDir string
+	// cacheDir is the verdict cache, "" to verify afresh. cacheFresh is
+	// --verify-fresh: every body is verified anew, and the verdict it
+	// reaches replaces the cached one, rather than being read.
+	cacheDir   string
+	cacheFresh bool
 	// Per-driver caches owned exclusively by this function's search.
 	described      map[*asm.Function]string
 	baseReached    []string
@@ -200,7 +203,11 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 			key = d.verdictKey(compilerDigest, fn)
 		}
 	}
-	verdict, cached := cachedVerdict(d.cacheDir, key, d.functions)
+	verdict := asm.Verdict{}
+	cached := false
+	if !d.cacheFresh {
+		verdict, cached = cachedVerdict(d.cacheDir, key, d.functions)
+	}
 	if !cached {
 		if timing {
 			fmt.Fprintf(os.Stderr, "verifying: %s (%s)\n", d.source.Name.Value, c.Name())

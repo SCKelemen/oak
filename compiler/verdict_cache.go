@@ -883,6 +883,26 @@ func cachedVerdict(dir, key string, functions map[string]*ast.FunctionStatement)
 	}, true
 }
 
+// clearVerdictCache removes the cached verdicts in dir, which a fresh
+// verification has been asked to replace. It touches only .verdict files
+// in the private directory verdictCacheDir returned. A file that cannot
+// be removed is left for the ordinary cache's checks, which refuse a
+// directory or file the current user may not have written.
+func clearVerdictCache(dir string) {
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".verdict") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
 // storeVerdict writes a verdict under the key (a temporary file renamed
 // into place, so a concurrent build never reads a partial one).
 func storeVerdict(dir, key string, verdict asm.Verdict) {

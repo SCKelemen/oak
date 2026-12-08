@@ -9,7 +9,14 @@
 // Entries live under $OAKCACHE (default: the user cache directory, `oak/`).
 // Digest-verified artifacts are published before an atomic manifest update;
 // invalid or legacy entries are misses. OAKCACHE=off disables the cache.
-// Storage is assumed not to change between Lookup and the caller's use.
+//
+// The cache holds executables that a later build runs, so its directories
+// and files are private to the current user: a directory or file that
+// another user owns or that its group or others may write is not read, and
+// nothing is written below a directory that fails. An OAKCACHE path that
+// is not private is therefore refused, not shared: the build compiles.
+// Within a private directory, storage is assumed not to change between
+// Lookup and the caller's use.
 package buildcache
 
 import (
@@ -19,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -77,16 +85,78 @@ func validDigest(value string) bool {
 	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == value
 }
 
+// entryDirs returns the cache root, the build directory, and the shard
+// directory that holds a key's manifest and content-named binary.
+func entryDirs(key string) (root, build, shard string, err error) {
+	if !validDigest(key) {
+		return "", "", "", errors.New("malformed cache key")
+	}
+	root, err = Dir()
+	if err != nil {
+		return "", "", "", err
+	}
+	build = filepath.Join(root, "build")
+	return root, build, filepath.Join(build, key[:2]), nil
+}
+
 // entryPath is the base path for a key's manifest and content-named binary.
 func entryPath(key string) (string, error) {
-	if !validDigest(key) {
-		return "", errors.New("malformed cache key")
-	}
-	dir, err := Dir()
+	_, _, shard, err := entryDirs(key)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "build", key[:2], key), nil
+	return filepath.Join(shard, key), nil
+}
+
+// privateBuildEntry returns the base path of a key's entry when the cache
+// root, the build directory, and the key's shard are directories that only
+// the current user may write. It creates nothing.
+func privateBuildEntry(key string) (string, error) {
+	root, build, shard, err := entryDirs(key)
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range []string{root, build, shard} {
+		if err := CheckPrivateDir(dir); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(shard, key), nil
+}
+
+// createBuildEntry is privateBuildEntry for a writer: it creates the cache
+// root, the build directory, and the shard with mode 0700 when missing, and
+// checks each before anything is written below it. An existing directory
+// keeps its mode and must pass CheckPrivateDir.
+func createBuildEntry(key string) (string, error) {
+	root, build, shard, err := entryDirs(key)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	if err := CheckPrivateDir(root); err != nil {
+		return "", err
+	}
+	for _, dir := range []string{build, shard} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+		if err := CheckPrivateDir(dir); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(shard, key), nil
+}
+
+// noteBuildCacheRefusal says once that a shared or foreign cache directory
+// was not used. The cache is a development accelerator; a build compiles.
+func noteBuildCacheRefusal(err error) {
+	var untrusted *UntrustedError
+	if errors.As(err, &untrusted) {
+		Notice("build cache", untrusted.Path, err, "the build is compiled")
+	}
 }
 
 type manifest struct {
@@ -135,19 +205,20 @@ func FileDigest(path string) (string, error) {
 
 // Lookup returns only an executable whose digest matches the key's manifest.
 // Content names avoid mixed binary/manifest pairs during concurrent Store calls.
-// An entry that is not a regular, non-empty file is removed, whatever its
-// digest, so the program is compiled again (docs/spec/115-tooling.md
-// section 3.1).
+// The cache's directories, manifest, and executable must be private to the
+// current user (privateBuildEntry, ReadPrivateFile, CheckPrivateFile): an
+// entry that a process without write authority to the cache may have
+// replaced is not returned. An entry whose executable is not a regular,
+// non-empty file is removed, whatever its digest, so the program is
+// compiled again (docs/spec/115-tooling.md section 3.1).
 func Lookup(key string) (string, bool) {
-	path, err := entryPath(key)
+	path, err := privateBuildEntry(key)
 	if err != nil {
+		noteBuildCacheRefusal(err)
 		return "", false
 	}
-	info, err := os.Lstat(path + ".json")
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	data, err := os.ReadFile(path + ".json")
+	manifestPath := path + ".json"
+	data, err := ReadPrivateFile(manifestPath)
 	if err != nil {
 		return "", false
 	}
@@ -158,12 +229,15 @@ func Lookup(key string) (string, bool) {
 	binary := path + "-" + entry.Digest
 	if err := CheckArtifact(binary); errors.Is(err, ErrNotRegular) || errors.Is(err, ErrEmpty) {
 		// os.Remove does not follow a symbolic link.
-		os.Remove(path + ".json")
+		os.Remove(manifestPath)
 		os.Remove(binary)
 		return "", false
 	}
-	info, err = os.Lstat(binary)
+	info, err := os.Lstat(binary)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", false
+	}
+	if err := CheckPrivateFile(binary); err != nil {
 		return "", false
 	}
 	digest, err := FileDigest(binary)
@@ -178,12 +252,14 @@ func Lookup(key string) (string, bool) {
 // partially copied binary. Old content objects are retained until Clean.
 // The source is a regular, non-empty file, or nothing is stored
 // (ErrNotRegular, ErrEmpty): a build's staging file, never a device.
+//
+// Store writes only below directories private to the current user
+// (createBuildEntry): a shared or foreign OAKCACHE is refused and nothing
+// is written there.
 func Store(key, source string) error {
-	path, err := entryPath(key)
+	path, err := createBuildEntry(key)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		noteBuildCacheRefusal(err)
 		return err
 	}
 	// Recorded as scratch where it is made: a command that a signal ends
@@ -196,6 +272,11 @@ func Store(key, source string) error {
 	defer removeWork()
 	staging := filepath.Join(work, "binary")
 	if err := Copy(source, staging); err != nil {
+		return err
+	}
+	// The cached executable is the current user's alone, whatever mode
+	// the compiler gave the staged file.
+	if err := os.Chmod(staging, 0o700); err != nil {
 		return err
 	}
 	digest, err := FileDigest(staging)
