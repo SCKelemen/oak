@@ -82,7 +82,7 @@ func InvariantTheorems(program *ast.Program, decl *ast.ProtocolDeclaration) []*a
 // diagnostic spells it, by the package's path, and not by the name the
 // program gives it (docs/spec/15-diagnostics.md section 4).
 func tlaInvariant(fn *ast.FunctionStatement, base *tlaEnv) (string, error) {
-	env := base.with("", false)
+	env := base.with("", false).collecting()
 	env.stateVar = fn.Parameters[0].Name.Value
 	env.dataRoot = "\x00none"
 	if len(fn.Parameters) == 2 {
@@ -96,6 +96,12 @@ func tlaInvariant(fn *ast.FunctionStatement, base *tlaEnv) (string, error) {
 	text, err := tlaInvariantBlock(statements, env)
 	if err != nil {
 		return "", errors.New(modules.DemangleText(err.Error()))
+	}
+	if conditions := env.takeDefined(); len(conditions) > 0 {
+		// The module has no trap: the invariant is claimed where its
+		// constructions are defined. A step that would make one trap is
+		// refused by the action's own definedness condition.
+		text = fmt.Sprintf("(%s) => (%s)", strings.Join(conditions, " /\\ "), text)
 	}
 	return text, nil
 }
@@ -148,7 +154,7 @@ func tlaInvariantBlock(statements []ast.Statement, env *tlaEnv) (string, error) 
 				terms = append(terms, init)
 				continue
 			}
-			if isCounterDeclaration(s) {
+			if isCounterDeclaration(s, env) {
 				env.boundVars[s.Name.Value] = true
 				continue
 			}
@@ -184,14 +190,14 @@ func tlaInvariantBlock(statements []ast.Statement, env *tlaEnv) (string, error) 
 }
 
 // isCounterDeclaration recognizes `i: u32 = 0` (or `u32(0)`).
-func isCounterDeclaration(s *ast.VariableDeclaration) bool {
+func isCounterDeclaration(s *ast.VariableDeclaration, env *tlaEnv) bool {
 	typeName, isIdent := s.Type.(*ast.Identifier)
 	if !isIdent || !conversionNames[typeName.Value] || s.Value == nil {
 		return false
 	}
 	value := s.Value
 	if call, isCall := value.(*ast.InvocationExpression); isCall && len(call.Arguments) == 1 {
-		if fn, ok := call.Function.(*ast.Identifier); ok && conversionNames[fn.Value] {
+		if protocolConversion(call, env.refinements) {
 			value = call.Arguments[0]
 		}
 	}
@@ -222,7 +228,7 @@ func tlaInvariantLoop(loop *ast.WhileStatement, accumulator string, env *tlaEnv)
 	// A literal bound is the domain; every other bound guards the body.
 	domainIndex := 0
 	for i, bound := range bounds {
-		if _, isLit := stripConversions(bound).(*ast.IntegerLiteral); isLit {
+		if _, isLit := stripConversions(bound, env).(*ast.IntegerLiteral); isLit {
 			domainIndex = i
 			break
 		}
@@ -235,8 +241,8 @@ func tlaInvariantLoop(loop *ast.WhileStatement, accumulator string, env *tlaEnv)
 			return "", err
 		}
 		if i == domainIndex {
-			if _, isLit := stripConversions(bound).(*ast.IntegerLiteral); isLit {
-				domain = fmt.Sprintf("0..%d", stripConversions(bound).(*ast.IntegerLiteral).Value-1)
+			if _, isLit := stripConversions(bound, env).(*ast.IntegerLiteral); isLit {
+				domain = fmt.Sprintf("0..%d", stripConversions(bound, env).(*ast.IntegerLiteral).Value-1)
 			} else {
 				domain = fmt.Sprintf("0..(%s - 1)", text)
 			}
@@ -249,7 +255,7 @@ func tlaInvariantLoop(loop *ast.WhileStatement, accumulator string, env *tlaEnv)
 	for _, stmt := range loop.Body.Statements {
 		switch s := stmt.(type) {
 		case *ast.VariableDeclaration:
-			if !isCounterDeclaration(s) {
+			if !isCounterDeclaration(s, env) {
 				return "", fmt.Errorf("the declaration of %s inside a loop is not a counter from 0", s.Name.Value)
 			}
 			env.boundVars[s.Name.Value] = true
@@ -261,7 +267,7 @@ func tlaInvariantLoop(loop *ast.WhileStatement, accumulator string, env *tlaEnv)
 			body = append(body, term)
 		case *ast.AssignmentStatement:
 			if s.Name.Value == counter {
-				if !isIncrement(s.Value, counter) {
+				if !isIncrement(s.Value, counter, env) {
 					return "", fmt.Errorf("the counter %s is not incremented by one", counter)
 				}
 				incremented = true
@@ -308,15 +314,16 @@ func splitConjunction(expr ast.Expression) []ast.Expression {
 	return []ast.Expression{expr}
 }
 
-// stripConversions removes width conversions around an expression.
-func stripConversions(expr ast.Expression) ast.Expression {
+// stripConversions removes width conversions around an expression. A call
+// the checker binds to a refinement is a checked construction, not a
+// conversion, and is left alone.
+func stripConversions(expr ast.Expression, env *tlaEnv) ast.Expression {
 	for {
 		call, isCall := expr.(*ast.InvocationExpression)
 		if !isCall || len(call.Arguments) != 1 {
 			return expr
 		}
-		fn, ok := call.Function.(*ast.Identifier)
-		if !ok || !conversionNames[fn.Value] {
+		if !protocolConversion(call, env.refinements) {
 			return expr
 		}
 		expr = call.Arguments[0]
@@ -324,12 +331,12 @@ func stripConversions(expr ast.Expression) ast.Expression {
 }
 
 // isIncrement recognizes `i + 1` (or `i + u32(1)`).
-func isIncrement(expr ast.Expression, counter string) bool {
+func isIncrement(expr ast.Expression, counter string, env *tlaEnv) bool {
 	infix, isInfix := expr.(*ast.InfixExpression)
 	if !isInfix || infix.Operator != "+" {
 		return false
 	}
 	left, isIdent := infix.Left.(*ast.Identifier)
-	lit, isLit := stripConversions(infix.Right).(*ast.IntegerLiteral)
+	lit, isLit := stripConversions(infix.Right, env).(*ast.IntegerLiteral)
 	return isIdent && left.Value == counter && isLit && lit.Value == 1
 }

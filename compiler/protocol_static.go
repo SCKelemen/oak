@@ -175,10 +175,14 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 				for i := len(applicable) - 1; i >= 0; i-- {
 					line := applicable[i]
 					arm := s.block(append(moved(line), s.expr(s.variant("To"+line.To.Value, next())))...)
-					effective := m.lineGuard(s, line)
+					effective, bindings := m.lineGuardWithBindings(s, line)
 					if effective == nil {
 						result = arm
 						continue
+					}
+					for _, bound := range bindings {
+						m.rewriteQuantifiers(bound, prefix, s)
+						head = append(head, renameIdentifier(bound, "data", local).(ast.Statement))
 					}
 					guard := &ast.ExpressionStatement{Expression: effective}
 					m.rewriteQuantifiers(guard, prefix, s)

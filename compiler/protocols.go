@@ -116,6 +116,83 @@ func predicateKey(form, field, binder string, pred ast.Expression) string {
 
 var quantifierForms = map[string]bool{"count": true, "all": true, "any": true, "none": true}
 
+// protocolCalleeName is the name a call is written under: a bare identifier,
+// or the member of a qualified name. The module pass normally rewrites a
+// qualified member to its internal name before a protocol is read, so a
+// package refinement and a root refinement are told apart here by the name
+// the checker looks up, not by its spelling (docs/spec/20-types.md section
+// 11.0c).
+func protocolCalleeName(call *ast.InvocationExpression) string {
+	if call == nil {
+		return ""
+	}
+	switch fn := call.Function.(type) {
+	case *ast.Identifier:
+		return fn.Value
+	case *ast.IndexExpression:
+		if fn.Dot {
+			member, isIdent := fn.Index.(*ast.Identifier)
+			if isIdent {
+				return member.Value
+			}
+		}
+	}
+	return ""
+}
+
+// protocolRefinement is the refinement declaration the checker binds call
+// to, when it binds one. A call the compiler wrote as a builtin's is not the
+// program's to answer for: the checker asks refinement construction only of
+// a call the program wrote (typechecker/checkInvocationExpression).
+func protocolRefinement(call *ast.InvocationExpression, refinements map[string]*ast.ADTType) (*ast.ADTType, bool) {
+	if call == nil || call.Written == ast.CallIntrinsic {
+		return nil, false
+	}
+	decl, ok := refinements[protocolCalleeName(call)]
+	return decl, ok
+}
+
+// protocolConversion reports whether the checker binds call to a width
+// conversion. A refinement of the same name takes the call first; a call the
+// compiler wrote as the builtin's keeps the conversion beside any
+// declaration, as the checker holds it.
+func protocolConversion(call *ast.InvocationExpression, refinements map[string]*ast.ADTType) bool {
+	if call == nil {
+		return false
+	}
+	name := protocolCalleeName(call)
+	if !conversionNames[name] {
+		return false
+	}
+	if call.Written == ast.CallIntrinsic {
+		return true
+	}
+	_, refined := refinements[name]
+	return !refined
+}
+
+// bindProtocolCalls records on a protocol declaration's expressions what the
+// checker will make of the calls that protocol readers would otherwise read
+// by spelling: a refinement's construction and a width conversion. The
+// checker never types the kept declaration (it types the projection's
+// copies), so without this record every reader of the declaration — the
+// lowering, the model-checker module, the prover, the interpreter of a
+// theorem — would resolve `u16(x)` by the callee's spelling.
+func bindProtocolCalls(node ast.Node, refinements map[string]*ast.ADTType) {
+	rewriteExpressions(node, func(e ast.Expression) ast.Expression {
+		call, isCall := e.(*ast.InvocationExpression)
+		if !isCall {
+			return nil
+		}
+		if _, refined := protocolRefinement(call, refinements); refined {
+			call.CheckedBinding = ast.CallRefinement
+		} else if protocolConversion(call, refinements) {
+			call.CheckedBinding = ast.CallIntrinsic
+		}
+		return nil
+	})
+}
+
 // RecordDeclarations collects a program's plain (non-generic) record
 // declarations by name: the element types array-of-records protocol data
 // may use.
@@ -356,7 +433,7 @@ func (m *protocolMachine) checkQuantifiers(node ast.Node, where string, report f
 				ok = false
 				return nil
 			}
-			if reason := predicateShape(pred, binder); reason != "" {
+			if reason := predicateShape(pred, binder, m.refinements); reason != "" {
 				report(CodeProtocolShape, e, "%s: %s over data.%s: the predicate %s", where, form, field, reason)
 				ok = false
 				return nil
@@ -484,7 +561,7 @@ func (m *protocolMachine) predicateOrdinal() int {
 // element and data, applies operators and width conversions, and nothing
 // else — no payload, no step, no nested quantifier — so it is one fold
 // over the array in both gates. It returns the reason it does not fit.
-func predicateShape(pred ast.Expression, binder string) string {
+func predicateShape(pred ast.Expression, binder string, refinements map[string]*ast.ADTType) string {
 	reason := ""
 	var walk func(e ast.Expression, callee bool)
 	walk = func(e ast.Expression, callee bool) {
@@ -494,7 +571,8 @@ func predicateShape(pred ast.Expression, binder string) string {
 		switch n := e.(type) {
 		case *ast.Identifier:
 			if callee {
-				if !conversionNames[n.Value] {
+				_, refined := refinements[n.Value]
+				if !conversionNames[n.Value] && !refined {
 					reason = fmt.Sprintf("calls %s; only width conversions apply inside it", n.Value)
 				}
 				return
@@ -709,6 +787,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 	if m.refinements == nil {
 		m.refinements = map[string]*ast.ADTType{}
 	}
+	bindProtocolCalls(decl, m.refinements)
 	seen := map[string]bool{}
 	stateNodes := map[string]*ast.Identifier{}
 	addState := func(id *ast.Identifier) {
@@ -846,7 +925,7 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 			ok = false
 		}
 		for _, use := range m.dataIndexes(t.Guard, t.Effects) {
-			if value, isLiteral := literalIndex(use.index); isLiteral && value >= use.length {
+			if value, isLiteral := m.literalIndex(use.index); isLiteral && value >= use.length {
 				report(CodeProtocolShape, use.index, "transition %s: index %d is out of range for a field of %d elements", t.Name.Value, value, use.length)
 				ok = false
 			}
@@ -1049,14 +1128,16 @@ func (m *protocolMachine) dataPathType(e ast.Expression) ast.Expression {
 }
 
 // literalIndex reads a constant index: an integer literal, possibly under
-// a conversion (`u32(1)`).
-func literalIndex(e ast.Expression) (int64, bool) {
+// a conversion (`u32(1)`). A call the checker binds to a refinement is not a
+// conversion: it is a checked construction, and it may trap, so it is no
+// constant index (docs/spec/20-types.md section 11.0c).
+func (m *protocolMachine) literalIndex(e ast.Expression) (int64, bool) {
 	switch n := e.(type) {
 	case *ast.IntegerLiteral:
 		return n.Value, true
 	case *ast.InvocationExpression:
-		if fn, isIdent := n.Function.(*ast.Identifier); isIdent && conversionNames[fn.Value] && len(n.Arguments) == 1 {
-			return literalIndex(n.Arguments[0])
+		if len(n.Arguments) == 1 && protocolConversion(n, m.refinements) {
+			return m.literalIndex(n.Arguments[0])
 		}
 	}
 	return 0, false
@@ -1073,21 +1154,395 @@ func literalIndex(e ast.Expression) (int64, bool) {
 // before the paths that use them, so evaluating a bound never indexes out
 // of range itself; a bound the guard also spells is stated twice rather
 // than trusted to be evaluated first. nil when the line has neither.
+//
+// An effect's index is bounded where the effect evaluates it. A local of
+// the effect is read as its value; an index an arm of the effect binds is
+// bounded in that arm, so the bound reads the arm's storage and not a
+// global of the same spelling (library request D102). The condition of an
+// effect is evaluated after the guard, so a guard that keeps an index from
+// trapping keeps its bound too.
 func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.Expression {
 	var terms []ast.Expression
-	for _, use := range m.dataIndexes(line.Guard, line.Effects) {
-		if _, isLiteral := literalIndex(use.index); isLiteral {
+	seen := map[string]bool{}
+	add := func(e ast.Expression) {
+		if e == nil {
+			return
+		}
+		key := e.String()
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		terms = append(terms, e)
+	}
+	for _, use := range m.dataIndexes(line.Guard) {
+		if _, isLiteral := m.literalIndex(use.index); isLiteral {
 			continue
 		}
-		terms = append(terms, s.lt(cloneExpression(use.index), s.u32(use.length)))
+		add(s.lt(cloneExpression(use.index), s.u32(use.length)))
 	}
 	if line.Guard != nil {
-		terms = append(terms, cloneExpression(line.Guard))
+		add(cloneExpression(line.Guard))
+	}
+	if line.Effects != nil {
+		env := &effectScope{locals: map[string]ast.Expression{}}
+		add(m.effectCondition(s, line.Effects, env, nil))
 	}
 	if len(terms) == 0 {
 		return nil
 	}
 	return s.and(terms...)
+}
+
+// lineGuardWithBindings is lineGuard with every match it holds bound to a
+// Bool local first. The C backend has no operand position for a match on
+// a sum type, and an effect's arm condition is one; the bindings are
+// statements of the function the guard stands in.
+func (m *protocolMachine) lineGuardWithBindings(s *synth, line *ast.ProtocolTransition) (ast.Expression, []ast.Statement) {
+	guard := m.lineGuard(s, line)
+	if guard == nil {
+		return nil, nil
+	}
+	bindings, rewritten := hoistMatches(s, guard)
+	return rewritten, bindings
+}
+
+// hoistMatches moves every match of a Bool expression into a Bool local,
+// recursively through operators, calls and indexes. A match inside an arm
+// is bound in that arm, where its binders are in scope.
+func hoistMatches(s *synth, e ast.Expression) ([]ast.Statement, ast.Expression) {
+	switch n := e.(type) {
+	case *ast.MatchExpression:
+		cloned := &ast.MatchExpression{BaseNode: n.BaseNode, Token: n.Token, Scrutinee: n.Scrutinee, Try: n.Try}
+		for _, arm := range n.Arms {
+			if arm == nil {
+				continue
+			}
+			bindings, body := hoistMatches(s, arm.Body)
+			if len(bindings) > 0 {
+				statements := append([]ast.Statement{}, bindings...)
+				body = s.block(append(statements, s.expr(body))...)
+			}
+			cloned.Arms = append(cloned.Arms, &ast.MatchArm{Token: arm.Token, Pattern: clonePattern(arm.Pattern), Body: body})
+		}
+		tok := s.tok(0, "oak_match")
+		name := fmt.Sprintf("oak_match_%d", tok.Column)
+		return []ast.Statement{s.decl(name, s.id("Bool"), cloned)}, s.id(name)
+	case *ast.InfixExpression:
+		leftBindings, left := hoistMatches(s, n.Left)
+		rightBindings, right := hoistMatches(s, n.Right)
+		copied := *n
+		copied.Left, copied.Right = left, right
+		return append(leftBindings, rightBindings...), &copied
+	case *ast.PrefixExpression:
+		bindings, operand := hoistMatches(s, n.Right)
+		copied := *n
+		copied.Right = operand
+		return bindings, &copied
+	case *ast.InvocationExpression:
+		copied := *n
+		var bindings []ast.Statement
+		args := make([]ast.Expression, len(n.Arguments))
+		for i, arg := range n.Arguments {
+			more, rewritten := hoistMatches(s, arg)
+			bindings = append(bindings, more...)
+			args[i] = rewritten
+		}
+		copied.Arguments = args
+		return bindings, &copied
+	case *ast.IndexExpression:
+		copied := *n
+		copied.Left = n.Left
+		leftBindings, left := hoistMatches(s, n.Left)
+		copied.Left = left
+		if !n.Dot {
+			indexBindings, index := hoistMatches(s, n.Index)
+			copied.Index = index
+			return append(leftBindings, indexBindings...), &copied
+		}
+		return leftBindings, &copied
+	}
+	return nil, e
+}
+
+// effectScope is what an effect's statements have bound where an index is
+// read: its locals with their values, substituted to expressions over the
+// record, the payload and the globals. Names an arm of a match binds are
+// not locals: the bound of an index that reads one is written inside that
+// arm, where the name means the arm's storage.
+type effectScope struct {
+	locals map[string]ast.Expression
+}
+
+func (s *effectScope) clone() *effectScope {
+	out := &effectScope{locals: map[string]ast.Expression{}}
+	for name, value := range s.locals {
+		out.locals[name] = value
+	}
+	return out
+}
+
+// conjoin is s.and of the non-nil terms, nil when there are none.
+func conjoin(s *synth, terms ...ast.Expression) ast.Expression {
+	kept := make([]ast.Expression, 0, len(terms))
+	for _, term := range terms {
+		if term != nil {
+			kept = append(kept, term)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return s.and(kept...)
+}
+
+// guardPath is `path -> condition`, or condition when there is no path.
+func guardPath(s *synth, path, condition ast.Expression) ast.Expression {
+	if condition == nil {
+		return nil
+	}
+	if path == nil {
+		return condition
+	}
+	// A match is a statement-position value for the backends. As the arm of
+	// a conditional it stays one; as an operand of || it would not be.
+	if _, isMatch := condition.(*ast.MatchExpression); isMatch {
+		return s.cond(path, condition, s.boolean(true))
+	}
+	return s.or(s.not(path), condition)
+}
+
+// substituteEffectLocals rewrites the local names of an effect to their
+// values. Field labels and the member of a qualified name are labels, not
+// reads of a local.
+func substituteEffectLocals(e ast.Expression, locals map[string]ast.Expression) ast.Expression {
+	if e == nil || len(locals) == 0 {
+		return e
+	}
+	switch n := e.(type) {
+	case *ast.Identifier:
+		if value, bound := locals[n.Value]; bound {
+			return cloneExpression(value)
+		}
+		return n
+	case *ast.IndexExpression:
+		copied := *n
+		copied.Left = substituteEffectLocals(n.Left, locals)
+		if !n.Dot {
+			copied.Index = substituteEffectLocals(n.Index, locals)
+		}
+		return &copied
+	case *ast.InvocationExpression:
+		copied := *n
+		copied.Function = substituteEffectLocals(n.Function, locals)
+		args := make([]ast.Expression, len(n.Arguments))
+		for i, arg := range n.Arguments {
+			args[i] = substituteEffectLocals(arg, locals)
+		}
+		copied.Arguments = args
+		return &copied
+	case *ast.InfixExpression:
+		copied := *n
+		copied.Left = substituteEffectLocals(n.Left, locals)
+		copied.Right = substituteEffectLocals(n.Right, locals)
+		return &copied
+	case *ast.PrefixExpression:
+		copied := *n
+		copied.Right = substituteEffectLocals(n.Right, locals)
+		return &copied
+	case *ast.MatchExpression:
+		copied := *n
+		copied.Scrutinee = substituteEffectLocals(n.Scrutinee, locals)
+		return &copied
+	}
+	return e
+}
+
+// patternBinders lists the names a pattern binds.
+func patternBinders(pattern ast.Pattern) []string {
+	switch p := pattern.(type) {
+	case *ast.BindingPattern:
+		if p.Name != nil {
+			return []string{p.Name.Value}
+		}
+	case *ast.VariantPattern:
+		return patternBinders(p.Payload)
+	}
+	return nil
+}
+
+func clonePattern(pattern ast.Pattern) ast.Pattern {
+	if pattern == nil {
+		return nil
+	}
+	cloned, _ := cloneSyntax(reflect.ValueOf(pattern)).Interface().(ast.Pattern)
+	return cloned
+}
+
+// effectCondition is the condition under which every index the effect
+// reads is in range, as an expression over the record, the payload and the
+// globals. path is the condition under which the statements run in the
+// scope they stand in; an index an arm binds is bounded inside a copy of
+// that arm's match, so the name it reads is the arm's.
+func (m *protocolMachine) effectCondition(s *synth, node ast.Node, env *effectScope, path ast.Expression) ast.Expression {
+	if node == nil {
+		return nil
+	}
+	switch n := node.(type) {
+	case *ast.BlockStatement:
+		var terms []ast.Expression
+		for _, stmt := range n.Statements {
+			terms = append(terms, m.effectCondition(s, stmt, env, path))
+		}
+		return conjoin(s, terms...)
+	case *ast.BlockExpression:
+		return m.effectCondition(s, n.Block, env, path)
+	case *ast.ExpressionStatement:
+		return m.effectExpressionCondition(s, n.Expression, env, path)
+	case *ast.VariableDeclaration:
+		var terms []ast.Expression
+		if n.Value != nil {
+			terms = append(terms, m.effectExpressionCondition(s, n.Value, env, path))
+			if n.Name != nil {
+				env.locals[n.Name.Value] = substituteEffectLocals(n.Value, env.locals)
+			}
+		} else if n.Name != nil {
+			env.locals[n.Name.Value] = s.intLit(0)
+		}
+		return conjoin(s, terms...)
+	case *ast.AssignmentStatement:
+		terms := m.effectExpressionCondition(s, n.Value, env, path)
+		if n.Name != nil {
+			if _, local := env.locals[n.Name.Value]; local {
+				env.locals[n.Name.Value] = substituteEffectLocals(n.Value, env.locals)
+			}
+		}
+		return terms
+	case *ast.IndexAssignmentStatement:
+		return conjoin(s,
+			m.effectExpressionCondition(s, n.Target, env, path),
+			m.effectExpressionCondition(s, n.Value, env, path))
+	case *ast.ReturnStatement:
+		return m.effectExpressionCondition(s, n.Value, env, path)
+	case *ast.IfStatement:
+		terms := []ast.Expression{m.effectExpressionCondition(s, n.Condition, env, path)}
+		condition := substituteEffectLocals(cloneExpression(n.Condition), env.locals)
+		thenEnv := env.clone()
+		thenPath := conjoin(s, path, condition)
+		terms = append(terms, m.effectCondition(s, n.Consequence, thenEnv, thenPath))
+		elseEnv := env.clone()
+		elsePath := conjoin(s, path, s.not(cloneExpression(condition)))
+		terms = append(terms, m.effectCondition(s, n.Alternative, elseEnv, elsePath))
+		return conjoin(s, terms...)
+	case *ast.WhileStatement:
+		terms := []ast.Expression{m.effectExpressionCondition(s, n.Condition, env, path)}
+		condition := substituteEffectLocals(cloneExpression(n.Condition), env.locals)
+		bodyEnv := env.clone()
+		terms = append(terms, m.effectCondition(s, n.Body, bodyEnv, conjoin(s, path, condition)))
+		return conjoin(s, terms...)
+	}
+	return nil
+}
+
+// effectExpressionCondition is effectCondition for one expression.
+func (m *protocolMachine) effectExpressionCondition(s *synth, e ast.Expression, env *effectScope, path ast.Expression) ast.Expression {
+	if e == nil {
+		return nil
+	}
+	switch n := e.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral, *ast.Boolean, *ast.VariantExpression:
+		return nil
+	case *ast.IndexExpression:
+		terms := m.effectExpressionCondition(s, n.Left, env, path)
+		if !n.Dot {
+			terms = conjoin(s, terms, m.effectExpressionCondition(s, n.Index, env, path))
+		}
+		length, _, isArray := arrayShape(m.dataPathType(n.Left))
+		if !isArray || n.Dot {
+			return terms
+		}
+		index := substituteEffectLocals(cloneExpression(n.Index), env.locals)
+		if _, literal := m.literalIndex(index); literal {
+			return terms
+		}
+		return conjoin(s, terms, guardPath(s, path, s.lt(index, s.u32(length))))
+	case *ast.InvocationExpression:
+		var terms []ast.Expression
+		for _, arg := range n.Arguments {
+			terms = append(terms, m.effectExpressionCondition(s, arg, env, path))
+		}
+		return conjoin(s, terms...)
+	case *ast.InfixExpression:
+		return conjoin(s,
+			m.effectExpressionCondition(s, n.Left, env, path),
+			m.effectExpressionCondition(s, n.Right, env, path))
+	case *ast.PrefixExpression:
+		return m.effectExpressionCondition(s, n.Right, env, path)
+	case *ast.MatchExpression:
+		return m.effectMatchCondition(s, n, env, path)
+	case *ast.BlockExpression:
+		return m.effectCondition(s, n.Block, env, path)
+	case *ast.QuantifierExpression:
+		inner := env.clone()
+		binders := make([]*ast.FunctionParameter, 0, len(n.Binders))
+		for _, binder := range n.Binders {
+			if binder == nil {
+				continue
+			}
+			copied := *binder
+			binders = append(binders, &copied)
+			if binder.Name != nil {
+				delete(inner.locals, binder.Name.Value)
+			}
+		}
+		if n.Body == nil {
+			return nil
+		}
+		body := m.effectCondition(s, n.Body.Block, inner, nil)
+		if body == nil {
+			return nil
+		}
+		block := &ast.BlockStatement{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: body}}}
+		quantified := &ast.QuantifierExpression{BaseNode: n.BaseNode, Token: n.Token, Universal: true, Binders: binders, Body: &ast.BlockExpression{BaseNode: n.Body.BaseNode, Token: n.Body.Token, Block: block}}
+		return guardPath(s, path, quantified)
+	case *ast.RecordLiteral:
+		var terms []ast.Expression
+		for _, field := range n.FieldOrder {
+			terms = append(terms, m.effectExpressionCondition(s, field.Value, env, path))
+		}
+		return conjoin(s, terms...)
+	case *ast.ArrayLiteral:
+		var terms []ast.Expression
+		for _, element := range n.Elements {
+			terms = append(terms, m.effectExpressionCondition(s, element, env, path))
+		}
+		return conjoin(s, terms...)
+	}
+	return nil
+}
+
+// effectMatchCondition is the condition of an index under a match: a copy
+// of the match whose arm bodies are the conditions of their arms. An arm
+// binds its names there, so a bound reads the arm's storage.
+func (m *protocolMachine) effectMatchCondition(s *synth, match *ast.MatchExpression, env *effectScope, path ast.Expression) ast.Expression {
+	terms := m.effectExpressionCondition(s, match.Scrutinee, env, path)
+	scrutinee := substituteEffectLocals(cloneExpression(match.Scrutinee), env.locals)
+	cloned := &ast.MatchExpression{BaseNode: match.BaseNode, Token: match.Token, Scrutinee: scrutinee, Try: match.Try}
+	for _, arm := range match.Arms {
+		if arm == nil {
+			continue
+		}
+		armEnv := env.clone()
+		for _, name := range patternBinders(arm.Pattern) {
+			delete(armEnv.locals, name)
+		}
+		body := m.effectCondition(s, arm.Body, armEnv, nil)
+		if body == nil {
+			body = s.boolean(true)
+		}
+		cloned.Arms = append(cloned.Arms, &ast.MatchArm{Token: arm.Token, Pattern: clonePattern(arm.Pattern), Body: body})
+	}
+	return conjoin(s, terms, guardPath(s, path, cloned))
 }
 
 // fieldTypeName is the spelling of a field's type when it is a plain name.
@@ -1628,7 +2083,11 @@ func (m *protocolMachine) project() []ast.Statement {
 			fromName := fmt.Sprintf("oak_from_%d_%d", si, k)
 			body = append(body, s.decl(fromName, s.id("Bool"), isState(line.From.Value)))
 			var term ast.Expression = s.id(fromName)
-			if guard := m.lineGuard(s, line); guard != nil {
+			if guard, bindings := m.lineGuardWithBindings(s, line); guard != nil {
+				for _, bound := range bindings {
+					m.rewriteQuantifiers(bound, prefix, s)
+					body = append(body, bound)
+				}
 				holder := &ast.ExpressionStatement{Expression: guard}
 				m.rewriteQuantifiers(holder, prefix, s)
 				term = s.and(term, holder.Expression)
@@ -1656,7 +2115,11 @@ func (m *protocolMachine) project() []ast.Statement {
 			fromName := fmt.Sprintf("oak_from_%d_%d", si, k)
 			body = append(body, s.decl(fromName, s.id("Bool"), isState(line.From.Value)))
 			condition := s.and(s.not(s.id("oak_done")), s.id(fromName))
-			if effective := m.lineGuard(s, line); effective != nil {
+			if effective, bindings := m.lineGuardWithBindings(s, line); effective != nil {
+				for _, bound := range bindings {
+					m.rewriteQuantifiers(bound, prefix, s)
+					body = append(body, renameIdentifier(bound, "data", local).(ast.Statement))
+				}
 				guard := &ast.ExpressionStatement{Expression: effective}
 				m.rewriteQuantifiers(guard, prefix, s)
 				condition = s.and(condition, renameIdentifier(guard.Expression, "data", local).(ast.Expression))
@@ -2170,7 +2633,7 @@ func (m *protocolMachine) lowering() *ast.ProtocolLowering {
 				continue
 			}
 			if line.Guard != nil {
-				holds, evaluable := evalPayloadGuard(line.Guard, payloadName(step), payload, widths[i])
+				holds, evaluable := evalPayloadGuard(line.Guard, payloadName(step), payload, widths[i], m.refinements)
 				if !evaluable {
 					return 0, false, false
 				}
@@ -2245,7 +2708,7 @@ func (m *protocolMachine) lowering() *ast.ProtocolLowering {
 					if line.Guard == nil {
 						continue
 					}
-					holds, evaluable := evalPayloadGuard(line.Guard, step.payload.Name.Value, value, widths[i])
+					holds, evaluable := evalPayloadGuard(line.Guard, step.payload.Name.Value, value, widths[i], m.refinements)
 					if !evaluable {
 						return nil
 					}
@@ -2309,7 +2772,7 @@ func loweringKind(l *ast.ProtocolLowering, kind string) *ast.ProtocolLowering {
 // matching the total machine arithmetic of 20-types.md; division by zero
 // is not evaluable (it would trap at run time). Anything else is reported
 // not evaluable and the lowering falls back to the branch tree.
-func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width uint64) (bool, bool) {
+func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width uint64, refinements map[string]*ast.ADTType) (bool, bool) {
 	var num func(e ast.Expression) (uint64, bool)
 	var boolean func(e ast.Expression) (bool, bool)
 	num = func(e ast.Expression) (uint64, bool) {
@@ -2322,27 +2785,32 @@ func evalPayloadGuard(guard ast.Expression, payload string, value uint64, width 
 		case *ast.IntegerLiteral:
 			return uint64(x.Value), true
 		case *ast.InvocationExpression:
-			name, isIdent := x.Function.(*ast.Identifier)
-			if !isIdent || len(x.Arguments) != 1 {
+			if len(x.Arguments) != 1 {
 				return 0, false
 			}
-			switch name.Value {
-			case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
-				v, ok := num(x.Arguments[0])
-				if !ok {
-					return 0, false
-				}
-				switch name.Value {
-				case "u8", "i8":
-					return v & 0xFF, true
-				case "u16", "i16":
-					return v & 0xFFFF, true
-				case "u32", "i32":
-					return v & 0xFFFFFFFF, true
-				}
-				return v, true
+			// A call the checker binds to a refinement is a checked construction:
+			// it can trap, and its predicate is not a width mask. Leave the guard to
+			// the branch-tree projection, which runs the construction as written.
+			if _, refined := protocolRefinement(x, refinements); refined {
+				return 0, false
 			}
-			return 0, false
+			if !protocolConversion(x, refinements) {
+				return 0, false
+			}
+			name := protocolCalleeName(x)
+			v, ok := num(x.Arguments[0])
+			if !ok {
+				return 0, false
+			}
+			switch name {
+			case "u8", "i8":
+				return v & 0xFF, true
+			case "u16", "i16":
+				return v & 0xFFFF, true
+			case "u32", "i32":
+				return v & 0xFFFFFFFF, true
+			}
+			return v, true
 		case *ast.InfixExpression:
 			l, okL := num(x.Left)
 			r, okR := num(x.Right)
