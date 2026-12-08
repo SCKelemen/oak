@@ -3413,6 +3413,12 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 			// other reference.
 			sv.tag(v.FieldByName("Realization").Addr().Interface().(*string), nil)
 		}
+		// A replacement of a record literal's field is made once, and
+		// stands in both views (compiler/record_fields.go).
+		if literal, isLiteral := recordLiteralAt(v); isLiteral {
+			sv.walkRecordLiteral(literal, v, label)
+			return
+		}
 		for _, vf := range visitorFields(t) {
 			slotLabel := label || vf.alwaysLabel
 			if !slotLabel && vf.dotLabelIdx >= 0 {
