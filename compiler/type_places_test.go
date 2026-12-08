@@ -18,6 +18,8 @@ var typeFieldsByForm = map[string]string{
 	"RecordField.Value":             "a field's type where the record literal is a record type written in place; a field's value in a record literal",
 	"RecordField.Manifest":          "the shared definition of a signature's type member, read with the record type it stands in",
 	"RecordLiteral.Fields":          "the fields of RecordLiteral.FieldOrder by their names",
+	"SplitField.Ordered":            "no place of the tree, and no pass reaches it: in the report of a field that two nodes hold (RecordLiteral.SplitFields), the node RecordField.Value holds, a type or a value as that is",
+	"SplitField.Mapped":             "no place of the tree: in the same report, the node RecordLiteral.Fields holds for the field",
 	"InfixExpression.Left":          "an operand of an intersection of record types, where the operator is & and a type stands; a value otherwise",
 	"InfixExpression.Right":         "an operand of an intersection of record types, where the operator is & and a type stands; a value otherwise",
 	"ADTVariant.Literal":            "the shape of a struct declaration and an intersection of shapes, whose fields hold types; a tag's value otherwise",

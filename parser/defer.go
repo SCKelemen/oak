@@ -193,9 +193,16 @@ func cloneValue(v reflect.Value) reflect.Value {
 // reached through a pointer. A lowering that copies keeps the count
 // (returnLowering.copyStatements), so that what it copies can be held to
 // the size of the source (internal/stats: return-copies).
+//
+// A copy holds what its source holds, once each: a record literal has the
+// value of a field in two views, the written order and the map a lookup
+// reads, and the two are one node (ast.RecordLiteral.SplitFields). So the
+// copy's two views are given one copy of that node.
 type cloner struct {
 	nodes int
 }
+
+var recordLiteralType = reflect.TypeOf(ast.RecordLiteral{})
 
 func (c *cloner) value(v reflect.Value) reflect.Value {
 	switch v.Kind() {
@@ -205,6 +212,10 @@ func (c *cloner) value(v reflect.Value) reflect.Value {
 		}
 		c.nodes++
 		out := reflect.New(v.Elem().Type())
+		if v.Elem().Type() == recordLiteralType {
+			c.record(v.Interface().(*ast.RecordLiteral), out.Interface().(*ast.RecordLiteral))
+			return out
+		}
 		out.Elem().Set(c.value(v.Elem()))
 		return out
 	case reflect.Interface:
@@ -245,4 +256,54 @@ func (c *cloner) value(v reflect.Value) reflect.Value {
 	default:
 		return v
 	}
+}
+
+// record copies a record literal into out. Everything but the fields is
+// copied as any node's. A field's value is copied once and stands in both
+// views of the copy: the node the map holds where the map has the field,
+// which is the one the checker reads (ast.RecordLiteral.FieldValues), and
+// the ordered node where it has not. A field that only the map holds is
+// copied on its own.
+func (c *cloner) record(literal, out *ast.RecordLiteral) {
+	shell := *literal
+	shell.Fields, shell.FieldOrder = nil, nil
+	*out = c.value(reflect.ValueOf(shell)).Interface().(ast.RecordLiteral)
+	if literal.Fields != nil {
+		out.Fields = make(map[string]ast.Expression, len(literal.Fields))
+	}
+	if literal.FieldOrder != nil {
+		out.FieldOrder = make([]ast.RecordField, len(literal.FieldOrder))
+	}
+	for i, field := range literal.FieldOrder {
+		value := field.Value
+		mapped, shared := literal.Fields[field.Name]
+		if _, taken := out.Fields[field.Name]; taken {
+			// A name the order repeats: the map's node went to the first.
+			shared = false
+		}
+		if shared {
+			value = mapped
+		}
+		field.Value = nil
+		copied := c.value(reflect.ValueOf(field)).Interface().(ast.RecordField)
+		copied.Value = c.expression(value)
+		out.FieldOrder[i] = copied
+		if shared {
+			out.Fields[field.Name] = copied.Value
+		}
+	}
+	for name, value := range literal.Fields {
+		if _, held := out.Fields[name]; !held {
+			out.Fields[name] = c.expression(value)
+		}
+	}
+}
+
+// expression copies one expression, which may be absent.
+func (c *cloner) expression(expr ast.Expression) ast.Expression {
+	if expr == nil {
+		return nil
+	}
+	copied, _ := c.value(reflect.ValueOf(expr)).Interface().(ast.Expression)
+	return copied
 }

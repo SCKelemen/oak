@@ -149,7 +149,11 @@ func (lr *returnLowering) joinArms(e *ast.MatchExpression, k []ast.Statement, sl
 
 // nodeCount counts the nodes of syntax as the cloner counts the ones it
 // copies: the values reached through a pointer, in the fields the cloner
-// copies. With a limit it stops once it has counted more.
+// copies. With a limit it stops once it has counted more. The value of a
+// record literal's field counts in both of the literal's views, as it did
+// when the cloner copied each (cloner.record copies it once): what a body
+// may copy is kept in this count, which a copy never passes, so the
+// conditionals that are joined are the ones that were.
 type nodeCount struct {
 	nodes, limit int
 }
