@@ -160,7 +160,7 @@ func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string 
 // writes its type as a word ahead of a name the type does not hold
 // (codegen/function_types.go). The declaration of a template inside a body
 // is no position: nothing of it is emitted (templateOfBody).
-func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression), visitResult func(ast.Expression)) {
+func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression), visitResult func(ast.Expression), visitBareLiteral func(*ast.ArrayLiteral)) {
 	var walkStmt func(stmt ast.Statement)
 	var walkExpr func(expr ast.Expression)
 	walkBlock := func(block *ast.BlockStatement) {
@@ -177,6 +177,11 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 		case *ast.ArrayLiteral:
 			if e.Type != nil {
 				visit(e.Type)
+			} else if visitBareLiteral != nil {
+				// A literal the lowering did not annotate still has the
+				// checker's type. A refinement predicate is such a place:
+				// it is not lowered with the bodies.
+				visitBareLiteral(e)
 			}
 			for _, element := range e.Elements {
 				walkExpr(element)
@@ -223,6 +228,11 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 	walkStmt = func(stmt ast.Statement) {
 		switch s := stmt.(type) {
 		case nil:
+		case *ast.ADTType:
+			// A refinement's predicate is not lowered with the bodies,
+			// but it is an expression the backend emits and may name
+			// container types of its own.
+			walkExpr(s.Refinement)
 		case *ast.VariableDeclaration:
 			if s.Type != nil {
 				visit(s.Type)

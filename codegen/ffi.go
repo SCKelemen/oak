@@ -550,6 +550,11 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 	}
 
 	for _, stmt := range program.Statements {
+		if adt, ok := stmt.(*ast.ADTType); ok {
+			// A refinement's predicate is emitted with the type and may
+			// call the same helpers a body does.
+			scanExpr(adt.Refinement)
+		}
 		scanStmt(stmt)
 	}
 }

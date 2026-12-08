@@ -209,9 +209,12 @@ func cTokens(code string) []string {
 }
 
 var (
-	// cRefinement is the definition of a refinement in emitted C: its
-	// base's typedef, followed by its guard.
-	cRefinement = regexp.MustCompile(`(?m)^typedef (\w+) (oak_\w+);\nstatic inline (oak_\w+) oak_refine_`)
+	// cRefinementType is the typedef of a type in emitted C, and
+	// cRefinementGuard its construction guard. The guard is no longer
+	// adjacent to the typedef: it follows every definition the predicate
+	// can name. rowC pairs the two by the name they share.
+	cRefinementType  = regexp.MustCompile(`(?m)^typedef (\w+) (oak_\w+);$`)
+	cRefinementGuard = regexp.MustCompile(`(?m)^static inline (oak_\w+) oak_refine_`)
 	// cRowFunction is the first line of the definition of a function a
 	// row is made of: the row itself, the function that holds the call
 	// where the row calls one, and an instance of it.
@@ -234,8 +237,12 @@ var (
 // inliner, so it keeps its own linkage and its caller keeps the call
 // (discipline.InlineHelperShape).
 func rowC(code string) string {
-	for _, refinement := range cRefinement.FindAllStringSubmatch(code, -1) {
-		if refinement[2] == refinement[3] {
+	guarded := map[string]bool{}
+	for _, guard := range cRefinementGuard.FindAllStringSubmatch(code, -1) {
+		guarded[guard[1]] = true
+	}
+	for _, refinement := range cRefinementType.FindAllStringSubmatch(code, -1) {
+		if guarded[refinement[2]] {
 			code = regexp.MustCompile(`\b`+regexp.QuoteMeta(refinement[2])+`\b`).ReplaceAllString(code, refinement[1])
 		}
 	}
