@@ -3385,6 +3385,14 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 			fn.Exported || len(fn.TypeParams) > 0 || name == cg.entryFunction || valueUses[name] {
 			continue
 		}
+		// A function declared inside a body is in this list under the
+		// emitter's name, and the program names it where it stands
+		// (codegen/local_functions.go). A use of it as a value is
+		// recorded under that name, and GCC refuses to inline a call
+		// through a pointer to a forced-inline function.
+		if written, local := cg.local.written[fn]; local && valueUses[written.Name.Value] {
+			continue
+		}
 		// A function an extern binding names by its C name is called
 		// through its symbol, and a forced-inline helper has none.
 		if cg.boundSymbols[cg.cFunctionName(name)] {
