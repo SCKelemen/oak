@@ -212,16 +212,16 @@ func TestProveWitnessLeavesTestFileTheoremsToTheDecider(t *testing.T) {
 	}
 }
 
-// theoremDeclaration matches a top-level theorem declaration.
-var theoremDeclaration = regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z_0-9]*: theorem\b`)
+// proofDeclaration matches a top-level theorem or invariant declaration.
+var proofDeclaration = regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z_0-9]*: (?:theorem|invariant)\b`)
 
 // TestProveExamplesTestingReportsItsTheorems checks the shipped package the
-// review counted (18 theorems in four test files, checked by no tool):
-// `oak test --list` shows every theorem the test files declare, and `oak
-// prove` has a row for each. None is refuted. Eleven are invariants the
-// ladder leaves open at the default budget
+// review counted (18 declarations in four test files, checked by no tool):
+// `oak test --list` shows every declaration the test files make, and `oak
+// prove` has a row for each. None is refuted. The protocol invariants leave
+// rows open at the default budget
 // (docs/notes/v1-review-2026-11/examples-corpus-health.md F12), so the test
-// asks for a row per theorem and no refutation, not for exit status 0.
+// asks for a row per declaration and no refutation, not for exit status 0.
 func TestProveExamplesTestingReportsItsTheorems(t *testing.T) {
 	dir := filepath.Join("examples", "testing")
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.oak"))
@@ -234,10 +234,10 @@ func TestProveExamplesTestingReportsItsTheorems(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		declared += len(theoremDeclaration.FindAll(text, -1))
+		declared += len(proofDeclaration.FindAll(text, -1))
 	}
 	if declared == 0 {
-		t.Fatal("examples/testing declares no theorem in a test file: the test checks nothing")
+		t.Fatal("examples/testing declares no theorem or invariant in a test file: the test checks nothing")
 	}
 	code, out := oak(t, "test", "--list", "--json", dir)
 	if code != 0 {
@@ -249,12 +249,12 @@ func TestProveExamplesTestingReportsItsTheorems(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("invalid JSON %q: %v", line, err)
 		}
-		if record.Kind == "theorem" {
+		if record.Kind == "theorem" || record.Kind == "invariant" {
 			theorems = append(theorems, record.Name)
 		}
 	}
 	if len(theorems) != declared {
-		t.Fatalf("oak test --list shows %d theorems, the test files declare %d:\n%s", len(theorems), declared, strings.Join(theorems, "\n"))
+		t.Fatalf("oak test --list shows %d declarations, the test files declare %d:\n%s", len(theorems), declared, strings.Join(theorems, "\n"))
 	}
 	code, out = oak(t, "prove", "--solver", "go", dir)
 	if code == 2 {
@@ -277,5 +277,5 @@ func TestProveExamplesTestingReportsItsTheorems(t *testing.T) {
 			t.Errorf("%s is %s", name, rows[name])
 		}
 	}
-	t.Logf("oak prove examples/testing: %d theorems of the test files have a row (exit %d)", len(theorems), code)
+	t.Logf("oak prove examples/testing: %d declarations of the test files have a row (exit %d)", len(theorems), code)
 }

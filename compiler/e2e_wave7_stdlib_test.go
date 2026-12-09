@@ -614,7 +614,8 @@ main: (): i32 {
 // RFC 9562 version=4 / variant=RFC4122 bit placement, invalid-length rejection
 // without mutation, and OS-entropy-backed UUID v4 generation via entropynative.
 func TestE2EWave7StdlibUuidV4FromBytesAndEntropy(t *testing.T) {
-	pure := `import("uuid")
+	pure := `import(std)
+import("uuid")
 import("bytes")
 import("crypto/subtle")
 
@@ -681,6 +682,7 @@ main: (): i32 {
 
 	// OS-entropy-backed UUID v4 generation at the hosted edge.
 	hosted := `package main
+import(std)
 import("uuid")
 import("entropynative")
 import("crypto/subtle")

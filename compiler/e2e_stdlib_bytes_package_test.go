@@ -13,6 +13,7 @@ import (
 
 const bytesPackageProgram = `package main
 
+import(std)
 import("bytes")
 
 main: (): i32 {
