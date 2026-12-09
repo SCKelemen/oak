@@ -271,7 +271,7 @@ func (x *pathExecutor) stepFloat(instr Instruction, state *symbolicState) (handl
 			}
 			// The flags are the IEEE comparison of the two values; every
 			// condition code reads them as a predicate (floatCondition).
-			state.flags = &flagsFact{left: a, right: b, width: w, float: true}
+			state.flags = &flagsFact{left: a, right: b, width: w, float: true, indexReg: -1}
 			return true, "", true
 		case "mov", "dup":
 			// mov sD, vN.s[k] (dup's alias): the lane into the scalar.
@@ -306,14 +306,17 @@ func (x *pathExecutor) stepFloat(instr Instruction, state *symbolicState) (handl
 		switch instr.Mnemonic {
 		case "fcvtzs", "fcvtzu":
 			n, okN := reg(1)
-			if _, isN := scalarFloatWidth(n); !okN || !isN {
+			wSrc, isN := scalarFloatWidth(n)
+			if !okN || !isN {
 				return true, instr.Mnemonic + " from a source that is not a scalar float view", false
 			}
 			a, okA := readScalar(n)
 			if !okA {
 				return true, "unbound vector register read", false
 			}
-			state.write(d, floatTerm(instr.Mnemonic, widthOf(d.Class), a))
+			target := widthOf(d.Class)
+			ordered, _ := floatCompare("==", a, a, wSrc)
+			state.write(d, iteTerm(ordered, floatTerm(instr.Mnemonic, target, a), constTerm(0, target)))
 			return true, "", true
 		}
 		return false, "", true

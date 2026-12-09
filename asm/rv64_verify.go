@@ -262,6 +262,9 @@ func (x *pathExecutor) stepRV64(instr Instruction, state *symbolicState) (string
 			return "", true
 		}
 		if reg(1).Class == ClassSP {
+			if name != "addi" {
+				return fmt.Sprintf("%s reading sp is outside the modeled subset", name), false
+			}
 			// `addi rD, sp, imm`: rD holds a frame address (a fixed vector's
 			// spill slot, asm/rv64_verify_vector.go); a scalar access
 			// through it stays outside the model.
@@ -337,7 +340,7 @@ func (x *pathExecutor) stepRV64(instr Instruction, state *symbolicState) (string
 		state.write(reg(0), cmpTerm(code, l, r))
 		return "", true
 	case "lui":
-		state.write(reg(0), constTerm(uint64(ops[1].(Immediate).Value<<12), 64))
+		state.write(reg(0), constTerm(uint64(int64(int32(ops[1].(Immediate).Value<<12))), 64))
 		return "", true
 	case "la":
 		// A constant table's address is the base of the span its Oak name

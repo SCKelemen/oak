@@ -452,6 +452,10 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		comp = comp.WithVerifiedProfile()
 	}
 	emitC := o.emitC || strings.HasSuffix(output, ".c")
+	if o.verified && emitC {
+		fmt.Fprintln(stderr, "oak build: --verified cannot be combined with C emission (--emit-c / -o *.c); the C backend is outside the verified native profile")
+		return 2
+	}
 	if output == "" {
 		abs, err := filepath.Abs(dir)
 		if err != nil {
@@ -628,6 +632,14 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			return 1
 		}
 		if !hasEntry {
+			if o.verified {
+				if _, err := comp.EmitNativeObject(compiler.ObjectFormat(tgt)).Get(); err != nil {
+					fmt.Fprintf(stderr, "oak build: %v\n", err)
+					return 1
+				}
+				fmt.Fprintf(stdout, "Checked %s (library)\n", dir)
+				return 0
+			}
 			if _, err := comp.EmitC().Get(); err != nil {
 				fmt.Fprintf(stderr, "%v\n", err)
 				return 1

@@ -1052,13 +1052,14 @@ type term struct {
 	// sigBits is the memoized significant-bit count plus one (at most 65).
 	sigBits uint8
 	kind    termKind
-	kbDone  bool
+	// kbState guards concurrent memoization of kbValue/kbKnown: 0=empty, 1=writing, 2=ready.
+	kbState uint32
 }
 
 // A rewritten term has a new evaluator identity and operand-dependent facts.
 func (t *term) copyForRewrite() term {
 	out := *t
-	out.id, out.sigBits, out.kbDone = 0, 0, false
+	out.id, out.sigBits, out.kbState = 0, 0, 0
 	return out
 }
 
@@ -3275,10 +3276,15 @@ func (s *symbolicState) noteTrapGuard(instr Instruction) {
 		}
 		return
 	}
-	if instr.Mnemonic != "b." || (instr.Cond != "hs" && instr.Cond != "cs") || s.flags == nil || s.flags.unknown || s.flags.indexReg < 0 || s.flags.kind != "" {
+	f := s.flags
+	if instr.Mnemonic != "b." || (instr.Cond != "hs" && instr.Cond != "cs") || f == nil || f.unknown || f.float || f.cond != nil || f.indexReg < 0 || f.kind != "" {
 		return
 	}
-	s.noteIndexBelow(s.flags.indexReg, s.flags.bound)
+	value, held := s.regs[f.indexReg]
+	if !held || !equalTerms(truncate(value, f.width), f.left) {
+		return
+	}
+	s.noteIndexBelow(f.indexReg, f.bound)
 }
 
 // noteIndexBelow records that register index holds a value below bound:
@@ -11534,6 +11540,18 @@ func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, s
 	}
 	if !ok {
 		return nil, reason, false
+	}
+	boundNames := make(map[string]bool, len(binders))
+	for _, b := range binders {
+		boundNames[b.fresh] = true
+	}
+	if termHasUninterpretedUsing(body, boundNames) {
+		return nil, "an uninterpreted operation over a quantifier's bound variable", false
+	}
+	for _, trap := range traps {
+		if termHasUninterpretedUsing(trap, boundNames) {
+			return nil, "an uninterpreted operation over a quantifier's bound variable", false
+		}
 	}
 	op := "exists"
 	if expr.Universal {

@@ -73,8 +73,11 @@ func TestRV64VerifyFloat(t *testing.T) {
 	if v := rv64Verify(t, "to_f32: (n: u32) -> f32", "f32(n)", "  bind a0 = n\n  fcvt.s.w fa0, a0\n  ret"); v.Kind != VerdictMismatch {
 		t.Fatalf("f32(n) against fcvt.s.w must be a mismatch, got %s: %s", v.Kind, v.Message)
 	}
-	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0, rtz\n  ret"); v.Kind != VerdictProven {
-		t.Fatalf("u64(x) against fcvt.lu.d rtz must be proven, got %s: %s", v.Kind, v.Message)
+	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0, rtz\n  ret"); v.Kind != VerdictMismatch {
+		t.Fatalf("unguarded fcvt.lu.d returns UINT_MAX on NaN and must disagree with u64(x), got %s: %s", v.Kind, v.Message)
+	}
+	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  clobber t0\n  fcvt.lu.d a0, fa0, rtz\n  feq.d t0, fa0, fa0\n  mul a0, a0, t0\n  ret"); v.Kind != VerdictProven {
+		t.Fatalf("NaN-guarded fcvt.lu.d rtz must be proven against u64(x), got %s: %s", v.Kind, v.Message)
 	}
 	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0\n  ret"); v.Kind != VerdictTrusted {
 		t.Fatalf("a float-to-integer conversion without rtz must stay trusted, got %s: %s", v.Kind, v.Message)
