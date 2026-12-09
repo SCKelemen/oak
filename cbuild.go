@@ -320,6 +320,12 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 		return false, "", err
 	}
 	ccArgs := append(append([]string{}, flags...), "-o", binary, cPath)
+	// The compiler's temporary files belong to the build's scratch, not
+	// to the command's own temporary directory.
+	compilerEnv, err := childproc.CompilerEnv(work)
+	if err != nil {
+		return false, "", err
+	}
 	if object != nil {
 		objPath := filepath.Join(work, "asm.o")
 		if err := os.WriteFile(objPath, object, 0o600); err != nil {
@@ -334,12 +340,14 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 			cObject := filepath.Join(work, "program_c.o")
 			compileArgs := append(append([]string{}, flags...), "-o", cObject, cPath)
 			compile := exec.Command(drv.Path, compileArgs...)
+			compile.Env = compilerEnv
 			compile.Stdout, compile.Stderr = stdout, stderr
 			if err := childproc.Run(compile); err != nil {
 				return false, "", fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
+			merge.Env = compilerEnv
 			merge.Stdout, merge.Stderr = stdout, stderr
 			if err := childproc.Run(merge); err != nil {
 				return false, "", fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
@@ -361,6 +369,7 @@ func compileStaged(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv t
 		}
 	}
 	build := exec.Command(drv.Path, ccArgs...)
+	build.Env = compilerEnv
 	var wasiStderr bytes.Buffer
 	build.Stdout = stdout
 	if tgt.WASI() && !drv.Object {

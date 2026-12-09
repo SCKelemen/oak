@@ -1546,3 +1546,40 @@ func TestWatchdogEndsAGroupThatForks(t *testing.T) {
 		t.Errorf("a process of the child's group outlived the watchdog in %d of %d rounds", left, rounds)
 	}
 }
+
+// CompilerEnv gives a compiler a private temporary directory inside the
+// caller's recorded scratch, without changing the caller's own
+// environment, and the scratch takes it with it.
+func TestCompilerEnv(t *testing.T) {
+	callerTmp := t.TempDir()
+	t.Setenv("TMPDIR", callerTmp)
+	scratch, remove, err := MkdirScratch("", "oak-compiler-env-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	env, err := CompilerEnv(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(scratch, "tmp")
+	if got := env[len(env)-1]; got != "TMPDIR="+tmp {
+		t.Fatalf("last environment entry %q, want the private TMPDIR", got)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `printf %s "$TMPDIR"`)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != tmp {
+		t.Errorf("the compiler child's TMPDIR is %q, want %q", out, tmp)
+	}
+	if got := os.Getenv("TMPDIR"); got != callerTmp {
+		t.Errorf("the caller's TMPDIR became %q, want %q", got, callerTmp)
+	}
+	remove()
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("the private temporary directory outlived its scratch: %v", err)
+	}
+}

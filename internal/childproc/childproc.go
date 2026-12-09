@@ -63,6 +63,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -508,6 +509,22 @@ func Exit(code int) {
 // functions have run.
 func MkdirScratch(dir, pattern string) (path string, remove func(), err error) {
 	return super.makeScratch(pattern, func() (string, error) { return os.MkdirTemp(dir, pattern) })
+}
+
+// CompilerEnv returns the environment for a C compiler whose temporary
+// files belong to dir, a directory the caller recorded as scratch: TMPDIR
+// names a private subdirectory of it, made here. A compiler leaves
+// temporary files when it is killed — GCC's linker-plugin resolution files
+// among them — and can leave them after a normal exit; they go with dir
+// rather than stay in the command's temporary directory. TMPDIR is not
+// part of a compiler's cache identity (toolchain/environment.go), so this
+// changes nothing a build reuses.
+func CompilerEnv(dir string) ([]string, error) {
+	tmp := filepath.Join(dir, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return nil, err
+	}
+	return append(os.Environ(), "TMPDIR="+tmp), nil
 }
 
 // CreateScratch makes a new file for this process's own use, as

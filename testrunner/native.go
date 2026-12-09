@@ -393,8 +393,15 @@ int main(int argc, char **argv) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.BuildTimeout)
 	defer cancel()
+	// The compiler's temporary files belong to the build directory, which
+	// is scratch, not to the command's own temporary directory.
+	compilerEnv, err := childproc.CompilerEnv(dir)
+	if err != nil {
+		return nil, err
+	}
 	version := exec.CommandContext(ctx, cc, versionArgs...)
 	version.Dir = dir // any stray output a driver writes lands in the build directory
+	version.Env = compilerEnv
 	var versionOutput limitedBuffer
 	version.Stdout, version.Stderr = &versionOutput, &versionOutput
 	cfg.processTrace.command("compiler-identity", pkg.Dir, version)
@@ -431,6 +438,7 @@ int main(int argc, char **argv) {
 		var output limitedBuffer
 		cmd := exec.CommandContext(ctx, cc, args...)
 		cmd.Dir = dir
+		cmd.Env = compilerEnv
 		cmd.Stdout, cmd.Stderr = &output, &output
 		cfg.processTrace.command("compile", pkg.Dir, cmd)
 		if err := childproc.Run(cmd); err != nil {
