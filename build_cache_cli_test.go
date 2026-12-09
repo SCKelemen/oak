@@ -385,7 +385,9 @@ func TestBuildRefusesCompilerWithoutOutput(t *testing.T) {
 				// Twice: a failed build stores no entry for the next to hit.
 				for attempt := range 2 {
 					code, out := oak(t, "build", "-o", output, app)
-					if code != 1 || !strings.Contains(out, "oak build: the C compiler produced no output") || !strings.Contains(out, "("+tc.cc+")") || !strings.Contains(out, tc.wrote) || strings.Contains(out, "Built") {
+					// The parenthesized command starts with the compiler's path; the
+					// driver's arguments follow it (Linux adds -fstack-clash-protection).
+					if code != 1 || !strings.Contains(out, "oak build: the C compiler produced no output") || !strings.Contains(out, "("+tc.cc) || !strings.Contains(out, tc.wrote) || strings.Contains(out, "Built") {
 						t.Fatalf("attempt %d: exit %d\n%s", attempt, code, out)
 					}
 				}
