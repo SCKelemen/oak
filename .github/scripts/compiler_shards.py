@@ -5,10 +5,12 @@ import re
 import subprocess
 import sys
 
-# Keep the race detector and the existing per-shard deadlines. The former
-# compiler-rest exceeded 45 minutes cumulatively; no individual test hung.
-# The former stdlib-rest took 77 minutes of root-test time on CI run
-# 37770732969. Splitting after F gives measured loads of 39.92 / 37.24 minutes.
+# Keep the race detector. The compiler-rest halves retain their complete
+# name sets, with deadlines from their cumulative CI loads: n-z completed
+# 41.37 minutes of tests before its last one (job 148310181840), and a-m
+# 36.28 minutes before its last table (job 148310181997). No individual
+# test hangs. The former stdlib-rest took 77 minutes of root-test time on
+# CI run 37770732969. Splitting after F gives measured loads of 39.92 / 37.24 minutes.
 # Both halves retain its 90-minute timeout; stdlib T stays in the text shard.
 # Split e2e A-R after J, preserving its complete name set and 90-minute timeout.
 SHARDS = {
@@ -21,8 +23,8 @@ SHARDS = {
     "e2e-s-z": (r"^TestE2E(S[^t]|St[^d]|[T-Z])", "45m"),
     # Examples and fuzz seed corpora (FuzzCheck) also run during ordinary
     # `go test`; they join the A-M half of the former compiler-rest.
-    "compiler-rest-a-m": (r"^(Test([A-D]|E[^2]|E2[^E]|[F-M])|Example|Fuzz)", "45m"),
-    "compiler-rest-n-z": (r"^Test[^A-M]", "45m"),
+    "compiler-rest-a-m": (r"^(Test([A-D]|E[^2]|E2[^E]|[F-M])|Example|Fuzz)", "90m"),
+    "compiler-rest-n-z": (r"^Test[^A-M]", "60m"),
 }
 
 

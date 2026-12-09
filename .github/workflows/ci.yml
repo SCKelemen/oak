@@ -71,7 +71,8 @@ jobs:
         # Every compiler test must belong to exactly one shard; the runner
         # checks the live Go test inventory before running with -race.
         # Split the former compiler-rest by name after it exceeded 45 minutes
-        # cumulatively, retaining the same tests and 45-minute deadlines.
+        # cumulatively, retaining every test; compiler_shards.py gives the
+        # halves measured 90/60-minute deadlines.
         # Split stdlib-rest after F: measured root-test loads were 40 / 37
         # minutes; both halves retain the former 90-minute deadline.
         # Split e2e A-R after J, retaining every test and 90-minute deadlines.
