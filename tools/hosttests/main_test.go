@@ -181,6 +181,30 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// A failing subtest's assertion output must reach the package report:
+// go test -json attributes it to the subtest, not the top-level test.
+func TestJudgeReportsFailedSubtestOutput(t *testing.T) {
+	tests := map[string]gate{"TestAtomic": gateArm64}
+	got := results(map[string]string{
+		"TestAtomic":         "fail",
+		"TestAtomic/armv8.0": "fail",
+		"TestAtomic/armv8.1": "pass",
+	})
+	got["TestAtomic"].output.WriteString("--- FAIL: TestAtomic (0.10s)\n")
+	got["TestAtomic/armv8.0"].output.WriteString("    atomic_test.go:147: no ldaxr in body\n")
+	got["TestAtomic/armv8.1"].output.WriteString("    passing subtest noise\n")
+	var report strings.Builder
+	if v := judge(&report, []string{"TestAtomic"}, tests, got, nil, gateArm64, true); v.ok {
+		t.Fatal("judge passed a failing test")
+	}
+	if !strings.Contains(report.String(), "no ldaxr in body") {
+		t.Fatalf("report lost the subtest assertion:\n%s", report.String())
+	}
+	if strings.Contains(report.String(), "passing subtest noise") {
+		t.Fatalf("report includes a passing subtest:\n%s", report.String())
+	}
+}
+
 // A clang-gated test skips cleanly on an arm64 host whose C compiler is not
 // clang; a skip on a clang host is still a violation.
 func TestJudgeClangGate(t *testing.T) {

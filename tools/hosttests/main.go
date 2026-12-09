@@ -602,7 +602,7 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 		case r.action == "fail" && isKnown:
 			v.known = append(v.known, fmt.Sprintf("%s (%s)", name, reason))
 		case r.action == "fail":
-			fmt.Fprintf(w, "FAIL %s (%.1fs)\n%s", name, r.elapsed, indent(r.output.String()))
+			fmt.Fprintf(w, "FAIL %s (%.1fs)\n%s", name, r.elapsed, indent(failureOutput(results, name)))
 			v.ok = false
 		case r.action == "skip":
 			if missing := tests[name] &^ host; missing != 0 {
@@ -631,6 +631,24 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 		v.ok = false
 	}
 	return v
+}
+
+// failureOutput includes the output of failed subtests. go test -json
+// attributes a subtest's t.Errorf output to the subtest, so a top-level
+// test's own output often contains only the summary lines. Without the
+// failed descendants, CI reports the failure but not the assertion.
+func failureOutput(results map[string]*result, name string) string {
+	var b strings.Builder
+	if r := results[name]; r != nil {
+		b.WriteString(r.output.String())
+	}
+	for _, sub := range sortedKeys(results) {
+		if !strings.HasPrefix(sub, name+"/") || results[sub].action != "fail" {
+			continue
+		}
+		fmt.Fprintf(&b, "--- FAIL: %s\n%s", sub, results[sub].output.String())
+	}
+	return b.String()
 }
 
 // unfinishedTail is how much of an unfinished test's output the report
