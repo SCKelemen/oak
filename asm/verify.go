@@ -1052,13 +1052,17 @@ type term struct {
 	// sigBits is the memoized significant-bit count plus one (at most 65).
 	sigBits uint8
 	kind    termKind
-	kbDone  bool
+	// kbDone is the known-bits memo's ready flag, published after
+	// kbValue/kbKnown. It is atomic: the variable orders race over the
+	// same terms (raceSmallest), so a term's memo may be filled by more
+	// than one order at once.
+	kbDone uint32
 }
 
 // A rewritten term has a new evaluator identity and operand-dependent facts.
 func (t *term) copyForRewrite() term {
 	out := *t
-	out.id, out.sigBits, out.kbDone = 0, 0, false
+	out.id, out.sigBits, out.kbDone = 0, 0, 0
 	return out
 }
 

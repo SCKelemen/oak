@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"sync/atomic"
 )
 
 // Floating-point arithmetic as uninterpreted operations (docs/spec/
@@ -102,8 +103,8 @@ func floatTerm(op string, width int, args ...*term) *term {
 // IEEE value the decider would find on every path. Memoized in the term:
 // terms are immutable once built.
 func knownBits(t *term) (value, known uint64) {
-	if t.kbDone {
-		return t.kbValue, t.kbKnown
+	if atomic.LoadUint32(&t.kbDone) != 0 {
+		return atomic.LoadUint64(&t.kbValue), atomic.LoadUint64(&t.kbKnown)
 	}
 	m := mask(t.width)
 	switch t.kind {
@@ -166,7 +167,9 @@ func knownBits(t *term) (value, known uint64) {
 			}
 		}
 	}
-	t.kbDone, t.kbValue, t.kbKnown = true, value, known
+	atomic.StoreUint64(&t.kbValue, value)
+	atomic.StoreUint64(&t.kbKnown, known)
+	atomic.StoreUint32(&t.kbDone, 1)
 	return value, known
 }
 
