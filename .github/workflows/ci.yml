@@ -76,9 +76,10 @@ jobs:
         # Split stdlib-rest after F: measured root-test loads were 40 / 37
         # minutes; both halves retain the former 90-minute deadline.
         # Split e2e A-R after J, retaining every test and 90-minute deadlines.
-        # Split the root package before its cumulative 90-minute race deadline.
-        # package_shards.py checks exact Test/Example/Fuzz coverage.
-        shard: [e2e-a-j, e2e-k-r, e2e-stdlib-text, e2e-stdlib-rest-a-f, e2e-stdlib-rest-g-z, e2e-s-z, compiler-rest-a-m, compiler-rest-n-z, root-cnf-a-g, root-cnf-h-z, root-solver, root-rest, packages-rest]
+        # Split the root package before its cumulative 90-minute race deadline;
+        # the root-rest catch-all is itself split after M. package_shards.py
+        # checks exact Test/Example/Fuzz coverage.
+        shard: [e2e-a-j, e2e-k-r, e2e-stdlib-text, e2e-stdlib-rest-a-f, e2e-stdlib-rest-g-z, e2e-s-z, compiler-rest-a-m, compiler-rest-n-z, root-cnf-a-g, root-cnf-h-z, root-solver, root-rest-a-m, root-rest-n-z, packages-rest]
 
     steps:
     - name: Checkout code

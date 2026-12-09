@@ -92,7 +92,14 @@ class PackageShardsTests(unittest.TestCase):
             self.assertIn("TestOakCNF" + suffix, result["root-cnf-h-z"])
         for family in ("Shell", "Lean", "Syntax"):
             self.assertIn("TestOak" + family, result["root-solver"])
-        self.assertTrue({"TestOakSAT", "Example", "FuzzSeed"} <= set(result["root-rest"]))
+        self.assertTrue({"Example", "FuzzSeed"} <= set(result["root-rest-a-m"]))
+        self.assertTrue({"TestOakSAT", "TestRest"} <= set(result["root-rest-n-z"]))
+
+    def test_root_rest_halves_split_after_m(self):
+        result = shards.partition_roots(NAMES + ["TestM", "TestN", "Test_extra", "Test7"])
+        self.assertIn("TestM", result["root-rest-a-m"])
+        for name in ("TestN", "Test_extra", "Test7"):
+            self.assertIn(name, result["root-rest-n-z"])
 
     def test_missing_duplicate_extra_and_empty_shards_fail_closed(self):
         valid = shards.partition_roots(NAMES)
@@ -102,7 +109,7 @@ class PackageShardsTests(unittest.TestCase):
             removed[shard] = []
             invalid.append(removed)
         missing = copy.deepcopy(valid)
-        del missing["root-rest"]
+        del missing["root-rest-a-m"]
         invalid.append(missing)
         extra = copy.deepcopy(valid)
         extra["unexpected"] = []
@@ -170,10 +177,10 @@ class PackageShardsTests(unittest.TestCase):
     def test_failure_never_starts_a_partial_suite(self):
         for error in (ValueError("empty"), OSError("cannot launch"), subprocess.CalledProcessError(1, ["go"])):
             with self.subTest(error=error), patch.object(shards, "root_inventory", side_effect=error), patch.object(shards.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(shards.main(["root-rest"]), 1)
+                self.assertEqual(shards.main(["root-rest-a-m"]), 1)
                 run.assert_not_called()
         with patch.object(shards, "root_inventory", return_value=NAMES), patch.object(shards, "remaining_packages", return_value=PACKAGES[2:]), patch.object(shards.subprocess, "run", side_effect=subprocess.CalledProcessError(2, ["go"])), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(shards.main(["root-rest"]), 1)
+            self.assertEqual(shards.main(["root-rest-a-m"]), 1)
 
     def test_both_workflow_matrices_cover_all_shards(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"

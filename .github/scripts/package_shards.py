@@ -6,6 +6,8 @@ The former packages/stdlib lanes both exhausted the root package's cumulative
 990.30s (CNF A-G), 455.82s (other CNF), and 975.41s (rest); the solver tail was
 incomplete. Keep it separate, retain a 90-minute deadline and the race detector,
 and select every live test, example, and fuzz seed exactly once per workflow.
+The root-rest catch-all later reached the same cumulative deadline, so it is
+split after M into root-rest-a-m and root-rest-n-z.
 """
 import collections
 import re
@@ -13,7 +15,7 @@ import subprocess
 import sys
 
 ROOT_PACKAGE = "github.com/SCKelemen/oak"
-ROOT_SHARDS = ("root-cnf-a-g", "root-cnf-h-z", "root-solver", "root-rest")
+ROOT_SHARDS = ("root-cnf-a-g", "root-cnf-h-z", "root-solver", "root-rest-a-m", "root-rest-n-z")
 SHARDS = (*ROOT_SHARDS, "packages-rest")
 INVENTORY_PATTERN = "^(Test|Example|Fuzz)"
 TIMEOUT = "90m"
@@ -63,7 +65,11 @@ def partition_roots(names):
         elif name.startswith(("TestOakSolver", "TestOakShell", "TestOakLean", "TestOakSyntax")):
             shard = "root-solver"
         else:
-            shard = "root-rest"
+            # Mirror compiler-rest-a-m/compiler-rest-n-z: examples and fuzz
+            # seed corpora join the A-M half in compiler_shards.py.
+            initial = name[len("Test"):][:1]
+            shard = ("root-rest-a-m" if name.startswith(("Example", "Fuzz"))
+                     or initial in "ABCDEFGHIJKLM" else "root-rest-n-z")
         partitions[shard].append(name)
     return check_partition(names, partitions)
 
