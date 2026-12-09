@@ -24,6 +24,9 @@ import (
 // with the same record attached, machine code computing the reading the
 // Oak side used to guess is not proven.
 func TestE2ENativeCheckedTypesProveContextTypedOperands(t *testing.T) {
+	// Native lowering and its execution need an AArch64 host: the x86-64 CI
+	// shards have no native lane, so no native verdict is produced there.
+	requireArm64Host(t)
 	bools := []bool{false, true}
 	u8s := []uint8{0, 1, 33, 100, 127, 128, 200, 255}
 	u32s := []uint32{0, 1, 255, 65536, 4294967293, 4294967295}

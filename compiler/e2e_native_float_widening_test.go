@@ -16,6 +16,9 @@ import (
 // Every operator, in both operand orders, is run on the native lane against
 // values computed here in Go, and the operator's body must be proven.
 func TestE2ENativeMixedWidthFloatOperators(t *testing.T) {
+	// Native lowering and its execution need an AArch64 host: the x86-64 CI
+	// shards have no native lane, so no native verdict is produced there.
+	requireArm64Host(t)
 	narrow := []float32{0, 1, -2.5, 0.1, float32(math.Inf(1)), 3.4028235e38}
 	wide := []float64{0, 1, -2.5, 0.1, 1e300, math.Inf(-1)}
 	arithmetic := map[string]func(a, b float64) float64{
