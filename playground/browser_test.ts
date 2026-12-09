@@ -416,5 +416,18 @@ try {
   } catch { /* already exited */ }
   await chrome.status;
   await server.shutdown();
-  await Deno.remove(profile, { recursive: true });
+  // Chrome's child processes can still be writing the profile after the
+  // browser process exits, so a recursive remove races them and fails with
+  // ENOTEMPTY. Retry briefly; a profile that is already gone is fine.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await Deno.remove(profile, { recursive: true });
+      break;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "ENOENT") break;
+      if (code !== "ENOTEMPTY" || attempt >= 50) throw error;
+      await sleep(100);
+    }
+  }
 }
