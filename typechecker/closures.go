@@ -170,9 +170,11 @@ func (tc *TypeChecker) compiledLaneCaptures(name string) bool {
 	return true
 }
 
-// noteDeclaredFunction records that a binding is a declared function: the
-// name a function has in its own body, and the name of a function declared
-// inside a body.
+// noteDeclaredFunction records that a binding is a declared function: a
+// function of the package, the name a function has in its own body, and
+// the name of a function declared inside a body. Reading one is no
+// capture (closures.go); assigning to one is no store
+// (typechecker.go).
 func (tc *TypeChecker) noteDeclaredFunction(scheme *TypeScheme) {
 	if scheme == nil {
 		return

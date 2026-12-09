@@ -55,6 +55,11 @@ const (
 	// gives it an argument for every command (docs/spec/20-types.md section
 	// 11.0).
 	CodeConstParameterNotTaken = "OAK-T1006" // a const parameter on a declaration that does not take one
+	// CodeFunctionNotAssignable reports an assignment to a name a function
+	// declaration binds. The compiled lanes emit such a name as a C function
+	// designator, which no assignment can store into
+	// (docs/spec/90-backend.md section 5b).
+	CodeFunctionNotAssignable = "OAK-T1009" // a declared function name is not assignable
 
 	// Values against types.
 	CodeTypeMismatch     = "OAK-T1101" // a value's type is not the one its position requires

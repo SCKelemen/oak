@@ -164,6 +164,71 @@ zero: theorem (x: u8) {
 // (docs/spec/20-types.md §3.2): `any`, `never` outside a result, a meet in
 // an annotation and an interface are refused by the typecheck phase of
 // every command, `oak prove` among them.
+// A function declaration binds code, not storage: the compiled lanes emit
+// its name as a C function designator, so `plus = minus` is invalid C. The
+// `-o .c` path used to exit 0 and leave that C behind; it is now refused
+// before emission, in every profile, while a binding that holds a function
+// value stays assignable.
+func TestAssignmentToDeclaredFunctionIsRefusedBeforeCEmission(t *testing.T) {
+	shadowAssign := `package main
+
+plus: (a: u32, b: u32): u32 = a + b
+minus: (a: u32, b: u32): u32 = a - b
+
+main: (): i32 = {
+  plus = minus
+  0
+}
+`
+	for _, profile := range []string{"default", "strict"} {
+		t.Run(profile, func(t *testing.T) {
+			file := filepath.Join(writeTree(t, map[string]string{"shadow_assign.oak": shadowAssign}), "shadow_assign.oak")
+			emitted := filepath.Join(t.TempDir(), "shadow_assign.c")
+			status, log := oak(t, "build", "--profile", profile, "-o", emitted, file)
+			if status != 1 || !strings.Contains(log, "error[OAK-T1009]") {
+				t.Fatalf("oak build --profile %s -o .c: exit %d, want 1 and OAK-T1009:\n%s", profile, status, log)
+			}
+			if _, err := os.Stat(emitted); err == nil {
+				t.Errorf("a refused build wrote %s", emitted)
+			}
+		})
+	}
+
+	t.Run("verified", func(t *testing.T) {
+		file := filepath.Join(writeTree(t, map[string]string{"shadow_assign.oak": shadowAssign}), "shadow_assign.oak")
+		built := filepath.Join(t.TempDir(), "shadow_assign")
+		status, log := oak(t, "build", "--verified", "-o", built, file)
+		if status != 1 || !strings.Contains(log, "error[OAK-T1009]") {
+			t.Fatalf("oak build --verified: exit %d, want 1 and OAK-T1009:\n%s", status, log)
+		}
+		if _, err := os.Stat(built); err == nil {
+			t.Errorf("a refused build wrote %s", built)
+		}
+	})
+
+	t.Run("function value variable remains assignable", func(t *testing.T) {
+		file := filepath.Join(writeTree(t, map[string]string{"control.oak": `package main
+
+plus: (a: u32, b: u32): u32 = a + b
+minus: (a: u32, b: u32): u32 = a - b
+
+main: (): i32 = {
+  f := plus
+  f = minus
+  i32_bits_u32(f(40, 2)) - 42
+}
+`}), "control.oak")
+		emitted := filepath.Join(t.TempDir(), "control.c")
+		status, log := oak(t, "build", "-o", emitted, file)
+		if status != 0 {
+			t.Fatalf("oak build -o .c: exit %d, want 0:\n%s", status, log)
+		}
+		if _, err := os.Stat(emitted); err != nil {
+			t.Errorf("a successful build wrote no C: %v", err)
+		}
+	})
+}
+
 func TestTypesTheLanguageRulesOutAreRefusedByEveryCommand(t *testing.T) {
 	for _, tc := range []struct{ name, source, want string }{
 		{"any", "top: theorem (x: u8) {\n  t: any\n  x == x\n}\n",

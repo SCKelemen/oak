@@ -832,10 +832,11 @@ type TypeChecker struct {
 	provenIndices  map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
-	// declaredFunctions are the bindings inside bodies that are declared
-	// functions: the name a function has in its own body, and the name of
-	// a function declared inside a body. Reading one is no capture
-	// (typechecker/closures.go).
+	// declaredFunctions are the bindings that declared functions make: the
+	// functions of the package, the name a function has in its own body,
+	// and the names of functions declared inside bodies. Reading one is no
+	// capture (typechecker/closures.go), and assigning to one is no store
+	// for the compiled lanes (typechecker.go).
 	declaredFunctions map[*TypeScheme]bool
 	// localTemplates are the generic functions declared inside bodies, by
 	// the scope that declares each and its name there
@@ -2052,7 +2053,7 @@ func (tc *TypeChecker) predeclareFunctionSignature(fn *ast.FunctionStatement) {
 		returnType = &UnitType{}
 	}
 	isVariadic := len(fn.Parameters) > 0 && fn.Parameters[len(fn.Parameters)-1].Variadic
-	tc.env.Set(fn.Name.Value, &TypeScheme{
+	scheme := &TypeScheme{
 		TypeVars:    typeVars,
 		Constraints: constraints,
 		Type: &FunctionType{
@@ -2060,7 +2061,12 @@ func (tc *TypeChecker) predeclareFunctionSignature(fn *ast.FunctionStatement) {
 			ReturnType: returnType,
 			Variadic:   isVariadic,
 		},
-	})
+	}
+	tc.env.Set(fn.Name.Value, scheme)
+	// A function of the package is code, not storage: the compiled lanes
+	// emit its name as a C function designator, so an assignment to it is
+	// refused where code is generated (typechecker.go).
+	tc.noteDeclaredFunction(scheme)
 }
 
 // resolvePredeclaredFunctionBarriers computes transitive authority summaries
@@ -6491,6 +6497,19 @@ func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
 		tc.addCodedError(stmt.Name, CodeUndefinedName, "undefined variable: %s", stmt.Name.Value)
 		return
 	}
+	if tc.CompiledLaneChecks() && tc.declaredFunctions[varScheme] {
+		// A declared function is code, not storage: the compiled lanes emit
+		// its name as a C function designator, so an assignment has nothing
+		// to store into. A command that generates no code runs the
+		// assignment in its environment, as it did
+		// (docs/spec/90-backend.md section 5b).
+		d := tc.addTypeDiagnostic(stmt.Name, CodeFunctionNotAssignable,
+			fmt.Sprintf("function %s is not assignable", stmt.Name.Value))
+		d.AddNote("a function declaration binds a code pointer; the compiled lanes emit its name as a C function designator, which no assignment can store into")
+		d.AddHelp(fmt.Sprintf("bind the function to a variable, `value := %s`, and assign to the variable", stmt.Name.Value))
+		tc.noteCompiledLaneRefusal(d)
+		return
+	}
 	// The name of a type holds no value to replace (type_names.go).
 	tc.refuseTypeNameAsValue(stmt.Name, stmt.Name.Value, varScheme, "a value is assigned")
 
@@ -6910,6 +6929,11 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			}
 			info.localFunctions[stmt] = funcType
 		}
+	} else if stmt.Receiver == nil {
+		// A function of the package is code, not storage: the compiled
+		// lanes emit its name as a C function designator, so an assignment
+		// to it is refused where code is generated (typechecker.go).
+		tc.noteDeclaredFunction(funcScheme)
 	}
 }
 
