@@ -8,10 +8,16 @@ import subprocess
 import sys
 
 COMPILER_PACKAGE = "github.com/SCKelemen/oak/compiler"
-# The per-test ledger is scoped to one shard for now (roadmap G1 items 4-5;
-# docs/notes/v1-roadmap-2026-12/release.md section 2.3). The rest follow later.
-LEDGER_SHARD = "compiler-rest-n-z"
-LEDGER_LANE = "ci-compiler-rest-n-z"
+
+
+def ledger_lane(shard):
+    """Return the per-test ledger lane for a compiler shard.
+
+    Every compiler shard writes a ledger (roadmap G1 items 4-5;
+    docs/notes/v1-roadmap-2026-12/release.md section 2.3), and the lane
+    names the shard so the merge job can tell the shard results apart.
+    """
+    return "ci-" + shard
 
 # Keep the race detector. The compiler-rest halves retain their complete
 # name sets, with deadlines from their cumulative CI loads: n-z completed
@@ -121,11 +127,15 @@ def ledger_inventory(names, shard):
             if pair not in host_gated]
 
 
-def run_with_ledger(pattern, timeout, directory):
-    """Run one shard with `go test -json`, keep the log readable, reduce it."""
+def run_with_ledger(shard, pattern, timeout, directory, lane):
+    """Run one shard with `go test -json`, keep the log readable, reduce it.
+
+    The ledger filename carries the shard so all shard ledgers can be
+    downloaded into one directory and merged together.
+    """
     os.makedirs(directory, exist_ok=True)
     events_path = os.path.join(directory, "go-test-events.jsonl")
-    ledger_path = os.path.join(directory, "test-ledger.jsonl")
+    ledger_path = os.path.join(directory, f"test-ledger-{shard}.jsonl")
     command = ["go", "test", "-json", "-race", "-timeout", timeout,
                "./compiler", "-run", pattern]
     with open(events_path, "w", encoding="utf-8") as events:
@@ -155,7 +165,7 @@ def run_with_ledger(pattern, timeout, directory):
     with open(ledger_path, "w", encoding="utf-8") as ledger:
         subprocess.run(
             [sys.executable, reducer, "reduce", "--input", events_path,
-             "--commit", commit, "--lane", LEDGER_LANE],
+             "--commit", commit, "--lane", lane],
             check=True, stdout=ledger,
         )
     print(f"wrote {ledger_path}", flush=True)
@@ -244,8 +254,11 @@ def main():
         raise SystemExit(f"selected shard {shard} is empty")
     pattern, timeout = SHARDS[shard]
     ledger_dir = os.environ.get("OAK_TEST_LEDGER_DIR")
-    if shard == LEDGER_SHARD and ledger_dir:
-        run_with_ledger(pattern, timeout, ledger_dir)
+    if ledger_dir:
+        # Every compiler shard writes a ledger when the directory is set;
+        # the lane identifies the shard to the merge job.
+        run_with_ledger(shard, pattern, timeout, ledger_dir,
+                        ledger_lane(shard))
         return
     subprocess.run(
         ["go", "test", "-v", "-race", "-timeout", timeout,

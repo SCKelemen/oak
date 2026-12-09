@@ -148,9 +148,9 @@ jobs:
         OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         OAK_REGRESSIONS_STRICT: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         OAK_REGRESSIONS_EMPTY_LEDGER: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
-        # G1 items 4-5 / release.md section 2.3: only compiler-rest-n-z writes
-        # a per-test ledger for now; the other shards and lanes are follow-up.
-        OAK_TEST_LEDGER_DIR: ${{ matrix.shard == 'compiler-rest-n-z' && format('{0}/test-ledger', runner.temp) || '' }}
+        # G1 items 4-5 / release.md section 2.3: every compiler shard writes
+        # a per-test ledger; the root and package shards do not.
+        OAK_TEST_LEDGER_DIR: ${{ !startsWith(matrix.shard, 'root-') && matrix.shard != 'packages-rest' && format('{0}/test-ledger', runner.temp) || '' }}
         OAK_TEST_LEDGER_COMMIT: ${{ github.sha }}
       run: |
         case "${{ matrix.shard }}" in
@@ -159,20 +159,20 @@ jobs:
         esac
 
     - name: Upload per-test ledger
-      if: matrix.shard == 'compiler-rest-n-z'
+      if: matrix.shard != 'packages-rest' && !startsWith(matrix.shard, 'root-')
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
-        name: test-ledger-compiler-rest-n-z
-        path: ${{ runner.temp }}/test-ledger/test-ledger.jsonl
+        name: test-ledger-${{ matrix.shard }}
+        path: ${{ runner.temp }}/test-ledger/test-ledger-${{ matrix.shard }}.jsonl
         if-no-files-found: error
 
-  # G1 items 4-5 / release.md section 2.3: merge the one wired shard's ledger
-  # against its live inventory. Other shards and lanes are a follow-up.
-  # compiler_shards.py --inventory drops the host-gated tests that
-  # tools/hosttests assigns to arm64-hosts.yml; ledger_exceptions.json names
-  # the remaining legitimate x86-lane skips with their reasons.
+  # G1 items 4-5 / release.md section 2.3: merge every compiler shard's
+  # ledger against its live inventory. compiler_shards.py --inventory drops
+  # the host-gated tests that tools/hosttests assigns to arm64-hosts.yml;
+  # ledger_exceptions.json names the remaining legitimate x86-lane skips
+  # with their reasons.
   ledger-merge:
-    name: Merge compiler-rest-n-z test ledger
+    name: Merge compiler test ledgers
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -183,20 +183,41 @@ jobs:
       uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.27.1'
-    - name: Download the shard ledger
+    - name: Download the shard ledgers
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
-        name: test-ledger-compiler-rest-n-z
+        pattern: test-ledger-*
+        merge-multiple: true
         path: ledger
-    - name: Build the shard inventory and merge
+    - name: Build the compiler inventories and merge
       run: |
-        python3 .github/scripts/compiler_shards.py --inventory compiler-rest-n-z > "$RUNNER_TEMP/expected.tsv"
+        set -euo pipefail
+        # Keep in sync with the compiler entries of the test job matrix.
+        shards="e2e-a-j e2e-k-r e2e-stdlib-text e2e-stdlib-rest-a-f e2e-stdlib-rest-g-z e2e-s-z compiler-rest-a-m compiler-rest-n-z"
+        : > ledger/expected.tsv
+        for shard in $shards; do
+          python3 .github/scripts/compiler_shards.py --inventory "$shard" >> ledger/expected.tsv
+        done
+        for shard in $shards; do
+          test -s "ledger/test-ledger-$shard.jsonl" || {
+            echo "missing test ledger for $shard" >&2
+            exit 1
+          }
+        done
         python3 .github/scripts/test_ledger.py merge \
-          --expected "$RUNNER_TEMP/expected.tsv" \
+          --expected ledger/expected.tsv \
           --exceptions .github/scripts/ledger_exceptions.json \
-          --results ledger/test-ledger.jsonl \
+          --results ledger/test-ledger-*.jsonl \
           --commit "${{ github.sha }}" \
-          --lane ci-compiler-rest-n-z
+          --lane ci-compiler-all \
+          | tee ledger/merge-summary.txt
+    - name: Upload the merged ledger
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: test-ledger-merged
+        path: ledger
+        if-no-files-found: error
 
   # Preserve the old e2e A-R check name for branch protection. Like the other
   # compatibility gates, require success from the entire replacement matrix.
