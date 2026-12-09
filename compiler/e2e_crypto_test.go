@@ -277,6 +277,14 @@ main: (): i32 {
 	if err := os.WriteFile(cPath, []byte(emitted), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Negative control: the same function with the uninstantiate call
+	// removed. Its zeroing stores are the initializer noise that the real
+	// check must not mistake for the wipe.
+	controlC := withoutScopedUninstantiate(t, emitted)
+	controlCPath := filepath.Join(dir, "zeroize_control.c")
+	if err := os.WriteFile(controlCPath, []byte(controlC), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, opt := range []string{"-O0", "-O1", "-O2", "-O3"} {
 		binPath := filepath.Join(dir, "zeroize_"+opt[1:])
 		cmd := exec.Command(cc, "-std=c99", opt, "-ffp-contract=off", keepPrivateSymbols, "-o", binPath, cPath, "-lm")
@@ -288,36 +296,36 @@ main: (): i32 {
 			t.Fatalf("zeroize %s exited (%d, abnormal=%v), want 42", opt, code, abnormal)
 		}
 		if opt == "-O2" || opt == "-O3" {
-			var disasm []byte
-			if runtime.GOOS == "darwin" {
-				disasm, err = exec.Command("otool", "-tV", binPath).CombinedOutput()
-			} else if _, lookErr := exec.LookPath("objdump"); lookErr == nil {
-				disasm, err = exec.Command("objdump", "-d", binPath).CombinedOutput()
-			} else {
+			disasm, ok := disassembleE2EBinary(t, binPath)
+			if !ok {
 				continue
 			}
-			if err != nil {
-				t.Fatalf("disassemble %s: %v\n%s", opt, err, disasm)
-			}
-			body := extractDisasmSymbol(string(disasm), "oak_scoped")
+			body := extractDisasmSymbol(disasm, "oak_scoped")
 			if body == "" {
 				t.Fatalf("oak_scoped symbol not found in %s disassembly", opt)
 			}
-			// After calling drbg_generate, scoped must still perform zeroing
-			// stores (strb/mov/stp/bl to volatile_zero/uninstantiate) rather
-			// than eliding the wipe as a dead store.
-			genIdx := strings.Index(body, "drbg_ugenerate")
-			if genIdx < 0 {
+			if !strings.Contains(body, "drbg_ugenerate") {
 				t.Fatalf("drbg_ugenerate call not found in oak_scoped (%s):\n%s", opt, body)
 			}
-			tail := body[genIdx:]
-			hasZero := strings.Contains(tail, "strb") ||
-				strings.Contains(tail, "volatile_zero") ||
-				strings.Contains(tail, "drbg_uuninstantiate") ||
-				strings.Contains(tail, "movb\t$0x0") ||
-				strings.Contains(tail, "mov\tbyte ptr")
-			if !hasZero {
-				t.Fatalf("dead-store elimination removed drbg_uninstantiate wipe in oak_scoped at %s:\n%s", opt, tail)
+			// GCC may place the wipe's cleanup block before the generate
+			// call in the function's linear layout, so inspect the whole
+			// body. Compare against the control to avoid counting the
+			// function's ordinary initializer stores as the wipe.
+			controlBin := filepath.Join(dir, "zeroize_control_"+opt[1:])
+			cmd := exec.Command(cc, "-std=c99", opt, "-ffp-contract=off", keepPrivateSymbols, "-o", controlBin, controlCPath, "-lm")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("cc control %s failed: %v\n%s", opt, err, out)
+			}
+			controlDisasm, ok := disassembleE2EBinary(t, controlBin)
+			if !ok {
+				continue
+			}
+			controlBody := extractDisasmSymbol(controlDisasm, "oak_scoped")
+			if controlBody == "" {
+				t.Fatalf("oak_scoped symbol not found in control %s disassembly", opt)
+			}
+			if got, control := zeroizationScore(body), zeroizationScore(controlBody); got <= control {
+				t.Fatalf("dead-store elimination removed drbg_uninstantiate wipe in oak_scoped at %s (score %d, initializer-only control %d):\n%s", opt, got, control, body)
 			}
 		}
 	}
@@ -460,4 +468,66 @@ func extractDisasmSymbol(disasm, symbol string) string {
 		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
+}
+
+// disassembleE2EBinary returns the native disassembly of binPath. The
+// boolean is false when the host has no disassembler; callers keep their
+// runtime checks but skip the assembly assertion.
+func disassembleE2EBinary(t *testing.T, binPath string) (string, bool) {
+	t.Helper()
+	var (
+		out []byte
+		err error
+	)
+	if runtime.GOOS == "darwin" {
+		out, err = exec.Command("otool", "-tV", binPath).CombinedOutput()
+	} else if _, lookErr := exec.LookPath("objdump"); lookErr == nil {
+		out, err = exec.Command("objdump", "-d", binPath).CombinedOutput()
+	} else {
+		return "", false
+	}
+	if err != nil {
+		t.Fatalf("disassemble %s: %v\n%s", binPath, err, out)
+	}
+	return string(out), true
+}
+
+// zeroizationScore counts byte-store instructions and calls to the
+// zeroization helpers. The caller compares a function with its control so
+// ordinary initialization stores cancel out; an additional loop store,
+// unrolled stores, or a helper call means the wipe survived.
+func zeroizationScore(body string) int {
+	score := 0
+	for _, line := range strings.Split(body, "\n") {
+		if strings.Contains(line, "strb") || strings.Contains(line, "sturb") ||
+			strings.Contains(line, "movb") || strings.Contains(line, "byte ptr") {
+			score++
+		}
+	}
+	if strings.Contains(body, "volatile_zero") || strings.Contains(body, "drbg_uuninstantiate") {
+		score += 1000
+	}
+	return score
+}
+
+// withoutScopedUninstantiate removes the uninstantiate call from the
+// emitted oak_scoped function while leaving the rest of the translation
+// unit untouched. It provides the negative control for the wipe check.
+func withoutScopedUninstantiate(t *testing.T, emitted string) string {
+	t.Helper()
+	def := strings.LastIndex(emitted, "Bool oak_scoped(")
+	if def < 0 {
+		t.Fatal("emitted oak_scoped definition not found")
+	}
+	callRel := strings.Index(emitted[def:], "oak_crypto_sdrbg__drbg_uuninstantiate")
+	if callRel < 0 {
+		t.Fatal("oak_scoped has no drbg_uninstantiate call")
+	}
+	call := def + callRel
+	lineStart := strings.LastIndex(emitted[:call], "\n") + 1
+	lineEndRel := strings.IndexByte(emitted[call:], '\n')
+	if lineEndRel < 0 {
+		t.Fatal("unterminated drbg_uninstantiate call in emitted oak_scoped")
+	}
+	return emitted[:lineStart] + emitted[call+lineEndRel+1:]
 }

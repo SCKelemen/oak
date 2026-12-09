@@ -120,7 +120,10 @@ func TestE2EStdlibAtomicNamespaceInstructions(t *testing.T) {
 	} {
 		t.Run(build.name, func(t *testing.T) {
 			sPath := filepath.Join(dir, strings.TrimLeft(build.flag, "-")+".s")
-			if out, err := exec.Command(cc, "-std=c11", "-O2", keepPrivateSymbols, "-S", build.flag, "-Wno-parentheses-equality", "-o", sPath, cPath).CombinedOutput(); err != nil {
+			// GCC outlines atomics by default on linux/arm64, replacing the
+			// instruction sequence under test with calls to libgcc helpers.
+			// Keep the atomics inline so this checks instruction selection.
+			if out, err := exec.Command(cc, "-std=c11", "-O2", keepPrivateSymbols, "-S", build.flag, "-mno-outline-atomics", "-Wno-parentheses-equality", "-o", sPath, cPath).CombinedOutput(); err != nil {
 				t.Skipf("cc does not accept %s: %s", build.flag, out)
 			}
 			assembly, err := os.ReadFile(sPath)
