@@ -18,6 +18,7 @@ import (
 // and the compiled program agree on the checksum.
 const ringsSequentialProgram = `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -207,6 +208,7 @@ func TestE2ERingsSequential(t *testing.T) {
 func TestE2ERingsSpscBatchAndZeroCopy(t *testing.T) {
 	program := `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -269,6 +271,7 @@ main: (): i32 {
 func TestRingsSpscZeroCopySuspendsStorage(t *testing.T) {
 	program := `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -291,6 +294,7 @@ main: (): i32 {
 // in static arrays, hands them in as spans, and runs the loops on pthreads.
 const ringsThreadedProgram = `package main
 
+import(std)
 import("rings")
 
 pub spsc_produce: (cursor: [*]rings.SpscCursor, storage: [*]u32, n: u32): u32 {

@@ -17,6 +17,7 @@ func checkSpscBatchProgram(t *testing.T, program string) {
 func TestE2ERingsSpscMixedBulkScalar(t *testing.T) {
 	checkSpscBatchProgram(t, `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -63,6 +64,7 @@ main: (): i32 {
 func TestE2ERingsSpscBatchPublicationAndRefusal(t *testing.T) {
 	checkSpscBatchProgram(t, `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -141,6 +143,7 @@ main: (): i32 {
 func TestE2ERingsSpscBatchCounterRollover(t *testing.T) {
 	checkSpscBatchProgram(t, `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {

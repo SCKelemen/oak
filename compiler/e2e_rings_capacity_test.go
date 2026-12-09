@@ -133,6 +133,7 @@ func requireRingsValue(t *testing.T, program string, want int64) {
 // MPSC ring is now refused before any push.
 const ringsOneSlotFindingProgram = `package main
 
+import(std)
 import("rings")
 
 main: (): i32 {
@@ -163,7 +164,7 @@ func TestE2ERingsOneSlotFinding(t *testing.T) {
 // no earlier check in its way.
 func ringsOneCallProgram(kind, capacity string, cursor, storage bool, body string) string {
 	var b strings.Builder
-	b.WriteString("package main\n\nimport(\"rings\")\n\nmain: (): i32 {\n")
+	b.WriteString("package main\n\nimport(std)\nimport(\"rings\")\n\nmain: (): i32 {\n")
 	if cursor {
 		b.WriteString("  state: [1]rings." + kind + "Cursor\n")
 	}
@@ -265,6 +266,7 @@ main: (): i32 {
 // refused, items leave in order, and after each take exactly one more fits.
 const ringsMpscScenario = `package main
 
+import(std)
 import("rings")
 ` + ringsMpscAt + `
 scenario: (base: u32): () {
@@ -311,6 +313,7 @@ scenario: (base: u32): () {
 // claiming on head.
 const ringsMpmcScenario = `package main
 
+import(std)
 import("rings")
 ` + ringsMpmcAt + `
 scenario: (base: u32): () {
@@ -360,6 +363,7 @@ scenario: (base: u32): () {
 // once the consumer has recycled the slot.
 const ringsMpscTicketScenario = `package main
 
+import(std)
 import("rings")
 ` + ringsMpscAt + `
 scenario: (base: u32): () {
@@ -411,6 +415,7 @@ scenario: (base: u32): () {
 // position is not handed out twice.
 const ringsMpmcTicketScenario = `package main
 
+import(std)
 import("rings")
 ` + ringsMpmcAt + `
 scenario: (base: u32): () {
@@ -465,6 +470,7 @@ scenario: (base: u32): () {
 // and then published by one commit.
 const ringsSpscScenario = `package main
 
+import(std)
 import("rings")
 
 scenario: (base: u32): () {
