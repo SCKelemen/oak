@@ -152,7 +152,7 @@ theorem typed_patterns_agree (src pat : Array UInt8) (off : UInt32) (fuel : Nat)
     strings_match_at src pat off fuel = Bytes.match_at src pat off fuel := by
   have atByte (i : UInt32) : match_at src pat i fuel = Bytes.match_at src pat i fuel := by
     simp only [match_at, Bytes.match_at, range_fits, Bytes.range_fits,
-      index_range_fits, Bytes.index_range_fits, equal_bridge]
+      range_fits_impl, Bytes.range_fits_impl, equal_bridge]
   exact ⟨by simp [strings_has_prefix, has_prefix, Bytes.has_prefix, atByte],
          by simp [strings_has_suffix, has_suffix, Bytes.has_suffix, equal_bridge],
          by simp [strings_match_at, atByte]⟩

@@ -109,7 +109,7 @@ theorem equal_spec (a b : Array UInt32) (fuel : Nat)
 /-- Inside a fitting window, the public operation reports true exactly when the
 first stopping index reaches the end. Its fuel covers the comparisons and final guard. -/
 theorem match_first_stop (s p : Array UInt32) (off stop : UInt32) (fuel : Nat)
-    (fits : index_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some true)
+    (fits : slices_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some true)
     (hs : s.size < 2^32) (hp : p.size < 2^32) (hk : stop ≤ p.size.toUInt32)
     (same : ∀ j < stop, (s.extract off.toNat (off.toNat+p.size)).getD j.toNat 0 = p.getD j.toNat 0)
     (done_ : stop = p.size.toUInt32 ∨
@@ -136,7 +136,7 @@ theorem match_at_spec (s p : Array UInt32) (off : UInt32) (fuel : Nat)
   have guard := Bytes.index_range_fits_success_iff s.size.toUInt32 off p.size.toUInt32 fuel
   rw [sw, pw] at guard
   obtain ⟨b, h⟩ := Bytes.index_range_fits_total s.size.toUInt32 off p.size.toUInt32 fuel
-  change index_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some b at h
+  change slices_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some b at h
   cases b with
   | true =>
     have fits := guard.mp h
@@ -147,7 +147,7 @@ theorem match_at_spec (s p : Array UInt32) (off : UInt32) (fuel : Nat)
   | false =>
     have outside_ : ¬off.toNat + p.size ≤ s.size := by
       intro fits
-      have yes : index_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some true := guard.mpr fits
+      have yes : slices_range_fits s.size.toUInt32 off p.size.toUInt32 fuel = some true := guard.mpr fits
       rw [h] at yes
       contradiction
     simp [match_at_u32, h, outside_]
@@ -157,17 +157,17 @@ theorem outside (s p : Array UInt32) (off : UInt32) (fuel : Nat)
     (bad : off > s.size.toUInt32 ∨ p.size.toUInt32 > s.size.toUInt32 - off) :
     match_at_u32 s p off fuel = some false := by
   rcases bad with past | wide
-  · simp [match_at_u32, index_range_fits, past]
+  · simp [match_at_u32, slices_range_fits, past]
   · by_cases past : off > s.size.toUInt32
-    · simp [match_at_u32, index_range_fits, past]
+    · simp [match_at_u32, slices_range_fits, past]
     · have nofit : ¬p.size.toUInt32 ≤ s.size.toUInt32 - off := by
         exact fun h => Nat.not_le_of_gt (UInt32.lt_iff_toNat_lt.mp wide) (UInt32.le_iff_toNat_le.mp h)
-      simp [match_at_u32, index_range_fits, past, nofit]
+      simp [match_at_u32, slices_range_fits, past, nofit]
 
 theorem empty (s : Array UInt32) (off : UInt32) (fuel : Nat) (inside : off ≤ s.size.toUInt32) :
     match_at_u32 s #[] off (fuel+1) = some true := by
   have valid : ¬off > s.size.toUInt32 := fun h => Nat.not_lt_of_ge (UInt32.le_iff_toNat_le.mp inside) (UInt32.lt_iff_toNat_lt.mp h)
-  simp [match_at_u32, index_range_fits, valid, equal_u32, matching_prefix_len_u32, matching_prefix_len_u32.loop1,
+  simp [match_at_u32, slices_range_fits, valid, equal_u32, matching_prefix_len_u32, matching_prefix_len_u32.loop1,
     Nat.sub_eq_zero_of_le (Nat.min_le_left off.toNat s.size)]
 
 /-- Reading a writable span gives the same answer and returns all of its original elements. -/
@@ -177,11 +177,11 @@ theorem read_span (s p : Array UInt32) (off : UInt32) (fuel : Nat) :
   cases match_at_u32 s p off fuel <;> rfl
 
 theorem range_decide (a : Array UInt32) (pos n : UInt32) (fuel : Nat) (fits : a.size < 2^32) :
-    index_range_fits a.size.toUInt32 pos n fuel = some (decide (pos.toNat+n.toNat ≤ a.size)) := by
+    slices_range_fits a.size.toUInt32 pos n fuel = some (decide (pos.toNat+n.toNat ≤ a.size)) := by
   have spec := Bytes.index_range_fits_success_iff a.size.toUInt32 pos n fuel
   rw [Bytes.toUInt32_toNat_of_lt _ fits] at spec
   obtain ⟨b, run⟩ := Bytes.index_range_fits_total a.size.toUInt32 pos n fuel
-  change index_range_fits a.size.toUInt32 pos n fuel = some b at run
+  change slices_range_fits a.size.toUInt32 pos n fuel = some b at run
   by_cases h : pos.toNat + n.toNat ≤ a.size
   · simp only [h, decide_true]
     exact spec.mpr h

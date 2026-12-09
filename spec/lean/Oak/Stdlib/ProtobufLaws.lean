@@ -109,7 +109,7 @@ theorem read_advances (src : Array UInt8) (offset : UInt32) (fuel : Nat)
             · -- Both fixed widths pass the same checked range guard.
               have hstart : ¬ tag.next > src.size.toUInt32 := by
                 exact UInt32.not_lt.mpr bounds.2
-              simp [bytes__range_ufits, index_range_fits, hstart] at h
+              simp [bytes__range_ufits, bytes__range_ufits_uimpl, hstart] at h
               generalize (if tag.bits.toUInt32 &&& 7 = 1 then (8 : UInt32) else 4) = width at h
               split at h
               · rename_i fits

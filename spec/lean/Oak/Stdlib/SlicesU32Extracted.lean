@@ -28,6 +28,9 @@ inductive Result_u32_RangeError where
   | Err (payload : RangeError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+def slices_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
 def mismatch_position (matched : UInt32) (left_len : UInt32) (right_len : UInt32) (fuel : Nat) : Option (Option_u32) := do
   pure (if ((matched == left_len) && (matched == right_len)) then Option_u32.None else (Option_u32.Some matched))
 
@@ -117,11 +120,8 @@ def slices_fill (dst : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Uni
   let (r1, dst) ← fill_u32 dst value fuel
   pure ((), dst)
 
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
-
 def fill_at_u32 (dst : Array UInt32) (offset : UInt32) (count : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
-  let r1 ← index_range_fits (dst.size.toUInt32) offset count fuel
+  let r1 ← slices_range_fits (dst.size.toUInt32) offset count fuel
   let (r2, dst) ← (
     if (!r1) then (do
       pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), dst))
@@ -162,7 +162,7 @@ def slices_copy_prefix (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : 
   pure (r1, dst)
 
 def copy_at_u32 (dst : Array UInt32) (offset : UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
-  let r1 ← index_range_fits (dst.size.toUInt32) offset (src.size.toUInt32) fuel
+  let r1 ← slices_range_fits (dst.size.toUInt32) offset (src.size.toUInt32) fuel
   let (r2, dst) ← (
     if (!r1) then (do
       pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), dst))
@@ -213,8 +213,8 @@ def move_elements_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (co
   pure ((), storage)
 
 def move_within_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
-  let r1 ← index_range_fits (storage.size.toUInt32) dst count fuel
-  let r2 ← index_range_fits (storage.size.toUInt32) src count fuel
+  let r1 ← slices_range_fits (storage.size.toUInt32) dst count fuel
+  let r2 ← slices_range_fits (storage.size.toUInt32) src count fuel
   let (r3, storage) ← (
     if ((!r1) || (!r2)) then (do
       pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), storage))
@@ -295,7 +295,7 @@ def slices_contains (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (B
 
 def match_at_u32 (src : Array UInt32) (needle : Array UInt32) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (needle.size.toUInt32)
-  let r1 ← index_range_fits (src.size.toUInt32) offset n fuel
+  let r1 ← slices_range_fits (src.size.toUInt32) offset n fuel
   let r2 ← (
     if (!r1) then (do
       pure false)

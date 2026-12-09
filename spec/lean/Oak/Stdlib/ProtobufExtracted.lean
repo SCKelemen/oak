@@ -62,11 +62,11 @@ inductive Result_u32_varint__VarintError where
   | Err (payload : varint__VarintError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def bytes__range_ufits_uimpl (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← index_range_fits length offset width fuel
+  let r1 ← bytes__range_ufits_uimpl length offset width fuel
   pure r1
 
 def protobuf__read_uword.loop1 (src : Array UInt8) (at_ : UInt32) (width : UInt32) (bits : UInt64) (valid : Bool) : Nat → Option (UInt32 × UInt32 × UInt64 × Bool)

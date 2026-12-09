@@ -219,11 +219,11 @@ def normalize_compose_pair (first : UInt32) (second : UInt32) (fuel : Nat) : Opt
 def text_result_ok (result : Result_u32_TextError) (fuel : Nat) : Option (Bool) := do
   pure (match result with | (.Ok value) => true | (.Err reason) => false)
 
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def range_fits_impl (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← index_range_fits length offset width fuel
+  let r1 ← range_fits_impl length offset width fuel
   pure r1
 
 def utf8_pkg_is_scalar (value : UInt32) (fuel : Nat) : Option (Bool) := do

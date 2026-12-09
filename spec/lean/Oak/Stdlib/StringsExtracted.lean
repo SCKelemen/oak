@@ -367,11 +367,11 @@ def text_result_ok (result : Result_u32_TextError) (fuel : Nat) : Option (Bool) 
 def text_result_value (result : Result_u32_TextError) (fuel : Nat) : Option (UInt32) := do
   pure (match result with | (.Ok value) => value | (.Err reason) => (4294967295 : UInt32))
 
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def range_fits_impl (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← index_range_fits length offset width fuel
+  let r1 ← range_fits_impl length offset width fuel
   pure r1
 
 def utf8_encode.loop1 (dst : Array UInt8) (offset : UInt32) (value : UInt32) (width : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
@@ -2010,7 +2010,7 @@ def text_trim (src : Array UInt8) (cutset : Array UInt8) (fuel : Nat) : Option (
   let (start, end_, at_) ← text_trim.loop1 src cutset start end_ at_ fuel
   pure ({ start := start, end_ := end_ } : TextRange)
 
-def option_or_u32 (item : Option_u32) (fallback : UInt32) (fuel : Nat) : Option (UInt32) := do
+def text_option_or_u32 (item : Option_u32) (fallback : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (match item with | (.Some value) => value | .None => fallback)
 
 def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separator : Array UInt8) (fuel : Nat) : Option (Result_TextRange_TextError × Array TextSplitCursor) := do
@@ -2041,7 +2041,7 @@ def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separa
                   let start : UInt32 := (cursor.getD 0 (default : TextSplitCursor)).next
                   let r7 ← text_find_from src separator start fuel
                   let found : Option_u32 := r7
-                  let r8 ← option_or_u32 found (src.size.toUInt32) fuel
+                  let r8 ← text_option_or_u32 found (src.size.toUInt32) fuel
                   let end_ : UInt32 := r8
                   let (r9, cursor) ← (
                     if ((!first_call) && (!(Oak.Utf8Exec.valid (src.extract start.toNat end_.toNat)))) then (do
@@ -2539,10 +2539,10 @@ def text_equal_fold.loop1 (left : Array UInt8) (right : Array UInt8) (left_state
   | fuel + 1 => do
     if (same && (!finished)) then do
       let (r3, a) ← text_fold_next a left fuel
-      let r4 ← option_or_u32 r3 (4294967295 : UInt32) fuel
+      let r4 ← text_option_or_u32 r3 (4294967295 : UInt32) fuel
       let x : UInt32 := r4
       let (r5, b) ← text_fold_next b right fuel
-      let r6 ← option_or_u32 r5 (4294967295 : UInt32) fuel
+      let r6 ← text_option_or_u32 r5 (4294967295 : UInt32) fuel
       let y : UInt32 := r6
       let same := (x == y)
       let finished := (x == (4294967295 : UInt32))
@@ -2568,7 +2568,7 @@ def text_replace.loop1 (src : Array UInt8) (old : Array UInt8) (replacement : Ar
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
       let r3 ← text_find_from src old at_ fuel
-      let r4 ← option_or_u32 r3 (src.size.toUInt32) fuel
+      let r4 ← text_option_or_u32 r3 (src.size.toUInt32) fuel
       let found : UInt32 := r4
       let total := (total + ((found - at_).toUInt64))
       let (total, at_) ← (if (decide (found < (src.size.toUInt32))) then (do
@@ -2606,7 +2606,7 @@ def text_replace.loop2 (dst : Array UInt8) (src : Array UInt8) (old : Array UInt
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
       let r7 ← text_find_from src old at_ fuel
-      let r8 ← option_or_u32 r7 (src.size.toUInt32) fuel
+      let r8 ← text_option_or_u32 r7 (src.size.toUInt32) fuel
       let found : UInt32 := r8
       let (dst, at_, out) ← text_replace.loop3 dst src at_ out found fuel
       let (dst, at_, out) ← (if (decide (found < (src.size.toUInt32))) then (do
@@ -2861,7 +2861,7 @@ def text_split.loop1 (src : Array UInt8) (separator : Array UInt8) (total : UInt
   | fuel + 1 => do
     if searching then do
       let r3 ← text_find_from src separator at_ fuel
-      let r4 ← option_or_u32 r3 (src.size.toUInt32) fuel
+      let r4 ← text_option_or_u32 r3 (src.size.toUInt32) fuel
       let found : UInt32 := r4
       let searching := (found != (src.size.toUInt32))
       let (total, at_) ← (if searching then (do
@@ -2879,7 +2879,7 @@ def text_split.loop2 (dst : Array TextRange) (src : Array UInt8) (separator : Ar
     if (decide (i < (total.toUInt32))) then do
       let start : UInt32 := (cursor.getD 0 (default : TextSplitCursor)).next
       let r7 ← text_find_from src separator start fuel
-      let r8 ← option_or_u32 r7 (src.size.toUInt32) fuel
+      let r8 ← text_option_or_u32 r7 (src.size.toUInt32) fuel
       let end_offset : UInt32 := r8
       let dst := dst.setIfInBounds i.toNat ({ start := start, end_ := end_offset } : TextRange)
       let cursor ← (if (end_offset != (src.size.toUInt32)) then (do

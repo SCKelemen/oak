@@ -342,7 +342,7 @@ theorem encode_spec (v : UInt64) (dst : Array UInt8) (h10 : 10 ≤ dst.size) (hs
     show (UInt32.ofNat _).toNat = _
     rw [UInt32.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
   have hfits : range_fits (dst.size.toUInt32) 0 (nbytes v.toNat).toUInt32 fuel = some true := by
-    unfold range_fits index_range_fits
+    unfold range_fits range_fits_impl
     have h1 : ¬ ((0 : UInt32) > dst.size.toUInt32) := by
       intro h; exact absurd h (UInt32.not_lt.mpr (UInt32.le_iff_toNat_le.mpr (by simp)))
     have h2 : UInt32.ofNat (nbytes v.toNat) ≤ UInt32.ofNat dst.size := by
@@ -935,9 +935,9 @@ theorem signed_short_atomic (dst : Array UInt8) (offset n : UInt32) (v : Int64) 
   simp [varint_size_signed, hu] at hs
   have hlen : dst.size.toUInt32.toNat = dst.size := by
     exact Nat.mod_eq_of_lt hsmall
-  have hfits : index_range_fits dst.size.toUInt32 offset n fuel = some false := by
+  have hfits : range_fits_impl dst.size.toUInt32 offset n fuel = some false := by
     by_cases past : dst.size.toUInt32 < offset
-    · simp [index_range_fits, past]
+    · simp [range_fits_impl, past]
     · have hle : offset ≤ dst.size.toUInt32 := by
         rw [UInt32.lt_iff_toNat_lt] at past
         rw [UInt32.le_iff_toNat_le]
@@ -946,7 +946,7 @@ theorem signed_short_atomic (dst : Array UInt8) (offset n : UInt32) (v : Int64) 
         rw [UInt32.le_iff_toNat_le, UInt32.toNat_sub_of_le _ _ hle, hlen]
         have := UInt32.le_iff_toNat_le.mp hle
         omega
-      simp [index_range_fits, past, hremaining]
+      simp [range_fits_impl, past, hremaining]
   simp [varint_encode_signed, hu, varint_encode, hs, range_fits, hfits]
 
 /-- Accepted signed bytes re-encode to the same prefix, even with trailing input. -/
