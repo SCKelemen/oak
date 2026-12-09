@@ -53,45 +53,36 @@ if (Deno.build.os === "linux") {
 }
 const chromeStdoutPath = profile + "/chrome.stdout.log";
 const chromeStderrPath = profile + "/chrome.stderr.log";
-const chrome = new Deno.Command(chromePath, {
-  args: chromeArgs,
-  stdout: "piped",
-  stderr: "piped",
-}).spawn();
+let chrome: Deno.ChildProcess;
+if (Deno.build.os === "windows") {
+  // Keep direct spawning on Windows; the targeted CI and local hosts are
+  // Linux and macOS.
+  chrome = new Deno.Command(chromePath, {
+    args: chromeArgs,
+    stdout: "null",
+    stderr: "null",
+  }).spawn();
+} else {
+  // The shell redirects Chrome's descriptors straight to files, so there is
+  // no pipe for Chrome's descendants to keep open. exec preserves Chrome's
+  // PID, which keeps kill and exit-status detection accurate.
+  chrome = new Deno.Command("/bin/sh", {
+    args: [
+      "-c",
+      'exec "$0" "$@" >"$OAK_CHROME_STDOUT" 2>"$OAK_CHROME_STDERR"',
+      chromePath,
+      ...chromeArgs,
+    ],
+    env: {
+      OAK_CHROME_STDOUT: chromeStdoutPath,
+      OAK_CHROME_STDERR: chromeStderrPath,
+    },
+  }).spawn();
+}
 let socket: WebSocket | undefined;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const logTailBytes = 8192;
 const chromeStartupTimeoutMs = 30_000;
-// Drain both pipes continuously so a chatty Chrome cannot block on a full
-// pipe buffer, closing each log file when its pipe closes.
-async function drainToLog(
-  input: ReadableStream<Uint8Array>,
-  path: string,
-): Promise<void> {
-  let file: Deno.FsFile | undefined;
-  try {
-    file = await Deno.open(path, { create: true, write: true, truncate: true });
-  } catch {
-    // Still drain the pipe below so Chrome cannot block on a full buffer.
-  }
-  try {
-    for await (const chunk of input) {
-      if (!file) continue;
-      let offset = 0;
-      while (offset < chunk.length) {
-        const written = await file.write(chunk.subarray(offset));
-        if (written === 0) break;
-        offset += written;
-      }
-    }
-  } catch {
-    // Logging is best-effort; the browser result is what matters.
-  } finally {
-    file?.close();
-  }
-}
-const stdoutDone = drainToLog(chrome.stdout, chromeStdoutPath);
-const stderrDone = drainToLog(chrome.stderr, chromeStderrPath);
 async function readLogTail(path: string): Promise<string> {
   try {
     const file = await Deno.open(path, { read: true });
@@ -127,12 +118,7 @@ const chromeStartupError = async (reason: string): Promise<Error> => {
     } catch { /* already exited */ }
   }
   const status = exitStatus ?? await chrome.status;
-  // The child's exit closes the pipes; give the pumps a bounded moment to
-  // flush their logs before reading the tails.
-  await Promise.race([
-    Promise.allSettled([stdoutDone, stderrDone]),
-    sleep(1000),
-  ]);
+  // stdout/stderr are file-backed, so the logs are already on disk.
   const [stdoutTail, stderrTail] = await Promise.all([
     readLogTail(chromeStdoutPath),
     readLogTail(chromeStderrPath),
