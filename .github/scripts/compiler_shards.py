@@ -24,7 +24,7 @@ SHARDS = {
     # Examples and fuzz seed corpora (FuzzCheck) also run during ordinary
     # `go test`; they join the A-M half of the former compiler-rest.
     "compiler-rest-a-m": (r"^(Test([A-D]|E[^2]|E2[^E]|[F-M])|Example|Fuzz)", "90m"),
-    "compiler-rest-n-z": (r"^Test[^A-M]", "60m"),
+    "compiler-rest-n-z": (r"^Test[^A-M]", "90m"),
 }
 
 
