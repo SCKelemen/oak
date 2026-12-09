@@ -19,6 +19,7 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -33,9 +34,9 @@ jobs:
           cp "$(go env GOROOT)/bin/gofmt" build/gofmt
       - name: Test runner and failure replay
         # The race-enabled package suite takes about 29 minutes on a
-        # loaded workstation, so keep it clear of the default 10-minute
-        # go test timeout.
-        run: go test -race ./testrunner -count=1 -timeout 45m -v
+        # loaded workstation and longer on CI, so allow 90 minutes rather
+        # than the default 10-minute go test timeout.
+        run: go test -race ./testrunner -count=1 -timeout 90m -v
       - name: Run Oak test suite
         run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim examples/crdt
       - name: Check the testing examples' theorems

@@ -157,7 +157,7 @@ class PackageShardsTests(unittest.TestCase):
                     run.assert_not_called()
                     continue
                 command = run.call_args.args[0]
-                self.assertEqual(command[:6], ["go", "test", "-v", "-race", "-timeout", "45m"])
+                self.assertEqual(command[:6], ["go", "test", "-v", "-race", "-timeout", "90m"])
                 self.assertTrue(run.call_args.kwargs["check"])
                 if shard == "packages-rest":
                     self.assertEqual(command[6:], PACKAGES[2:])

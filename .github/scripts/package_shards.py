@@ -4,7 +4,7 @@
 The former packages/stdlib lanes both exhausted the root package's cumulative
 45-minute timeout on PR #769. Successful root parents in run 39280344580 took
 990.30s (CNF A-G), 455.82s (other CNF), and 975.41s (rest); the solver tail was
-incomplete. Keep it separate, retain the 45-minute deadline and race detector,
+incomplete. Keep it separate, retain a 90-minute deadline and the race detector,
 and select every live test, example, and fuzz seed exactly once per workflow.
 """
 import collections
@@ -16,7 +16,7 @@ ROOT_PACKAGE = "github.com/SCKelemen/oak"
 ROOT_SHARDS = ("root-cnf-a-g", "root-cnf-h-z", "root-solver", "root-rest")
 SHARDS = (*ROOT_SHARDS, "packages-rest")
 INVENTORY_PATTERN = "^(Test|Example|Fuzz)"
-TIMEOUT = "45m"
+TIMEOUT = "90m"
 
 
 def validate_inventory(names):
