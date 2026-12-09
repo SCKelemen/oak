@@ -13,9 +13,9 @@ verified by `spec_porting_ledger_test.go`.
 | `spec/lean/Oak/ArmDecoder*/` (generated ARM decoder batches) | 442 | 4756 |
 | **Total `spec/lean/Oak/`** | **1227** | **16340** |
 | `spec/oak/stdlib_*/` (native stdlib law packages) | 14 | 295 |
-| `spec/oak/*.oak` (native core & language law suites) | 22 | 315 |
+| `spec/oak/*.oak` (native core & language law suites) | 22 | 312 |
 | `isa/arm64/*laws.oak` (native AArch64 ISA & N3 intrinsic laws) | 2 | 99 |
-| **Total native Oak suites** | **38** | **709** |
+| **Total native Oak suites** | **38** | **706** |
 
 ## 1. Standard Library Laws (`spec/lean/Oak/Stdlib/`)
 
@@ -52,7 +52,7 @@ verified by `spec_porting_ledger_test.go`.
 | ADTs, sums, aggregate equality & patterns | `ADTSemantics.lean`, `AggregateEquality.lean`, `PatternAnalysis.lean`, `Exhaustiveness.lean` | `spec/oak/adts.oak`, `spec/oak/sums.oak`, `spec/oak/aggregate_equality.oak`, `spec/oak/patterns.oak` | 42 | partial | Exhaustiveness, sum/record equality, and pattern matching laws decided natively. |
 | Extents, bounds, loops & quantifiers | `Extents.lean`, `ExtentsRefinement.lean`, `IndexBounds.lean`, `BoundedLoop.lean`, `Loops.lean` | `spec/oak/extents.oak`, `spec/oak/extents_lean.oak`, `spec/oak/loops.oak`, `spec/oak/quantifiers.oak`, `spec/oak/witnesses.oak` | 53 | partial | Finite extent guards, unrolled loops, bounded quantifiers, and witness checks decided natively; 4 linear-arithmetic extent laws remain in `extents_lean.oak`. |
 | Effects, discharge & layout | `Effects.lean`, `EffectRows.lean`, `Discharge.lean`, `Layout.lean`, `RecordLayout.lean` | `spec/oak/effects.oak`, `spec/oak/discharge.oak`, `spec/oak/layout.oak` | 33 | partial | Effect-row discipline, discharge obligations, and layout alignment laws decided natively. |
-| Protocols & state machines | `Protocol.lean`, `ProtocolClasses.lean`, `ProtocolConformance.lean`, `ProtocolQuorum.lean` | `spec/oak/protocols.oak`, `spec/oak/machines.oak` | 10 | partial | Protocol invariants, guard exclusivity, and liveness decided natively via induction and reachable closure. |
+| Protocols & state machines | `Protocol.lean`, `ProtocolClasses.lean`, `ProtocolConformance.lean`, `ProtocolQuorum.lean` | `spec/oak/protocols.oak`, `spec/oak/machines.oak` | 7 | partial | Seven protocol theorems decided natively via induction and reachable closure. The `paid`, `bounded`, and `never_stuck` declarations are invariants, verified separately by the protocol/machine invariant checker rather than counted as theorems. |
 | Borrowing, regions & memory models | `Borrowing.lean`, `BorrowRegions.lean`, `RegionLifetime.lean`, `HappensBefore.lean`, `MemoryOrder.lean`, `SequentialConsistency.lean` | — | 0 | lean-only | Borrow-checker soundness and weak memory models remain in Lean (borrow certificates planned in C4). |
 
 ## 3. Native Backend, Assembler, Intrinsics & Target Encodings
