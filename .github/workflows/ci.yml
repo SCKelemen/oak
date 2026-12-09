@@ -148,11 +148,55 @@ jobs:
         OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         OAK_REGRESSIONS_STRICT: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         OAK_REGRESSIONS_EMPTY_LEDGER: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+        # G1 items 4-5 / release.md section 2.3: only compiler-rest-n-z writes
+        # a per-test ledger for now; the other shards and lanes are follow-up.
+        OAK_TEST_LEDGER_DIR: ${{ matrix.shard == 'compiler-rest-n-z' && format('{0}/test-ledger', runner.temp) || '' }}
+        OAK_TEST_LEDGER_COMMIT: ${{ github.sha }}
       run: |
         case "${{ matrix.shard }}" in
           root-*|packages-rest) python3 .github/scripts/package_shards.py "${{ matrix.shard }}" ;;
           *) python3 .github/scripts/compiler_shards.py "${{ matrix.shard }}" ;;
         esac
+
+    - name: Upload per-test ledger
+      if: matrix.shard == 'compiler-rest-n-z'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: test-ledger-compiler-rest-n-z
+        path: ${{ runner.temp }}/test-ledger/test-ledger.jsonl
+        if-no-files-found: error
+
+  # G1 items 4-5 / release.md section 2.3: merge the one wired shard's ledger
+  # against its live inventory. Other shards and lanes are a follow-up.
+  # compiler_shards.py --inventory drops the host-gated tests that
+  # tools/hosttests assigns to arm64-hosts.yml; ledger_exceptions.json names
+  # the remaining legitimate x86-lane skips with their reasons.
+  ledger-merge:
+    name: Merge compiler-rest-n-z test ledger
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - name: Set up Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version: '1.27.1'
+    - name: Download the shard ledger
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: test-ledger-compiler-rest-n-z
+        path: ledger
+    - name: Build the shard inventory and merge
+      run: |
+        python3 .github/scripts/compiler_shards.py --inventory compiler-rest-n-z > "$RUNNER_TEMP/expected.tsv"
+        python3 .github/scripts/test_ledger.py merge \
+          --expected "$RUNNER_TEMP/expected.tsv" \
+          --exceptions .github/scripts/ledger_exceptions.json \
+          --results ledger/test-ledger.jsonl \
+          --commit "${{ github.sha }}" \
+          --lane ci-compiler-rest-n-z
 
   # Preserve the old e2e A-R check name for branch protection. Like the other
   # compatibility gates, require success from the entire replacement matrix.

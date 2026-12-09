@@ -1,0 +1,147 @@
+[
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestNativeBitwiseImageLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestNativeBitwiseObjectLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64ClockedBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64EntryBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64ExitReadyCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64FetchedBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64FramedBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64ImageBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64SteppedBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestRV64StrictEntryBitwiseCompilerMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestScalarCastLengthInConditionalAndOperand",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestSelfHostedBitwiseImageBundleReal",
+    "reason": "the pinned Lean archive is not available on the x86 CI shard; equipped CI requires raw Oak image admission"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestStdlibBitsArm64InstructionSelection",
+    "reason": "the runner has no clang of release 21 or later; the instruction-selection check skips without it"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestStdlibBitsGccRiscv64",
+    "reason": "the compiler-rest-n-z shard has no RISC-V GCC on PATH; RISC-V translation validation runs in packages-rest"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestStdlibBitsX8664InstructionSelection",
+    "reason": "the runner has no clang of release 21 or later; the instruction-selection check skips without it"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmCallCompositionLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmCallsLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmConditionalSourceLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmControlLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmCoreSourceMatchesLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmDiamondTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmExecutionLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmForwardTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmModuleLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmNestedLoopTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmRegionLoopTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmStackExpressionTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmStructuredLoopTiming",
+    "reason": "opt-in engine timing benchmark; CI has no stable threshold (OAK_WASM_BENCHMARKS)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestWasmTypingLean",
+    "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
+  }
+]

@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """Run a compiler CI shard only after checking the complete partition of the
 package's tests, examples and fuzz targets."""
+import json
+import os
 import re
 import subprocess
 import sys
+
+COMPILER_PACKAGE = "github.com/SCKelemen/oak/compiler"
+# The per-test ledger is scoped to one shard for now (roadmap G1 items 4-5;
+# docs/notes/v1-roadmap-2026-12/release.md section 2.3). The rest follow later.
+LEDGER_SHARD = "compiler-rest-n-z"
+LEDGER_LANE = "ci-compiler-rest-n-z"
 
 # Keep the race detector. The compiler-rest halves retain their complete
 # name sets, with deadlines from their cumulative CI loads: n-z completed
@@ -59,7 +67,101 @@ def check_partition(names, shards=SHARDS):
     return counts
 
 
-def self_test():
+def live_inventory():
+    """Return the package's top-level test, example and fuzz names."""
+    inventory = subprocess.run(
+        ["go", "test", "-race", "./compiler", "-list", "^(Test|Example|Fuzz)"],
+        check=True, text=True, stdout=subprocess.PIPE,
+    )
+    return [line for line in inventory.stdout.splitlines()
+            if line.startswith(("Test", "Example", "Fuzz"))]
+
+
+def shard_inventory(names, shard):
+    """Return (package, test) pairs for every name the shard owns."""
+    if shard not in SHARDS:
+        raise ValueError(f"unknown compiler shard: {shard}")
+    pattern = SHARDS[shard][0]
+    return [(COMPILER_PACKAGE, name) for name in names
+            if re.search(pattern, name)]
+
+
+def host_gated_inventory():
+    """Return the compiler tests tools/hosttests assigns to arm64 hosts.
+
+    Host-gated tests skip on the x86-64 CI lanes by design and run in
+    arm64-hosts.yml, so the x86 ledger's expected inventory excludes them.
+    """
+    inventory = subprocess.run(
+        ["go", "run", "./tools/hosttests"],
+        check=True, text=True, stdout=subprocess.PIPE,
+    )
+    gated = set()
+    for line in inventory.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3:
+            continue
+        directory, name, gates = fields
+        if directory != "./compiler":
+            continue
+        if not name.startswith(("Test", "Example", "Fuzz")) or not gates:
+            raise SystemExit("hosttests: malformed compiler inventory: " + line)
+        gated.add((COMPILER_PACKAGE, name))
+    if not gated:
+        raise SystemExit(
+            "hosttests: no compiler host-gated tests found; refusing to "
+            "narrow the ledger inventory")
+    return gated
+
+
+def ledger_inventory(names, shard):
+    """The shard's expected tests on the x86 lane, minus host-gated tests."""
+    host_gated = host_gated_inventory()
+    return [pair for pair in shard_inventory(names, shard)
+            if pair not in host_gated]
+
+
+def run_with_ledger(pattern, timeout, directory):
+    """Run one shard with `go test -json`, keep the log readable, reduce it."""
+    os.makedirs(directory, exist_ok=True)
+    events_path = os.path.join(directory, "go-test-events.jsonl")
+    ledger_path = os.path.join(directory, "test-ledger.jsonl")
+    command = ["go", "test", "-json", "-race", "-timeout", timeout,
+               "./compiler", "-run", pattern]
+    with open(events_path, "w", encoding="utf-8") as events:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        for line in process.stdout:
+            events.write(line)
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                # Keep the CI log readable; the reducer rejects the saved
+                # stream, so a malformed line fails the shard closed.
+                sys.stdout.write(line)
+                continue
+            if event.get("Action") == "output":
+                sys.stdout.write(event.get("Output", ""))
+        status = process.wait()
+    sys.stdout.flush()
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+    commit = (os.environ.get("OAK_TEST_LEDGER_COMMIT")
+              or os.environ.get("GITHUB_SHA"))
+    if not commit:
+        raise SystemExit(
+            "test ledger commit is missing: set OAK_TEST_LEDGER_COMMIT")
+    reducer = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "test_ledger.py")
+    with open(ledger_path, "w", encoding="utf-8") as ledger:
+        subprocess.run(
+            [sys.executable, reducer, "reduce", "--input", events_path,
+             "--commit", commit, "--lane", LEDGER_LANE],
+            check=True, stdout=ledger,
+        )
+    print(f"wrote {ledger_path}", flush=True)
+
+
+def self_test(announce=True):
     names = [
         "TestE2EArray", "TestE2EStdlibText", "TestE2EStdlibMath",
         "TestE2EStdSomething", "TestE2ESelfHostedPlacement",
@@ -104,22 +206,35 @@ def self_test():
             pass
         else:
             raise AssertionError("invalid partition was accepted")
-    print("compiler shard self-tests passed", flush=True)
+    if announce:
+        print("compiler shard self-tests passed", flush=True)
 
 
 def main():
-    self_test()
-    if sys.argv[1:] == ["--self-test"]:
+    args = sys.argv[1:]
+    if args == ["--self-test"]:
+        self_test()
         return
-    if len(sys.argv) != 2 or sys.argv[1] not in (*SHARDS, "--check"):
-        raise SystemExit("expected --check or one compiler shard: " + ", ".join(SHARDS))
-    shard = sys.argv[1]
-    inventory = subprocess.run(
-        ["go", "test", "-race", "./compiler", "-list", "^(Test|Example|Fuzz)"],
-        check=True, text=True, stdout=subprocess.PIPE,
-    )
-    names = [line for line in inventory.stdout.splitlines()
-             if line.startswith(("Test", "Example", "Fuzz"))]
+    if len(args) == 2 and args[0] == "--inventory":
+        shard = args[1]
+        if shard not in SHARDS:
+            raise SystemExit("unknown compiler shard: " + shard)
+        # stdout is the machine-readable expected inventory; keep it clean.
+        # Host-gated tests belong to arm64-hosts.yml, not this x86 lane.
+        self_test(announce=False)
+        names = live_inventory()
+        check_partition(names)
+        check_replacements(names)
+        for _, name in ledger_inventory(names, shard):
+            print(f"{COMPILER_PACKAGE}\t{name}")
+        return
+    self_test()
+    if len(args) != 1 or args[0] not in (*SHARDS, "--check"):
+        raise SystemExit(
+            "expected --check, --inventory <shard>, or one compiler shard: "
+            + ", ".join(SHARDS))
+    shard = args[0]
+    names = live_inventory()
     counts = check_partition(names)
     check_replacements(names)
     print(f"complete compiler partition: {counts}", flush=True)
@@ -128,6 +243,10 @@ def main():
     if not counts[shard]:
         raise SystemExit(f"selected shard {shard} is empty")
     pattern, timeout = SHARDS[shard]
+    ledger_dir = os.environ.get("OAK_TEST_LEDGER_DIR")
+    if shard == LEDGER_SHARD and ledger_dir:
+        run_with_ledger(pattern, timeout, ledger_dir)
+        return
     subprocess.run(
         ["go", "test", "-v", "-race", "-timeout", timeout,
          "./compiler", "-run", pattern], check=True,
