@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/target"
 )
 
 // A candidate of the native lane's search lowers to one text however often
@@ -62,7 +64,9 @@ func candidatesLowerToOneText(t *testing.T, source, only, pass string, least int
 		}
 		saved := os.Stderr
 		os.Stderr = dump
-		_, buildErr := programOf(t, source).WithNativeBodies().WithNativeAsm().Check().Get()
+		_, buildErr := programOf(t, source).
+			WithTarget(target.Target{OS: target.OSDarwin, Arch: target.ArchArm64}).
+			WithNativeBodies().WithNativeAsm().Check().Get()
 		os.Stderr = saved
 		dump.Close()
 		if buildErr != nil {
