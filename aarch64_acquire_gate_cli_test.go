@@ -46,6 +46,7 @@ const acquireGateProgram = `package main
 
 import("atomic")
 import("rings")
+import("std")
 import("sync")
 
 Cell: type = struct { flag: Atomic[u32], wide: Atomic[u64] }

@@ -288,28 +288,25 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"search_predicate", "!same(src[i], key)", "same(src[i], key)", 1},
 		{"move_direction", "dst < src ?", "dst > src ?", 1},
 		{"copy_offset", "write: u32 = offset", "write: u32 = 0", 1},
-		{"copy_rejection", "!index_range_fits(len(dst), offset, len(src))", "offset > len(dst)", 1},
+		{"copy_rejection", "!slices_range_fits(len(dst), offset, len(src))", "offset > len(dst)", 1},
 		{"copy_count", "  read\n}", "  len(src)\n}", 1},
 		{"fill_offset", "subslice(dst, offset, count)", "subslice(dst, u32(0), count)", 1},
 		{"fill_store", "dst[i] = value", "dst[i] = dst[i]", 1},
-		{"fill_empty_end", "!index_range_fits(len(dst), offset, count)", "offset == len(dst) || !index_range_fits(len(dst), offset, count)", 1},
-		{"move_source_range", "!index_range_fits(len(storage), src, count)", "!index_range_fits(len(storage), dst, count)", 1},
-		{"move_empty_range", "!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count)", "count != u32(0) && (!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count))", 1},
+		{"fill_empty_end", "!slices_range_fits(len(dst), offset, count)", "offset == len(dst) || !slices_range_fits(len(dst), offset, count)", 1},
+		{"move_source_range", "!slices_range_fits(len(storage), src, count)", "!slices_range_fits(len(storage), dst, count)", 1},
+		{"move_empty_range", "!slices_range_fits(len(storage), dst, count) || !slices_range_fits(len(storage), src, count)", "count != u32(0) && (!slices_range_fits(len(storage), dst, count) || !slices_range_fits(len(storage), src, count))", 1},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			source := stdlib.Packages["slices"]
 			if strings.Count(source, m.from) != m.sites {
 				t.Fatal("unexpected number of mutation sites")
 			}
-			// External test packages reach the core range predicate through
-			// its public bytes.range_fits spelling.
-			source = strings.Replace(source, "package slices", "package slices\nimport(\"bytes\")", 1)
+			source = strings.Replace(source, "package slices", "package slices\n\nimport(\"std\")", 1)
 			source = strings.ReplaceAll(source, m.from, m.to)
-			source = strings.ReplaceAll(source, "index_range_fits", "bytes.range_fits")
 			root := writeModule(t, map[string]string{
 				"oak.mod":           "module example.com/slice-mutant\n",
 				"slices/slices.oak": source,
-				"main.oak":          "package main\nimport(\"example.com/slice-mutant/slices\")\n" + sliceWindows,
+				"main.oak":          "package main\nimport(\"std\")\nimport(\"example.com/slice-mutant/slices\")\n" + sliceWindows,
 			})
 			if _, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
 				t.Fatal("window checks accepted the mutated matcher")
