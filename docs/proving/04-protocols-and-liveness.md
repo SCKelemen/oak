@@ -19,10 +19,11 @@ and liveness goals — and projects every view from that single declaration:
 
 ## Writing a protocol with inductive invariants and liveness
 
-A theorem whose parameter list is `(s: NameState, d: NameData)` — or
-`(s: NameState)` for a data-less protocol — is automatically recognized as an
-**invariant candidate**. Before type-checking, `prove.Obligations` generates two
-helper obligations:
+The `invariant` keyword, not parameter names, selects protocol-invariant
+semantics. Its parameter types identify the protocol as `(s: NameState,
+d: NameData)` — or `(s: NameState)` for a data-less protocol. A plain `theorem`
+is always a universal claim. Before type-checking, `prove.Obligations` generates
+two helper obligations for each explicit invariant:
 
 - `<inv>__base: theorem ()` — the invariant holds at `name_initial()` and
   `name_initial_data()`.
@@ -48,7 +49,7 @@ Quantum: protocol = {
 }
 
 // Inductive invariant over a u32 record: base and step both decide!
-budget_bounded: theorem (s: QuantumState, d: QuantumData) {
+budget_bounded: invariant (s: QuantumState, d: QuantumData) {
   d.budget >= u32(1) && d.budget <= u32(2)
 }
 ```
@@ -96,10 +97,12 @@ Cycle: protocol = {
   advance: Run -> Run when data.n == u8(1) then { data.n = u8(3) }
 }
 
-cycle_bounded: theorem (s: CycleState, d: CycleData) { d.n <= u8(2) }
+cycle_bounded: invariant (s: CycleState, d: CycleData) { d.n <= u8(2) }
 ```
 
 ```oak prove expect=bad_cap:refuted
+// The `invariant` keyword, not parameter names, selects invariant semantics
+// (a claim about reachable states).
 // Reaches count = 3 from initial count = 0 in three steps -> refuted with trace!
 Counter: protocol = {
   data { count: u8 }
@@ -108,7 +111,7 @@ Counter: protocol = {
   inc: Active -> Active when data.count < u8(4) then { data.count = data.count + u8(1) }
 }
 
-bad_cap: theorem (s: CounterState, d: CounterData) { d.count <= u8(2) }
+bad_cap: invariant (s: CounterState, d: CounterData) { d.count <= u8(2) }
 ```
 
 When you want an **inductive** proof of a non-inductive invariant over wider

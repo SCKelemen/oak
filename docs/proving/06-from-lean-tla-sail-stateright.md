@@ -61,7 +61,7 @@ succeeds using at most `propext`, `Classical.choice`, and `Quot.sound` (no
 | `VARIABLES state, budget` | `data { budget: u32 }` + `initial Running` | Control state and data record live in one `protocol` declaration |
 | `Init == ...` | `initial S` + `init { ... }` | Compiles directly into `name_initial()` and `name_initial_data()` |
 | Action `Tick == state = "Running" /\ ...` | `tick: Running -> Running when ... then { ... }` | Guards and effects use ordinary Oak expressions |
-| `INVARIANT BudgetOK` | `budget_ok: theorem (s: NameState, d: NameData) { ... }` | Proved inductively at bit level or by finite reachable-state BFS |
+| `INVARIANT BudgetOK` | `budget_ok: invariant (s: NameState, d: NameData) { ... }` | Proved inductively at bit level or by finite reachable-state BFS |
 | `WF_vars(Tick)` / `SF_vars(Go)` | `fair tick` / `strongly fair go` | Checked natively by Emerson–Lei fair-trap search |
 | `<>Yielded`, `Running ~> Yielded` | `eventually Yielded`, `eventually Running -> Yielded` | Checked on reachable states in `oak prove` and exported to `Liveness` |
 | `Cardinality({k \in 0..N-1 : f[k]})` | `count(data.f)`, `all(...)`, `any(...)`, `none(...)` | Single declaration drives both Oak helper fold and TLA+ `FiniteSets` |
@@ -86,7 +86,7 @@ any hand-written module against it with `oak protocol --conform`.
 | Stateright (Rust) concept | Oak equivalent | Notes |
 | --- | --- | --- |
 | `impl Model for MyModel` (`State`, `Action`) | `MyModel: protocol = { ... }` | Generates `MyModelState`, `MyModelStep`, `MyModelData` automatically |
-| `Property::always(...)` | Invariant `theorem (s: NameState, d: NameData)` | Tries inductive proof first (scales to `u32`!), falls back to BFS |
+| `Property::always(...)` | `name: invariant (s: NameState, d: NameData) { ... }` | Tries inductive proof first (scales to `u32`!), falls back to BFS |
 | `Property::eventually(...)` | `eventually Target` / `eventually From -> Target` + `fair` | Fair-trap search built into `oak prove` |
 | `Checker::spawn_bfs()` | Reachable-state exploration in `oak prove` | Bounded by `--cases`; replays traces on violation |
 | Runtime model checking / simulation | `NameMonitor` (`name_observe`, `name_conforms`) + `derive.test_generate` | Same `NameStep` drives randomized simulation and conformance checks |

@@ -81,10 +81,12 @@ Oak synthesizes the executable scaffolding (`NameState`, `NameStep`,
 `NameData`, `name_initial`, `name_legal`, `name_next`, plus a runtime
 conformance monitor `NameMonitor`) and checks protocol properties in `oak prove`.
 
-Any `theorem` whose parameters are `(s: NameState, d: NameData)` is recognized
-as a **protocol invariant candidate**: `oak prove` automatically generates its
-base-case (`__base`) and inductive-step (`__step`) obligations and decides both
-alongside any `eventually` liveness goals:
+The `invariant` keyword, not parameter names, selects protocol-invariant
+semantics. An invariant's parameter types identify `(s: NameState, d: NameData)`
+(or `(s: NameState)` for a data-less protocol); a plain `theorem` remains a
+universal claim. `oak prove` automatically generates the invariant's base-case
+(`__base`) and inductive-step (`__step`) obligations and decides both alongside
+any `eventually` liveness goals:
 
 ```oak prove
 Quantum: protocol = {
@@ -101,7 +103,7 @@ Quantum: protocol = {
 }
 
 // Base case and inductive preservation over u32 are generated and decided automatically.
-budget_in_range: theorem (s: QuantumState, d: QuantumData) {
+budget_in_range: invariant (s: QuantumState, d: QuantumData) {
   d.budget >= u32(1) && d.budget <= u32(2)
 }
 ```
