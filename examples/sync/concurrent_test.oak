@@ -12,6 +12,12 @@ import("sync")
 import("rings")
 import(testing)
 
+// The flat `option_or` of import(std) is not in the core prelude a
+// qualified package loads, so unwrap here.
+unwrap_or_u32: (item: Option[u32], fallback: u32): u32 = item ?
+  | .Some(value) => value
+  | .None => fallback
+
 cs_lock: [1]sync.Mutex
 cs_count: [1]u32
 
@@ -49,7 +55,7 @@ spsc_produce: (c: [*]rings.SpscCursor, s: [*]u32, n: u32): () {
 spsc_consume: (c: [*]rings.SpscCursor, s: [*]u32, n: u32): () {
   expect: u32 = 1
   while expect <= n {
-    v: u32 = option_or[u32](rings.spsc_pop[u32](c, s), u32(0))
+    v: u32 = unwrap_or_u32(rings.spsc_pop[u32](c, s), u32(0))
     v == u32(0) ? { expect = expect } | {
       assert(v == expect)
       expect = expect + 1
@@ -78,7 +84,7 @@ mpsc_consume: (c: [*]rings.MpscCursor, q: [*]rings.SeqCell, s: [*]u32, total: u3
   last: [4]u32
   taken: u32 = 0
   while taken < total {
-    v: u32 = option_or[u32](rings.mpsc_pop[u32](c, q, s), u32(0))
+    v: u32 = unwrap_or_u32(rings.mpsc_pop[u32](c, q, s), u32(0))
     v == u32(0) ? { taken = taken } | {
       id: u32 = v >> u32(8)
       k: u32 = v & u32(255)
