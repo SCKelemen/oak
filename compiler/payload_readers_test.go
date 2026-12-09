@@ -106,6 +106,7 @@ var payloadReaders = map[string]struct {
 	"compiler: buildADTDefinition":                        {readerPairsNothing, "the semantic definition of a declaration as it is written"},
 	"compiler: checkGenericSumInstantiations":             {readerPairsNothing, "asks whether an instance was recorded (OAK-R0305)"},
 	"compiler: checkLayoutClaims":                         {readerPairsNothing, "the layout claims of records"},
+	"compiler: lawDeciderDeclarations":                    {readerPairsNothing, "passes declarations to the decider; it handles payload arguments for instances"},
 	"compiler: codecDeriver.fields":                       {readerPairsNothing, "a record's fields"},
 	"compiler: deriver.commandVariants":                   {readerPairsNothing, "the commands of a derived test: a payload with parameters is refused"},
 	"compiler: RecordDeclarations":                        {readerPairsNothing, "records without parameters"},

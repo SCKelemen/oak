@@ -58,7 +58,7 @@ func (comp Compilation) verifyLawVerdicts(tree *SyntaxTree, newTypeChecker func(
 	// Operator calls in a law body are the calls the checker bound, not
 	// the builtin reading of the operator's spelling.
 	rewriteOperatorCalls(clone, tc, nil)
-	return lawVerdictsIn(clone, tc)
+	return lawVerdictsIn(newSynth("law-verification", nil), clone, tc)
 }
 
 // reflectValue is the reflect.ValueOf helper cloneSyntax takes; kept as a
@@ -75,7 +75,7 @@ func typecheckerHasErrors(tc *typechecker.TypeChecker) bool {
 }
 
 // lawVerdictsIn decides every declared law of a checked program.
-func lawVerdictsIn(program *ast.Program, tc *typechecker.TypeChecker) map[typechecker.LawKey]typechecker.LawVerdict {
+func lawVerdictsIn(s *synth, program *ast.Program, tc *typechecker.TypeChecker) map[typechecker.LawKey]typechecker.LawVerdict {
 	verdicts := map[typechecker.LawKey]typechecker.LawVerdict{}
 	functions := map[string]*ast.FunctionStatement{}
 	for _, stmt := range program.Statements {
@@ -101,7 +101,7 @@ func lawVerdictsIn(program *ast.Program, tc *typechecker.TypeChecker) map[typech
 		}
 		for _, law := range fn.Laws {
 			key := typechecker.LawKey{Function: fn.Name.Value, Law: law.Name}
-			verdicts[key] = decideLaw(fn, law, functions, decls, tc)
+			verdicts[key] = decideLaw(s, fn, law, functions, decls, tc)
 		}
 	}
 	return verdicts
@@ -204,14 +204,14 @@ func literalInitializer(value ast.Expression) bool {
 
 // lawTheorem builds the theorem one declared law states (prove/laws.go's
 // lawSource) as syntax.
-func lawTheorem(fn *ast.FunctionStatement, law *ast.LawClause) []*ast.FunctionStatement {
+func lawTheorem(s *synth, fn *ast.FunctionStatement, law *ast.LawClause) []*ast.FunctionStatement {
 	typ := fn.Parameters[0].Type
 	id := func(name string) *ast.Identifier { return &ast.Identifier{Token: fn.Token, Value: name} }
 	param := func(name string) *ast.FunctionParameter {
 		return &ast.FunctionParameter{Token: fn.Token, Name: id(name), Type: typ}
 	}
 	call := func(args ...ast.Expression) *ast.InvocationExpression {
-		return &ast.InvocationExpression{Token: fn.Token, Function: id(fn.Name.Value), Arguments: args}
+		return s.callOfHelper(fn.Name.Value, args...)
 	}
 	equals := func(left, right ast.Expression) ast.Expression {
 		return &ast.InfixExpression{Token: fn.Token, Operator: "==", Left: left, Right: right}
@@ -256,8 +256,8 @@ func lawTheorem(fn *ast.FunctionStatement, law *ast.LawClause) []*ast.FunctionSt
 
 // decideLaw runs the decider over one law's theorem(s). Both identity
 // obligations must hold; either one refuted refutes the law.
-func decideLaw(fn *ast.FunctionStatement, law *ast.LawClause, functions map[string]*ast.FunctionStatement, decls asm.Declarations, tc *typechecker.TypeChecker) typechecker.LawVerdict {
-	theorems := lawTheorem(fn, law)
+func decideLaw(s *synth, fn *ast.FunctionStatement, law *ast.LawClause, functions map[string]*ast.FunctionStatement, decls asm.Declarations, tc *typechecker.TypeChecker) typechecker.LawVerdict {
+	theorems := lawTheorem(s, fn, law)
 	if len(theorems) == 0 {
 		return typechecker.LawVerdict{Status: typechecker.LawUnproved, Detail: "the law has no decidable statement"}
 	}
