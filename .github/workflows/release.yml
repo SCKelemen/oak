@@ -26,12 +26,13 @@ env:
 jobs:
   # Gate G4/FE-6 of docs/notes/v1-roadmap-2026-12/release.md: a release is
   # tied to a completed successful run of formal.yml on its exact commit.
-  # The gate waits at most 30 minutes for a formal run already in progress;
-  # a commit with no formal run fails immediately. See require_formal_run.py.
+  # The gate waits up to 90 minutes for a formal run to appear or finish;
+  # runs that all completed without success fail immediately.
+  # See require-formal-run.sh.
   formal-gate:
     name: Require a successful formal run on the release commit
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 100
     permissions:
       contents: read
       actions: read
@@ -57,8 +58,9 @@ jobs:
       - name: Require a completed successful formal run
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: python3 .github/scripts/require_formal_run.py "${{ steps.release-commit.outputs.sha }}"
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ steps.release-commit.outputs.sha }}
+        run: .github/scripts/require-formal-run.sh
 
   qualify:
     name: Build and qualify on ${{ matrix.host }}
