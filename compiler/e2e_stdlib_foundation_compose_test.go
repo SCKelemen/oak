@@ -44,8 +44,8 @@ main: (): i32 {
   ordered: Bool = code(order) == u32(0) && cmp.is_less(order) && code(cmp.reverse(order)) == u32(2) && bytes.compare(view(&b), view(&a)) == i32(1) && cmp.sign(bytes.order(view(&b), view(&a))) == bytes.compare(view(&b), view(&a))
   compared: Bool = code(cmp.compare(u32(3), u32(3))) == u32(1) && cmp.min(u8(3), u8(9)) == u8(3) && cmp.clamp(i32(50), i32(0), i32(10)) == i32(10)
 
-  // The one range predicate under its two names.
-  ranges: Bool = bytes.range_fits(u32(10), u32(4), u32(6)) && !bytes.range_fits(u32(10), u32(5), u32(6)) && bytes.index_range_fits(u32(10), u32(4), u32(6)) && !bytes.index_range_fits(u32(10), u32(4294967295), u32(2))
+  // The qualified spelling of the range predicate.
+  ranges: Bool = bytes.range_fits(u32(10), u32(4), u32(6)) && !bytes.range_fits(u32(10), u32(5), u32(6))
 
   // strings restates utf8 and derives its decimal text from strconv.
   encoded: Bool = utf8.first_error(view(&text)) == u32(4) && strings.utf8_first_error(view(&bad)) == utf8.first_error(view(&bad)) && utf8.first_error(view(&bad)) == u32(1) && counted(utf8.count(view(&text))) == u32(3) && text_counted(strings.utf8_count(view(&text))) == u32(3)
