@@ -48,6 +48,7 @@ var diagnosticEvidenceOutsideCorpus = map[string]diagnosticEvidence{
 	"OAK-T0601": {File: "compiler/e2e_equality_test.go"},
 	"OAK-T0602": {File: "compiler/e2e_refinement_test.go"},
 	"OAK-T0701": {File: "compiler/e2e_guard_wrap_test.go", Reason: "information-severity vet finding; neither default nor strict compilation rejects it"},
+	"OAK-T1602": {File: "compiler/e2e_laws_consumer_test.go", Reason: "the law gate's only consumer is reduce.reduce; the corpus compiles bare WithSource programs, which cannot import the reduce package"},
 }
 
 func diagnosticCorpusCodes(t *testing.T) map[string]bool {
