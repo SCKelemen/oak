@@ -153,3 +153,19 @@ func TestAPISnapshotRejectsInvalidProgram(t *testing.T) {
 		t.Fatalf("publication must reject type errors, got %v", err)
 	}
 }
+
+func TestAPISnapshotRendersConstArrayLengths(t *testing.T) {
+	snapshot, err := New().WithPackageName("example/arrays").WithSource("arrays.oak", `
+pub Queue[CAP: u32, W: u32]: type = struct {
+  links: [CAP + 2]u8
+  body: [CAP][W]u8
+}
+`).APISnapshot("1.0.0").Get()
+	if err != nil {
+		t.Fatalf("APISnapshot failed: %v", err)
+	}
+	want := "record[CAP:u32,W:u32]{body:[CAP][W]u8,links:[CAP+2]u8}"
+	if got := snapshot.Exports["Queue"].Type; got != want {
+		t.Fatalf("Queue type = %q, want %q", got, want)
+	}
+}

@@ -271,6 +271,9 @@ func semanticTypeName(expression ast.Expression) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if expression.TypeForm == ast.IndexArrayType {
+			return arrayTypeName(base, expression.Index)
+		}
 		switch index := expression.Index.(type) {
 		case *ast.Identifier:
 			if index.Value == "" {
@@ -303,6 +306,74 @@ func semanticTypeName(expression ast.Expression) (string, error) {
 
 	default:
 		return "", fmt.Errorf("unsupported type expression %T", expression)
+	}
+}
+
+// arrayTypeName renders an array type [N]T. A length is a compile-time
+// expression over const parameters, not a type argument
+// (docs/spec/20-types.md section 11.0), so a symbolic or computed length
+// keeps its brackets instead of joining the element type's spelling.
+func arrayTypeName(base string, length ast.Expression) (string, error) {
+	if identifier, ok := length.(*ast.Identifier); ok {
+		if identifier == nil {
+			return "", fmt.Errorf("nil array length")
+		}
+		switch identifier.Value {
+		case "":
+			return "[]" + base, nil
+		case "*":
+			return "[*]" + base, nil
+		}
+	}
+	text, err := arrayLengthName(length)
+	if err != nil {
+		return "", err
+	}
+	return "[" + text + "]" + base, nil
+}
+
+// arrayLengthName renders the const expression an array length may use:
+// const parameters, integer literals, and + - * / % (docs/spec/20-types.md
+// section 11.0). Nested operations stay parenthesized so the spelling is
+// unambiguous without a precedence table.
+func arrayLengthName(expression ast.Expression) (string, error) {
+	switch expression := expression.(type) {
+	case *ast.Identifier:
+		if expression == nil || expression.Value == "" {
+			return "", fmt.Errorf("empty array length")
+		}
+		return expression.Value, nil
+	case *ast.IntegerLiteral:
+		if expression == nil {
+			return "", fmt.Errorf("nil array length")
+		}
+		return strconv.FormatInt(expression.Value, 10), nil
+	case *ast.InfixExpression:
+		if expression == nil {
+			return "", fmt.Errorf("nil array length")
+		}
+		switch expression.Operator {
+		case "+", "-", "*", "/", "%":
+		default:
+			return "", fmt.Errorf("unsupported array length operator %q", expression.Operator)
+		}
+		left, err := arrayLengthName(expression.Left)
+		if err != nil {
+			return "", err
+		}
+		right, err := arrayLengthName(expression.Right)
+		if err != nil {
+			return "", err
+		}
+		if _, nested := expression.Left.(*ast.InfixExpression); nested {
+			left = "(" + left + ")"
+		}
+		if _, nested := expression.Right.(*ast.InfixExpression); nested {
+			right = "(" + right + ")"
+		}
+		return left + " " + expression.Operator + " " + right, nil
+	default:
+		return "", fmt.Errorf("unsupported array length expression %T", expression)
 	}
 }
 

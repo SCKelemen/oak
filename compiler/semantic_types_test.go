@@ -178,6 +178,42 @@ func TestSemanticTypeNameFlattensGenericArguments(t *testing.T) {
 	}
 }
 
+func TestSemanticTypeNameRendersConstArrayLengths(t *testing.T) {
+	tests := []struct {
+		name  string
+		index ast.Expression
+		want  string
+	}{
+		{name: "literal", index: &ast.IntegerLiteral{Value: 4}, want: "[4]u8"},
+		{name: "const parameter", index: &ast.Identifier{Value: "N"}, want: "[N]u8"},
+		{
+			name: "computed",
+			index: &ast.InfixExpression{
+				Left:     &ast.Identifier{Value: "CAP"},
+				Operator: "+",
+				Right:    &ast.IntegerLiteral{Value: 2},
+			},
+			want: "[CAP + 2]u8",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			expr := &ast.IndexExpression{
+				TypeForm: ast.IndexArrayType,
+				Left:     &ast.Identifier{Value: "u8"},
+				Index:    tc.index,
+			}
+			got, err := semanticTypeName(expr)
+			if err != nil {
+				t.Fatalf("array type projection failed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestCompilationTypeModelPreservesIndexedConstructorResults(t *testing.T) {
 	const source = `Expr[T]: type =
   | Int: i64 => Expr[i64]

@@ -857,6 +857,9 @@ func canonicalTypeExpression(expression ast.Expression) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if value.TypeForm == ast.IndexArrayType {
+			return canonicalArrayType(base, value.Index)
+		}
 		if value.TypeForm == ast.IndexGenericType {
 			if intLit, ok := value.Index.(*ast.IntegerLiteral); ok {
 				return appendGenericArgumentCanonical(base, typechecker.ValueArgumentAtom(intLit)), nil
@@ -905,6 +908,28 @@ func canonicalTypeExpression(expression ast.Expression) (string, error) {
 		return "", err
 	}
 	return canonicalTypeText(identity), nil
+}
+
+// canonicalArrayType spells an array type as the bracketed length and the
+// canonical element type. The length is a const expression, not a type
+// argument (docs/spec/20-types.md section 11.0).
+func canonicalArrayType(base string, index ast.Expression) (string, error) {
+	if identifier, ok := index.(*ast.Identifier); ok {
+		if identifier == nil {
+			return "", fmt.Errorf("nil array length")
+		}
+		if identifier.Value == "" {
+			return "[]" + base, nil
+		}
+		if identifier.Value == "*" {
+			return "[*]" + base, nil
+		}
+	}
+	length, err := arrayLengthName(index)
+	if err != nil {
+		return "", err
+	}
+	return "[" + canonicalTypeText(length) + "]" + base, nil
 }
 
 func appendGenericArgumentCanonical(base, argument string) string {
