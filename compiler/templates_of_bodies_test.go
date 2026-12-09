@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/regressions"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -702,7 +703,15 @@ func TestTheInstancesOfABodysTemplateGiveItsValueOnEveryLane(t *testing.T) {
 			// The interpreter has no foreign functions and no device
 			// registers: such a program is built and run.
 			compiledOnly := (thing == "extern" || thing == "assumption") && program.Instances != 0
-			checkOnEveryLane(t, strings.NewReplacer(".", "_", "-", "_").Replace(program.Name), comp, int64(program.Value), compiledOnly)
+			// assumption and effect-row instantiate AArch64-only
+			// instructions (arm64 MMIO register construction and
+			// arm64.dmb_ishld), so their C lane compiles for arm64 on a
+			// host of another architecture and does not run it.
+			tgt := target.Target{}
+			if thing == "assumption" || thing == "effect-row" {
+				tgt = target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+			}
+			checkOnEveryLaneForTarget(t, strings.NewReplacer(".", "_", "-", "_").Replace(program.Name), comp, int64(program.Value), compiledOnly, tgt)
 		})
 	}
 	if built < 40 {

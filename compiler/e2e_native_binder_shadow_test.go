@@ -17,6 +17,9 @@ import (
 // `o ? .Some(x) => x | .None => 0` left x holding the payload. Each body
 // here must be proven and compute the language's value at run time.
 func TestE2ENativeArmBinderShadowsLocal(t *testing.T) {
+	// Native lowering and its execution need an AArch64 host: the x86-64 CI
+	// shards have no native lane, so no native verdict is produced there.
+	requireArm64Host(t)
 	const prelude = "Opt: type = None | Some: u32\n\nPair: type = struct {\n  a: u32\n  b: u32\n}\n\nBox: type = Empty | Full: Pair\n\n"
 	values := []uint32{0, 1, 7, 4294967295}
 	eq := func(call string, want uint32) string { return fmt.Sprintf("(%s == u32(%d) ? 0 | 1)", call, want) }

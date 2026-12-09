@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 )
 
 // A generic function instantiates at an instance of a generic type
@@ -56,6 +58,14 @@ func interpretCheckedCompilation(t *testing.T, comp Compilation) int64 {
 // size_of.
 func checkOnEveryLane(t *testing.T, name string, comp func() Compilation, want int64, compiledOnly bool) {
 	t.Helper()
+	checkOnEveryLaneForTarget(t, name, comp, want, compiledOnly, target.Target{})
+}
+
+// checkOnEveryLaneForTarget is checkOnEveryLane for a program whose C
+// lane needs one architecture. On a host of another architecture the C
+// lane compiles for the target and does not run the result.
+func checkOnEveryLaneForTarget(t *testing.T, name string, comp func() Compilation, want int64, compiledOnly bool, tgt target.Target) {
+	t.Helper()
 	if !compiledOnly {
 		t.Run("interpreter", func(t *testing.T) {
 			if got := interpretCheckedCompilation(t, comp()); got != want {
@@ -64,6 +74,12 @@ func checkOnEveryLane(t *testing.T, name string, comp func() Compilation, want i
 		})
 	}
 	t.Run("c", func(t *testing.T) {
+		if tgt.Arch != "" && tgt.Arch != runtime.GOARCH {
+			if _, err := comp().WithTarget(tgt).EmitC().Get(); err != nil {
+				t.Errorf("cross-compile for %s: %v", tgt, err)
+			}
+			return
+		}
 		if _, code, abnormal := buildAndRunFrom(t, name, comp()); abnormal || int64(code) != want {
 			t.Errorf("compiled exit=(%d, abnormal=%v), want %d", code, abnormal, want)
 		}
