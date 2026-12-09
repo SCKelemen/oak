@@ -250,7 +250,7 @@ func depthCases() []depthCase {
 	cases = append(cases,
 		depthCase{name: "nested_conditional_in_return_position", nested: true, want: depthBuilds, source: "pick: (x: u32): u32 {" + padded + "  " + conditionals + "\n}\n" +
 			mainOf(fmt.Sprintf("pick(u32(%d)) == u32(%d) && pick(u32(%d)) == u32(0) ? 0 | 1", limit-1, limit, limit))},
-		depthCase{name: "nested_conditional_as_an_operand", nested: true, want: depthBuilds, source: "pick: (x: u32): u32 {" + padded + "  y: u32 = " + conditionals + "\n  y + u32(1)\n}\n" +
+		depthCase{name: "nested_conditional_as_an_operand", want: depthBuilds, source: "pick: (x: u32): u32 {" + padded + "  y: u32 = " + conditionals + "\n  y + u32(1)\n}\n" +
 			mainOf(fmt.Sprintf("pick(u32(%d)) == u32(%d) && pick(u32(%d)) == u32(1) ? 0 | 1", limit-1, limit+1, limit))},
 		depthCase{name: "nested_calls", nested: true, want: depthBuilds, source: "inc: (v: u32): u32 {\n  r: u32 = v\n  i: u32 = u32(0)\n  while i < u32(1) {\n    r = r + u32(1)\n    i = i + u32(1)\n  }\n  r\n}\n\n" +
 			"f: (x: u32): u32 {" + padded + "  " + nest("inc(", "x", ")", limit) + "\n}\n" +
@@ -447,5 +447,25 @@ func TestShallowExpressionsHoldNoTemporary(t *testing.T) {
 	}
 	if strings.Contains(generated, "oak__seq_") {
 		t.Error("a sum of 100 terms was given a temporary")
+	}
+}
+
+// TestNestedConditionalIsEmittedFlat holds the shape of a conditional in
+// the false arm of a conditional: one `else if` chain, not an `if` inside
+// the braces of an `else` for every level. At 500 levels the nested form
+// is past the bracket limit of a clang configured with 256.
+func TestNestedConditionalIsEmittedFlat(t *testing.T) {
+	const levels = 500
+	conditionals := repeat(levels, func(i int) string { return fmt.Sprintf("x == u32(%d) ? u32(%d) | ", i, i+1) }) + "u32(0)"
+	source := "pick: (x: u32): u32 {\n  y: u32 = " + conditionals + "\n  y + u32(1)\n}\n"
+	generated, err := compiler.New().WithSource("nested.oak", source).EmitC().Get()
+	if err != nil {
+		t.Fatalf("Oak compilation: %v", err)
+	}
+	if !strings.Contains(generated, "} else if (") {
+		t.Fatalf("a right-nested conditional is not emitted as an else-if chain:\n%s", generated)
+	}
+	if deepest, where := emittedBracketDepth(generated); deepest > maxEmittedBrackets {
+		t.Fatalf("the emitted C nests %d brackets, more than %d, in %s", deepest, maxEmittedBrackets, where)
 	}
 }

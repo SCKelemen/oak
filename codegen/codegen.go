@@ -2390,18 +2390,8 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	}
 	// Nested statement matches can reach codegen without IfStatement lowering.
 	// Evaluate a Boolean condition once, before either arm can mutate its inputs.
-	if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
-		cg.write("  if ( ")
-		cg.emitCondition(match.Scrutinee, tc)
-		cg.output.WriteString(" ) {\n")
-		cg.indentLevel++
-		emitBody(trueBody)
-		cg.indentLevel--
-		cg.write("  } else {\n")
-		cg.indentLevel++
-		emitBody(falseBody)
-		cg.indentLevel--
-		cg.write("  }\n")
+	if _, _, isBool := match.BoolBranches(); isBool {
+		cg.emitBoolBranches(match, tc, emitBody, false)
 		return
 	}
 	if cg.captureMatchScrutinee(match) {
@@ -2517,6 +2507,60 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	} else if guarded {
 		cg.write("  else { __builtin_trap(); /* unreachable: exhaustive match */ }\n")
 	}
+}
+
+// emitBoolBranches writes a Bool conditional as a C `if` and one of its
+// arms as the `else`. A false arm that is itself a Bool conditional is
+// emitted as an `else if` chain: the else block would contain only that
+// one `if` (with or without its own else), and a brace around every level
+// of a right-nested conditional is a brace the C compiler counts
+// (docs/spec/90-backend.md section 15a). A condition that needs
+// sequencing keeps its block: the temporaries are statements, and C has
+// no place for them between `else` and `if`.
+//
+// chained says the caller has already written `else ` on the current
+// line, so the `if` starts there instead of on an indented line.
+func (cg *CodeGenerator) emitBoolBranches(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression), chained bool) {
+	trueBody, falseBody, _ := match.BoolBranches()
+	if chained {
+		cg.output.WriteString("if ( ")
+	} else {
+		cg.write("  if ( ")
+	}
+	cg.emitCondition(match.Scrutinee, tc)
+	cg.output.WriteString(" ) {\n")
+	cg.indentLevel++
+	emitBody(trueBody)
+	cg.indentLevel--
+	if nested, ok := cg.flattenableElse(falseBody, tc); ok {
+		cg.write("  } else ")
+		cg.emitBoolBranches(nested, tc, emitBody, true)
+		return
+	}
+	cg.write("  } else {\n")
+	cg.indentLevel++
+	emitBody(falseBody)
+	cg.indentLevel--
+	cg.write("  }\n")
+}
+
+// flattenableElse reports whether body is a Bool conditional whose C is
+// exactly one `if` statement and can follow an `else` on the same line.
+func (cg *CodeGenerator) flattenableElse(body ast.Expression, tc *typechecker.TypeChecker) (*ast.MatchExpression, bool) {
+	match, ok := body.(*ast.MatchExpression)
+	if !ok {
+		return nil, false
+	}
+	if _, _, isBool := match.BoolBranches(); !isBool {
+		return nil, false
+	}
+	// Sequencing the condition emits statements; they belong inside the
+	// braces of an `else`, where the conditional is evaluated, and not
+	// before the `if` of an `else if`.
+	if cg.needsSequencing(match.Scrutinee, tc) {
+		return nil, false
+	}
+	return match, true
 }
 
 // isLocalName reports whether name is a local (parameter or binding) of the
