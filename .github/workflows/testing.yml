@@ -32,7 +32,10 @@ jobs:
           go build -o build/oak .
           cp "$(go env GOROOT)/bin/gofmt" build/gofmt
       - name: Test runner and failure replay
-        run: go test -race ./testrunner -count=1 -v
+        # The race-enabled package suite takes about 29 minutes on a
+        # loaded workstation, so keep it clear of the default 10-minute
+        # go test timeout.
+        run: go test -race ./testrunner -count=1 -timeout 45m -v
       - name: Run Oak test suite
         run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim examples/crdt
       - name: Check the testing examples' theorems
