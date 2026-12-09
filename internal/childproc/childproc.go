@@ -120,6 +120,12 @@ const sweepPasses = 4
 // a program that it was to ignore that one.
 var ignoredAtStart = func() map[os.Signal]bool {
 	ignored := map[os.Signal]bool{}
+	// The runtime gives js/wasm and wasip1 an empty signal table
+	// (_NSIG = 0), so os/signal.Ignored panics there. Neither target has
+	// inherited signal dispositions to preserve.
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		return ignored
+	}
 	for _, sig := range endSignals {
 		if signal.Ignored(sig) {
 			ignored[sig] = true
