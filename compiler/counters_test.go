@@ -469,6 +469,15 @@ const counterBaselineHeader = `# What a compile costs on three fixed inputs, hel
 # Go runtime's and are compared on the host named below, where they were
 # recorded, and on no other.
 #
+# Recorded again on 2026-12-09 after the standard-library identity change
+# (37117c579). A qualified import now loads the core prelude alone, so the
+# hello input parses 348 tokens instead of 9,279 and the fixed C runtime it
+# emits is a larger rate per token; the strings and solver rates moved with
+# the same change. This is not a platform baseline: on this host the hello
+# and strings counts are the same for a linux/amd64 and a darwin/arm64
+# target, and the solver's rates differ by less than 1%, inside the margins
+# below.
+#
 `
 
 // importPath finds the library packages a source text imports.

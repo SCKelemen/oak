@@ -32,43 +32,50 @@
 # Go runtime's and are compared on the host named below, where they were
 # recorded, and on no other.
 #
+# Recorded again on 2026-12-09 after the standard-library identity change
+# (37117c579). A qualified import now loads the core prelude alone, so the
+# hello input parses 348 tokens instead of 9,279 and the fixed C runtime it
+# emits is a larger rate per token; the strings and solver rates moved with
+# the same change. This is not a platform baseline: on this host the hello
+# and strings counts are the same for a linux/amd64 and a darwin/arm64
+# target, and the solver's rates differ by less than 1%, inside the margins
+# below.
+#
 host darwin/arm64
 margin 10
 margin alloc-bytes 25
 
 hello other-files 4
-hello type-checks 2
-hello nodes 514.17
-hello capture-bindings 267.81
-hello c-bytes 6991.38
-hello alloc-bytes 1209493.26
-hello mallocs 7786.94
+hello type-checks 1
+hello c-bytes 82068.97
+hello alloc-bytes 3146000.00
+hello mallocs 21876.44
 strings other-files 8
 strings type-checks 2
-strings nodes 498.73
-strings generalization-walks 19.59
-strings capture-bindings 195.77
-strings literal-only-visits 69.15
-strings c-bytes 5652.94
-strings condition-derivations 41.34
-strings call-checks 48.00
-strings scope-steps 72.01
-strings alloc-bytes 1433264.01
-strings mallocs 7308.34
+strings nodes 495.94
+strings generalization-walks 20.66
+strings capture-bindings 167.64
+strings literal-only-visits 70.60
+strings c-bytes 5844.58
+strings condition-derivations 43.76
+strings call-checks 50.76
+strings scope-steps 80.09
+strings alloc-bytes 1564611.99
+strings mallocs 7571.00
 solver other-files 6
 solver type-checks 3
-solver nodes 568.28
-solver generalization-walks 91.58
-solver capture-bindings 672.21
-solver literal-only-visits 399.15
-solver inline-call-site-scans 6.24
-solver inline-candidate-checks 6.84
-solver inline-caller-scopes 4.48
-solver c-functions 4.25
-solver c-bytes 8615.95
-solver return-copies 8.59
-solver condition-derivations 193.03
-solver call-checks 251.50
-solver scope-steps 4494.77
-solver alloc-bytes 3948340.38
-solver mallocs 21979.36
+solver nodes 569.63
+solver generalization-walks 93.68
+solver capture-bindings 677.21
+solver literal-only-visits 408.85
+solver inline-call-site-scans 6.21
+solver inline-candidate-checks 6.97
+solver inline-caller-scopes 4.59
+solver c-functions 4.31
+solver c-bytes 8748.40
+solver return-copies 8.63
+solver condition-derivations 197.88
+solver call-checks 257.33
+solver scope-steps 4615.41
+solver alloc-bytes 4324076.04
+solver mallocs 23547.12

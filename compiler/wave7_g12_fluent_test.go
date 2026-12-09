@@ -183,15 +183,17 @@ main: (): i32 = work[i32](0)
 }
 
 // TestWave7FluentBuilderWithMixedImportsAndUnusedImportCheck verifies
-// stdlib-text 3 / Q68:
-//  1. `import(std)` alongside `import("host")` without `import("strings")`
-//     refuses fluent text builder calls with CodeSugarImport naming
-//     `import("strings")`.
+// stdlib-text 3 / Q68 and the standard library identity rules
+// (docs/spec/75-standard-library.md section 5):
+//  1. `import(std)` provides the flat text builder spellings even beside
+//     `import("host")`: a fluent text builder call needs no `import("strings")`
+//     and compiles and runs.
 //  2. Qualified `import("strings")` referenced only via fluent calls is marked
 //     used so OAK-M0107 does not falsely reject it.
-//  3. An unresolved fluent call produces a coded, located diagnostic.
+//  3. Without `import(std)` or `import("strings")`, a fluent call produces a
+//     coded, located diagnostic.
 func TestWave7FluentBuilderWithMixedImportsAndUnusedImportCheck(t *testing.T) {
-	t.Run("import std plus import host without import strings refuses with CodeSugarImport", func(t *testing.T) {
+	t.Run("import std plus import host compiles without import strings", func(t *testing.T) {
 		dir := writeModule(t, map[string]string{
 			"oak.mod": "module example.org/fluentmix\noak 0.1.0\n",
 			"main.oak": `package main
@@ -208,9 +210,12 @@ main: (): i32 {
 }
 `,
 		})
-		_, err := New().WithPackageDir(dir).Check().Get()
-		if err == nil || !strings.Contains(err.Error(), CodeSugarImport) || !strings.Contains(err.Error(), `import("strings")`) {
-			t.Fatalf("expected %s naming import(\"strings\"), got: %v", CodeSugarImport, err)
+		comp := New().WithPackageDir(dir)
+		if _, err := comp.EmitC().Get(); err != nil {
+			t.Fatalf("EmitC failed for import(std) + import(\"host\") fluent builder: %v", err)
+		}
+		if _, status, abnormal := buildAndRunFrom(t, "fluentmix", comp); abnormal || status != 0 {
+			t.Fatalf("compiled mixed fluent builder exited %d (abnormal=%v), want 0", status, abnormal)
 		}
 	})
 
