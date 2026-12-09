@@ -2,6 +2,8 @@ name: API snapshots
 on:
   pull_request:
     branches: [specification]
+  push:
+    branches: [specification]
 # Cancel only automatic PR runs; keep manual reruns and other events independent.
 permissions:
   contents: read
@@ -20,3 +22,5 @@ jobs:
           go-version: '1.27.1'
       - name: Test API publication and receiver parsing
         run: go test -race ./compiler ./parser ./packageapi -run 'TestAPISnapshot|TestParser_FunctionReceiver' -count=1
+      - name: Test stdlib API baseline
+        run: go test ./stdlib -run '^TestStdlibAPISnapshotBaseline$' -count=1
