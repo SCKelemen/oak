@@ -40,6 +40,9 @@ jobs:
         go mod verify
         go vet . ./lsp/... ./prove/... ./modules/... ./diagnostic/... ./tools/lanes/...
 
+    - name: Compiler deterministic counter tests
+      run: go test -count=1 ./compiler -run '^Test(CountersGrowLinearlyWithAProgram|CounterBaseline|CounterBudgets)$'
+
     - name: Docs, spec integrity, CLI drift, editors, and workflow security gates
       run: |
         go test -count=1 . -run '^(TestWorkflowsSecurity|TestDocsCLI|TestDocsREADME|TestDocsTour|TestDocsProving|TestSpecTablesAreRectangular|TestSpecIndexCoversAllSpecFiles|TestSpecSectionHeadingsAreUnique|TestGoSpecCitationsResolve|TestDocsSpecRelativeLinksResolve|TestFixedSpecExamplesCompile|TestReadmeHelloWorld|TestVSCodeExtensionManifestAndGrammars|TestAppValidates)'
