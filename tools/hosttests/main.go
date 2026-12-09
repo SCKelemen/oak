@@ -12,6 +12,10 @@
 // skips on macOS (for an ELF toolchain, say) runs on the x86-64 shards and is
 // not selected; on a macOS host its skip is expected.
 //
+// requireClang refines a host-gated test's requirements: the test also needs
+// the C compiler to be clang (docs/spec/84-cmp.md section 7). Clang alone
+// does not make a test host-gated, because the x86-64 shards run it too.
+//
 //	go run ./tools/hosttests          # list the gated tests and their gates
 //	go run ./tools/hosttests --run    # run them on this host
 //
@@ -48,11 +52,14 @@ const (
 	gateArm64     gate = 1 << iota // an AArch64 host
 	gateDarwin                     // macOS: Mach-O execution, Objective-C
 	gateSME                        // the Scalable Matrix Extension
+	gateClang                      // the C compiler is clang
 	gateNotArm64                   // skips on AArch64
 	gateNotDarwin                  // skips on macOS (an ELF toolchain, for example)
 
 	// positiveGates are the needs that make a test host-gated; a test that
-	// only skips on some host runs on the x86-64 shards already.
+	// only skips on some host runs on the x86-64 shards already. Clang is a
+	// toolchain requirement, not a host architecture: it refines a host gate
+	// rather than making a test host-gated on its own.
 	positiveGates = gateArm64 | gateDarwin | gateSME
 )
 
@@ -61,7 +68,7 @@ func (g gate) String() string {
 	for _, p := range []struct {
 		bit  gate
 		name string
-	}{{gateArm64, "arm64"}, {gateDarwin, "darwin"}, {gateSME, "sme"}, {gateNotArm64, "!arm64"}, {gateNotDarwin, "!darwin"}} {
+	}{{gateArm64, "arm64"}, {gateDarwin, "darwin"}, {gateSME, "sme"}, {gateClang, "clang"}, {gateNotArm64, "!arm64"}, {gateNotDarwin, "!darwin"}} {
 		if g&p.bit != 0 {
 			parts = append(parts, p.name)
 		}
@@ -75,6 +82,7 @@ var gateHelpers = map[string]gate{
 	"requireDarwinArm64Host": gateArm64 | gateDarwin,
 	"requireSME":             gateArm64 | gateSME,
 	"skipWithoutObjC":        gateArm64 | gateDarwin,
+	"requireClang":           gateClang,
 }
 
 // excluded holds gated tests the arm64 jobs do not run, each with its
@@ -447,7 +455,21 @@ func hostGates() gate {
 	} else {
 		g |= gateNotDarwin
 	}
+	if ccIsClang() {
+		g |= gateClang
+	}
 	return g
+}
+
+// ccIsClang reports whether the C compiler on PATH is clang, the compiler
+// the clang-gated tests' assertions are stated for.
+func ccIsClang() bool {
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		return false
+	}
+	version, err := exec.Command(cc, "--version").CombinedOutput()
+	return err == nil && strings.Contains(string(version), "clang")
 }
 
 // testEvent is one line of `go test -json` (cmd/test2json).

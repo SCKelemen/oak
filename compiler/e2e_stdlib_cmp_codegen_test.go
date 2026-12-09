@@ -44,6 +44,20 @@ main: (): i32 {
 }
 `
 
+// requireClang skips unless the C compiler is clang, the compiler the
+// instruction-shape assertions are stated for (docs/spec/84-cmp.md section 7).
+func requireClang(t *testing.T) string {
+	t.Helper()
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler on PATH")
+	}
+	if version, err := exec.Command(cc, "--version").CombinedOutput(); err != nil || !strings.Contains(string(version), "clang") {
+		t.Skip("the instruction-shape assertion is stated for clang")
+	}
+	return cc
+}
+
 // On AArch64 at -O2 every cmp operation, and a match consumed immediately
 // after compare, compiles to straight-line code: a conditional select or set,
 // no conditional branch, and no call. The assertion is about the shape, not
@@ -53,13 +67,7 @@ func TestE2EStdlibCmpIsBranchFreeOnArm64(t *testing.T) {
 	if runtime.GOARCH != "arm64" {
 		t.Skip("the instruction-shape assertion is stated for AArch64")
 	}
-	cc, err := exec.LookPath("cc")
-	if err != nil {
-		t.Skip("no C compiler on PATH")
-	}
-	if version, err := exec.Command(cc, "--version").CombinedOutput(); err != nil || !strings.Contains(string(version), "clang") {
-		t.Skip("the instruction-shape assertion is stated for clang")
-	}
+	cc := requireClang(t)
 	comp := New().WithPackageDir(cmpModule(t, cmpCodegenProgram))
 	code, abnormal := buildPackageAndRun(t, comp)
 	if abnormal || code != 42 {

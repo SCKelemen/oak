@@ -11,12 +11,17 @@ import (
 const fixture = "package fixture\n\nimport (\n\t\"runtime\"\n\t\"testing\"\n)\n\n" +
 	"func requireArm64Host(t *testing.T) {\n\tif runtime.GOARCH != \"arm64\" {\n\t\tt.Skip(\"arm64 only\")\n\t}\n}\n\n" +
 	"func requireDarwinArm64Host(t *testing.T) {}\n\n" +
+	// A toolchain gate refines a host gate; clang alone does not select a
+	// test, because the x86-64 shards run it too.
+	"func requireClang(t *testing.T) {}\n\n" +
 	// A package helper that skips on the host is a gate; one that only
 	// branches on it is not.
 	"func skipOffDarwin(t *testing.T) {\n\tif runtime.GOOS != \"darwin\" {\n\t\tt.Skipf(\"darwin only\")\n\t}\n}\n\n" +
 	"func pickLane() string {\n\tif runtime.GOARCH == \"arm64\" {\n\t\treturn \"native\"\n\t}\n\treturn \"qemu\"\n}\n\n" +
 	"func buildNative(t *testing.T) { requireDarwinArm64Host(t) }\n\n" +
 	"func TestDirect(t *testing.T) { requireArm64Host(t) }\n\n" +
+	"func TestClangToolchain(t *testing.T) { requireArm64Host(t); requireClang(t) }\n\n" +
+	"func TestClangAlone(t *testing.T) { requireClang(t) }\n\n" +
 	"func TestThroughHelper(t *testing.T) { buildNative(t) }\n\n" +
 	"func TestThroughSkippingHelper(t *testing.T) { skipOffDarwin(t) }\n\n" +
 	"func TestBranchingHelperOnly(t *testing.T) { _ = pickLane() }\n\n" +
@@ -43,6 +48,7 @@ func TestGatedTests(t *testing.T) {
 	got := gatedTests([]*ast.File{f})
 	want := map[string]gate{
 		"TestDirect":                gateArm64,
+		"TestClangToolchain":        gateArm64 | gateClang,
 		"TestThroughHelper":         gateArm64 | gateDarwin,
 		"TestThroughSkippingHelper": gateDarwin,
 		"TestOwnComparison":         gateArm64,
@@ -63,7 +69,7 @@ func TestGatedTests(t *testing.T) {
 }
 
 func TestGateString(t *testing.T) {
-	if s := (gateArm64 | gateDarwin | gateSME).String(); s != "arm64,darwin,sme" {
+	if s := (gateArm64 | gateDarwin | gateSME | gateClang).String(); s != "arm64,darwin,sme,clang" {
 		t.Fatalf("got %q", s)
 	}
 	if s := gate(0).String(); s != "" {
@@ -88,6 +94,9 @@ func TestRepositoryInventory(t *testing.T) {
 		if inventory[dir][name] == 0 {
 			t.Errorf("%s: %s is no longer selected", dir, name)
 		}
+	}
+	if g := inventory["../../compiler"]["TestE2EStdlibCmpIsBranchFreeOnArm64"]; g != gateArm64|gateClang {
+		t.Errorf("compiler: TestE2EStdlibCmpIsBranchFreeOnArm64 has gates %s, want arm64,clang", g)
 	}
 	if n := len(inventory["../../compiler"]); n < 150 {
 		t.Errorf("compiler: only %d host-gated tests found", n)
@@ -168,6 +177,30 @@ func TestJudge(t *testing.T) {
 	} {
 		if v := judge(&sink, names, tests, results(c.actions), allowlist, c.host, c.exited); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v", c.name, v.ok, c.ok)
+		}
+	}
+}
+
+// A clang-gated test skips cleanly on an arm64 host whose C compiler is not
+// clang; a skip on a clang host is still a violation.
+func TestJudgeClangGate(t *testing.T) {
+	tests := map[string]gate{"TestClangCodegen": gateArm64 | gateClang}
+	names := []string{"TestClangCodegen"}
+	clangHost := gateArm64 | gateNotDarwin | gateClang
+	for _, c := range []struct {
+		name   string
+		action string
+		host   gate
+		ok     bool
+	}{
+		{"skip without clang", "skip", gateArm64 | gateNotDarwin, true},
+		{"skip with clang", "skip", clangHost, false},
+		{"pass with clang", "pass", clangHost, true},
+	} {
+		var report strings.Builder
+		got := map[string]*result{"TestClangCodegen": {action: c.action}}
+		if v := judge(&report, names, tests, got, nil, c.host, false); v.ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v\n%s", c.name, v.ok, c.ok, report.String())
 		}
 	}
 }
