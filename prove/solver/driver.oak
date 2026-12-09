@@ -230,7 +230,11 @@ lrat_fill: (dst: [*]u32, src: []u32, n: u32): () {
 
 // Decode the remaining words in bounded chunks, then require exact EOF.
 read_final_words: (words: [*]u32, start: u32): Bool {
-  block: [65536]u8
+  // The block is decode scratch, not a frame-size limit: the loop reads any
+  // remaining length in block_words chunks. Keep it small because the
+  // backend zero-initializes the local array and WASI charges fuel per
+  // byte: 64 KiB here cost the constant-true gate 61,440 fuel.
+  block: [4096]u8
   block_words: u32 = len(block) / u32(4)
   at: u32 = start
   ok: Bool = at <= len(words)
