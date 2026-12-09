@@ -47,7 +47,7 @@ func buildPackageAndRun(t *testing.T, comp Compilation) (int, bool) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(dir, "program")
-	build := exec.Command(cc, "-std=c99", "-O1", "-o", binary, cPath)
+	build := exec.Command(cc, "-std=c99", "-O1", "-o", binary, cPath, "-lm")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("cc failed: %v\n%s\n--- C ---\n%s", err, out, output)
 	}
