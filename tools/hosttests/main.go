@@ -576,9 +576,10 @@ type verdict struct {
 
 // judge decides a package run from its test results. A selected test fails
 // the run when it fails (unless it is a known failure), never reports, or
-// skips as a whole on a host that satisfies its gates. A non-zero go test
-// exit that no failing test explains (a build error, a panic outside a
-// test) fails it too. Failures and unexpected skips are written to w.
+// skips as a whole on a host that satisfies its gates. A subtest that skips
+// on a host satisfying its selected parent's gates fails it too. A non-zero
+// go test exit that no failing test explains (a build error, a panic outside
+// a test) fails it as well. Failures and unexpected skips are written to w.
 func judge(w io.Writer, names []string, tests map[string]gate, results map[string]*result, known map[string]string, host gate, exited bool) verdict {
 	v := verdict{ok: true}
 	sawFailure := false // a failing test explains go test's exit status
@@ -618,12 +619,20 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 			v.passed = append(v.passed, name)
 		}
 	}
-	// Subtests that skip are reported, not failed: several tests choose a
-	// lane per host inside one function.
+	// Subtests that skip are reported. A subtest of a selected test whose
+	// gates this host satisfies skipped on the hardware it exists for, so it
+	// fails the run; when the parent's gate is unavailable here, the subtest
+	// may skip for that gate and the skip stays reporting-only.
 	for name, r := range results {
-		if strings.Contains(name, "/") && r.action == "skip" {
-			v.subSkips = append(v.subSkips, name)
+		if !strings.Contains(name, "/") || r.action != "skip" {
+			continue
 		}
+		parent, _, _ := strings.Cut(name, "/")
+		if g, selected := tests[parent]; selected && g&^host == 0 {
+			fmt.Fprintf(w, "SUBTEST SKIPPED ON ITS OWN HOST %s (parent gates %s satisfied)\n%s", name, g, indent(r.output.String()))
+			v.ok = false
+		}
+		v.subSkips = append(v.subSkips, name)
 	}
 	sort.Strings(v.subSkips)
 	if exited && !sawFailure {

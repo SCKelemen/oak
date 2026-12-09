@@ -147,8 +147,10 @@ func results(actions map[string]string) map[string]*result {
 }
 
 // judge fails a run on a new failure, a missing result, a skip on a host
-// that satisfies the test's gates, or an exit no failure explains; a known
-// failure, a skip for a gate the host lacks, and subtest skips pass.
+// that satisfies the test's gates, a subtest skip on a host that satisfies
+// its parent's gates, or an exit no failure explains; a known failure, a
+// skip for a gate the host lacks, and a subtest skip for a gate its parent
+// lacks pass.
 func TestJudge(t *testing.T) {
 	const known = "TestKnownFailure"
 	allowlist := map[string]string{known: "test fixture"}
@@ -173,10 +175,37 @@ func TestJudge(t *testing.T) {
 		{"darwin test skips on darwin", map[string]string{"TestPass": "pass", "TestDarwinOnly": "skip", known: "pass"}, darwin, false, false},
 		{"missing result", map[string]string{"TestPass": "pass", known: "pass"}, darwin, false, false},
 		{"unexplained exit", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", known: "pass"}, darwin, true, false},
-		{"subtest skip", map[string]string{"TestPass": "pass", "TestPass/lane": "skip", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, true},
+		{"subtest skip on its own host", map[string]string{"TestPass": "pass", "TestPass/lane": "skip", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, false},
+		{"subtest skip for a gate the host lacks", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", "TestDarwinOnly/lane": "skip", known: "pass"}, linux, false, true},
 	} {
 		if v := judge(&sink, names, tests, results(c.actions), allowlist, c.host, c.exited); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v", c.name, v.ok, c.ok)
+		}
+	}
+}
+
+// A skipped subtest fails the run when its selected parent's gates are
+// satisfied here; on a host that lacks the parent's gate it stays a report.
+// Top-level skips keep their own behavior.
+func TestJudgeSubtestSkipGuard(t *testing.T) {
+	tests := map[string]gate{
+		"TestEligible":   gateArm64,
+		"TestIneligible": gateArm64 | gateDarwin,
+	}
+	host := gateArm64 | gateNotDarwin
+	for _, c := range []struct {
+		name    string
+		actions map[string]string
+		ok      bool
+	}{
+		{"eligible-host subtest skip fails", map[string]string{"TestEligible": "pass", "TestEligible/lane": "skip", "TestIneligible": "pass"}, false},
+		{"ineligible-host subtest skip allowed", map[string]string{"TestEligible": "pass", "TestIneligible": "pass", "TestIneligible/lane": "skip"}, true},
+		{"non-subtest skip on an eligible host still fails", map[string]string{"TestEligible": "skip", "TestIneligible": "pass"}, false},
+		{"non-subtest skip on an ineligible host is allowed", map[string]string{"TestEligible": "pass", "TestIneligible": "skip"}, true},
+	} {
+		var report strings.Builder
+		if v := judge(&report, sortedKeys(tests), tests, results(c.actions), nil, host, false); v.ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v\n%s", c.name, v.ok, c.ok, report.String())
 		}
 	}
 }
