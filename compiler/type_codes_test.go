@@ -28,6 +28,7 @@ func TestCoreTypeCodes(t *testing.T) {
 		{"OAK-T1008", "add[T]: (a: T, b: T): T laws { commutative } = a + b\nmain: (): i32 = add[i32](1, 2) - 3\n", 1, 1, "add: laws clauses are not supported on generic functions"},
 		{"OAK-T1008", "fast: (x: u32): u32 = x\nwork[T]: (x: T): T dispatch { sve: fast } = x\nmain: (): i32 = i32_bits_u32(work[u32](u32(0)))\n", 2, 1, "dispatch: work cannot be generic"},
 		{"OAK-T1008", "fast[T]: (x: T): T = x\nwork: (x: u32): u32 dispatch { sve: fast } = x\nmain: (): i32 = i32_bits_u32(work(u32(0)))\n", 2, 1, "dispatch: realization fast cannot be generic"},
+		{"OAK-T1009", "plus: (a: u32, b: u32): u32 = a + b\nminus: (a: u32, b: u32): u32 = a - b\nmain: (): i32 {\n  plus = minus\n  0\n}\n", 4, 3, "function plus is not assignable"},
 		{"OAK-T1101", "main: (): i32 {\n  x: i32 = \"s\"\n  0\n}\n", 2, 3, "variable x: expected type i32, got string"},
 		{"OAK-T1101", "f: (a: i32): i32 = a\nmain: (): i32 = f(true)\n", 2, 19, "argument 1: expected i32, got Bool"},
 		{"OAK-T1101", "main: (): i32 {\n  wide: u32 = 300\n  small: u8 = 0\n  small = wide\n  0\n}\n", 4, 3, "assignment: variable small has type u8, cannot assign u32"},
@@ -65,7 +66,7 @@ func TestCoreTypeCodes(t *testing.T) {
 			// A restriction of the compiled lanes (docs/spec/90-backend.md
 			// section 5b) is raised by a check that is held to what the
 			// code generator lowers, as `oak vet` holds it.
-			if tc.code == "OAK-T1106" {
+			if tc.code == "OAK-T1106" || tc.code == "OAK-T1009" {
 				comp = comp.WithCodegenChecks()
 			}
 			_, err := comp.Check().Get()
