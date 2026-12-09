@@ -498,6 +498,23 @@ func linkArguments(inputs []compiler.LinkInput, dir string, linkTarget target.Ta
 }
 
 const nativePreamble = `
+/* This harness includes its own headers before the generated program's
+   header, so the feature-test macros the emitter selects have to be in
+   force before the first include: glibc reads them once, in
+   <features.h>, and a later definition cannot expose clockid_t, struct
+   timespec, clock_gettime or the CLOCK_* ids under -std=c99. Set the
+   same environment the emitter asks for on its own: default and BSD
+   interfaces (Darwin's under _DARWIN_C_SOURCE), which imply the
+   POSIX.1-2008 clocks on glibc, and POSIX.1-2008 itself. */
+#if !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
+#if !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE) && !defined(_XOPEN_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>

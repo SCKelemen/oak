@@ -372,6 +372,10 @@ func TestLawsCatchMutations(t *testing.T) {
 	base := lawsExample(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			// Each case mutates its own fixture and runs its own test binary,
+			// so the cases are independent; run them concurrently instead of
+			// serially exceeding the default 10-minute test timeout under -race.
+			t.Parallel()
 			files := map[string]string{}
 			for name, text := range base {
 				files[name] = text
@@ -563,6 +567,9 @@ func TestLawsCatchReplicatedTypeMutations(t *testing.T) {
 	base := lawsExample(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			// As in TestLawsCatchMutations, each case has its own fixture and
+			// compiled test binary, so the seven cases can run concurrently.
+			t.Parallel()
 			files := map[string]string{}
 			for name, text := range base {
 				files[name] = text
