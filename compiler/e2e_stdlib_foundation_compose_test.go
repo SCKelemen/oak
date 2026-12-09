@@ -7,8 +7,8 @@ import "testing"
 // the core Ordering (84-cmp.md), atomic (89-atomic.md), and stream
 // (122-stream.md). These programs import them together, so a name one package
 // exports cannot capture another's, the core prelude names they share
-// (Ordering, index_range_fits) have one meaning, and the flat spellings of
-// import(std) stay distinct from the qualified ones.
+// (Ordering) have one meaning, and the flat spellings of import(std) stay
+// distinct from the qualified ones.
 
 const foundationComposeQualified = `package main
 
@@ -45,7 +45,7 @@ main: (): i32 {
   compared: Bool = code(cmp.compare(u32(3), u32(3))) == u32(1) && cmp.min(u8(3), u8(9)) == u8(3) && cmp.clamp(i32(50), i32(0), i32(10)) == i32(10)
 
   // The one range predicate under its two names.
-  ranges: Bool = bytes.range_fits(u32(10), u32(4), u32(6)) && !bytes.range_fits(u32(10), u32(5), u32(6)) && index_range_fits(u32(10), u32(4), u32(6)) && !index_range_fits(u32(10), u32(4294967295), u32(2))
+  ranges: Bool = bytes.range_fits(u32(10), u32(4), u32(6)) && !bytes.range_fits(u32(10), u32(5), u32(6)) && bytes.index_range_fits(u32(10), u32(4), u32(6)) && !bytes.index_range_fits(u32(10), u32(4294967295), u32(2))
 
   // strings restates utf8 and derives its decimal text from strconv.
   encoded: Bool = utf8.first_error(view(&text)) == u32(4) && strings.utf8_first_error(view(&bad)) == utf8.first_error(view(&bad)) && utf8.first_error(view(&bad)) == u32(1) && counted(utf8.count(view(&text))) == u32(3) && text_counted(strings.utf8_count(view(&text))) == u32(3)
