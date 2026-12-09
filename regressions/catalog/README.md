@@ -434,8 +434,8 @@ A member that is added, taken away or given another signature fails
 2. Give a new member its program. `TestCatalogFiles` fails for a member
    the suite has no program for: say what the member computes in
    `../catalog_models.go`, from the specification, and how it is called in
-   `../catalog_simd.go` or `../catalog_arm64.go`. A member that is one more
-   operation of a kind the suite has needs a line or two.
+   `../catalog_simd.go` or `../catalog_arm64_programs.go`. A member that is
+   one more operation of a kind the suite has needs a line or two.
 3. Write the programs: `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$' -count=1`.
 4. Run the lanes and record what they say: `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$' -count=1 -timeout 60m`.
 5. Write the census's catalog lists and say in the pull request which
