@@ -5,6 +5,38 @@ import (
 	"testing"
 )
 
+// refinementGuardSites separates a refinement guard's C prototype and
+// definition from its construction calls. The helper-emission order gives
+// every guard a prototype, so textual occurrences include declarations
+// that are not runtime checks.
+func refinementGuardSites(output, prefix string) (prototypes, definitions, calls int) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, prefix) {
+			continue
+		}
+		count := strings.Count(line, prefix)
+		switch {
+		case !strings.HasPrefix(line, "static inline "):
+			calls += count
+		case strings.Contains(line, "{"):
+			definitions += count
+		default:
+			prototypes += count
+		}
+	}
+	return prototypes, definitions, calls
+}
+
+func requireRefinementGuards(t *testing.T, output, prefix string, wantDefinitions, wantCalls int) {
+	t.Helper()
+	_, definitions, calls := refinementGuardSites(output, prefix)
+	if definitions != wantDefinitions || calls != wantCalls {
+		t.Fatalf("%s: %d guard definitions and %d guarded constructions, want %d and %d:\n%s",
+			prefix, definitions, calls, wantDefinitions, wantCalls, output)
+	}
+}
+
 // Refinement types (docs/spec/20-types.md section 12): a nominal base type
 // with a predicate over `value`. A parameter of the refined type carries the
 // predicate as an extent fact, so the table access below is proven; the
@@ -96,9 +128,7 @@ main: (): i32 = i32_bits_u32(sum(u16(9), u16(1)) - u32(36))
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	if got := strings.Count(output, "oak_refine_oak_Slot( ") - 1; got != 1 {
-		t.Fatalf("expected one guarded construction (the unproven n) besides the definition, found %d:\n%s", got, output)
-	}
+	requireRefinementGuards(t, output, "oak_refine_oak_Slot( ", 1, 1)
 	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("every table access should be proven:\n%s", output)
 	}
@@ -124,9 +154,10 @@ main: (): i32 = i32_bits_u32(u32(TABLE[low(u16(13))]) + u32(TABLE[low(u16(2))]))
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	if strings.Contains(output, "oak_0index( ") || strings.Count(output, "oak_refine_oak_Slot( ")-1 != 0 {
-		t.Fatalf("expected proven accesses and a discharged construction:\n%s", output)
+	if strings.Contains(output, "oak_0index( ") {
+		t.Fatalf("expected proven accesses:\n%s", output)
 	}
+	requireRefinementGuards(t, output, "oak_refine_oak_Slot( ", 1, 0)
 	// TABLE[5] + TABLE[2] = 6 + 3
 	code, abnormal := buildAndRun(t, "refret", src)
 	if abnormal || code != 9 {
@@ -185,10 +216,9 @@ main: (): i32 {
 		}
 	}
 	// The literal construction and the loop-guarded one are discharged: the
-	// only guard left is the one over tag's arbitrary n.
-	if got := strings.Count(output, "oak_refine_oak_IrqId_"); got != 3 {
-		t.Fatalf("expected two guard definitions and one guarded construction, found %d:\n%s", got, output)
-	}
+	// only guard left is the one over tag's arbitrary n. The two guard
+	// definitions are the two instantiations; prototypes are not checks.
+	requireRefinementGuards(t, output, "oak_refine_oak_IrqId_", 2, 1)
 	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("refined indices should be proven:\n%s", output)
 	}
@@ -253,15 +283,22 @@ main: (): i32 {
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	// Each count includes the guard's definition: only raw's construction
-	// keeps a guard, in raw's own body; its copy inlined into main takes
-	// the literal argument in place (compiler/inline.go literalArgument),
-	// so `Page(u32(4096))` is discharged by the constant like frame's and
-	// aligned's constructions are by shape in both places.
-	for name, want := range map[string]int{"Page": 2, "Slot": 1, "Even": 1} {
-		if got := strings.Count(output, "oak_refine_oak_"+name+"( "); got != want {
-			t.Fatalf("%s: expected %d guard occurrences, found %d:\n%s", name, want, got, output)
-		}
+	// Only raw's construction keeps a guard, in raw's own body; its copy
+	// inlined into main takes the literal argument in place
+	// (compiler/inline.go literalArgument), so `Page(u32(4096))` is
+	// discharged by the constant like frame's and aligned's constructions
+	// are by shape in both places. The slot and even constructions are
+	// discharged too. Each guard has one definition; prototypes are not
+	// runtime checks.
+	for _, guard := range []struct {
+		name               string
+		definitions, calls int
+	}{
+		{"Page", 1, 1},
+		{"Slot", 1, 0},
+		{"Even", 1, 0},
+	} {
+		requireRefinementGuards(t, output, "oak_refine_oak_"+guard.name+"( ", guard.definitions, guard.calls)
 	}
 	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("the slot indices should be proven through the conjunction's bound:\n%s", output)
