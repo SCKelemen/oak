@@ -36,35 +36,146 @@ const server = Deno.serve(
     );
   },
 );
+const chromeArgs = [
+  "--headless=new",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--disable-background-networking",
+  "--remote-debugging-port=0",
+  "--remote-debugging-address=127.0.0.1",
+  "--user-data-dir=" + profile,
+  "about:blank",
+];
+if (Deno.build.os === "linux") {
+  // AWS runners restrict the user namespaces Chrome's sandbox needs and have
+  // a small /dev/shm, so use the standard headless-CI flags there.
+  chromeArgs.push("--no-sandbox", "--disable-dev-shm-usage");
+}
+const chromeStdoutPath = profile + "/chrome.stdout.log";
+const chromeStderrPath = profile + "/chrome.stderr.log";
 const chrome = new Deno.Command(chromePath, {
-  args: [
-    "--headless=new",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-networking",
-    "--remote-debugging-port=0",
-    "--remote-debugging-address=127.0.0.1",
-    "--user-data-dir=" + profile,
-    "about:blank",
-  ],
-  stdout: "null",
-  stderr: "null",
+  args: chromeArgs,
+  stdout: "piped",
+  stderr: "piped",
 }).spawn();
 let socket: WebSocket | undefined;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const logTailBytes = 8192;
+const chromeStartupTimeoutMs = 30_000;
+// Drain both pipes continuously so a chatty Chrome cannot block on a full
+// pipe buffer, closing each log file when its pipe closes.
+async function drainToLog(
+  input: ReadableStream<Uint8Array>,
+  path: string,
+): Promise<void> {
+  let file: Deno.FsFile | undefined;
+  try {
+    file = await Deno.open(path, { create: true, write: true, truncate: true });
+  } catch {
+    // Still drain the pipe below so Chrome cannot block on a full buffer.
+  }
+  try {
+    for await (const chunk of input) {
+      if (!file) continue;
+      let offset = 0;
+      while (offset < chunk.length) {
+        const written = await file.write(chunk.subarray(offset));
+        if (written === 0) break;
+        offset += written;
+      }
+    }
+  } catch {
+    // Logging is best-effort; the browser result is what matters.
+  } finally {
+    file?.close();
+  }
+}
+const stdoutDone = drainToLog(chrome.stdout, chromeStdoutPath);
+const stderrDone = drainToLog(chrome.stderr, chromeStderrPath);
+async function readLogTail(path: string): Promise<string> {
+  try {
+    const file = await Deno.open(path, { read: true });
+    try {
+      const size = (await file.stat()).size;
+      await file.seek(Math.max(0, size - logTailBytes), Deno.SeekMode.Start);
+      const buffer = new Uint8Array(Math.min(size, logTailBytes));
+      let offset = 0;
+      while (offset < buffer.length) {
+        const count = await file.read(buffer.subarray(offset));
+        if (count === null || count === 0) break;
+        offset += count;
+      }
+      return new TextDecoder().decode(buffer.subarray(0, offset));
+    } finally {
+      file.close();
+    }
+  } catch (error) {
+    return `<unavailable: ${
+      error instanceof Error ? error.message : String(error)
+    }>`;
+  }
+}
+let exitStatus: Deno.CommandStatus | undefined;
+const chromeExited = chrome.status.then((status) => {
+  exitStatus = status;
+  return status;
+});
+const chromeStartupError = async (reason: string): Promise<Error> => {
+  if (!exitStatus) {
+    try {
+      chrome.kill("SIGTERM");
+    } catch { /* already exited */ }
+  }
+  const status = exitStatus ?? await chrome.status;
+  // The child's exit closes the pipes; give the pumps a bounded moment to
+  // flush their logs before reading the tails.
+  await Promise.race([
+    Promise.allSettled([stdoutDone, stderrDone]),
+    sleep(1000),
+  ]);
+  const [stdoutTail, stderrTail] = await Promise.all([
+    readLogTail(chromeStdoutPath),
+    readLogTail(chromeStderrPath),
+  ]);
+  const exit = status.signal === null
+    ? `exit code ${status.code}`
+    : `signal ${status.signal}`;
+  return Error([
+    `${reason} (Chrome ${exit}).`,
+    `stdout tail (last ${logTailBytes} bytes):`,
+    stdoutTail || "<empty>",
+    `stderr tail (last ${logTailBytes} bytes):`,
+    stderrTail || "<empty>",
+  ].join("\n"));
+};
 try {
   let port = "";
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < chromeStartupTimeoutMs / 100; i++) {
     try {
-      port = (await Deno.readTextFile(profile + "/DevToolsActivePort")).split(
-        "\n",
-      )[0];
-      break;
+      const active = await Deno.readTextFile(
+        profile + "/DevToolsActivePort",
+      );
+      // Chrome writes the port and browser socket path in one write. Require
+      // the terminating newline so an empty or partially written file does
+      // not get mistaken for a ready browser.
+      const match = /^(\d+)\n/.exec(active);
+      if (match) {
+        port = match[1];
+        break;
+      }
     } catch {
-      await sleep(100);
+      // DevToolsActivePort has not been created yet.
     }
+    await Promise.race([sleep(100), chromeExited]);
+    if (exitStatus) break;
   }
-  if (!port) throw Error("Chrome did not start.");
+  if (!port) {
+    throw await chromeStartupError(
+      exitStatus
+        ? "Chrome did not start: process exited before DevToolsActivePort was ready"
+        : `Chrome did not start within ${chromeStartupTimeoutMs / 1000}s`,
+    );
+  }
   const pages = await (await fetch("http://127.0.0.1:" + port + "/json/list"))
     .json();
   socket = new WebSocket(
@@ -419,7 +530,7 @@ try {
   // Chrome's child processes can still be writing the profile after the
   // browser process exits, so a recursive remove races them and fails with
   // ENOTEMPTY. Retry briefly; a profile that is already gone is fine.
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0;; attempt++) {
     try {
       await Deno.remove(profile, { recursive: true });
       break;
