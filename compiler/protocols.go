@@ -1534,6 +1534,7 @@ func (m *protocolMachine) effectMatchCondition(s *synth, match *ast.MatchExpress
 	terms := m.effectExpressionCondition(s, match.Scrutinee, env, path)
 	scrutinee := substituteEffectLocals(cloneExpression(match.Scrutinee), env.locals)
 	cloned := &ast.MatchExpression{BaseNode: match.BaseNode, Token: match.Token, Scrutinee: scrutinee, Try: match.Try}
+	constrained := false
 	for _, arm := range match.Arms {
 		if arm == nil {
 			continue
@@ -1545,8 +1546,16 @@ func (m *protocolMachine) effectMatchCondition(s *synth, match *ast.MatchExpress
 		body := m.effectCondition(s, arm.Body, armEnv, nil)
 		if body == nil {
 			body = s.boolean(true)
+		} else {
+			constrained = true
 		}
 		cloned.Arms = append(cloned.Arms, &ast.MatchArm{Token: arm.Token, Pattern: clonePattern(arm.Pattern), Body: body})
+	}
+	// An arm with no condition constrains nothing. When every arm is like
+	// that the match is a tautology, and emitting it would add a redundant
+	// conjunct and a hoisted Bool local to the projection.
+	if !constrained {
+		return terms
 	}
 	return conjoin(s, terms, guardPath(s, path, cloned))
 }
