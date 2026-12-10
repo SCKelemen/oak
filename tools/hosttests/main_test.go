@@ -178,7 +178,7 @@ func TestJudge(t *testing.T) {
 		{"subtest skip on its own host", map[string]string{"TestPass": "pass", "TestPass/lane": "skip", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, false},
 		{"subtest skip for a gate the host lacks", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", "TestDarwinOnly/lane": "skip", known: "pass"}, linux, false, true},
 	} {
-		if v := judge(&sink, names, tests, results(c.actions), allowlist, c.host, c.exited); v.ok != c.ok {
+		if v := judge(&sink, names, tests, results(c.actions), allowlist, nil, c.host, c.exited); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v", c.name, v.ok, c.ok)
 		}
 	}
@@ -204,8 +204,45 @@ func TestJudgeSubtestSkipGuard(t *testing.T) {
 		{"non-subtest skip on an ineligible host is allowed", map[string]string{"TestEligible": "pass", "TestIneligible": "skip"}, true},
 	} {
 		var report strings.Builder
-		if v := judge(&report, sortedKeys(tests), tests, results(c.actions), nil, host, false); v.ok != c.ok {
+		if v := judge(&report, sortedKeys(tests), tests, results(c.actions), nil, nil, host, false); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v\n%s", c.name, v.ok, c.ok, report.String())
+		}
+	}
+}
+
+// An inventoried subtest skip is a pre-existing coverage gap: it stays
+// visible in the report without failing the run. Any other own-host
+// subtest skip still fails.
+func TestJudgeKnownSubtestSkip(t *testing.T) {
+	tests := map[string]gate{"TestEligible": gateArm64}
+	knownSubSkips := map[string]string{
+		"TestEligible/native": "native backend lowers no body of this program on arm64 (pre-existing coverage gap)",
+	}
+	for _, c := range []struct {
+		name    string
+		actions map[string]string
+		ok      bool
+		known   int
+	}{
+		{"known subtest skip passes", map[string]string{"TestEligible": "pass", "TestEligible/native": "skip"}, true, 1},
+		{"unknown subtest skip still fails", map[string]string{"TestEligible": "pass", "TestEligible/other": "skip"}, false, 0},
+	} {
+		var report strings.Builder
+		v := judge(&report, []string{"TestEligible"}, tests, results(c.actions), nil, knownSubSkips, gateArm64, false)
+		if v.ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v\n%s", c.name, v.ok, c.ok, report.String())
+		}
+		if len(v.knownSubSkips) != c.known {
+			t.Errorf("%s: %d known subtest skips, want %d\n%s", c.name, len(v.knownSubSkips), c.known, report.String())
+		}
+		if c.known == 1 {
+			want := "known subtest skip TestEligible/native (native backend lowers no body of this program on arm64 (pre-existing coverage gap))"
+			if !strings.Contains(report.String(), want) {
+				t.Errorf("%s: report lacks %q:\n%s", c.name, want, report.String())
+			}
+		}
+		if !c.ok && !strings.Contains(report.String(), "SUBTEST SKIPPED ON ITS OWN HOST TestEligible/other") {
+			t.Errorf("%s: report lacks the unknown skip:\n%s", c.name, report.String())
 		}
 	}
 }
@@ -223,7 +260,7 @@ func TestJudgeReportsFailedSubtestOutput(t *testing.T) {
 	got["TestAtomic/armv8.0"].output.WriteString("    atomic_test.go:147: no ldaxr in body\n")
 	got["TestAtomic/armv8.1"].output.WriteString("    passing subtest noise\n")
 	var report strings.Builder
-	if v := judge(&report, []string{"TestAtomic"}, tests, got, nil, gateArm64, true); v.ok {
+	if v := judge(&report, []string{"TestAtomic"}, tests, got, nil, nil, gateArm64, true); v.ok {
 		t.Fatal("judge passed a failing test")
 	}
 	if !strings.Contains(report.String(), "no ldaxr in body") {
@@ -252,7 +289,7 @@ func TestJudgeClangGate(t *testing.T) {
 	} {
 		var report strings.Builder
 		got := map[string]*result{"TestClangCodegen": {action: c.action}}
-		if v := judge(&report, names, tests, got, nil, c.host, false); v.ok != c.ok {
+		if v := judge(&report, names, tests, got, nil, nil, c.host, false); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v\n%s", c.name, v.ok, c.ok, report.String())
 		}
 	}
@@ -268,7 +305,7 @@ func TestJudgeShowsWhereAnUnfinishedTestStopped(t *testing.T) {
 	running.output.WriteString("=== RUN   TestSlow\n" + strings.Repeat("progress\n", 100) + "panic: test timed out after 2h0m0s\n\trunning tests:\n\t\tTestSlow (1h59m)\n")
 	got := map[string]*result{"TestSlow": running, "TestPass": {action: "pass"}}
 	var report strings.Builder
-	if v := judge(&report, sortedKeys(tests), tests, got, nil, gateArm64, true); v.ok {
+	if v := judge(&report, sortedKeys(tests), tests, got, nil, nil, gateArm64, true); v.ok {
 		t.Fatal("an unfinished test fails the run")
 	}
 	text := report.String()
@@ -287,7 +324,7 @@ func TestInterruptedRunnerPrintsActiveTestOutput(t *testing.T) {
 	active := &result{}
 	active.output.WriteString("compiling instruction corpus\n")
 	var log strings.Builder
-	v := judge(&log, sortedKeys(tests), tests, map[string]*result{"TestActive": active}, nil, gateArm64, true)
+	v := judge(&log, sortedKeys(tests), tests, map[string]*result{"TestActive": active}, nil, nil, gateArm64, true)
 	if v.ok || !v.unexplainedExit {
 		t.Fatalf("interrupted package verdict: %+v", v)
 	}
