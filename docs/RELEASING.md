@@ -5,6 +5,11 @@ Releases are cut from `specification` by pushing a version tag. The
 binaries and opens a draft GitHub release; a person reviews and publishes it.
 This is gate G4 of the [production plan](notes/production-arm64-wasm-2026-11.md).
 
+Published releases and their assets are immutable, and tags are never moved.
+A tag is also a permanent Go module version. Fix a published release with a
+new patch version, never by replacing its assets or moving, deleting, and
+recreating its tag.
+
 ## Versions
 
 Oak uses [semantic versioning](https://semver.org/spec/v2.0.0.html). Before 1.0:
@@ -22,6 +27,14 @@ binary from a clean tagged checkout (Go 1.24 and later), and
 
 ## Before tagging
 
+- The exact commit to tag has a completed successful Release workflow
+  rehearsal. Run `release.yml` with an empty tag input on that commit; its run
+  name is `Release rehearsal <full-commit-sha>`. A tag push or a dispatch with
+  a tag input does not satisfy this gate. Rehearse again after any change to
+  the candidate, and never move a tag to a different commit.
+- `docs/releases/vX.Y.Z.md` exists, is nonempty, and is committed on that same
+  commit. The workflow fails before building when it is missing or empty and
+  uses it as the draft release's notes.
 - CI on the release commit is green, including
   [ARM64 hosts](../.github/workflows/arm64-hosts.yml) and
   [Checkpoint application](../.github/workflows/checkpoint.yml).
@@ -34,6 +47,24 @@ binary from a clean tagged checkout (Go 1.24 and later), and
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
+## Release notes
+
+For a tag `vX.Y.Z`, commit `docs/releases/vX.Y.Z.md` on the release commit
+before tagging. The file must be nonempty; whitespace alone does not count.
+It is the source of the draft release's notes, so review it as part of the
+release change rather than editing generated notes after the build.
+
+The file should contain:
+
+- a short summary of the release;
+- every stability promotion and every breaking change, with its migration;
+- each known failure and each `tools/hosttests` exclusion, or a statement that
+  there are none;
+- any upgrade or verification steps a user needs.
+
+The workflow checks the path and fails closed before building if it is missing
+or empty. It does not generate notes from pull requests.
+
 ## Rehearsing a release candidate
 
 Run the Release workflow against the candidate commit's branch before tagging.
@@ -42,9 +73,16 @@ Run the Release workflow against the candidate commit's branch before tagging.
 gh workflow run release.yml --ref specification
 ```
 
-Leave the tag input empty. The run uploads both archives and their checksums
-as workflow artifacts. Each ARM64 host extracts its archive into a temporary
-directory, checks the CLI surfaces (`oak version`, `oak list std`,
+Leave the tag input empty. The run title is
+`Release rehearsal <full-commit-sha>`. Confirm that the SHA is the exact commit
+you intend to tag: the tag gate accepts only a successful rehearsal whose
+`head_sha` equals the tag's commit. If the branch advances, rehearse the new
+candidate instead; never move the tag to match an old rehearsal.
+
+The run uploads both archives and their checksums as workflow artifacts. An
+empty-tag rehearsal does not require release notes and never creates a draft.
+Each ARM64 host extracts its archive into a temporary directory, checks the
+CLI surfaces (`oak version`, `oak list std`,
 `oak doc bytes`, `oak prove --json`, `oak lsp --help`, `oak help environment`,
 `oak help exit-codes`, and that `oak build --verified` refuses an unproven body
 even when a tampered `.verdict` cache entry claims it was proven), and uses that
@@ -67,24 +105,33 @@ each compiler against the source commit.
 
 ```sh
 git fetch origin
+# origin/specification must be the commit whose successful run is titled
+# "Release rehearsal <full-commit-sha>".
 git tag -a v0.1.0 -m "Oak v0.1.0" origin/specification
 git push origin v0.1.0
 ```
 
 For the tag, the workflow:
 
-1. builds `oak` with cgo disabled and `-trimpath` on darwin/arm64 and
+1. fails before any archive build unless the tag's exact commit has a
+   successful empty-tag rehearsal, `docs/releases/vX.Y.Z.md` is present and
+   nonempty on that commit, and the tag does not already name a published
+   GitHub release;
+2. builds `oak` with cgo disabled and `-trimpath` on darwin/arm64 and
    linux/arm64, checks its version against the tag, builds the host's
    networking SDK with cgo enabled into `oak-libs/<os>/arm64` beside it, and
    writes the third-party notices of what it built;
-2. verifies the checksum and runs the same native, Wasm and solver checks
+3. verifies the checksum and runs the same native, Wasm and solver checks
    on `macos-15` and `ubuntu-24.04-arm`;
-3. creates a draft release with the archives and `SHA256SUMS`, with
-   generated notes.
+4. creates a draft release with the archives and `SHA256SUMS`, using
+   `docs/releases/vX.Y.Z.md` as its notes.
 
-Review the notes, add the migration notes, and publish the draft. To rebuild
-an existing draft, run the workflow by hand with the tag's name to replace
-the draft's assets.
+Review the notes and publish the draft. To rebuild an existing draft, run the
+workflow by hand with the tag's name. The same preflight gates apply; the run
+updates the draft's notes from `docs/releases/vX.Y.Z.md` and replaces the
+draft's assets. A published release cannot be rebuilt: the preflight guard
+fails the run before the archive build, and the publish job checks `isDraft`
+again before uploading. Never move the tag to work around either guard.
 
 ## Third-party notices
 

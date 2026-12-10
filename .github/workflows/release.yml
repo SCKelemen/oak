@@ -1,5 +1,11 @@
 name: Release
 
+# Empty-tag dispatches are the same-commit rehearsals that R4/CIR-08 requires
+# before a tag. The full github.sha is part of the title so the release gate
+# can match a tag's commit to its rehearsal. Tag builds carry a distinct
+# "Release tag ..." title and never satisfy the rehearsal gate.
+run-name: ${{ (github.event_name == 'workflow_dispatch' && inputs.tag == '') && format('Release rehearsal {0}', github.sha) || format('Release tag {0} ({1})', inputs.tag || github.ref_name, github.sha) }}
+
 # Qualify both ARM64 compiler archives and their Wasm output. A version tag
 # produces a draft release. A dispatch without a tag rehearses the selected ref.
 # See docs/RELEASING.md.
@@ -62,9 +68,55 @@ jobs:
           GITHUB_SHA: ${{ steps.release-commit.outputs.sha }}
         run: .github/scripts/require-formal-run.sh
 
+  # R4/CIR-08, R4-x1 and release immutability: a tagged release builds only
+  # after a successful rehearsal of the exact tag commit, with checked-in
+  # notes and no published release to overwrite. Empty-tag rehearsals skip
+  # all three checks. See the require_* scripts.
+  release-gate:
+    name: Require same-commit rehearsal, notes and an unpublished tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 1
+      - name: Resolve the release commit
+        id: release-commit
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            # workflow_dispatch naming a tag: the release builds that tag.
+            sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          else
+            # Tag push: GITHUB_SHA is the tagged commit. Dispatch without a
+            # tag: GITHUB_SHA is the tip of the selected ref.
+            sha=$GITHUB_SHA
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Require a same-commit empty-tag rehearsal
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/require_release_rehearsal.py "${{ steps.release-commit.outputs.sha }}"
+      - name: Require checked-in release notes
+        if: env.TAG != ''
+        run: python3 .github/scripts/require_release_notes.py --tag "$TAG"
+      - name: Require that the tag does not name a published release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/require_unpublished_release.py --tag "$TAG"
+
   qualify:
     name: Build and qualify on ${{ matrix.host }}
-    needs: formal-gate
+    needs: [formal-gate, release-gate]
     strategy:
       fail-fast: false
       matrix:
@@ -158,6 +210,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-archives
@@ -170,7 +226,8 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+            gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --draft --verify-tag --generate-notes --title "Oak $TAG"
+            gh release create "$TAG" dist/* --draft --verify-tag --notes-file "docs/releases/$TAG.md" --title "Oak $TAG"
           fi
