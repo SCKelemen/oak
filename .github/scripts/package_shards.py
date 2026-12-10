@@ -65,8 +65,9 @@ def partition_roots(names):
         elif name.startswith(("TestOakSolver", "TestOakShell", "TestOakLean", "TestOakSyntax")):
             shard = "root-solver"
         else:
-            # Mirror compiler-rest-a-m/compiler-rest-n-z: examples and fuzz
-            # seed corpora join the A-M half in compiler_shards.py.
+            # Mirror compiler-rest-a-b/compiler-rest-c-m/compiler-rest-n-z:
+            # examples and fuzz seed corpora join the A-B shard in
+            # compiler_shards.py.
             initial = name[len("Test"):][:1]
             shard = ("root-rest-a-m" if name.startswith(("Example", "Fuzz"))
                      or initial in "ABCDEFGHIJKLM" else "root-rest-n-z")

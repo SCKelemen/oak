@@ -19,9 +19,9 @@ INVENTORY = [
     "TestE2EStdlibMath",               # e2e-stdlib-rest-g-z
     "TestE2EStdSomething",             # e2e-stdlib-rest-g-z
     "TestE2EStorage",                  # e2e-s-z
-    "TestDifferentialCorpus",          # compiler-rest-a-m
-    "ExampleCompilation",              # compiler-rest-a-m
-    "FuzzCheck",                       # compiler-rest-a-m
+    "TestDifferentialCorpus",          # compiler-rest-c-m
+    "ExampleCompilation",              # compiler-rest-a-b
+    "FuzzCheck",                       # compiler-rest-a-b
     "TestNativeBlake3",                # compiler-rest-n-z
     "TestTimehostCompilesEverywhere",  # compiler-rest-n-z
     "Test_Extra",                      # compiler-rest-n-z
@@ -75,7 +75,7 @@ class LedgerEnablementTests(unittest.TestCase):
              "./compiler", "-run", pattern], check=True)
 
     def test_empty_dir_keeps_the_plain_go_test_path(self):
-        shard = "compiler-rest-a-m"
+        shard = "compiler-rest-a-b"
         ledger, plain = self.run_shard(shard, "")
         ledger.assert_not_called()
         self.assertTrue(plain.called)
