@@ -15,6 +15,7 @@ import (
 // (Oak.Rings.spsc_payload_race_free).
 const stdlibRing = `package main
 
+import(std)
 import("rings")
 
 cursor: [1]rings.SpscCursor
@@ -131,6 +132,7 @@ func TestHandRingNeedsReleaseAcquire(t *testing.T) {
 // order with no slot read before its write happens before.
 const stdlibMpscRing = `package main
 
+import(std)
 import("rings")
 
 cursor: [1]rings.MpscCursor
