@@ -623,6 +623,7 @@ func theoremMentionsU128(sig *ast.FunctionStatement, functions map[string]*ast.F
 	found := false
 	visitedFn := map[string]bool{}
 	visitedRec := map[string]bool{}
+	visitedGuard := map[string]bool{}
 	var checkNode func(ast.Node)
 	checkNode = func(n ast.Node) {
 		if found || n == nil {
@@ -646,7 +647,12 @@ func theoremMentionsU128(sig *ast.FunctionStatement, functions map[string]*ast.F
 					visitedRec[x.Value] = true
 					checkNode(rec)
 				}
-				if g, ok := guards[x.Value]; ok {
+				if g, ok := guards[x.Value]; ok && !visitedGuard[x.Value] {
+					// A refinement's base is a machine integer type, and
+					// its name can be the refinement's own (`u8: type =
+					// byte where …` has base u8): the guard graph has
+					// cycles, so visit each guard once.
+					visitedGuard[x.Value] = true
 					checkNode(g.Base)
 					checkNode(g.Predicate)
 				}

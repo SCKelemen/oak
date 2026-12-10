@@ -9,13 +9,14 @@
 // resolved to no method, and was right for this program only because the
 // checker leaves no other call dotted. The probe has the barrier `isb`;
 // the case has `dmb_ishld`, whose instruction the native lane's census of
-// forms holds already (asm/census/README.md).
+// forms holds already (asm/census/README.md). The barrier is an AArch64
+// machine operation, so the program runs in the native lane, the corpus's
+// AArch64-only lane.
 // finding: library-language-requests-2026-11 D46
 // roadmap: A22
 // probe: fixes/probes/batch8/library-mark/programs/arm64-isb-parameter-sum.oak
 // frontend: accept
-// build: exit 42
-// sanitize: clean
+// native: exit 42
 Arm: type = | Big | Little
 
 fn (a: Arm) dmb_ishld() -> u32 { u32(1) }

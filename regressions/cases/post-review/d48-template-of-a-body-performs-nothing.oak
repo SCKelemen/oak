@@ -11,13 +11,13 @@
 // and every command refused `quiet` for an effect no lane performs
 // (OAK-E0107), `oak prove` among them. The probe has the barrier `isb`;
 // the case has `dmb_ishld`, an instruction form the native lane's census
-// holds.
+// holds. The barrier is an AArch64 machine operation, so the program runs
+// in the native lane, the corpus's AArch64-only lane.
 // finding: library-language-requests-2026-11 D48
 // roadmap: A10
 // probe: fixes/probes/batch8/library-mark/first-runs/template_barrier_uncalled.oak
 // frontend: accept
-// build: exit 42
-// sanitize: clean
+// native: exit 42
 // prove: decided keeps_its_value
 quiet: (x: u32): u32 effects { } {
   settle[T]: (v: T): T {

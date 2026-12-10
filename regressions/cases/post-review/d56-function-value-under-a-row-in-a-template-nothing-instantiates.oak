@@ -7,12 +7,13 @@
 // and the program exits 42. Found after the review: the row checks read
 // the declaration with the body around it, and every command refused
 // the program (OAK-E0105) for a binding no lane makes.
+// The barrier is an AArch64 machine operation, so the program runs in
+// the native lane, the corpus's AArch64-only lane.
 // finding: library-language-requests-2026-11 D56
 // roadmap: A10, A12
 // probe: fixes/probes/batch10/templates-of-a-body/generated/effect-row.body.never.oak
 // frontend: accept
-// build: exit 42
-// sanitize: clean
+// native: exit 42
 // prove: decided keeps_its_argument
 loud: (a: u32): u32 {
   arm64.dmb_ishld()
