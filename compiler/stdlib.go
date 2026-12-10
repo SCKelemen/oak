@@ -463,7 +463,6 @@ func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
 // program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
 	names := libraryNames{}
-	names.flat = tree.Prelude == "full"
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
 		names.packages = tree.Modules.PreludeCore
@@ -494,30 +493,23 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 // loaded packages' internal names. The table holds exactly the sugar's route
 // (ModuleInfo.LibraryNames): the sugar packages' exported members and the
 // compatibility spellings. Without library packages (the flat prelude)
-// resolution is the identity.
+// resolution is the identity. With library packages, a name no loaded
+// package owns is not satisfied by the flat prelude: that prelude is the
+// compatibility spelling a program writes, not a route for generated sugar
+// (docs/spec/83-modules.md section 9).
 type libraryNames struct {
 	internal map[string]string
 	packages bool
-	// flat says the full import(std) compatibility prelude is in scope.
-	// A name no loaded package owns is then the flat declaration's, not an
-	// error: the prelude supplies it. A qualified import alone leaves it
-	// false, so a name whose package was not imported fails closed.
-	flat bool
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
-// standard library package the program did not import and import(std) is
-// not providing the flat compatibility spelling.
+// standard library package the program did not import.
 func (n libraryNames) resolve(flat string) (string, error) {
+	if !n.packages {
+		return flat, nil
+	}
 	if internal, loaded := n.internal[flat]; loaded {
 		return internal, nil
-	}
-	if n.flat {
-		if _, provided := stdlib.FlatNames()[flat]; provided {
-			return flat, nil
-		}
-	} else if !n.packages {
-		return flat, nil
 	}
 	if owner, isLibrary := sugarOwner(flat); isLibrary {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
@@ -548,11 +540,6 @@ func (n libraryNames) apply(program *ast.Program) error {
 		if internal, loaded := n.internal[id.Value]; loaded {
 			id.Value = internal
 			return
-		}
-		if n.flat {
-			if _, provided := stdlib.FlatNames()[id.Value]; provided {
-				return
-			}
 		}
 		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
 			failure = sugarImportError(id, fmt.Sprintf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner))

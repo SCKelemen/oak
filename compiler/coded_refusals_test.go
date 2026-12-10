@@ -129,6 +129,49 @@ func TestAFluentCallWithoutItsImportIsADiagnostic(t *testing.T) {
 	}
 }
 
+// A program that names is_valid_utf8 loads the standard library's utf8
+// package (docs/spec/70-strings.md section 8). Once a library package is
+// loaded, a fluent builder call resolves through the packages and needs
+// import("strings"), even though import(std) provides the flat spelling
+// (docs/spec/83-modules.md section 9).
+func TestAFluentCallBesideALoadedLibraryPackageIsADiagnostic(t *testing.T) {
+	const source = `import(std)
+
+main: (): i32 {
+  input: [2]u8
+  input[0] = u8(104)
+  input[1] = u8(105)
+  bytes: []u8 = view(&input)
+  assert(is_valid_utf8(bytes))
+  output: [16]u8
+  written: u32 = 0
+  true ? {
+    destination: [*]u8 = span(&output)
+    builder: TextBuilder = text_builder().append_u64(destination, u64(42))
+    written = text_result_value(builder.finish_text())
+  }
+  written == u32(2) ? 42 | 1
+}
+`
+	comp := New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source})
+	err := comp.Check().Err()
+	rejected := rejectionOf(t, "Check", err)
+	if rejected.Phase != "modules" || len(rejected.Diagnostics) != 1 {
+		t.Fatalf("want one diagnostic of the modules phase, got:\n%v", err)
+	}
+	d := rejected.Diagnostics[0]
+	if d.Code != CodeSugarImport {
+		t.Errorf("Check: %s, want %s", d.Code, CodeSugarImport)
+	}
+	if want := `fluent call .append_u64: append_u64 belongs to the standard library package "strings"; add import("strings")`; d.Title != want {
+		t.Errorf("says %q, want %q", d.Title, want)
+	}
+	line := strings.Split(source, "\n")[12]
+	if d.File != "main.oak" || d.Range.Start.Line != 12 || d.Range.Start.Character != strings.Index(line, "append_u64") {
+		t.Errorf("at %v in %q, want `append_u64` on line 13 of main.oak: %s", d.Range, d.File, d.PlainText())
+	}
+}
+
 // A derived codec generates calls of the library's functions by their flat
 // names. Without the import of the package that owns one, the refusal was
 // `JsonError belongs to the standard library package "json"; add
