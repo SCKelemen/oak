@@ -490,6 +490,10 @@ const ringsHarness = `
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <time.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static double t0;
+#define MARK(s) do { fprintf(stderr, "%-24s %.3f\n", s, now() - t0); fflush(stderr); } while (0)
 /* The layouts stdlib/rings.oak documents, pinned. The SPSC cursor's two
    sides are 128 bytes apart in a record aligned to 128 bytes, so they share
    no cache line with each other or a neighbor on any supported target
@@ -537,12 +541,14 @@ static void *mpmc_ticket_prod(void *a) { oak_mpmc_ticket_produce(MPMC, (u32)(lon
 static void *mpmc_ticket_cons(void *a) { *(u64 *)a = oak_mpmc_ticket_consume(MPMC, N); return NULL; }
 static void *intrusive_cons(void *a) { *(u64 *)a = oak_intrusive_consume(INTR, P * M); return NULL; }
 int main(void) {
+  t0 = now();
   pthread_t p, c, ps[P];
   u64 sum = 0;
   if (pthread_create(&c, NULL, spsc_cons, &sum) != 0) return 20;
   if (pthread_create(&p, NULL, spsc_prod, NULL) != 0) return 21;
   pthread_join(p, NULL); pthread_join(c, NULL);
   if (sum != (u64)N * (N + 1) / 2) { printf("spsc sum %llu\\n", (unsigned long long)sum); return 1; }
+  MARK("spsc done");
   oak_mpsc_setup((oak_span_oak_rings_MpscCursor){ mpsc_state, 1 }, (oak_span_oak_rings_SeqCell){ mpsc_seqs, 64 });
   sum = 0;
   if (pthread_create(&c, NULL, mpsc_cons, &sum) != 0) return 22;
@@ -550,6 +556,7 @@ int main(void) {
   for (int i = 0; i < P; i++) pthread_join(ps[i], NULL);
   pthread_join(c, NULL);
   if (sum != (u64)P * ((u64)N * (N + 1) / 2)) { printf("mpsc sum %llu\\n", (unsigned long long)sum); return 2; }
+  MARK("mpsc done");
   oak_mpmc_setup((oak_span_oak_rings_MpmcCursor){ mpmc_state, 1 }, (oak_span_oak_rings_SeqCell){ mpmc_seqs, 64 });
   u64 sums[P] = {0};
   pthread_t cs[P];
@@ -559,6 +566,7 @@ int main(void) {
   sum = 0;
   for (int i = 0; i < P; i++) { pthread_join(cs[i], NULL); sum += sums[i]; }
   if (sum != (u64)P * ((u64)N * (N + 1) / 2)) { printf("mpmc sum %llu\\n", (unsigned long long)sum); return 3; }
+  MARK("mpmc done");
   // tickets: the same rings re-initialized, the same checksums
   oak_mpsc_setup((oak_span_oak_rings_MpscCursor){ mpsc_state, 1 }, (oak_span_oak_rings_SeqCell){ mpsc_seqs, 64 });
   sum = 0;
@@ -567,6 +575,7 @@ int main(void) {
   for (int i = 0; i < P; i++) pthread_join(ps[i], NULL);
   pthread_join(c, NULL);
   if (sum != (u64)P * ((u64)N * (N + 1) / 2)) { printf("mpsc ticket sum %llu\\n", (unsigned long long)sum); return 5; }
+  MARK("mpsc ticket done");
   oak_mpmc_setup((oak_span_oak_rings_MpmcCursor){ mpmc_state, 1 }, (oak_span_oak_rings_SeqCell){ mpmc_seqs, 64 });
   for (long i = 0; i < P; i++) sums[i] = 0;
   for (long i = 0; i < P; i++) if (pthread_create(&cs[i], NULL, mpmc_ticket_cons, &sums[i]) != 0) return 30;
@@ -575,6 +584,7 @@ int main(void) {
   sum = 0;
   for (int i = 0; i < P; i++) { pthread_join(cs[i], NULL); sum += sums[i]; }
   if (sum != (u64)P * ((u64)N * (N + 1) / 2)) { printf("mpmc ticket sum %llu\\n", (unsigned long long)sum); return 6; }
+  MARK("mpmc ticket done");
   oak_intrusive_setup(INTR_QUEUE);
   sum = 0;
   if (pthread_create(&c, NULL, intrusive_cons, &sum) != 0) return 26;
@@ -582,6 +592,7 @@ int main(void) {
   for (int i = 0; i < P; i++) pthread_join(ps[i], NULL);
   pthread_join(c, NULL);
   if (sum != (u64)(P * M) * ((u64)(P * M) + 1) / 2) { printf("intrusive sum %llu\\n", (unsigned long long)sum); return 4; }
+  MARK("intrusive done");
   printf("rings ok\\n");
   return 0;
 }
@@ -595,11 +606,16 @@ func runRingsHarness(t *testing.T, name string, ccFlags ...string) (string, int)
 	if err != nil {
 		t.Skip("no C compiler on PATH")
 	}
+	emitStart := time.Now()
 	code, err := New().WithPackageDir(ringsModule(t, ringsThreadedProgram)).EmitC().Get()
+	t.Logf("emit C took %s", time.Since(emitStart))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := "/tmp/ringsbuild-" + name
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cPath := filepath.Join(dir, name+".c")
 	binPath := filepath.Join(dir, name)
 	if err := os.WriteFile(cPath, []byte(code+ringsHarness), 0o644); err != nil {
@@ -607,6 +623,7 @@ func runRingsHarness(t *testing.T, name string, ccFlags ...string) (string, int)
 	}
 	args := append([]string{"-std=c11", "-O2", "-pthread", "-Wno-parentheses-equality"}, ccFlags...)
 	args = append(args, "-o", binPath, cPath)
+	ccStart := time.Now()
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		// The sanitizer job requires the runtimes (OAK_REQUIRE_SANITIZERS,
 		// .github/workflows/sanitizers.yml): there a refusal fails.
@@ -615,10 +632,13 @@ func runRingsHarness(t *testing.T, name string, ccFlags ...string) (string, int)
 		}
 		t.Fatalf("cc: %v\n%s", err, out)
 	}
+	t.Logf("cc took %s", time.Since(ccStart))
+	runStart := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	run := exec.CommandContext(ctx, binPath)
 	out, err := run.CombinedOutput()
+	t.Logf("run took %s", time.Since(runStart))
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("%s did not finish (a lost wakeup or a stuck ring):\n%s", name, out)
 	}
@@ -635,6 +655,7 @@ func runRingsHarness(t *testing.T, name string, ccFlags ...string) (string, int)
 // item arrives, in each producer's order, with the expected checksum.
 func TestE2ERingsThreaded(t *testing.T) {
 	out, code := runRingsHarness(t, "rings_threads")
+	t.Logf("harness output:\n%s", out)
 	if code != 0 || !strings.Contains(out, "rings ok") {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -647,6 +668,7 @@ func TestE2ERingsThreaded(t *testing.T) {
 // where cc lacks it.
 func TestE2ERingsThreadSanitizer(t *testing.T) {
 	out, code := runRingsHarness(t, "rings_tsan", "-fsanitize=thread", "-g", "-O1", "-DN=20000u", "-DM=10000u")
+	t.Logf("harness output:\n%s", out)
 	if code != 0 || !strings.Contains(out, "rings ok") || strings.Contains(out, "WARNING: ThreadSanitizer") {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
