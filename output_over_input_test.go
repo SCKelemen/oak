@@ -753,7 +753,7 @@ var flagsThatNameNoPathWritten = map[string][]string{
 		"oak run --profile", "oak run --target", "oak run --cpu", "oak run --opt", "oak run --asm", "oak run --args",
 		"oak install --profile", "oak install --target", "oak install --cpu", "oak install --opt", "oak vet --profile",
 		"oak test --profile", "oak test --target", "oak test --cpu", "oak test --runs", "oak test --max-bytes", "oak test --seed",
-		"oak test --shrink", "oak test --max-discards", "oak test --timeout", "oak test --timeout-retries", "oak test --build-timeout",
+		"oak test --shrink", "oak test --max-discards", "oak test --max-executions", "oak test --timeout", "oak test --timeout-retries", "oak test --build-timeout",
 		"oak test --shrink-timeout", "oak test --run", "oak test --fuzz", "oak test --sim", "oak test --cover", "oak test --workers",
 		"oak test --preemptions", "oak test --stale-reads", "oak doc --package", "oak mod init --module-path", "oak mod edit --require",
 		"oak mod edit --droprequire", "oak mod edit --replace", "oak mod edit --dropreplace", "oak mod edit --module-version",
