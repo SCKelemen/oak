@@ -11,6 +11,10 @@
 #   FORMAL_GATE_TIMEOUT_SECONDS  max wait for a run to appear/finish
 #                                (default: 5400 = 90 minutes)
 #   FORMAL_GATE_POLL_SECONDS     delay between polls (default: 30)
+#   FORMAL_GATE_LIST_ATTEMPTS    attempts for a failed run listing
+#                                (default: 5)
+#   FORMAL_GATE_LIST_RETRY_SECONDS
+#                                delay between run-list attempts (default: 15)
 #
 # Exit status: 0 when a completed successful run exists; 1 otherwise.
 set -euo pipefail
@@ -27,12 +31,32 @@ fi
 workflow="${FORMAL_WORKFLOW:-formal.yml}"
 timeout="${FORMAL_GATE_TIMEOUT_SECONDS:-5400}"
 poll="${FORMAL_GATE_POLL_SECONDS:-30}"
+list_attempts="${FORMAL_GATE_LIST_ATTEMPTS:-5}"
+list_retry="${FORMAL_GATE_LIST_RETRY_SECONDS:-15}"
 deadline=$((SECONDS + timeout))
 
+# Transient GitHub API errors (e.g. HTTP 503) must not abort the gate.
+list_runs() {
+  local attempt=1
+  local output
+  while true; do
+    if output=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+        --workflow "$workflow" --json status,conclusion,databaseId); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    if [ "$attempt" -ge "$list_attempts" ]; then
+      echo "formal gate: FAILURE: could not list runs of $workflow for $GITHUB_SHA after $attempt attempt(s)" >&2
+      return 1
+    fi
+    echo "formal gate: WARNING: could not list runs of $workflow for $GITHUB_SHA (attempt $attempt/$list_attempts); retrying in ${list_retry}s" >&2
+    attempt=$((attempt + 1))
+    sleep "$list_retry"
+  done
+}
+
 while true; do
-  if ! runs=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-      --workflow "$workflow" --json status,conclusion,databaseId); then
-    echo "formal gate: FAILURE: could not list runs of $workflow for $GITHUB_SHA" >&2
+  if ! runs=$(list_runs); then
     exit 1
   fi
 

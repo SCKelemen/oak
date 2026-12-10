@@ -29,6 +29,9 @@ FAKE_GH = textwrap.dedent(
     response = responses[min(count, len(responses) - 1)]
     with open(os.environ["FAKE_GH_COUNT"], "w", encoding="utf-8") as handle:
         handle.write(str(count + 1))
+    if isinstance(response, dict):
+        sys.stderr.write(response.get("stderr", "gh: simulated failure\\n"))
+        sys.exit(response.get("exit_code", 1))
     json.dump(response, sys.stdout)
     """
 ).lstrip()
@@ -56,7 +59,14 @@ class RequireFormalRunTests(unittest.TestCase):
         gh.write_text(FAKE_GH, encoding="utf-8")
         gh.chmod(0o755)
 
-    def run_gate(self, responses, timeout="2", poll="0.05"):
+    def run_gate(
+        self,
+        responses,
+        timeout="2",
+        poll="0.05",
+        list_attempts="5",
+        list_retry="0.05",
+    ):
         self.state.write_text(json.dumps(responses), encoding="utf-8")
         self.count.write_text("0", encoding="utf-8")
         self.args.write_text("", encoding="utf-8")
@@ -69,6 +79,8 @@ class RequireFormalRunTests(unittest.TestCase):
                 "FORMAL_WORKFLOW": "formal.yml",
                 "FORMAL_GATE_TIMEOUT_SECONDS": timeout,
                 "FORMAL_GATE_POLL_SECONDS": poll,
+                "FORMAL_GATE_LIST_ATTEMPTS": list_attempts,
+                "FORMAL_GATE_LIST_RETRY_SECONDS": list_retry,
                 "FAKE_GH_STATE": str(self.state),
                 "FAKE_GH_COUNT": str(self.count),
                 "FAKE_GH_ARGS": str(self.args),
@@ -134,6 +146,36 @@ class RequireFormalRunTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SUCCESS", result.stdout)
         self.assertGreaterEqual(self.calls(), 2)
+
+    def test_transient_list_failure_then_success(self):
+        result = self.run_gate(
+            [
+                {
+                    "exit_code": 1,
+                    "stderr": "gh: HTTP 503: Service Unavailable\n",
+                },
+                [make_run(10, "completed", "success")],
+            ],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SUCCESS", result.stdout)
+        self.assertGreaterEqual(self.calls(), 2)
+        self.assertIn("HTTP 503", result.stderr)
+        self.assertIn("retrying", result.stderr)
+
+    def test_list_failure_exhausts_attempts(self):
+        result = self.run_gate(
+            [
+                {
+                    "exit_code": 1,
+                    "stderr": "gh: HTTP 503: Service Unavailable\n",
+                }
+            ],
+            list_attempts="3",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("after 3 attempt(s)", result.stderr)
+        self.assertEqual(self.calls(), 3)
 
     def test_timeout_while_in_progress(self):
         result = self.run_gate(
