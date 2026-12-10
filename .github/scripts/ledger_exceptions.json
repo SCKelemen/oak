@@ -1,6 +1,346 @@
 [
   {
     "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64ConditionProvenanceSourceObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64ControlFlowSourceObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64MinimalStartupMatchesLean",
+    "reason": "lake unavailable; compiler ELF byte pin above passed"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64NestedWideCallMatchesLean",
+    "reason": "linked ARM64 text extents verified; lake unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64RegisterSelectSourceObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64ScaledAddendBDDObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64ScaledAddendSourceObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAArch64ZeroBranchSourceObjectLean",
+    "reason": "lake not on PATH; ARM64 proof workflow requires this oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestARM64ScalarLeafSourceObjectProof",
+    "reason": "Lean toolchain unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestArmBTIEnabledCompilerBytes",
+    "reason": "formal Sail lane requires Lean"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestArmDecoderClassificationCompilerBytes",
+    "reason": "formal-sail.yml requires the built classification library"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestArmDecoderPartitionCompilerBytes",
+    "reason": "formal-sail.yml requires the built full-source partition library"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestCounterInputInItsOwnProcess",
+    "reason": "run by TestCounterBaseline and TestCounterBudgets, in a process of its own"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestCrossDispatchProbeLinuxRISCV64",
+    "reason": "no cross compiler for linux/riscv64 on this host (no C compiler on this host can target linux/riscv64: install zig (one compiler for every target), a clang with OAK_SYSROOT pointing at a linux/riscv64 sysroot, or a GNU cross compiler (riscv64-linux-gnu-gcc, riscv64-linux-musl-gcc); or set OAK_CC to one that already targets it)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestCrossStackProbesLinuxTargets",
+    "reason": "zig is not on PATH; the cross-targets job has it"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EACallInAKernelIsThatCallOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EAFailedCheckOverAnEmptyBuffer",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EAFailedWindowOnTheHostAndOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EAGuardedReadOfAFailedWindow",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EAKernelIsAskedForByItsOwnNameOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EAnEmptyBufferIsEmptyOnTheHostAndOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EDispatchSelectsSVEUnderQEMU",
+    "reason": "qemu-system-aarch64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EEveryWordOfTheDeviceIsANameOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EFreestandingPartialLink",
+    "reason": "no zig for freestanding/arm64 (<nil>)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EInferredValueNativeRV64UnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelFaultsOnDeviceWhereTheHostTraps",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelOperatorsOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelStridedStoresOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelTypesCrossOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelsOfTwoPackagesAreAskedForApart",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EKernelsOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64ArraysUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64ExtraUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64FloatSimdUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64FloatsUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRConstantIdentitiesUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryCleanupDeadStoresUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryCleanupLICMUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryCleanupUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryLoopPromotionUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryPhiReusesAvailableLoadUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRMemoryPhiUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRModRefCallRegionMemoryUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRRefCallRegionMemoryUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRRegionDSEUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRRegionLoadForwardingUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptIRSelectsVerifiedScalarCall",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64OptimizedOptIRUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64RecordsUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64SimdUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64SpanCallsUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64SpanLocals",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64SpansUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64StackArgs",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64Subslice",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64UnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64UnderUserQEMU",
+    "reason": "no emulator: cannot run a linux/riscv64 program on this linux/amd64 host: no user-mode emulator on PATH (install QEMU's user-mode emulators \u2014 qemu-riscv64, qemu-riscv64-static \u2014 or set OAK_EMULATOR)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ENativeRV64UnionsUnderQEMU",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ERVVAgreesWithInterpreter",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ESVEAgreesWithInterpreter",
+    "reason": "qemu-system-aarch64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2ETwoNamesOfAKernelAreTwoOnTheHostAndOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EVerifiedProfileIgnoresUnreachableBodies",
+    "reason": "qemu-system-riscv64 not present"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestEmitKernelCheckedBitwiseBundleReal",
+    "reason": "pinned Lean archive unavailable; equipped CI requires the real checked-bundle API"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestEmitKernelCheckedBitwiseImageBundleReal",
+    "reason": "pinned Lean archive unavailable; equipped CI requires the real checked-image-bundle API"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestEmitStateMachineBenchmarkSource",
+    "reason": "set OAK_UPDATE_BENCH=1 to regenerate benchmarks/state-machines/utf8_protocol.c"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLRATKernelRecordSoundness",
+    "reason": "lake not on PATH; formal CI requires whole-record soundness"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLRATKernelTrailSoundness",
+    "reason": "lake not on PATH; formal CI requires production LRAT proofs"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLibraryMarkWhereTheNativeLaneReads",
+    "reason": "lowers the standard library and the regression corpus through the native lane and runs on request: set OAK_LIBRARY_MARK=1"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestNativeBitwiseImageLean",
     "reason": "Lean toolchain (lake) is not installed on the x86 CI shard; formal CI runs this check"
   },
