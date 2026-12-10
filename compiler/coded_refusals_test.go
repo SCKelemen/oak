@@ -172,6 +172,24 @@ main: (): i32 {
 	}
 }
 
+// A library-only package such as host sets PreludeCore but contributes no
+// flat names, so import(std)'s flat prelude remains the route for generated
+// sugar. Once a loaded package contributes a flat spelling (utf8 here), the
+// same sugar is routed package-first and fails closed.
+func TestLibraryNamesFlatPreludeOnlyWithoutFlatPackageNames(t *testing.T) {
+	names := libraryNames{packages: true, flat: true}
+	if got, err := names.resolve("finish_text"); err != nil || got != "finish_text" {
+		t.Fatalf("resolve with only a library-only package = %q, %v, want the flat spelling", got, err)
+	}
+	names.internal = map[string]string{"utf8_valid": "utf8__utf8_valid"}
+	if _, err := names.resolve("finish_text"); err == nil || !strings.Contains(err.Error(), `standard library package "strings"`) {
+		t.Fatalf("resolve with a loaded flat package = %v, want the import(%q) diagnostic", err, "strings")
+	}
+	if got, err := names.resolve("utf8_valid"); err != nil || got != "utf8__utf8_valid" {
+		t.Fatalf("resolve of a loaded package's flat name = %q, %v", got, err)
+	}
+}
+
 // A derived codec generates calls of the library's functions by their flat
 // names. Without the import of the package that owns one, the refusal was
 // `JsonError belongs to the standard library package "json"; add

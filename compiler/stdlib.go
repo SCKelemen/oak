@@ -462,7 +462,7 @@ func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
 // program wrote is never rewritten to a package member: it means what the
 // program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
-	names := libraryNames{}
+	names := libraryNames{flat: tree.Prelude == "full"}
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
 		names.packages = tree.Modules.PreludeCore
@@ -493,13 +493,25 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 // loaded packages' internal names. The table holds exactly the sugar's route
 // (ModuleInfo.LibraryNames): the sugar packages' exported members and the
 // compatibility spellings. Without library packages (the flat prelude)
-// resolution is the identity. With library packages, a name no loaded
-// package owns is not satisfied by the flat prelude: that prelude is the
-// compatibility spelling a program writes, not a route for generated sugar
-// (docs/spec/83-modules.md section 9).
+// resolution is the identity. Once a loaded library package contributes a
+// flat spelling, a name no loaded package owns is not satisfied by the flat
+// prelude: that prelude is the compatibility spelling a program writes, not
+// a route for generated sugar (docs/spec/83-modules.md section 9).
 type libraryNames struct {
 	internal map[string]string
 	packages bool
+	// flat says the full import(std) compatibility prelude is in scope.
+	flat bool
+}
+
+// flatPrelude reports whether generated sugar may still resolve through the
+// flat compatibility prelude. import(std) alone, or beside a library-only
+// package such as host, leaves the flat declarations in place: such a package
+// contributes no entry to LibraryNames. A loaded package with a flat spelling
+// replaces its part of the flat prelude with aliases of its canonical
+// declarations, and generated sugar is then routed package-first.
+func (n libraryNames) flatPrelude() bool {
+	return n.flat && len(n.internal) == 0
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
@@ -510,6 +522,11 @@ func (n libraryNames) resolve(flat string) (string, error) {
 	}
 	if internal, loaded := n.internal[flat]; loaded {
 		return internal, nil
+	}
+	if n.flatPrelude() {
+		if _, provided := stdlib.FlatNames()[flat]; provided {
+			return flat, nil
+		}
 	}
 	if owner, isLibrary := sugarOwner(flat); isLibrary {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
@@ -540,6 +557,11 @@ func (n libraryNames) apply(program *ast.Program) error {
 		if internal, loaded := n.internal[id.Value]; loaded {
 			id.Value = internal
 			return
+		}
+		if n.flatPrelude() {
+			if _, provided := stdlib.FlatNames()[id.Value]; provided {
+				return
+			}
 		}
 		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
 			failure = sugarImportError(id, fmt.Sprintf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner))
