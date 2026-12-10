@@ -572,7 +572,7 @@ func buildExplorerPlan(model *compiler.SemanticModel, spec *protocolSpec, decl *
 	} else {
 		for _, inv := range opts.Invariants {
 			fn := functions[inv]
-			if fn == nil || !matchesProtocolPredicateSignature(fn, spec) {
+			if fn == nil || !matchesProtocolInvariant(fn, spec) {
 				return nil, fmt.Errorf("explore: invariant %q must be an explicit invariant over (%s%s)",
 					inv, spec.StateType, ternaryStr(spec.WithData, ", "+spec.DataType, ""))
 			}

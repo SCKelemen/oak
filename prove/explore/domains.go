@@ -389,7 +389,7 @@ func analyzeProtocolSpec(model *compiler.SemanticModel, env *object.Environment,
 		if !isFn || !fn.Invariant || fn.Name == nil || fn.ProtocolProof != nil {
 			continue
 		}
-		if matchesProtocolPredicateSignature(fn, spec) {
+		if matchesProtocolInvariant(fn, spec) {
 			spec.InvariantCandidates = append(spec.InvariantCandidates, fn.Name.Value)
 		}
 	}
@@ -397,12 +397,43 @@ func analyzeProtocolSpec(model *compiler.SemanticModel, env *object.Environment,
 	return spec, nil
 }
 
-func matchesProtocolPredicateSignature(fn *ast.FunctionStatement, spec *protocolSpec) bool {
+// matchesProtocolInvariant reports whether fn is an explicit invariant of the
+// protocol (docs/spec/125-verification.md section 2a). A plain theorem is
+// universal and is not an invariant, whatever its parameter types are named.
+func matchesProtocolInvariant(fn *ast.FunctionStatement, spec *protocolSpec) bool {
 	if fn == nil || !fn.Invariant || len(fn.TypeParams) != 0 {
 		return false
 	}
 	_, ok := compiler.InvariantParameterRoles(fn, spec.Decl)
 	return ok
+}
+
+// matchesProtocolPredicateSignature reports whether fn is a state predicate
+// over the protocol's projected (state[, data]) types. Reachability, terminal
+// and liveness predicates may be plain functions or theorems; only invariants
+// carry reachable-state semantics.
+func matchesProtocolPredicateSignature(fn *ast.FunctionStatement, spec *protocolSpec) bool {
+	if fn == nil || len(fn.TypeParams) != 0 {
+		return false
+	}
+	wantParams := 1
+	if spec.WithData {
+		wantParams = 2
+	}
+	if len(fn.Parameters) != wantParams {
+		return false
+	}
+	p0, ok := fn.Parameters[0].Type.(*ast.Identifier)
+	if !ok || p0.Value != spec.StateType {
+		return false
+	}
+	if spec.WithData {
+		p1, ok := fn.Parameters[1].Type.(*ast.Identifier)
+		if !ok || p1.Value != spec.DataType {
+			return false
+		}
+	}
+	return true
 }
 
 // domainEnumerator enumerates finite domains matching prove/domains.go exactly.
