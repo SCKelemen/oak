@@ -325,6 +325,7 @@ cases is a small tree with one of these defects.
 | `OAK-P1010` | `parser.CodeExpectedType` | A type is required and none begins here. | §2 |
 | `OAK-P1011` | `parser.CodeReturnRule` | A `return` that the rules of early return refuse: outside a function body, with a value in a unit function or without one in a valued function, or with a value from inside a loop or a quantified iteration of a function whose return type is not annotated. | §2, `10-syntax.md` §2e |
 | `OAK-P1012` | `parser.CodeConditionalThirdArm` | A bare arm separator follows the two arms of a Bool conditional, where it would begin a third. | §2, `10-syntax.md` §3b |
+| `OAK-P1013` | `parser.CodeTheoremForm` | A theorem or protocol invariant declaration is written with a result type, or without a body. | `125-verification.md` §2, §2a |
 | `OAK-R0000` | `diagnostic.CodeReprGeneric` | Fallback of the family; nothing prints it. | §2 |
 | `OAK-R0301` | `compiler.CodeLayoutClaim` | The declared layout claim of a record does not hold. | `40-records.md` §6a |
 | `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |
@@ -1311,6 +1312,19 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-10: the shape of a theorem or invariant has a code
+
+A `theorem` and a protocol `invariant` declaration is written
+`name: theorem (params) { Bool }`: its result is `Bool` and is never
+written, and its body is the claim (`125-verification.md` §2, §2a). The
+parser refused both violations under the fallback. The two invariant
+sites were new with the protocol invariant syntax, and the two theorem
+sites were the fallback already; they share one code.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-P0000` | `OAK-P1013` | A `theorem` or `invariant` declaration written with a result type, or without a body. |
 
 ### 2026-12-05: a protocol's theorems are read in the program
 

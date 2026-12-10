@@ -26,6 +26,7 @@ const (
 	CodeExpectedType        = "OAK-P1010" // a type is required and none begins here
 	CodeReturnRule          = "OAK-P1011" // a return that the rules of early return refuse (docs/spec/10-syntax.md section 2e)
 	CodeConditionalThirdArm = "OAK-P1012" // a `|` after the two arms of a Bool conditional (docs/spec/10-syntax.md section 3b)
+	CodeTheoremForm         = "OAK-P1013" // a theorem or protocol invariant written with a result type or without a body (docs/spec/125-verification.md sections 2 and 2a)
 )
 
 // addCodedErrorAtToken records an error with a stable code at a token.

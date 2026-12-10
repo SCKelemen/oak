@@ -46,7 +46,7 @@ var fallbackHelpers = map[string][]string{
 // gives a diagnostic a code lowers it, and a package whose number reaches
 // zero leaves fallbackPrinters.
 var fallbackSites = map[string]map[string]int{
-	"OAK-P0000": {"parser": 95},
+	"OAK-P0000": {"parser": 93},
 	"OAK-T0000": {"typechecker": 278},
 	"OAK-B0000": {"borrowchecker": 25},
 	"OAK-C0000": {"compiler": 32, "playground": 1, "server": 1},

@@ -5515,11 +5515,11 @@ func (p *Parser) parseIdentLedStatement() ast.Statement {
 			return nil
 		}
 		if fn.ReturnType != nil {
-			p.addErrorAtToken(&kind, "a theorem's result is Bool; it declares no return type")
+			p.addCodedErrorAtToken(&kind, CodeTheoremForm, "a theorem's result is Bool; it declares no return type")
 			return nil
 		}
 		if fn.Body == nil {
-			p.addErrorAtToken(&kind, "a theorem states a Bool expression; it has no definition-less form")
+			p.addCodedErrorAtToken(&kind, CodeTheoremForm, "a theorem states a Bool expression; it has no definition-less form")
 			return nil
 		}
 		boolToken := kind
@@ -5546,11 +5546,11 @@ func (p *Parser) parseIdentLedStatement() ast.Statement {
 			return nil
 		}
 		if fn.ReturnType != nil {
-			p.addErrorAtToken(&kind, "an invariant's result is Bool; it declares no return type")
+			p.addCodedErrorAtToken(&kind, CodeTheoremForm, "an invariant's result is Bool; it declares no return type")
 			return nil
 		}
 		if fn.Body == nil {
-			p.addErrorAtToken(&kind, "an invariant states a Bool expression; it has no definition-less form")
+			p.addCodedErrorAtToken(&kind, CodeTheoremForm, "an invariant states a Bool expression; it has no definition-less form")
 			return nil
 		}
 		boolToken := kind

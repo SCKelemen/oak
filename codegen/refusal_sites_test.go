@@ -62,8 +62,11 @@ type refusalPlace struct {
 }
 
 // openRefusalPlaces is the number of sites recorded as open, over the
-// names, the messages and the checks of the C stage. It only falls.
-const openRefusalPlaces = 3
+// names, the messages and the checks of the C stage. It only falls, but
+// for a check that reads what `oak vet` does not have: the fourth is the
+// verified profile's gate, which reads the native backend's verdicts
+// (docs/spec/94-assembler.md §9), and `oak vet` builds no native body.
+const openRefusalPlaces = 4
 
 // failClosedNames records every name the emitter writes for what it cannot
 // emit (FailClosedPrefixes).
@@ -156,6 +159,7 @@ var emitterErrors = map[string]refusalPlace{
 // itself, before and after it runs the emitter (compiler/compilation.go,
 // emitC), by a part of the statement that makes the refusal.
 var cStageChecks = map[string]refusalPlace{
+	"comp.verifiedProfile(":                      {1, open, "the verified profile is a build policy over the native backend's verdicts (docs/spec/94-assembler.md §9), and `oak vet` builds no native body"},
 	"requires supported explicit specialization": {1, refusedFirst, "OAK-C0304: a method that declares a type parameter is the one generic function the checker leaves in the tree (typechecker/method_lowering.go)"},
 	"checkSectionSpellings(":                     {1, open, "OAK-R0401 is a rule of the target's object format, and `oak vet` is given no target"},
 	"checkExportInternalNames(":                  {1, open, "OAK-F0102, OAK-F0108 and OAK-F0109 for a symbol the generated C uses: the names are the C stage's, and a build linked by the Oak assembler alone generates no C"},
@@ -186,7 +190,7 @@ func TestEveryEmitterRefusalIsRecorded(t *testing.T) {
 	// Every statement of the stage that ends it early is one of those
 	// checks, or hands on what a step it called returned.
 	early := regexp.MustCompile(`return CBuildOutput\{\}, (.*)`).FindAllStringSubmatch(stage, -1)
-	if want := 7; len(early) != want {
+	if want := 8; len(early) != want {
 		t.Errorf("the C stage ends early at %d statements, and %d are recorded: a refusal it makes by itself is recorded in cStageChecks, with the check that refuses the program first", len(early), want)
 	}
 

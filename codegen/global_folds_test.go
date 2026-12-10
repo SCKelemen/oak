@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -57,6 +58,16 @@ func globalInitializer(t *testing.T, code, name string) string {
 }
 
 func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T) {
+	// An operation's NaN is the implementation's (docs/spec/20-types.md
+	// section 11.3.3): an x86 divides 0.0 by 0.0 to the negative default
+	// NaN, and arm64 to the positive one. The fold keeps the sign the
+	// interpreter's operation gave, so the expectation follows it.
+	zero := 0.0
+	invalid := zero / zero
+	nanSign := ""
+	if math.Signbit(invalid) {
+		nanSign = "-"
+	}
 	for _, tc := range []struct {
 		name, declarations, global, want string
 	}{
@@ -78,7 +89,7 @@ func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T)
 		{"an f32 chain of sums", "x: f32 = 16777216.0 + 1.0 + 1.0\n", "x", "((f32)0x1p+24f)"},
 		{"an f64 chain of sums", "x: f64 = 16777216.0 + 1.0 + 1.0\n", "x", "((f64)0x1.000002p+24)"},
 		{"an f64 quotient by zero", "x: f64 = 1.0 / 0.0\n", "x", "((f64)__builtin_inf())"},
-		{"an f64 zero by zero", "x: f64 = 0.0 / 0.0\n", "x", `((f64)__builtin_nan("0x0"))`},
+		{"an f64 zero by zero", "x: f64 = 0.0 / 0.0\n", "x", `((f64)` + nanSign + `__builtin_nan("0x0"))`},
 		{"a negated f64 sum", "x: f64 = -(0.5 + 0.25)\n", "x", "((f64)-0x1.8p-01)"},
 		{"a float comparison", "b: Bool = 0.1 + 0.2 == 0.3\n", "b", "oak_Bool_False"},
 		// A constructor of a fixed-width integer type over one literal is
