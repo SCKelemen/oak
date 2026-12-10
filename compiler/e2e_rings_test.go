@@ -297,6 +297,24 @@ const ringsThreadedProgram = `package main
 import(std)
 import("rings")
 
+// sched_yield is the host C library's yield, the call syncnative's
+// parking shim wraps; declaring it here keeps the threaded harness
+// self-contained, so the cross-target builds need no native shim.
+host_yield: (): c.Int = c.extern("sched_yield")
+
+// retry_wait is one failed retry: it counts the spin and, every 1024th
+// time, yields the CPU. The ticket phases run four producers against one
+// consumer (or four against four); on a small runner the spinning threads
+// otherwise keep the thread that would free the slot off the CPU, and the
+// harness spends its whole deadline on failed publishes.
+retry_wait: (spins: u32): u32 {
+  spins = spins + 1
+  (spins & u32(1023)) == u32(0) ? {
+    yielded: c.Int = host_yield()
+  }
+  spins
+}
+
 pub spsc_produce: (cursor: [*]rings.SpscCursor, storage: [*]u32, n: u32): u32 {
   i: u32 = 0
   spins: u32 = 0
@@ -344,10 +362,11 @@ pub mpsc_consume: (cursor: [*]rings.MpscCursor, seqs: [*]rings.SeqCell, storage:
   last: [16]u32
   taken: u32 = 0
   sum: u64 = 0
+  spins: u32 = 0
   while taken < total {
     v: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
     v == u32(0) ? {
-      sum = sum
+      spins = retry_wait(spins)
     } | {
       id: u32 = v >> u32(24)
       k: u32 = v & u32(16777215)
@@ -381,10 +400,11 @@ pub mpmc_consume: (cursor: [*]rings.MpmcCursor, seqs: [*]rings.SeqCell, storage:
   last: [16]u32
   taken: u32 = 0
   sum: u64 = 0
+  spins: u32 = 0
   while taken < total {
     v: u32 = option_or[u32](rings.mpmc_pop[u32](cursor, seqs, storage), u32(0))
     v == u32(0) ? {
-      sum = sum
+      spins = retry_wait(spins)
     } | {
       id: u32 = v >> u32(24)
       k: u32 = v & u32(16777215)
@@ -409,7 +429,7 @@ pub mpsc_ticket_produce: (cursor: [*]rings.MpscCursor, seqs: [*]rings.SeqCell, s
   while k <= n {
     pos: u32 = rings.mpsc_claim(cursor)
     while !rings.mpsc_publish[u32](seqs, storage, pos, (id << u32(24)) | k) {
-      spins = spins + 1
+      spins = retry_wait(spins)
     }
     k = k + 1
   }
@@ -422,7 +442,7 @@ pub mpmc_ticket_produce: (cursor: [*]rings.MpmcCursor, seqs: [*]rings.SeqCell, s
   while k <= n {
     pos: u32 = rings.mpmc_claim_push(cursor)
     while !rings.mpmc_publish[u32](seqs, storage, pos, (id << u32(24)) | k) {
-      spins = spins + 1
+      spins = retry_wait(spins)
     }
     k = k + 1
   }
@@ -434,11 +454,13 @@ pub mpmc_ticket_consume: (cursor: [*]rings.MpmcCursor, seqs: [*]rings.SeqCell, s
   last: [16]u32
   taken: u32 = 0
   sum: u64 = 0
+  spins: u32 = 0
   while taken < total {
     pos: u32 = rings.mpmc_claim_pop(cursor)
     v: u32 = 0
     while v == u32(0) {
       v = option_or[u32](rings.mpmc_take[u32](seqs, storage, pos), u32(0))
+      v == u32(0) ? { spins = retry_wait(spins) }
     }
     id: u32 = v >> u32(24)
     k: u32 = v & u32(16777215)
