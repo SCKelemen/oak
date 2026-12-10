@@ -407,7 +407,7 @@
   {
     "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestStdlibBitsGccRiscv64",
-    "reason": "the compiler-rest-n-z shard has no RISC-V GCC on PATH; RISC-V translation validation runs in packages-rest"
+    "reason": "the compiler-rest-n-z shard has no RISC-V GCC on PATH; RISC-V translation validation runs in packages-rest-a-m"
   },
   {
     "package": "github.com/SCKelemen/oak/compiler",

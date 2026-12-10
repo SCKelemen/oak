@@ -7,7 +7,9 @@ The former packages/stdlib lanes both exhausted the root package's cumulative
 incomplete. Keep it separate, retain a 90-minute deadline and the race detector,
 and select every live test, example, and fuzz seed exactly once per workflow.
 The root-rest catch-all later reached the same cumulative deadline, so it is
-split after M into root-rest-a-m and root-rest-n-z.
+split after M into root-rest-a-m and root-rest-n-z. The packages-rest catch-all
+is split the same way, by the final component of each package path, into
+packages-rest-a-m and packages-rest-n-z.
 """
 import collections
 import re
@@ -16,7 +18,8 @@ import sys
 
 ROOT_PACKAGE = "github.com/SCKelemen/oak"
 ROOT_SHARDS = ("root-cnf-a-g", "root-cnf-h-z", "root-solver", "root-rest-a-m", "root-rest-n-z")
-SHARDS = (*ROOT_SHARDS, "packages-rest")
+PACKAGE_SHARDS = ("packages-rest-a-m", "packages-rest-n-z")
+SHARDS = (*ROOT_SHARDS, *PACKAGE_SHARDS)
 INVENTORY_PATTERN = "^(Test|Example|Fuzz)"
 TIMEOUT = "90m"
 
@@ -107,6 +110,38 @@ def remaining_packages():
     return remaining
 
 
+def package_shard(name):
+    # Mirror the root-rest A-M/rest boundary using the package path's final
+    # component, so every remaining package runs in exactly one shard.
+    initial = name.rsplit("/", 1)[-1][:1]
+    return "packages-rest-a-m" if initial in "abcdefghijklm" else "packages-rest-n-z"
+
+
+def check_package_partition(packages, partitions):
+    if not packages:
+        raise ValueError("remaining package inventory is empty")
+    if len(packages) != len(set(packages)):
+        raise ValueError("remaining package inventory contains duplicate names")
+    if set(partitions) != set(PACKAGE_SHARDS):
+        raise ValueError("package partition has missing or unexpected shards")
+    assigned = collections.Counter(name for group in partitions.values() for name in group)
+    expected = collections.Counter(packages)
+    if assigned != expected:
+        raise ValueError(f"package partition is not exact: missing={expected - assigned}, "
+                         f"extra/duplicate={assigned - expected}")
+    for shard, selected in partitions.items():
+        if not selected:
+            raise ValueError(f"package shard {shard} is empty")
+    return partitions
+
+
+def partition_packages(packages):
+    partitions = {shard: [] for shard in PACKAGE_SHARDS}
+    for name in sorted(packages):
+        partitions[package_shard(name)].append(name)
+    return check_package_partition(packages, partitions)
+
+
 def main(args=None):
     args = sys.argv[1:] if args is None else args
     if len(args) != 1 or args[0] not in (*SHARDS, "--check"):
@@ -114,13 +149,15 @@ def main(args=None):
     try:
         partitions = partition_roots(root_inventory())
         packages = remaining_packages()
+        package_partitions = partition_packages(packages)
         print("complete root partition: " + str({key: len(value) for key, value in partitions.items()}), flush=True)
         print(f"remaining non-compiler packages: {len(packages)}", flush=True)
+        print("complete package partition: " + str({key: len(value) for key, value in package_partitions.items()}), flush=True)
         if args[0] == "--check":
             return 0
         command = ["go", "test", "-v", "-race", "-timeout", TIMEOUT]
-        if args[0] == "packages-rest":
-            command += packages
+        if args[0] in PACKAGE_SHARDS:
+            command += package_partitions[args[0]]
         else:
             # An anchored root-only selector retains every descendant; do not
             # add / filters, -short, -fuzz or -bench.

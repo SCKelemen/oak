@@ -17,6 +17,12 @@ import compiler_shards as compiler
 
 NAMES = ["TestOakCNFEmission", "TestOakCNFNodes", "TestOakSolverAgrees", "TestRest", "Example", "FuzzSeed"]
 PACKAGES = [shards.ROOT_PACKAGE, shards.ROOT_PACKAGE + "/compiler", shards.ROOT_PACKAGE + "/parser"]
+PACKAGE_SHARD_PACKAGES = [
+    shards.ROOT_PACKAGE + "/alpha",
+    shards.ROOT_PACKAGE + "/mike",
+    shards.ROOT_PACKAGE + "/nested/oak",
+    shards.ROOT_PACKAGE + "/zulu",
+]
 
 
 class CompilerShardsTests(unittest.TestCase):
@@ -101,6 +107,58 @@ class PackageShardsTests(unittest.TestCase):
         for name in ("TestN", "Test_extra", "Test7"):
             self.assertIn(name, result["root-rest-n-z"])
 
+    def test_package_halves_split_on_final_component_after_m(self):
+        packages = [
+            shards.ROOT_PACKAGE + suffix
+            for suffix in ("/alpha", "/mike", "/nested/apple", "/november", "/oak",
+                           "/zulu", "/7segment", "/_private")
+        ]
+        result = shards.partition_packages(packages)
+        self.assertEqual(result, shards.partition_packages(list(reversed(packages))))
+        self.assertEqual(result["packages-rest-a-m"], [
+            shards.ROOT_PACKAGE + "/alpha",
+            shards.ROOT_PACKAGE + "/mike",
+            shards.ROOT_PACKAGE + "/nested/apple",
+        ])
+        self.assertEqual(result["packages-rest-n-z"], [
+            shards.ROOT_PACKAGE + "/7segment",
+            shards.ROOT_PACKAGE + "/_private",
+            shards.ROOT_PACKAGE + "/november",
+            shards.ROOT_PACKAGE + "/oak",
+            shards.ROOT_PACKAGE + "/zulu",
+        ])
+        self.assertEqual(sum(map(len, result.values())), len(packages))
+
+    def test_package_partition_missing_duplicate_extra_and_empty_fail_closed(self):
+        valid = shards.partition_packages(PACKAGE_SHARD_PACKAGES)
+        invalid = []
+        for shard in shards.PACKAGE_SHARDS:
+            removed = copy.deepcopy(valid)
+            removed[shard] = []
+            invalid.append(removed)
+        missing = copy.deepcopy(valid)
+        del missing["packages-rest-a-m"]
+        invalid.append(missing)
+        extra = copy.deepcopy(valid)
+        extra["unexpected"] = []
+        invalid.append(extra)
+        for name in (PACKAGE_SHARD_PACKAGES[0], shards.ROOT_PACKAGE + "/invented"):
+            extra = copy.deepcopy(valid)
+            extra["packages-rest-n-z"].append(name)
+            invalid.append(extra)
+        for partition in invalid:
+            with self.subTest(partition=partition), self.assertRaises(ValueError):
+                shards.check_package_partition(PACKAGE_SHARD_PACKAGES, partition)
+        for packages in ([], [PACKAGE_SHARD_PACKAGES[0]] * 2):
+            with self.subTest(packages=packages), self.assertRaises(ValueError):
+                shards.partition_packages(packages)
+
+    def test_check_rejects_an_empty_package_partition(self):
+        only_a_m = [shards.ROOT_PACKAGE + "/alpha"]
+        with patch.object(shards, "root_inventory", return_value=NAMES), patch.object(shards, "remaining_packages", return_value=only_a_m), patch.object(shards.subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(shards.main(["--check"]), 1)
+            run.assert_not_called()
+
     def test_missing_duplicate_extra_and_empty_shards_fail_closed(self):
         valid = shards.partition_roots(NAMES)
         invalid = []
@@ -158,7 +216,7 @@ class PackageShardsTests(unittest.TestCase):
 
     def test_commands_preserve_race_deadline_all_descendants_and_other_packages(self):
         for shard in (*shards.SHARDS, "--check"):
-            with self.subTest(shard=shard), patch.object(shards, "root_inventory", return_value=NAMES), patch.object(shards, "remaining_packages", return_value=PACKAGES[2:]), patch.object(shards.subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO()):
+            with self.subTest(shard=shard), patch.object(shards, "root_inventory", return_value=NAMES), patch.object(shards, "remaining_packages", return_value=PACKAGE_SHARD_PACKAGES), patch.object(shards.subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(shards.main([shard]), 0)
                 if shard == "--check":
                     run.assert_not_called()
@@ -166,8 +224,9 @@ class PackageShardsTests(unittest.TestCase):
                 command = run.call_args.args[0]
                 self.assertEqual(command[:6], ["go", "test", "-v", "-race", "-timeout", "90m"])
                 self.assertTrue(run.call_args.kwargs["check"])
-                if shard == "packages-rest":
-                    self.assertEqual(command[6:], PACKAGES[2:])
+                if shard in shards.PACKAGE_SHARDS:
+                    self.assertEqual(command[6:], shards.partition_packages(PACKAGE_SHARD_PACKAGES)[shard])
+                    self.assertTrue(set(command[6:]) <= set(PACKAGE_SHARD_PACKAGES))
                 else:
                     self.assertEqual(command[6:8], [".", "-run"])
                     self.assertEqual(command[8], shards.run_pattern(shards.partition_roots(NAMES)[shard]))
@@ -194,9 +253,16 @@ class PackageShardsTests(unittest.TestCase):
             self.assertIn('python3 .github/scripts/package_shards.py "${{ matrix.shard }}"', text)
             self.assertNotIn("$(go list ./... | grep", text)
         ci = (workflows / "ci.yml").read_text()
+        stdlib = (workflows / "stdlib.yml").read_text()
         self.assertIn("name: Run Tests (1.27.1, packages)\n", ci)
-        self.assertIn("OAK_REQUIRE_RV64_GCC: ${{ matrix.shard == 'packages-rest' && '1' || '' }}", ci)
-        self.assertIn("if: matrix.shard == 'packages-rest'\n", ci)
+        self.assertIn("OAK_REQUIRE_RV64_GCC: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}", ci)
+        self.assertIn("if: matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z'\n", ci)
+        self.assertIn("root-*|packages-rest-a-m|packages-rest-n-z) python3 .github/scripts/package_shards.py", ci)
+        self.assertIn("OAK_REQUIRE_REGRESSION_LANES: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}", stdlib)
+        for text in (ci, stdlib):
+            self.assertNotIn("matrix.shard == 'packages-rest'", text)
+            self.assertNotIn("matrix.shard != 'packages-rest'", text)
+            self.assertNotIn("|packages-rest)", text)
 
     def test_compatibility_aggregates_reject_skips_failures_and_cancellations(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"

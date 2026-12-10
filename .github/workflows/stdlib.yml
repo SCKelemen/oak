@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [root-cnf-a-g, root-cnf-h-z, root-solver, root-rest-a-m, root-rest-n-z, packages-rest]
+        shard: [root-cnf-a-g, root-cnf-h-z, root-solver, root-rest-a-m, root-rest-n-z, packages-rest-a-m, packages-rest-n-z]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -196,8 +196,9 @@ jobs:
       - name: Test non-compiler packages under the race detector
         env:
           # As in ci.yml: the regression corpus (regressions/README.md) runs
-          # in packages-rest, and a lane that cannot run must fail, not skip.
-          OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+          # in the packages-rest shards, and a lane that cannot run must fail,
+          # not skip.
+          OAK_REQUIRE_REGRESSION_LANES: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}
         run: python3 .github/scripts/package_shards.py "${{ matrix.shard }}"
 
   # The TLA+ modules of the sync package (spec/tla/sync): TLC for safety and

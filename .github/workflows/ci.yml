@@ -85,7 +85,10 @@ jobs:
         # Split the root package before its cumulative 90-minute race deadline;
         # the root-rest catch-all is itself split after M. package_shards.py
         # checks exact Test/Example/Fuzz coverage.
-        shard: [e2e-a-j, e2e-k-r, e2e-stdlib-text, e2e-stdlib-rest-a-f, e2e-stdlib-rest-g-z, e2e-s-z, compiler-rest-a-am, compiler-rest-a-nz-b, compiler-rest-c-m, compiler-rest-n-z, root-cnf-a-g, root-cnf-h-z, root-solver, root-rest-a-m, root-rest-n-z, packages-rest]
+        # Split packages-rest after M by the final component of each package
+        # path so each half fits the 180-minute job limit; package_shards.py
+        # checks exact package coverage.
+        shard: [e2e-a-j, e2e-k-r, e2e-stdlib-text, e2e-stdlib-rest-a-f, e2e-stdlib-rest-g-z, e2e-s-z, compiler-rest-a-am, compiler-rest-a-nz-b, compiler-rest-c-m, compiler-rest-n-z, root-cnf-a-g, root-cnf-h-z, root-solver, root-rest-a-m, root-rest-n-z, packages-rest-a-m, packages-rest-n-z]
 
     steps:
     - name: Checkout code
@@ -103,14 +106,14 @@ jobs:
     # Use the vendored TLC 1.8.0 jar verified against its recorded SHA-256 rather
     # than an unpinned latest download, and install Java only on shards that run TLC.
     - name: Set up Java for TLC
-      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest'
+      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z'
       uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
       with:
         distribution: temurin
         java-version: '21'
 
     - name: Verify vendored TLC jar
-      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest'
+      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z'
       run: |
         set -euo pipefail
         echo "1a2d48d60fe1417e0d50f045da927221d83eb7be935fbd36eee11ac80f053621  experiments/verification-poc/tools/tla2tools.jar" | sha256sum --check --strict
@@ -118,10 +121,10 @@ jobs:
 
     # Translation validation of the trusted core on rv64
     # (codegen/translation_validation_test.go) compiles the prelude helpers
-    # with the RISC-V GNU toolchain and skips without it; the packages-rest shard
-    # is where that test runs, so give it the toolchain.
+    # with the RISC-V GNU toolchain and skips without it; the packages-rest shards
+    # are where that test runs, so give them the toolchain.
     - name: Install the RISC-V GNU toolchain (rv64 translation validation)
-      if: matrix.shard == 'packages-rest'
+      if: matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z'
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
@@ -132,37 +135,37 @@ jobs:
       run: go test -v ./compiler -run '^TestE2ENestedArrayFieldStores$' -count=1
 
     - name: Check required backend test inventory and runner
-      if: matrix.shard == 'packages-rest'
+      if: matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z'
       run: |
         python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
         python3 .github/scripts/required_backend_tests.py --check
 
     - name: Run tests
       env:
-        OAK_TLA2TOOLS_JAR: ${{ (matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest') && '/tmp/tla2tools.jar' || '' }}
-        # The packages-rest shard installed the RISC-V GNU toolchain above; the
+        OAK_TLA2TOOLS_JAR: ${{ (matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '/tmp/tla2tools.jar' || '' }}
+        # The packages-rest shards installed the RISC-V GNU toolchain above; the
         # rv64 translation validation must run there, not skip.
-        OAK_REQUIRE_RV64_GCC: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
-        # The packages-rest shard runs the review's regression corpus
+        OAK_REQUIRE_RV64_GCC: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}
+        # The packages-rest shards run the review's regression corpus
         # (regressions/README.md). Its build, sanitizer and prove lanes need
         # cc and a clang with both sanitizer runtimes, which the runner image
         # has; a lane that cannot run must fail there, not skip. Enforce strict
         # empty-ledger checking so known failures never silently accumulate (G3).
-        OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
-        OAK_REGRESSIONS_STRICT: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
-        OAK_REGRESSIONS_EMPTY_LEDGER: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+        OAK_REQUIRE_REGRESSION_LANES: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}
+        OAK_REGRESSIONS_STRICT: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}
+        OAK_REGRESSIONS_EMPTY_LEDGER: ${{ (matrix.shard == 'packages-rest-a-m' || matrix.shard == 'packages-rest-n-z') && '1' || '' }}
         # G1 items 4-5 / release.md section 2.3: every compiler shard writes
         # a per-test ledger; the root and package shards do not.
-        OAK_TEST_LEDGER_DIR: ${{ !startsWith(matrix.shard, 'root-') && matrix.shard != 'packages-rest' && format('{0}/test-ledger', runner.temp) || '' }}
+        OAK_TEST_LEDGER_DIR: ${{ !startsWith(matrix.shard, 'root-') && !startsWith(matrix.shard, 'packages-rest') && format('{0}/test-ledger', runner.temp) || '' }}
         OAK_TEST_LEDGER_COMMIT: ${{ github.sha }}
       run: |
         case "${{ matrix.shard }}" in
-          root-*|packages-rest) python3 .github/scripts/package_shards.py "${{ matrix.shard }}" ;;
+          root-*|packages-rest-a-m|packages-rest-n-z) python3 .github/scripts/package_shards.py "${{ matrix.shard }}" ;;
           *) python3 .github/scripts/compiler_shards.py "${{ matrix.shard }}" ;;
         esac
 
     - name: Upload per-test ledger
-      if: matrix.shard != 'packages-rest' && !startsWith(matrix.shard, 'root-')
+      if: ${{ !startsWith(matrix.shard, 'packages-rest') && !startsWith(matrix.shard, 'root-') }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: test-ledger-${{ matrix.shard }}
