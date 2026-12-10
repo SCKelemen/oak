@@ -19,7 +19,17 @@ import (
 func TestSyncExample(t *testing.T) {
 	dir := filepath.Join("..", "examples", "sync")
 	var stdout, stderr bytes.Buffer
-	code := Main([]string{"--runs", "200", "--max-bytes", "2048", "--timeout", "60s", "--cover", "810:20,811:5,812:5,813:2", dir}, &stdout, &stderr)
+	args := []string{"--runs", "200", "--max-bytes", "2048", "--timeout", "60s", "--cover", "810:20,811:5,812:5,813:2", dir}
+	if raceEnabled {
+		// Under -race each model-checked execution costs an order of
+		// magnitude more time and memory (the race runtime quarantines the
+		// explorer's allocations), and MpscDeliversPerProducer alone
+		// explores ~57k interleavings: unbounded, the exploration exceeds a
+		// CI runner's memory. Keep the concurrent tests in the race suite,
+		// but bound each one.
+		args = append(args, "--max-executions", "2000")
+	}
+	code := Main(args, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("oak test examples/sync exited %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}

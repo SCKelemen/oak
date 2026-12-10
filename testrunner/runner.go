@@ -38,9 +38,11 @@ type Config struct {
 	// an execution may switch away from a thread that could continue
 	// (package modelcheck). StaleReads is its stale-read bound: how many
 	// loads of an execution may read a store older than the latest one.
-	Preemptions, StaleReads              int
-	Seed                                 uint64
-	Timeout, BuildTimeout, ShrinkTimeout time.Duration
+	// MaxExecutions bounds the executions explored per concurrent test;
+	// zero uses the model checker's default.
+	Preemptions, StaleReads, MaxExecutions int
+	Seed                                   uint64
+	Timeout, BuildTimeout, ShrinkTimeout   time.Duration
 	// TimeoutRetries is how many times an execution that reached Timeout
 	// having consumed almost no processor time is executed again, alone,
 	// before the timeout is reported (docs/spec/110-testing.md, "Timeouts
@@ -168,7 +170,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
-	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.StaleReads < 0 || cfg.StaleReads > 16 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
+	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.StaleReads < 0 || cfg.StaleReads > 16 || cfg.MaxExecutions < 0 || cfg.MaxExecutions > 1000000 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
 		fmt.Fprintln(stderr, "invalid test configuration")
 		return 2
 	}
@@ -983,7 +985,7 @@ func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelE
 		}
 		return bound
 	}
-	opts := modelcheck.Options{Threads: threads, PreemptionBound: none(cfg.Preemptions), StaleReadBound: none(cfg.StaleReads)}
+	opts := modelcheck.Options{Threads: threads, PreemptionBound: none(cfg.Preemptions), StaleReadBound: none(cfg.StaleReads), MaxExecutions: cfg.MaxExecutions}
 	if test.Setup {
 		opts.Setup = setup
 	}

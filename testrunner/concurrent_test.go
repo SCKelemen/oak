@@ -149,3 +149,20 @@ func TestConcurrentTestsList(t *testing.T) {
 		t.Fatalf("--list --json:\n%s", out)
 	}
 }
+
+// TestConcurrentExecutionBound pins --max-executions: a concurrent test
+// stops at the configured number of explored executions and says so,
+// which is what keeps the race-enabled sync example within a runner's
+// memory.
+func TestConcurrentExecutionBound(t *testing.T) {
+	dir := writeConcurrentPackage(t, concurrentTests)
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"--run", "^ReleaseAcquire$", "--max-executions", "2", dir}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, stdout.String(), stderr.String())
+	}
+	if out := stdout.String(); !strings.Contains(out, "PASS "+dir+"/ReleaseAcquire (2 executions,") ||
+		!strings.Contains(out, "stopped after 2 executions, the bound on executions") {
+		t.Fatalf("--max-executions 2:\n%s%s", out, stderr.String())
+	}
+}

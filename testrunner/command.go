@@ -73,6 +73,7 @@ func NewCommand() *clix.Command {
 	integer(&cfg.Workers, "workers", defaults.Workers, "<n> concurrent case executions (1..64); results are identical for every value")
 	integer(&cfg.Preemptions, "preemptions", defaults.Preemptions, "<n> concurrent tests: how many times an execution may switch away from a thread that could continue (0..16)")
 	integer(&cfg.StaleReads, "stale-reads", defaults.StaleReads, "<n> concurrent tests: how many loads of an execution may read a store older than the latest one (0..16); 0 explores sequentially consistent interleavings only")
+	integer(&cfg.MaxExecutions, "max-executions", defaults.MaxExecutions, "<n> concurrent tests: maximum executions explored per test; 0 uses the model checker's default")
 	str(&cfg.Campaign, "campaign", "<dir> directory of resumable campaign state per test; rerun with a larger --runs to continue")
 	boolean(&cfg.JSON, "json", false, "emit one JSON result per test")
 	boolean(&cfg.List, "list", false, "list matching tests, and the theorems of the test files, without compilation")
