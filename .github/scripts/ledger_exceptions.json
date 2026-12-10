@@ -326,6 +326,21 @@
   },
   {
     "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestGenericProjectionUsesSpecializationSymbols",
+    "reason": "lake unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestKernelHelperNamesOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestKernelNamesOutsideASCIIOnDevice",
+    "reason": "Metal kernels run on macOS only"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestLRATKernelRecordSoundness",
     "reason": "lake not on PATH; formal CI requires whole-record soundness"
   },
@@ -333,6 +348,116 @@
     "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestLRATKernelTrailSoundness",
     "reason": "lake not on PATH; formal CI requires production LRAT proofs"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanAliasDifferential",
+    "reason": "lake not found (PATH or ~/.elan/bin); the differential comparison needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanBorrowPathCoverageCorrespondence",
+    "reason": "Lean toolchain unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanConditionalRefinementConstruction",
+    "reason": "lake unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanCrdtFaithful",
+    "reason": "lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanCrdtSyncFaithful",
+    "reason": "lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanDirectWritableWindow",
+    "reason": "lake not found (PATH or ~/.elan/bin)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanFloatBitsAgreeWithHost",
+    "reason": "lake not found (PATH or ~/.elan/bin)"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanLiftedLiteralNames",
+    "reason": "lake not found (PATH or ~/.elan/bin); building the extraction needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanNativeBitwiseEnvelopeProof",
+    "reason": "lake unavailable; equipped lane requires the native envelope proof"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanNativeBitwiseEnvelopeTotalProof",
+    "reason": "lake unavailable; equipped lane requires the native envelope total-outcome proof"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanProbabilisticFiltersFaithful",
+    "reason": "lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanRegionResultOriginsCorrespondence",
+    "reason": "Lean toolchain unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanReturnedMatchBorrowCorrespondence",
+    "reason": "Lean toolchain unavailable"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanStatefulCopyProof",
+    "reason": "lake unavailable; equipped stateful-copy lane requires fresh kernel proof"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanStdlibBitsFaithful",
+    "reason": "lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanStdlibBufioFaithful",
+    "reason": "lake is needed to execute the extracted scanner"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanStdlibBytesCopyCorrespondence",
+    "reason": "lake not found; extracted-copy correspondence needs the pinned Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanStdlibFaithful",
+    "reason": "lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanTimeCalendarFaithful",
+    "reason": "calendar correspondence requires lake"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanTimeCodecFaithful",
+    "reason": "codec correspondence requires lake"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanWasmAssemblerFaithful",
+    "reason": "lake unavailable; formal CI requires the extraction oracle"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestLeanWasmBitwiseModuleFaithful",
+    "reason": "lake unavailable; equipped lane requires extraction correspondence"
   },
   {
     "package": "github.com/SCKelemen/oak/compiler",
