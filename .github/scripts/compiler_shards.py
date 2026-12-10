@@ -30,6 +30,9 @@ def ledger_lane(shard):
 # gives measured loads of 39.92 / 37.24 minutes. Both halves retain its
 # 90-minute timeout; stdlib T stays in the text shard.
 # Split e2e A-R after J, preserving its complete name set and 90-minute timeout.
+# Split a-b after M by measured CI timing: a-am owns TestAA-TestAM with
+# 120m, and a-nz-b owns the remaining TestA names, TestB, examples and
+# fuzz seed corpora with 180m of headroom for the unmeasured tail.
 SHARDS = {
     "e2e-a-j": (r"^TestE2E[A-J]", "90m"),
     "e2e-k-r": (r"^TestE2E[K-R]", "90m"),
@@ -38,9 +41,11 @@ SHARDS = {
     # Complement of A-F and T, including the old non-stdlib Std fallback.
     "e2e-stdlib-rest-g-z": (r"^TestE2EStd(lib[^A-FT]|[^l])", "90m"),
     "e2e-s-z": (r"^TestE2E(S[^t]|St[^d]|[T-Z])", "45m"),
-    # Examples and fuzz seed corpora (FuzzCheck) also run during ordinary
-    # `go test`; they join the A-B shard of the former compiler-rest.
-    "compiler-rest-a-b": (r"^(Test[A-B]|Example|Fuzz)", "150m"),
+    # The A-M names of the former A-B shard.
+    "compiler-rest-a-am": (r"^TestA[A-M]", "120m"),
+    # The remaining A names, TestB, examples and fuzz seed corpora (FuzzCheck)
+    # of the former A-B shard; extra headroom for the unmeasured tail.
+    "compiler-rest-a-nz-b": (r"^(TestA[^A-M]|TestB|Example|Fuzz)", "180m"),
     # The remaining C-M names of the former A-M half; the E2E names belong
     # to the e2e shards above.
     "compiler-rest-c-m": (r"^Test([C-D]|E[^2]|E2[^E]|[F-M])", "120m"),
@@ -53,7 +58,8 @@ REPLACEMENTS = {
     r"^TestE2E[A-R]": ("e2e-a-j", "e2e-k-r"),
     r"^TestE2EStd(lib[^T]|[^l])": ("e2e-stdlib-rest-a-f", "e2e-stdlib-rest-g-z"),
     r"^(Test([^E]|E[^2]|E2[^E])|Example|Fuzz)": (
-        "compiler-rest-a-b", "compiler-rest-c-m", "compiler-rest-n-z"),
+        "compiler-rest-a-am", "compiler-rest-a-nz-b", "compiler-rest-c-m",
+        "compiler-rest-n-z"),
 }
 
 
@@ -182,8 +188,8 @@ def self_test(announce=True):
     names = [
         "TestE2EArray", "TestE2EStdlibText", "TestE2EStdlibMath",
         "TestE2EStdSomething", "TestE2ESelfHostedPlacement",
-        "TestE2EStorage", "TestE2EZ", "TestArray", "TestBinary",
-        "TestDifferentialCorpus", "TestExtract", "TestE2Other",
+        "TestE2EStorage", "TestE2EZ", "TestAArch64", "TestArray",
+        "TestBinary", "TestDifferentialCorpus", "TestExtract", "TestE2Other",
         "TestMathLibrary",
         "TestNativeBlake3", "TestTimehostCompilesEverywhere", "Test_Extra",
         "FuzzCheck", "ExampleCompilation",
@@ -206,14 +212,15 @@ def self_test(announce=True):
         "TestE2EStdlibText": "e2e-stdlib-text",
         "TestE2EStdlibUtf8Differential": "e2e-stdlib-rest-g-z",
         "TestE2EStdSomething": "e2e-stdlib-rest-g-z",
-        "TestArray": "compiler-rest-a-b",
-        "TestBinary": "compiler-rest-a-b",
+        "TestAArch64": "compiler-rest-a-am",
+        "TestArray": "compiler-rest-a-nz-b",
+        "TestBinary": "compiler-rest-a-nz-b",
         "TestDifferentialCorpus": "compiler-rest-c-m",
         "TestExtract": "compiler-rest-c-m",
         "TestE2Other": "compiler-rest-c-m",
         "TestMathLibrary": "compiler-rest-c-m",
-        "FuzzCheck": "compiler-rest-a-b",
-        "ExampleCompilation": "compiler-rest-a-b",
+        "FuzzCheck": "compiler-rest-a-nz-b",
+        "ExampleCompilation": "compiler-rest-a-nz-b",
     }.items():
         assert re.search(SHARDS[expected][0], name), name
     assert sum(counts.values()) == len(names)
