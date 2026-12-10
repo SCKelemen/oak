@@ -1,0 +1,1 @@
+reflexive: invariant(x: i32) { x == x }
