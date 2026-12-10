@@ -3,7 +3,6 @@ package compiler
 import (
 	"fmt"
 	"reflect"
-	"strings"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
@@ -31,10 +30,26 @@ var lawDecidableTypes = map[string]bool{
 }
 
 // treeHasBoundedOrder reports whether the program asks for the one
-// law-dependent transformation, `order bounded`. The AST prints an order
-// block with its order, so this reads the tree's own spelling.
+// law-dependent transformation, `order bounded`. The block carries its
+// order, so this reads the tree structurally; printing the whole program
+// to search its spelling allocated the program once per compile.
 func treeHasBoundedOrder(program *ast.Program) bool {
-	return program != nil && strings.Contains(program.String(), "order bounded {")
+	if program == nil {
+		return false
+	}
+	found := false
+	optIRWalk(reflectValue(program), func(node any) bool {
+		if found {
+			return false
+		}
+		block, ok := node.(*ast.BlockStatement)
+		if ok && block.Order == "bounded" {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // verifyLawVerdicts checks a parsed and lowered program on a copy, so the
