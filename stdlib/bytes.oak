@@ -67,7 +67,11 @@ pub has_suffix: (src: []u8, suffix: []u8): Bool =
 // Returns the first matching byte position.
 pub find: (src: []u8, needle: u8): Option[u32] {
   n: u32 = len(src)
+  target: simd.U8x16 = simd.splat_u8x16(needle)
   i: u32 = 0
+  while n >= u32(16) && i <= n - u32(16) && !simd.any_u8x16(simd.eq_u8x16(simd.load_u8x16(src, i), target)) {
+    i = i + u32(16)
+  }
   while i < n && src[i] != needle {
     i = i + u32(1)
   }

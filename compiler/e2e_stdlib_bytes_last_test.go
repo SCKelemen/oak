@@ -67,7 +67,7 @@ func TestE2EStdlibBytesFindLast(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, old, replacement string }{
 		{name: "native"}, {name: "portable"},
-		{"skip_candidate", "!simd.any_u8x16(simd.eq_u8x16(", "simd.any_u8x16(simd.eq_u8x16("},
+		{"skip_candidate", "!simd.any_u8x16(simd.eq_u8x16(simd.load_u8x16(src, end - u32(16)), target))", "simd.any_u8x16(simd.eq_u8x16(simd.load_u8x16(src, end - u32(16)), target))"},
 		{"miss_first_byte", "while end > u32(0) && src[end - u32(1)]", "while end > u32(1) && src[end - u32(1)]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
