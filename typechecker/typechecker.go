@@ -2828,17 +2828,20 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		}
 		if expr.Operator == "<<" || expr.Operator == ">>" {
 			width := tc.getBitWidth(leftPrim.Name)
+			// A shift's result wraps to the operand width like any other
+			// fixed-width operation: recorded so the interpreter's width
+			// oracle covers it (the backend reads ShiftWidth for its
+			// checked helper; found by the generated-program differential
+			// witness: `u8(100) << u8(2)` is 144, not 400). Record it
+			// before a constant count is refused: the constant folder
+			// evaluates the initializer to learn the trap it would take
+			// (codegen/global_folds.go).
+			tc.recordArithmetic(expr, leftType)
 			if count, constant := tc.constantShiftCount(expr.Right); constant && count >= uint64(width) {
 				tc.addCodedError(expr, CodeShiftCountRange, "shift count %d out of range for %s (width %d)", count, leftPrim.Name, width)
 				return nil
 			}
 			tc.recordShiftWidth(expr, width)
-			// A shift's result wraps to the operand width like any other
-			// fixed-width operation: recorded so the interpreter's width
-			// oracle covers it (the backend reads ShiftWidth for its
-			// checked helper; found by the generated-program differential
-			// witness: `u8(100) << u8(2)` is 144, not 400).
-			tc.recordArithmetic(expr, leftType)
 		}
 		return leftType
 	case "<", ">", "<=", ">=":
