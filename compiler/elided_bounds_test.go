@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/nativegen"
 )
 
 const elidedBoundsProgram = `
@@ -260,4 +261,39 @@ func TestVerifiedProfileElidedBounds(t *testing.T) {
 			t.Fatalf("empty elision set rejected: %v", err)
 		}
 	})
+}
+
+// The OptIR selector has no elision instrumentation, so a verified-profile
+// build does not waive coverage for an OptIR candidate: selection falls
+// back to the ordinary instrumented native lowering, which accounts for
+// the elisions it makes.
+func TestOptIRBoundsElisionCoverage(t *testing.T) {
+	requireArm64Host(t)
+	comp := New().WithSource("native_optir.oak", nativeOptIRProgram).WithVerifiedProfile()
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	var selected *asm.Function
+	for _, fn := range model.AsmFunctions {
+		if fn.Name == "common" {
+			selected = fn
+			break
+		}
+	}
+	if selected == nil {
+		t.Fatal("the function was not lowered")
+	}
+	if nativegen.OptIRLowered(selected) != 0 {
+		t.Fatal("verified profile kept an unaccounted OptIR-selected body")
+	}
+	if !selected.BoundsElisionsAccounted {
+		t.Fatal("fallback native body does not account for bounds elision")
+	}
+	if !model.NativeBoundsElisionsAccounted["common"] {
+		t.Fatal("model does not carry the fallback body's coverage")
+	}
+	if _, err := comp.EmitExecutable().Get(); err != nil {
+		t.Fatalf("verified build through instrumented native lowering: %v", err)
+	}
 }

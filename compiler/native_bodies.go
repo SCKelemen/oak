@@ -148,6 +148,10 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
 		Tables:          tables,
 		PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		// The verified profile refuses a native body whose bounds-check
+		// elisions are unaccounted; keep such OptIR candidates on the
+		// ordinary instrumented native lowering instead.
+		RequireBoundsElisionAccounting: comp.options.VerifiedProfile,
 		// The function is_valid_utf8 reaches is named by the build
 		// (compiler/runtime_helpers.go), as it is for the C and Wasm lanes.
 		Utf8Validator: validator,

@@ -1781,6 +1781,10 @@ type Lane struct {
 	OptIRFingerprint string
 	OptIRChanges     int
 	UseOptIR         bool
+	// RequireBoundsElisionAccounting makes an OptIR-selected body that
+	// cannot account for its bounds-check elisions fall back to the
+	// ordinary instrumented native lowering, which records them.
+	RequireBoundsElisionAccounting bool
 	// OptIRMemory, its independently verified SSA evidence, observability,
 	// and region bindings form one exact memory-aware emission plan. A nil
 	// OptIRMemory selects the ordinary pure OptIR path.
@@ -2307,7 +2311,11 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				// The OptIR selector has no elision instrumentation: its
 				// template's coverage does not describe the selected body.
 				out.BoundsElisionsAccounted = false
-				editFacts(out).optIRLowered = lane.OptIRChanges
+				if lane.RequireBoundsElisionAccounting && !out.BoundsElisionsAccounted {
+					out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall, lane.Utf8Validator)
+				} else {
+					editFacts(out).optIRLowered = lane.OptIRChanges
+				}
 			}
 		} else {
 			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall, lane.Utf8Validator)
@@ -2414,8 +2422,14 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
+				// The OptIR selector has no elision instrumentation: its
+				// template's coverage does not describe the selected body.
 				out.BoundsElisionsAccounted = false
-				editFacts(out).optIRLowered = lane.OptIRChanges
+				if lane.RequireBoundsElisionAccounting && !out.BoundsElisionsAccounted {
+					out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength, lane.Utf8Validator)
+				} else {
+					editFacts(out).optIRLowered = lane.OptIRChanges
+				}
 			}
 		} else {
 			out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength, lane.Utf8Validator)
