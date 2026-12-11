@@ -252,11 +252,11 @@ func TestWriteExecutableLinux64KAlignment(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(arch+"/"+tc.name, func(t *testing.T) {
 				image, err := WriteExecutable([]EncodedFunction{fn}, ExecutableOptions{
-					OS:   OSLinux,
-					Arch: arch,
+					OS:    OSLinux,
+					Arch:  arch,
 					Entry: "oak_main",
-					Base: tc.base,
-					Data: tc.data,
+					Base:  tc.base,
+					Data:  tc.data,
 				})
 				if err != nil {
 					t.Fatal(err)
