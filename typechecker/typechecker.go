@@ -2822,11 +2822,9 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		}
 		if expr.Operator == "<<" || expr.Operator == ">>" {
 			width := tc.getBitWidth(leftPrim.Name)
-			if lit, isLit := expr.Right.(*ast.IntegerLiteral); isLit {
-				if lit.Value < 0 || lit.Value >= int64(width) {
-					tc.addCodedError(expr, CodeShiftCountRange, "shift count %d out of range for %s (width %d)", lit.Value, leftPrim.Name, width)
-					return nil
-				}
+			if count, constant := tc.constantShiftCount(expr.Right); constant && count >= uint64(width) {
+				tc.addCodedError(expr, CodeShiftCountRange, "shift count %d out of range for %s (width %d)", count, leftPrim.Name, width)
+				return nil
 			}
 			tc.recordShiftWidth(expr, width)
 			// A shift's result wraps to the operand width like any other
@@ -8868,6 +8866,32 @@ func (tc *TypeChecker) noteGuardWrap(cmp *ast.InfixExpression, leftType, rightTy
 		d.Advice = append(d.Advice, diagnostic.Advice{Kind: diagnostic.AdviceNote,
 			Message: fmt.Sprintf("spell the intent: `%s_checked_%s` or `%s_saturating_%s` (20-types.md §11.1a), or compare against the remaining room so the guard cannot wrap", fixed, verb, fixed, verb)})
 	}
+}
+
+// constantShiftCount evaluates a shift count fixed in the source: an
+// integer literal, arithmetic over literals, or a builtin fixed-width
+// conversion of either (`u32(8)`, `u32(4 + 4)`). It reports false for a
+// count that reads a name, which is checked where it traps at run time.
+// The checker's recorded operand types give each operation its width
+// (typechecker/discharge.go's folder), so a count is folded at the type
+// the language gives it, not at C's int.
+func (tc *TypeChecker) constantShiftCount(expr ast.Expression) (uint64, bool) {
+	if !tc.literalOnly.Is(expr) {
+		call, ok := expr.(*ast.InvocationExpression)
+		if !ok || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
+			return 0, false
+		}
+		ident, ok := call.Function.(*ast.Identifier)
+		if !ok || tc.FixedWidthName(ident.Value) == "" || !tc.literalOnly.Is(call.Arguments[0]) {
+			return 0, false
+		}
+	}
+	info := tc.env.borrowMetadata()
+	if info == nil {
+		return 0, false
+	}
+	f := folder{checker: tc, types: info.expressions}
+	return f.integer(expr)
 }
 
 // literalOperand reports an operand whose value is fixed in the source: a
