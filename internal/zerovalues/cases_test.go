@@ -22,20 +22,28 @@ var (
 )
 
 // The cases of the corpus that hold this table's findings
-// (regressions/cases/post-review/d99-*.oak) are run on the commands by the
-// corpus, which builds each of them. This holds them in process, where a
-// change to the interpreter is tried first: `oak vet` says of each what
-// its header says, `main()` gives the header's exit status in the
-// interpreter where the program is one a compiled lane takes, and the Go
-// ladder says of each theorem what the header states. The test reads the
-// cases from the tree.
+// (regressions/cases/post-review/d99-*.oak, and d113-*.oak for the type
+// of a sealed import) are run on the commands by the corpus, which builds
+// each of them. This holds them in process, where a change to the
+// interpreter is tried first: `oak vet` says of each what its header
+// says, `main()` gives the header's exit status in the interpreter where
+// the program is one a compiled lane takes, and the Go ladder says of
+// each theorem what the header states. The test reads the cases from the
+// tree.
 func TestTheCorpusCasesAreHeldInProcess(t *testing.T) {
-	cases, err := filepath.Glob(filepath.Join("..", "..", "regressions", "cases", "post-review", "d99-*.oak"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) < 11 {
-		t.Fatalf("%d cases of D99 in the corpus: some were lost", len(cases))
+	var cases []string
+	for _, of := range []struct {
+		label string
+		least int
+	}{{"d99", 11}, {"d113", 1}} {
+		found, err := filepath.Glob(filepath.Join("..", "..", "regressions", "cases", "post-review", of.label+"-*.oak"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(found) < of.least {
+			t.Fatalf("%d cases of %s in the corpus: some were lost", len(found), strings.ToUpper(of.label))
+		}
+		cases = append(cases, found...)
 	}
 	theorems := 0
 	for _, path := range cases {
@@ -98,7 +106,7 @@ func TestTheCorpusCasesAreHeldInProcess(t *testing.T) {
 		}
 		theorems += len(stated)
 	}
-	if theorems < 40 {
+	if theorems < 46 {
 		t.Errorf("the cases state %d theorems: some were lost", theorems)
 	}
 }

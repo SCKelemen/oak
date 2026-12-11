@@ -215,16 +215,14 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	}
 
 	if decl.Value == nil {
-		// Zero initialization: explicit for aggregates, zero for scalars.
-		if info := cg.classifyContainer(decl.Type); info.kind == containerOwnedArray {
-			cg.write(declarator + zeroArrayInitializer(cg.arrayDimensions(info)...) + ";\n")
-		} else if _, isIndex := decl.Type.(*ast.IndexExpression); isIndex {
-			cg.write(declarator + " = {0};\n")
-		} else if cg.isAggregateType(decl.Type) {
-			cg.write(declarator + " = {0};\n")
-		} else {
-			cg.write(declarator + " = 0;\n")
-		}
+		// The zero of its type, written as a local of the type has it:
+		// one function decides for both (zeroInitializer). This branch
+		// used to decide by the syntax of the annotation, and wrote `= 0`
+		// for every name that was neither a builtin type's nor declared by
+		// the program: a global of a simd vector, or of the type of a
+		// sealed import, was `static u32x4 x = 0;`, which no C compiler
+		// takes for a struct (docs/spec/90-backend.md section 6).
+		cg.write(declarator + cg.zeroInitializer(decl.Type) + ";\n")
 		return
 	}
 
@@ -297,26 +295,6 @@ func (cg *CodeGenerator) AsmSymbol(name string) string {
 // prefixed, because the Oak name is typically the C macro's own name.
 func targetConstantCName(name string) string {
 	return "oak_const_" + cIdent(name)
-}
-
-// isAggregateType reports whether the annotation names a struct-like type
-// (records, ADTs, strings) that zero-initializes with {0}.
-func (cg *CodeGenerator) isAggregateType(typeExpr ast.Expression) bool {
-	ident, isIdent := typeExpr.(*ast.Identifier)
-	if !isIdent {
-		return false
-	}
-	if ident.Value == "string" {
-		return true
-	}
-	// A name the checker reads as a builtin type is that type where a
-	// type is written, whatever the program declares under it
-	// (docs/spec/20-types.md section 11.0c): a scalar, zeroed as one.
-	if typechecker.BuiltinType(ident.Value) {
-		return false
-	}
-	_, isADT := cg.adtTypes[ident.Value]
-	return isADT
 }
 
 // emitFileScopeInitializer emits a constant initializer valid in static

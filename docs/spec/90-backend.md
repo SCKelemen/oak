@@ -1156,12 +1156,97 @@ in a program without one stopped the C compiler on `oak_never`.
 
 A binding declared without a value is the zero of its type in every
 backend (`20-types.md` §12.2 relies on it: the zero must satisfy every
-refinement the type carries): the C emitter initializes a value-less
-scalar with `0` and a value-less record, union, or owned array with `{0}`,
-and never leaves a local's storage uninitialized — a value-less record
-local that read as stack garbage was the one difference between the Go
-bit-level decider and its Oak twin (`125-verification.md` §7) when the
-twin was first run.
+refinement the type carries). The C emitter never leaves storage
+uninitialized — a value-less record local that read as stack garbage was
+the one difference between the Go bit-level decider and its Oak twin
+(`125-verification.md` §7) when the twin was first run.
+
+**How the C emitter writes the zero.** One function writes it, for a
+global and for a local alike (`codegen/codegen.go`, `zeroInitializer`), so
+the two cannot be written differently:
+
+| Storage of | Initializer |
+| --- | --- |
+| an atomic cell | `= 0` |
+| an owned array | `= {0}`, which names the first element of its first element; `= { { } }` where a dimension has no elements, or 2^32 or more (§6d) |
+| a scalable vector | `= OAK_SCALABLE_ZERO_U8`, a macro defined beside each typedef of the type (below) |
+| a type whose C spelling is a scalar the function lists (the fixed-width integers, `f16`, `f32`, `f64`, `bf16`, `Bool`, `size_t`, `_Bool`), or a pointer | `= 0` |
+| every other type | `= {0}` |
+
+`{0}` is the zero of every C object that has a first scalar member, and of
+a scalar (C99 6.7.8p11, p21). It is written for a struct, for a sum, whose
+tag is its first member, for a view and a span, and for an instance of a
+generic type; and also for the scalars the list does not name: `u128`, the
+8-bit floats, a refinement of a scalar, which is a typedef of its base,
+and the integers and floats of the `c` library other than `c.Size` and
+`c.Bool`. A type the emitter has no case for therefore takes an
+initializer that is right for it. A function type is `= 0`, the null
+pointer; no checked program declares one without a value (`OAK-T0801`,
+`10-syntax.md` §2).
+
+Two functions used to decide it. A global asked the syntax of its
+annotation and took `= 0` unless the type was an index expression,
+`string`, or a name the program declares; a local asked the C spelling of
+its type, as both do now. They parted on 25 kinds of type. A global of a
+simd vector, which is a struct of its lanes, and a global of the type of a
+sealed import (`83-modules.md` §6.3), which is a typedef of the package's
+struct and has no declaration of its own, were `static u32x4 x = 0;`:
+every build of a program `oak vet` accepts stopped in the C compiler
+(`initializing 'u32x4' (aka 'struct oak_u32x4') with an expression of
+incompatible type 'int'`), `--native` with the others, where the same
+declaration as a local built; and a vector has no constant initializer
+(`OAK-T0501`), so no program with a global of one built at all. On the
+other 18 kinds the type is a scalar and both texts are zero. There the
+global took the local's: a global of `u128`, `f8e4m3`, `f8e5m2`, `c.Char`,
+`c.Int8`, `c.Int16`, `c.Int32`, `c.Int64`, `c.UInt8`, `c.UInt16`,
+`c.UInt32`, `c.UInt64`, `c.Int`, `c.UInt`, `c.Long`, `c.ULong`, `c.Float`
+or `c.Double` declared without a value was `= 0` and is `= {0}`. It is the
+one text of a program that built before that moved. A local of a function
+type declared without a value, which no checked program has, was the one
+declaration the emitter wrote without an initializer.
+
+**A scalable vector** (`93-simd.md` §4) is the one type the braces do not
+serve. Its C type is a struct of lanes on a target without a scalable
+extension, and a sizeless vector where the code is compiled for SVE or for
+the RISC-V vector extension; C initializes a sizeless vector with neither
+`{0}` nor `0` (`initializing 'oak_scalable_u8' (aka '__SVUint8_t') with an
+expression of incompatible type 'int'`). One emitted declaration serves
+every carrier, so it names a macro: `oak_scalable_u8 x =
+OAK_SCALABLE_ZERO_U8;`, and in a realization the macro of its mode,
+`oak_scalable_u8__sve x = OAK_SCALABLE_ZERO_U8__sve;`. The macro is
+defined beside each typedef of the type: `svdup_n_u8(0)` for SVE,
+`__riscv_vmv_v_x_u8m1(0, __riscv_vsetvlmax_e8m1())` for the vector
+extension, `{0}` for the struct, and the baseline's macro where a mode's
+types alias the baseline's. The definitions are written only into a unit
+that declares a scalable vector without a value; every other unit has its
+scalable types as they were. Before this the declaration was `= {0}` on
+every carrier. A function dispatched to `sve` or `sve2` compiles its
+realization for the feature on every AArch64 target whose C compiler has
+`<arm_sve.h>`, and runs it only where the processor has the feature
+(`93-simd.md` §6): a realization that declared such a local stopped every
+build there, on a processor without SVE as on one with it, where the same
+realization with the vector written out built. A unit built with `--cpu`
+naming the extension stopped the same way.
+
+What that paragraph rests on is of two kinds, and they are kept apart:
+
+- A realization for `sve` and for `sve2` on an AArch64 processor without
+  SVE: the program is built at two optimization levels and run
+  (`compiler/zero_storage_test.go`, and a case of the corpus). The
+  realization is compiled for the feature and the baseline runs. No
+  realization has been run.
+- The baseline where the build names SVE or the vector extension, and a
+  realization for `rvv`: the emitted C is compiled to an object by a C
+  compiler for `aarch64-linux-gnu` and for `riscv64-linux-gnu`, with and
+  without the extension (`codegen/scalable_zero_test.go`, which needs
+  `zig` on the path and is skipped without it). Nothing has been run on a
+  processor with either extension.
+
+The modes a function can be dispatched to are `sve` (the features `sve`
+and `sve2`) and `rvv`; `crc` and `sha2` change no lowering. A test holds
+that each mode defines the zeros of its scalable vectors beside its
+typedefs, so that a mode added without them fails the test and not a
+build.
 
 A **record** is semantic product/shape information. It may be consumed entirely at compile time and therefore may have no runtime representation at all.
 
@@ -1502,7 +1587,15 @@ compiler counts the elements of an initializer in 32 bits: for
 elements requires explicit braces`, while 4294967297 built. An array with
 a dimension of 2^32 or more elements therefore takes the empty braces that
 a zero-length array already took, which zero every member whatever the
-count (`codegen/arrays.go`, `zeroArrayInitializer`). The native lane does
+count (`codegen/arrays.go`, `zeroArrayInitializer`). So does an array with
+a dimension of no elements that is not its first. `rows: [2][0]u8` was
+`= {0}`, which names the first element of the first element, and there is
+none: the same words of the C compiler, for a global and for a local, in
+every build, where the array written out (`[[], []]`) built. The empty
+braces were written for a first dimension of no elements alone. No other
+type reaches an array of no elements first: a record with a field of no
+elements, or of 2^32 or more, has no layout (`OAK-R0305`), and the first
+member of a sum is its tag. The native lane does
 none of this itself: it counts an array in 32 bits, and a function that
 names an array of 2^32 or more elements is left to the C backend
 (`94-assembler.md` §9, "Bounds on what is laid out").
