@@ -395,7 +395,7 @@ have no package of their own (`120-io.md` §1), are recorded there as
 compiles, `72-utf8.md` §5). Changing a package's layer is a change to that
 table and is reviewed as one.
 
-The experimental crypto package plan and initial HMAC/HKDF contracts are in
+The experimental crypto package plan and HMAC/HKDF/X25519 contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives
 with explicit entropy, secret-storage and protocol capabilities. Public
 vectors, symbolic Tamarin protocol properties, implementation refinement,
