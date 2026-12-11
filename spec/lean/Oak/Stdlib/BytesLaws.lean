@@ -47,7 +47,7 @@ theorem equal_length_mismatch (left right : Array UInt8) (fuel : Nat)
 absence. One fuel step is enough to evaluate the loop guard. -/
 theorem find_empty (needle : UInt8) (fuel : Nat) :
     find #[] needle (fuel + 1) = some .None := by
-  simp [find, find.loop1]
+  simp [find, find.loop1, find.loop2]
 
 /-- A scan that advances one index at a time needs fuel only through its first
 stopping position, including the final guard evaluation. -/
@@ -72,6 +72,15 @@ theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → 
       apply ih
       · rw [UInt32.le_iff_toNat_le, hnext]; omega
       · rw [hnext]; omega
+
+/-- A clear vector cannot contain a match in any of its sixteen lanes. -/
+private theorem no_lane (src : Array UInt8) (needle : UInt8) (base : UInt32)
+    (h : Simd.Bytes16.any (Simd.Bytes16.eqMask (Simd.Bytes16.load src base)
+      (Simd.Bytes16.splat needle)) = false) (i : Nat) (hi : i < 16) :
+    src.getD (base.toNat + i) 0 ≠ needle := by
+  simp [Simd.Bytes16.any, Vector.any_eq_false] at h
+  simpa [Simd.Bytes16.eqMask, Simd.Bytes16.load, Simd.Bytes16.splat,
+    Array.getD_eq_getD_getElem?] using h i hi
 
 /-- A zero XOR reduction means every corresponding byte in the block agrees. -/
 private theorem clear_xor_lane (a b : Array UInt8) (i : UInt32) (lane : Nat) (hl : lane < 16)
@@ -149,6 +158,52 @@ theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
   have run := prefix_len_at_stop left right left.size.toUInt32 k fuel hk hprefix stop hf
   simp [equal, ← hlen, run]
 
+/-- The vector scan stops at or before the first matching byte: a clear
+sixteen-byte block cannot contain it. -/
+private theorem find_blocks (src : Array UInt8) (needle : UInt8) (n k : UInt32)
+    (hk : k ≤ n) (stop : k = n ∨ src.getD k.toNat 0 = needle)
+    (fuel : Nat) (i : UInt32) (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
+    ∃ p, find.loop1 src n (Simd.Bytes16.splat needle) i fuel = some p ∧ p ≤ k := by
+  induction fuel generalizing i with
+  | zero => omega
+  | succ f ih =>
+    rw [find.loop1]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+    by_cases room : n ≥ 16 ∧ i ≤ n - 16
+    · by_cases clear : Simd.Bytes16.any (Simd.Bytes16.eqMask (Simd.Bytes16.load src i)
+        (Simd.Bytes16.splat needle)) = false
+      · have guard : (n ≥ 16 ∧ i ≤ n - 16) ∧ Simd.Bytes16.any
+            (Simd.Bytes16.eqMask (Simd.Bytes16.load src i)
+              (Simd.Bytes16.splat needle)) = false := ⟨room, clear⟩
+        simp only [guard]
+        have ik := UInt32.le_iff_toNat_le.mp hi
+        have kn := UInt32.le_iff_toNat_le.mp hk
+        have atLeast : 16 ≤ n.toNat := UInt32.le_iff_toNat_le.mp room.1
+        have roomNat := UInt32.le_iff_toNat_le.mp room.2
+        rw [UInt32.toNat_sub_of_le _ _ room.1] at roomNat
+        change i.toNat ≤ n.toNat - 16 at roomNat
+        have next : (i + 16).toNat = i.toNat + 16 := by
+          rw [UInt32.toNat_add, show (16 : UInt32).toNat = 16 by decide]
+          have := n.toNat_lt
+          exact Nat.mod_eq_of_lt (by omega)
+        have keep : i.toNat + 16 ≤ k.toNat := by
+          by_cases enough : i.toNat + 16 ≤ k.toNat
+          · exact enough
+          · exfalso
+            have hkne : k ≠ n := by
+              intro h
+              subst h
+              omega
+            have hit := stop.resolve_left hkne
+            have lane := no_lane src needle i clear (k.toNat - i.toNat) (by omega)
+            rw [show i.toNat + (k.toNat - i.toNat) = k.toNat by omega] at lane
+            exact lane hit
+        obtain ⟨p, run, pk⟩ := ih (i + 16)
+          (UInt32.le_iff_toNat_le.mpr (by omega)) (by omega)
+        exact ⟨p, run, pk⟩
+      · exact ⟨i, by simp [room, clear], hi⟩
+    · exact ⟨i, by simp [room], hi⟩
+
 /-- A match returns its first index. Reaching the logical length after a
 match-free prefix returns None. Both cases need only k + 1 fuel. -/
 theorem find_at_stop (src : Array UInt8) (needle : UInt8) (k : UInt32) (fuel : Nat)
@@ -158,14 +213,18 @@ theorem find_at_stop (src : Array UInt8) (needle : UInt8) (k : UInt32) (fuel : N
     (hf : k.toNat < fuel) :
     find src needle fuel = some (if k == src.size.toUInt32 then .None else .Some k) := by
   let n := src.size.toUInt32
-  have run := scan_to (find.loop1 src needle n)
+  obtain ⟨p, blocks, pk⟩ := find_blocks src needle n k hk stop fuel 0
+    UInt32.zero_le (by simpa using hf)
+  have run := scan_to (find.loop2 src needle n)
     (fun j => decide (j < n) && (src.getD j.toNat 0 != needle))
     (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
       ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), bne_iff_ne.mpr (hprefix j hj)⟩)
     (by rcases stop with h | h <;> simp [n, h])
-    fuel 0 UInt32.zero_le (by simpa using hf)
-  dsimp [n] at run
-  simp [find, run]
+    fuel p pk (by
+      have hpk := UInt32.le_iff_toNat_le.mp pk
+      omega)
+  dsimp [n] at blocks run
+  simp [find, blocks, run]
 
 /-- Copying an empty byte sequence succeeds without changing the destination.
 One fuel step is enough to evaluate the loop guard. -/
@@ -551,15 +610,6 @@ theorem copy_into_spec (dst src : Array UInt8) (fuel : Nat)
   · simp [copy_into, hnotshort, copy_into_loop_eq, heq]
   · simpa using hget
 
-
--- A clear vector cannot contain a match in any of its sixteen lanes.
-private theorem no_lane (src : Array UInt8) (needle : UInt8) (base : UInt32)
-    (h : Simd.Bytes16.any (Simd.Bytes16.eqMask (Simd.Bytes16.load src base)
-      (Simd.Bytes16.splat needle)) = false) (i : Nat) (hi : i < 16) :
-    src.getD (base.toNat + i) 0 ≠ needle := by
-  simp [Simd.Bytes16.any, Vector.any_eq_false] at h
-  simpa [Simd.Bytes16.eqMask, Simd.Bytes16.load, Simd.Bytes16.splat,
-    Array.getD_eq_getD_getElem?] using h i hi
 
 -- k is one past the rightmost match, or zero when it is absent. Skipping
 -- a clear vector leaves the candidate prefix at least k bytes long.

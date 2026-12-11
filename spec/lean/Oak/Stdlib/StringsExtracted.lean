@@ -1783,18 +1783,28 @@ def text_rfind_two_way (hay : Array UInt8) (needle : Array UInt8) (fuel : Nat) :
       pure (if found then (Option_u32.Some (limit - rpos)) else Option_u32.None)))
   pure r5
 
-def find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def find.loop1 (src : Array UInt8) (n : UInt32) (target : (Vector UInt8 16)) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (((decide (n >= (16 : UInt32))) && (decide (i <= (n - (16 : UInt32))))) && (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src i) target)))) then do
+      let i := (i + (16 : UInt32))
+      find.loop1 src n target i fuel
+    else pure i
+
+def find.loop2 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
       let i := (i + (1 : UInt32))
-      find.loop1 src needle n i fuel
+      find.loop2 src needle n i fuel
     else pure i
 
 def find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
   let n : UInt32 := (src.size.toUInt32)
+  let target : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat needle)
   let i : UInt32 := (0 : UInt32)
-  let i ← find.loop1 src needle n i fuel
+  let i ← find.loop1 src n target i fuel
+  let i ← find.loop2 src needle n i fuel
   pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
 
 def text_find_from (src : Array UInt8) (needle : Array UInt8) (start : UInt32) (fuel : Nat) : Option (Option_u32) := do

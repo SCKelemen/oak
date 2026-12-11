@@ -11,17 +11,24 @@ private theorem search_at (a : Array UInt8) (k : UInt32) (fuel : Nat)
     (stop : k = a.size.toUInt32 ∨ a.getD k.toNat 0 = 10) (budget : k.toNat < fuel) :
     find a 10 fuel = some (if k == a.size.toUInt32 then .None else .Some k) := by
   have h := Bytes.find_at_stop a 10 k fuel hk pre stop budget
-  have loops (n i : UInt32) (f : Nat) : find.loop1 a 10 n i f = Bytes.find.loop1 a 10 n i f := by
+  have loops1 (n : UInt32) (target : Vector UInt8 16) (i : UInt32) (f : Nat) :
+      find.loop1 a n target i f = Bytes.find.loop1 a n target i f := by
     induction f generalizing i with
     | zero => rfl
     | succ f ih => simp only [find.loop1, Bytes.find.loop1]; split <;> simp [ih]
-  have same : find.loop1 a 10 a.size.toUInt32 0 fuel =
-      Bytes.find.loop1 a 10 a.size.toUInt32 0 fuel := loops _ _ _
-  cases hr : Bytes.find.loop1 a 10 a.size.toUInt32 0 fuel with
+  have loops2 (n i : UInt32) (f : Nat) :
+      find.loop2 a 10 n i f = Bytes.find.loop2 a 10 n i f := by
+    induction f generalizing i with
+    | zero => rfl
+    | succ f ih => simp only [find.loop2, Bytes.find.loop2]; split <;> simp [ih]
+  cases hr : Bytes.find.loop1 a a.size.toUInt32 (Simd.Bytes16.splat 10) 0 fuel with
   | none => simp [Bytes.find, hr] at h
   | some j =>
-    by_cases hj : j = a.size.toUInt32 <;> by_cases he : k = a.size.toUInt32 <;>
-      simp_all [find, Bytes.find]
+    cases hr2 : Bytes.find.loop2 a 10 a.size.toUInt32 j fuel with
+    | none => simp [Bytes.find, hr, hr2] at h
+    | some j2 =>
+      by_cases hj : j2 = a.size.toUInt32 <;> by_cases he : k = a.size.toUInt32 <;>
+        simp_all [find, Bytes.find]
 
 private theorem u32_nat (n : Nat) (h : n < 2^32) : n.toUInt32.toNat = n := by
   exact Nat.mod_eq_of_lt h
