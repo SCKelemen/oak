@@ -370,6 +370,72 @@ func TestVerdictCacheKeyIncludesMachineOnlyCalleeBodies(t *testing.T) {
 	}
 }
 
+// The key covers the lowering metadata the verifier reads from the
+// asm.Function: the system capability, the result slot, aggregate globals
+// (including their size), extern bindings, folded constants, constant
+// tables, and frame objects. A change to any one of them makes a cached
+// verdict unreachable for the changed unit.
+func TestVerdictCacheKeyCoversLoweringMetadata(t *testing.T) {
+	p := parser.New(layout.New(scanner.New("root: (x: u32): u32 = x\n")))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	root := program.Statements[0].(*ast.FunctionStatement)
+	functions := map[string]*ast.FunctionStatement{"root": root}
+	base := func() *asm.Function {
+		return &asm.Function{
+			Name:      "root",
+			Arch:      asm.ArchArm64,
+			Signature: root,
+			Globals: map[string]asm.Global{
+				"g": {Type: "[4]u32", Aggregate: true, Size: 16},
+			},
+		}
+	}
+	key := func(machine *asm.Function) string {
+		return verdictCacheKeyFor("compiler-digest", machine, root, functions, "")
+	}
+	baseline := key(base())
+	if baseline == "" || key(base()) != baseline {
+		t.Fatal("the verdict cache key is empty or not deterministic")
+	}
+	tests := []struct {
+		name   string
+		mutate func(*asm.Function)
+	}{
+		{name: "system", mutate: func(fn *asm.Function) { fn.System = true }},
+		{name: "result slot", mutate: func(fn *asm.Function) { fn.ResultSlot = "result" }},
+		{name: "aggregate global size", mutate: func(fn *asm.Function) {
+			fn.Globals["g"] = asm.Global{Type: "[4]u32", Aggregate: true, Size: 32}
+		}},
+		{name: "aggregate global flag", mutate: func(fn *asm.Function) {
+			fn.Globals["g"] = asm.Global{Type: "[4]u32", Aggregate: false, Size: 16}
+		}},
+		{name: "extern", mutate: func(fn *asm.Function) {
+			fn.Externs = map[string]*ast.FunctionStatement{"host": root}
+		}},
+		{name: "constant", mutate: func(fn *asm.Function) {
+			fn.Constants = map[string]asm.Constant{"C": {Type: "u32", Value: 7}}
+		}},
+		{name: "table", mutate: func(fn *asm.Function) {
+			fn.Tables = map[string]asm.Table{"data_t": {Size: 16, Elem: 4}}
+		}},
+		{name: "frame object", mutate: func(fn *asm.Function) {
+			fn.FrameObjects = []asm.FrameObject{{Offset: 0, Size: 16}}
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			machine := base()
+			test.mutate(machine)
+			if got := key(machine); got == baseline {
+				t.Fatalf("changing %s did not change the verdict cache key", test.name)
+			}
+		})
+	}
+}
+
 func TestVerdictCacheMachineCalleesAgreeWithStrictResolver(t *testing.T) {
 	parse := func(source string) map[string]*ast.FunctionStatement {
 		p := parser.New(layout.New(scanner.New(source)))
