@@ -7394,7 +7394,7 @@ func zeroInitializerFor(cType string) string {
 		return " = " + macro
 	}
 	switch cType {
-	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune", "f16", "f32", "f64", "bf16", "f8e4m3", "f8e5m2", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64", "bf16", "f8", "Bool", "bool", "_Bool", "size_t", "void *", "uintptr_t":
 		return " = 0"
 	}
 	if strings.HasSuffix(cType, "*") {

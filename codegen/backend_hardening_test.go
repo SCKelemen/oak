@@ -46,12 +46,12 @@ func TestPortableScalableHelpersGuardBoundsAndNullBase(t *testing.T) {
 }
 
 func TestZeroInitializerForScalarTypes(t *testing.T) {
-	for _, scalar := range []string{"u8", "u64", "u128", "i32", "byte", "rune", "f16", "bf16", "f8e4m3", "f8e5m2", "f32", "f64", "Bool", "u8 *"} {
+	for _, scalar := range []string{"u8", "u64", "i32", "f16", "bf16", "f32", "f64", "Bool", "u8 *"} {
 		if got := zeroInitializerFor(scalar); got != " = 0" {
 			t.Errorf("zeroInitializerFor(%q) = %q, want %q", scalar, got, " = 0")
 		}
 	}
-	for _, aggregate := range []string{"oak_view_u8", "struct Foo"} {
+	for _, aggregate := range []string{"u128", "byte", "rune", "f8e4m3", "f8e5m2", "oak_view_u8", "struct Foo"} {
 		if got := zeroInitializerFor(aggregate); got != " = {0}" {
 			t.Errorf("zeroInitializerFor(%q) = %q, want %q", aggregate, got, " = {0}")
 		}

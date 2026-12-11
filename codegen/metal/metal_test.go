@@ -74,15 +74,15 @@ read_into: (gid: u32, src: []u32, dst: [*]u32): () (kernel) = {
 			t.Fatalf("emitted Metal source failed to compile on device: %v\n%s", err, res.Source)
 		}
 
-		// 1. OOB store: buffer has 2 elements [11, 22], grid launches 2 threads
-		// writing at gid + 2. Both threads are out of bounds and must raise
-		// fault 1 without overwriting dst[0].
-		dst := make([]byte, 8)
+		// 1. OOB store: the buffer has one element, grid launches 2 threads.
+		// Thread 0 writes dst[0]; thread 1 is out of bounds and must raise fault 1
+		// without overwriting dst[0] (an oak_store that wrote buf[0] on OOB would
+		// leave 100 there instead of thread 0's 99).
+		dst := make([]byte, 4)
 		binary.LittleEndian.PutUint32(dst[0:4], 11)
-		binary.LittleEndian.PutUint32(dst[4:8], 22)
 		oobOnlySrc := `
 oob_store: (gid: u32, dst: [*]u32): () (kernel) = {
-  dst[gid + u32(2)] = u32(99)
+  dst[gid] = gid + u32(99)
 }
 
 zero_rw: (gid: u32, src: []u32, dst: [*]u32): () (kernel) = {
@@ -102,11 +102,8 @@ zero_rw: (gid: u32, src: []u32, dst: [*]u32): () (kernel) = {
 			t.Fatalf("oob_store fault = %d, want 1", run1.Fault)
 		}
 		gotDst := run1.Spans["dst"]
-		if got0 := binary.LittleEndian.Uint32(gotDst[0:4]); got0 != 11 {
-			t.Fatalf("oob_store corrupted dst[0]: got %d, want 11", got0)
-		}
-		if got1 := binary.LittleEndian.Uint32(gotDst[4:8]); got1 != 22 {
-			t.Fatalf("oob_store corrupted dst[1]: got %d, want 22", got1)
+		if got0 := binary.LittleEndian.Uint32(gotDst[0:4]); got0 != 99 {
+			t.Fatalf("oob_store corrupted dst[0]: got %d, want 99", got0)
 		}
 
 		// 2. Zero-length read & write: both src and dst have 0 elements.
