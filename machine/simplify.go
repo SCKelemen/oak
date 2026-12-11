@@ -91,6 +91,13 @@ func (f *Function) propagateCopy(webs []*Web) *Web {
 					ok = false
 					break
 				}
+				// Under AAPCS64, bl/blr clobbers bits 64–127 of v8–v15 while
+				// omitting them from callDefs so d8–d15 stay live across calls.
+				// Never propagate a >64-bit read of v8–v15 across a call.
+				if f.t.callClobbersWide(src.Reg) && (u.Access.Bits > 64 || (src.Wide && ins.CopyBits > 64)) && f.callReachesBetween(src.Defs[0].Instr, u.Instr) {
+					ok = false
+					break
+				}
 				continue
 			}
 			// A source defined more than once (a loop-carried value, a
@@ -120,6 +127,82 @@ func (f *Function) propagateCopy(webs []*Web) *Web {
 		return dst
 	}
 	return nil
+}
+
+// callReachesBetween reports whether any CFG path from def (or function entry
+// when def is nil) to use executes a call instruction without re-executing def.
+func (f *Function) callReachesBetween(def, use *Instr) bool {
+	if use == nil || use.Block == nil || len(f.Blocks) == 0 {
+		return false
+	}
+	if def != nil && def.Block == use.Block && def.Index < use.Index {
+		for i := def.Index + 1; i < use.Index; i++ {
+			if f.Instrs[i].Call {
+				return true
+			}
+		}
+		return false
+	}
+	type state struct {
+		block   *Block
+		sawCall bool
+	}
+	visited := make([][2]bool, len(f.Blocks))
+	var queue []state
+	push := func(b *Block, sawCall bool) {
+		k := 0
+		if sawCall {
+			k = 1
+		}
+		if !visited[b.Index][k] {
+			visited[b.Index][k] = true
+			queue = append(queue, state{b, sawCall})
+		}
+	}
+	if def == nil {
+		push(f.Blocks[0], false)
+	} else {
+		sawCall := false
+		after := false
+		for _, ins := range def.Block.Instrs {
+			if !after {
+				if ins == def {
+					after = true
+				}
+				continue
+			}
+			if ins.Call {
+				sawCall = true
+			}
+		}
+		for _, succ := range def.Block.Succs {
+			push(succ, sawCall)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		sawCall := cur.sawCall
+		redefined := false
+		for _, ins := range cur.block.Instrs {
+			if ins == use && sawCall {
+				return true
+			}
+			if ins == def {
+				redefined = true
+				break
+			}
+			if ins.Call {
+				sawCall = true
+			}
+		}
+		if !redefined {
+			for _, succ := range cur.block.Succs {
+				push(succ, sawCall)
+			}
+		}
+	}
+	return false
 }
 
 // holdsBetween reports that register r, read by the copy at from, is

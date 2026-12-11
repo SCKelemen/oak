@@ -75,7 +75,10 @@ func TestTrappingOperandsAreSequencedInSourceOrder(t *testing.T) {
 		{"shift before checked add", "probe: (x: u32, n: u32): u32 = (x >> n) + u32_trapping_add(x, n)", "oak_shr_u32", "oak_arith_u32_trapping_add"},
 		{"bounds before division", "probe: (v: []u32, x: u32): u32 = v[x] + (u32(2) / x)", "oak_view_index_u32", "oak_div_u32"},
 		{"checked add before bounds", "probe: (v: []u32, x: u32): u32 = u32_trapping_add(x, x) + v[x]", "oak_arith_u32_trapping_add", "oak_view_index_u32"},
+		{"float trunc f32 before division", "probe: (x: f32, d: i32): i32 = i32_trunc_f32(x) + (i32(2) / d)", "oak_conv_i32_trunc_f32", "oak_div_i32"},
+		{"float trunc f64 before bounds", "probe: (v: []u64, x: f64, i: u32): u64 = u64_trunc_f64(x) + v[i]", "oak_conv_u64_trunc_f64", "oak_view_index_u64"},
 		{"constant divisor and shift", "probe: (x: u32): u32 = (x / 2) + (x << 1)", "", ""},
+		{"integer trunc stays inline", "probe: (x: u32): u8 = u8_trunc_u32(x) + u8_trunc_u32(x)", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			generated := generateC(t, prefix+tt.source+"\n")

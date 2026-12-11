@@ -113,6 +113,14 @@ type frameShape struct {
 	pairArea int64
 }
 
+// callClobbersWide reports whether a call clobbers bits 64–127 of r while
+// preserving its low 64 bits (AAPCS64 v8–v15). Those registers stay out of
+// callDefs so scalar d8–d15 webs survive calls; passes that extend or move
+// a 128-bit web across a call must check this separately.
+func (t *target) callClobbersWide(r Reg) bool {
+	return t.arch == asm.ArchArm64 && r.Class == VEC && t.calleeSaved(r)
+}
+
 // targetFor picks the lane's target.
 func targetFor(arch string) (*target, error) {
 	// Legacy machine callers may omit ARM64; the shared contract may not.

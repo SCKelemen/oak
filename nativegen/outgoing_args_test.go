@@ -1,6 +1,8 @@
 package nativegen
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,4 +75,111 @@ outer: (x: u32): u32 {
 			}
 		})
 	}
+}
+
+func TestLargeOutgoingArgsAvoidUnencodablePairOffsets(t *testing.T) {
+	// 76 u64 parameters => 68 on the stack => 544 bytes of outgoing area (> 504).
+	// Prologue/epilogue saves for x29/x30 and callee-saved registers sit at or
+	// past offset 544 and must use str/ldr rather than stp/ldp (imm7*8 max 504).
+	var params, args []string
+	for i := 0; i < 76; i++ {
+		params = append(params, fmt.Sprintf("p%d: u64", i))
+		args = append(args, "x")
+	}
+	source := fmt.Sprintf(`
+sink: (%s): u64 = p0 + p75
+caller: (x: u64, y: u64): u64 {
+  a: u64 = x + y
+  b: u64 = x ^ y
+  r: u64 = sink(%s)
+  r + a + b
+}
+`, strings.Join(params, ", "), strings.Join(args, ", "))
+	fn, functions, _, tc := checkedFillFunction(t, source, "caller")
+	body, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, functions, nil, nil, nil, tc)
+	if err != nil {
+		t.Fatalf("compile caller with 544-byte outgoing area: %v", err)
+	}
+	if body.OutgoingArgs <= 504 {
+		t.Fatalf("expected outgoing area > 504, got %d", body.OutgoingArgs)
+	}
+	for _, item := range body.Items {
+		ins, ok := item.(asm.Instruction)
+		if !ok || (ins.Mnemonic != "stp" && ins.Mnemonic != "ldp") {
+			continue
+		}
+		if m, ok := ins.Operands[len(ins.Operands)-1].(asm.Memory); ok && (m.Offset > 504 || m.Offset < -512) {
+			t.Fatalf("emitted out-of-range %s at offset %d", ins.Mnemonic, m.Offset)
+		}
+	}
+	if _, _, err := asm.EncodeFunction(body); err != nil {
+		t.Fatalf("encode large-outgoing caller: %v", err)
+	}
+	body.Callees = functions
+	if errs := asm.Check(body, fn, map[string]bool{"sink": true}); len(errs) != 0 {
+		t.Fatalf("check large-outgoing caller: %v", errs)
+	}
+}
+
+func TestStackParamLoadImmediateBounds(t *testing.T) {
+	// ARM64: frame near 4080 bytes plus u8 stack params puts frame + place.Offset
+	// at or past 4096, exceeding ldrb's 12-bit unsigned offset limit (4095).
+	t.Run("arm64_ldrb_overflow", func(t *testing.T) {
+		var params []string
+		for i := 0; i < 8; i++ {
+			params = append(params, fmt.Sprintf("r%d: u64", i))
+		}
+		for i := 0; i < 4; i++ {
+			params = append(params, fmt.Sprintf("b%d: u8", i))
+		}
+		source := fmt.Sprintf(`
+f: (%s): u8 {
+  buf: [4064]u8
+  buf[u32(0)] = b3
+  buf[u32(0)]
+}
+`, strings.Join(params, ", "))
+		fn, functions, _, tc := checkedFillFunction(t, source, "f")
+		body, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, functions, nil, nil, nil, tc)
+		if err == nil {
+			if _, _, encErr := asm.EncodeFunction(body); encErr != nil {
+				t.Fatalf("compiled unencodable function instead of returning Unsupported: %v", encErr)
+			}
+			t.Fatalf("expected Unsupported for ldrb offset > 4095, compiled frame=%d", body.Frame)
+		}
+		var u Unsupported
+		if !errors.As(err, &u) {
+			t.Fatalf("expected Unsupported error, got %T: %v", err, err)
+		}
+	})
+
+	// RV64: frame near 2032 bytes plus 3 stack params puts frame + place.Offset
+	// past 2047, exceeding RV64 ld's signed 12-bit immediate.
+	t.Run("rv64_ld_overflow", func(t *testing.T) {
+		var params []string
+		for i := 0; i < 11; i++ {
+			params = append(params, fmt.Sprintf("p%d: u64", i))
+		}
+		// 240 local slots (1920 bytes) + save area puts frame at 2032 bytes,
+		// and p10 sits at place.Offset == 16 => frame + 16 == 2048 > 2047.
+		var locals strings.Builder
+		locals.WriteString("  s: u64 = p10\n")
+		for i := 0; i < 245; i++ {
+			fmt.Fprintf(&locals, "  v%d: u64 = p0 + u64(%d)\n", i, i)
+		}
+		locals.WriteString("  s + v244\n")
+		source := fmt.Sprintf("f: (%s): u64 {\n%s}\n", strings.Join(params, ", "), locals.String())
+		fn, functions, _, tc := checkedFillFunction(t, source, "f")
+		body, err := CompileFor(Lane{Arch: asm.ArchRV64}, fn, functions, nil, nil, nil, tc)
+		if err == nil {
+			if _, _, encErr := asm.EncodeFunction(body); encErr != nil {
+				t.Fatalf("compiled unencodable RV64 function instead of returning Unsupported: %v", encErr)
+			}
+			t.Fatalf("expected Unsupported for RV64 ld offset > 2047, compiled frame=%d", body.Frame)
+		}
+		var u Unsupported
+		if !errors.As(err, &u) {
+			t.Fatalf("expected Unsupported error, got %T: %v", err, err)
+		}
+	})
 }

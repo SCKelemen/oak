@@ -171,8 +171,8 @@ func (k Kernel) descriptorLine() string {
 }
 
 // prelude is the fixed runtime every emitted file carries: the fault word,
-// the checked index, and the trapping integer operations. Unused functions
-// cost nothing.
+// the checked load/store helpers, and the trapping integer operations. Unused
+// functions cost nothing.
 //
 // Every check yields zero where it fails (docs/spec/56-kernels.md section
 // 3). oak_subslice is handed the window's count by reference and leaves it
@@ -186,9 +186,50 @@ const prelude = `// Oak runtime for kernels: traps raise the fault word and yiel
 static inline void oak_raise(device atomic_uint* fault, uint code) {
   atomic_store_explicit(fault, code, memory_order_relaxed);
 }
-static inline uint oak_check(uint index, uint len, device atomic_uint* fault) {
-  if (index >= len) { oak_raise(fault, 1u); return 0u; }
-  return index;
+template <typename T>
+static inline T oak_load(device const T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T>
+static inline T oak_load(device T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T>
+static inline T oak_load(thread const T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T>
+static inline T oak_load(thread T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T>
+static inline T oak_load(threadgroup const T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T>
+static inline T oak_load(threadgroup T* buf, uint index, uint len, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return (T)0; }
+  return buf[index];
+}
+template <typename T, typename V>
+static inline void oak_store(device T* buf, uint index, uint len, V value, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return; }
+  buf[index] = (T)value;
+}
+template <typename T, typename V>
+static inline void oak_store(thread T* buf, uint index, uint len, V value, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return; }
+  buf[index] = (T)value;
+}
+template <typename T, typename V>
+static inline void oak_store(threadgroup T* buf, uint index, uint len, V value, device atomic_uint* fault) {
+  if (index >= len) { oak_raise(fault, 1u); return; }
+  buf[index] = (T)value;
 }
 static inline uint oak_subslice(uint start, thread uint& n, uint len, device atomic_uint* fault) {
   if ((ulong)start + (ulong)n > (ulong)len) { oak_raise(fault, 4u); n = 0u; return 0u; }
@@ -231,8 +272,8 @@ static inline float oak_fmax(float a, float b) { return (isnan(a) || isnan(b)) ?
 // where a kernel needs it: the 32 bits of an index, a window's start or a
 // window's count whose recorded type is 64 bits wide.
 //
-// A length is a uint on the device, and the checked index and the window
-// take a uint (oak_check, oak_subslice). Metal converts a ulong argument to
+// A length is a uint on the device, and the checked accessors and the window
+// take a uint (oak_load, oak_store, oak_subslice). Metal converts a ulong argument to
 // that parameter by dropping its high half, so an index of 2^32 + 1 passed
 // the check as 1 and read that element, where the C realization checks the
 // index in 64 bits and traps (docs/notes/library-language-requests-2026-11.md,
@@ -1002,7 +1043,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 		if !ok || (t.kind != "span" && t.kind != "array") {
 			return em.fail("store into %s: not a span, a span field, or a local array", s.Target.Left.String())
 		}
-		target, err := em.elementRef(ref, t, s.Target.Index, s.Target.Token)
+		index, proven, err := em.indexTerm(s.Target.Index, s.Target.Token)
 		if err != nil {
 			return err
 		}
@@ -1013,16 +1054,17 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 		if t.kind == "span" {
 			value = em.toCarrier(t.element, value)
 		}
+		store := em.storeRef(ref, t, index, value, proven)
 		if em.groupSize > 0 && em.inKernel && t.kind == "span" && !em.laneIndexed(s.Target.Index) {
 			if reason := em.groupStoreErrors[s]; reason != "" {
 				return em.fail("lane-independent store to %s %s; guard it with lane(%d) == 0 or store to each lane's own slot", s.Target.String(), reason, em.groupSize)
 			}
 			// Uniform control and values, or an explicit lane-0 guard,
 			// make one writer equivalent to the host's lane loop.
-			emit("if (oak_lid == 0u) { %s = %s; }", target, value)
+			emit("if (oak_lid == 0u) { %s }", store)
 			return nil
 		}
-		emit("%s = %s;", target, value)
+		emit("%s", store)
 		return nil
 	case *ast.WhileStatement:
 		cond, err := em.expr(s.Condition, oakType{kind: "scalar", element: "Bool"})
@@ -1481,22 +1523,47 @@ func (em *emitter) element(buffer string, index ast.Expression, at token.Token) 
 	return em.elementRef(Value(buffer), em.locals[buffer], index, at)
 }
 
-// elementRef renders ref[index] for a rendered buffer reference. An index
-// the checker proved is written as it is, whatever its width; one that
-// goes through the check is handed to it by word.
-func (em *emitter) elementRef(ref string, t oakType, index ast.Expression, at token.Token) (string, error) {
+// indexTerm lowers an index expression for a buffer load or store and reports
+// whether the checker proved it in range. A proven index is written as it is,
+// whatever its width; an unchecked index goes through word so 64-bit indices
+// are checked with oak_fit.
+func (em *emitter) indexTerm(index ast.Expression, at token.Token) (string, bool, error) {
 	if em.tc != nil && em.tc.IndexProven(at) {
 		term, err := em.expr(index, oakType{kind: "scalar", element: "u32"})
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		return fmt.Sprintf("%s[%s]", ref, term), nil
+		return term, true, nil
 	}
 	term, err := em.word(index, 1)
 	if err != nil {
+		return "", false, err
+	}
+	return term, false, nil
+}
+
+// elementRef renders a load of ref[index] for a rendered buffer reference.
+// Out-of-bounds and zero-length accesses raise fault 1 and yield zero without
+// dereferencing ref[0].
+func (em *emitter) elementRef(ref string, t oakType, index ast.Expression, at token.Token) (string, error) {
+	term, proven, err := em.indexTerm(index, at)
+	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s[oak_check(%s, %s, oak_fault)]", ref, term, em.lengthRef(ref, t)), nil
+	if proven {
+		return fmt.Sprintf("%s[%s]", ref, term), nil
+	}
+	return fmt.Sprintf("oak_load(%s, %s, %s, oak_fault)", ref, term, em.lengthRef(ref, t)), nil
+}
+
+// storeRef renders a store of value into ref[index] for a rendered buffer
+// reference. Out-of-bounds and zero-length stores raise fault 1 and skip
+// writing ref[0].
+func (em *emitter) storeRef(ref string, t oakType, index, value string, proven bool) string {
+	if proven {
+		return fmt.Sprintf("%s[%s] = %s;", ref, index, value)
+	}
+	return fmt.Sprintf("oak_store(%s, %s, %s, %s, oak_fault);", ref, index, em.lengthRef(ref, t), value)
 }
 
 // lengthOf is the length term of a named buffer or local array.

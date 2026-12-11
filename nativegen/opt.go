@@ -929,6 +929,7 @@ func Metrics(fn *asm.Function) opt.Metrics {
 		count.Instructions++
 		switch {
 		case isCall(fn.Arch, ins):
+			count.Calls++
 		case isBranch(fn.Arch, ins):
 			count.Branches++
 			if isConditionalBranch(fn.Arch, ins) && strings.HasPrefix(branchTarget(ins), "trap") {
@@ -938,6 +939,10 @@ func Metrics(fn *asm.Function) opt.Metrics {
 			count.Loads++
 		case isStore(fn.Arch, ins):
 			count.Stores++
+		case isMultiply(fn.Arch, ins):
+			count.Multiplies++
+		case isDivide(fn.Arch, ins):
+			count.Divides++
 		}
 	}
 	var whole, inLoops opt.LoopMetrics
@@ -950,17 +955,11 @@ func Metrics(fn *asm.Function) opt.Metrics {
 		if inLoop[i] {
 			classify(i, ins, &inLoops)
 		}
-		switch {
-		case isCall(fn.Arch, ins):
-			m.Calls++
-		case isMultiply(fn.Arch, ins):
-			m.Multiplies++
-		case isDivide(fn.Arch, ins):
-			m.Divides++
-		}
 	}
 	m.Instructions, m.Branches, m.Loads, m.Stores, m.Guards = whole.Instructions, whole.Branches, whole.Loads, whole.Stores, whole.Guards
+	m.Calls, m.Multiplies, m.Divides = whole.Calls, whole.Multiplies, whole.Divides
 	m.LoopInstructions, m.LoopBranches, m.LoopLoads, m.LoopStores, m.LoopGuards = inLoops.Instructions, inLoops.Branches, inLoops.Loads, inLoops.Stores, inLoops.Guards
+	m.LoopCalls, m.LoopMultiplies, m.LoopDivides = inLoops.Calls, inLoops.Multiplies, inLoops.Divides
 	// The stall estimate (machine.StallEstimate): the total, and per loop
 	// the blocks the loop spans, by label.
 	stalls, stallsByLabel := machine.StallEstimate(fn)

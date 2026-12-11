@@ -434,12 +434,12 @@ func TestKernelHandsA64BitIndexToItsCheckThroughTheFit(t *testing.T) {
 		t.Fatalf("the Metal emitter refuses the kernels: %v", err)
 	}
 	for kernel, wants := range map[string][]string{
-		"at64":     {"$x[oak_check(oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)]"},
-		"ati64":    {"$x[oak_check(oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)]"},
-		"local64":  {"$t[oak_check(oak_fit((ulong)$i, 1u, oak_fault), 4u, oak_fault)]"},
-		"stored64": {"$t[oak_check(oak_fit((ulong)$i, 1u, oak_fault), 4u, oak_fault)] = 7u;"},
+		"at64":     {"oak_load($x, oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)"},
+		"ati64":    {"oak_load($x, oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)"},
+		"local64":  {"oak_load($t, oak_fit((ulong)$i, 1u, oak_fault), 4u, oak_fault)"},
+		"stored64": {"oak_store($t, oak_fit((ulong)$i, 1u, oak_fault), 4u, 7u, oak_fault);"},
 		"window64": {"uint $#w = oak_fit((ulong)$n, 4u, oak_fault);", "$x + oak_subslice(oak_fit((ulong)$s, 4u, oak_fault), $#w, $#x, oak_fault);"},
-		"narrow32": {"uint $#w = $n;", "$x + oak_subslice($s, $#w, $#x, oak_fault);", "$x[oak_check($i, $#x, oak_fault)]"},
+		"narrow32": {"uint $#w = $n;", "$x + oak_subslice($s, $#w, $#x, oak_fault);", "oak_load($x, $i, $#x, oak_fault)"},
 	} {
 		body := metalBody(t, result.Source, kernel)
 		for _, want := range wants {
