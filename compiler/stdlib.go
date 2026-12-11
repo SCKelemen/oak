@@ -119,6 +119,15 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 			return libraryExportConflict(stmt, name)
 		}
 	}
+	// The declarations as spliced are the library's own: a later check may
+	// specialize a generic one, but it does not rewrite these. Record their
+	// names so the post-specialization passes can leave them alone.
+	tree.flatLibraryDeclarations = make(map[string]bool, len(declarations))
+	for _, stmt := range declarations {
+		if name := declarationName(stmt); name != "" {
+			tree.flatLibraryDeclarations[name] = true
+		}
+	}
 	yieldLanguageNames(tree, lib.Root, user)
 	if aliases := flatCompatibilityAliases(imported, loaded); len(aliases) != 0 {
 		rewriteFlatAliases(lib.Root, aliases)
@@ -886,4 +895,23 @@ func declarationName(stmt ast.Statement) string {
 		return s.Name.Value
 	}
 	return ""
+}
+
+// unchangedFlatLibraryDeclaration reports whether stmt is one of the
+// declarations the flat bootstrap library was spliced with, as the check
+// that accepted the program read it (compiler/stdlib.go). A specialization
+// of a library template is not one: its name token carries the instance
+// after the package and file (token.Token.Origin).
+func (tree *SyntaxTree) unchangedFlatLibraryDeclaration(stmt ast.Statement) bool {
+	if tree == nil || len(tree.flatLibraryDeclarations) == 0 {
+		return false
+	}
+	name := declarationName(stmt)
+	if name == "" || !tree.flatLibraryDeclarations[name] {
+		return false
+	}
+	if fn, ok := stmt.(*ast.FunctionStatement); ok {
+		return fn.Name != nil && !strings.Contains(fn.Name.Token.SemanticContext, "|")
+	}
+	return true
 }

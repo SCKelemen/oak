@@ -132,18 +132,16 @@ main: (): i32 {
 	}
 }
 
-// TestFrontendCacheOneFileEditRechecksFlatLibrary records the PERF-5 gap.
-// The front-end cache is keyed by the whole input set (buildcache/frontend.go),
-// so editing one file of a package misses even though the flat standard
-// library is unchanged. The second build therefore parses the library's file
-// and tokens and type-checks the program, library included, again. A control
-// build without import(std) separates the library's contribution from the two
-// root files.
-//
-// This is the behavior to remove, not a property to preserve: when per-library
-// artifacts are reused, the library's share of an edited rebuild should be
-// zero and this test should require it.
-func TestFrontendCacheOneFileEditRechecksFlatLibrary(t *testing.T) {
+// TestFrontendCacheOneFileEditSkipsFlatLibraryRecheck records what PERF-5
+// removed. The front-end cache is keyed by the whole input set
+// (buildcache/frontend.go), so editing one file of a package misses even
+// though the flat standard library is unchanged: the second build still
+// parses the library's file and tokens. It no longer type-checks the
+// library's declarations again: post-specialization canonicalization leaves
+// the unchanged flat library alone, so it forces no validation pass. A
+// control build without import(std) separates the library's contribution
+// from the two root files.
+func TestFrontendCacheOneFileEditSkipsFlatLibraryRecheck(t *testing.T) {
 	requireCC(t)
 	t.Setenv("OAKCACHE", t.TempDir())
 
@@ -249,8 +247,11 @@ main: (): i32 {
 
 	t.Logf("one-file edit re-read the unchanged flat library: files=%d tokens=%d extra whole-program type-check passes=%d; totals files=%d tokens=%d type-checks=%d",
 		libraryFiles, libraryTokens, libraryChecks, secondFiles, secondTokens, secondChecks)
-	if libraryFiles == 0 || libraryTokens == 0 || libraryChecks == 0 {
-		t.Fatalf("PERF-5 gap is no longer measured: the edited build reused library work (files=%d tokens=%d type-check passes=%d); require reuse here", libraryFiles, libraryTokens, libraryChecks)
+	if libraryFiles == 0 || libraryTokens == 0 {
+		t.Fatalf("the edited build no longer measures the flat library it re-read (files=%d tokens=%d)", libraryFiles, libraryTokens)
+	}
+	if libraryChecks != 0 {
+		t.Fatalf("PERF-5 regression: the edited build re-typechecked the unchanged flat library %d extra time(s) (files=%d tokens=%d)", libraryChecks, libraryFiles, libraryTokens)
 	}
 }
 

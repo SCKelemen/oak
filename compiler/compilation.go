@@ -368,6 +368,12 @@ type SyntaxTree struct {
 	// was (compiler/stdlib.go): it says which library file a line of that
 	// text came from.
 	library *stdlib.Splice
+	// flatLibraryDeclarations are the package-scope names the spliced
+	// bootstrap library declared, before any check specialized or rewrote
+	// them (compiler/stdlib.go). Such a declaration is unchanged between the
+	// check that accepted the program and the post-specialization validation
+	// check, so canonicalizing it can only force that check.
+	flatLibraryDeclarations map[string]bool
 }
 
 func (tree *SyntaxTree) entryName() string {
@@ -961,7 +967,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// one of the expression nodes it already typed.
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Optimize)
-			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld)
+			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld, tree.unchangedFlatLibraryDeclaration)
 			if len(post.Remarks) != 0 || comp.checkedAgain != nil {
 				if len(post.Remarks) != 0 {
 					// A canonical rewrite also requires fresh loan checking.
