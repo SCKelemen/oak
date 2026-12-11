@@ -49,46 +49,22 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 		verifyOpts.OakLRATCheck = oakCheck
 	}
 
-	failed := false
+	gaps := prove.CertifySettledResults(model, results, certOpts, verifyOpts)
+	for _, gap := range gaps {
+		if gap.Status == prove.Proved {
+			// External Lean proofs do not satisfy native --require certificate.
+			fmt.Fprintf(stderr, "oak prove: --require certificate: %s rests on external Lean evidence, not a native certificate\n", gap.Name)
+			continue
+		}
+		fmt.Fprintf(stderr, "oak prove: --require certificate: %v\n", gap)
+	}
+
 	for i := range results {
 		r := results[i]
 		if r.Advisory {
 			continue
 		}
 		switch r.Status {
-		case prove.Decided:
-			cert, err := prove.EmitCertificateForResult(model, r, certOpts)
-			if err != nil {
-				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s (%s) has no verified certificate: %v\n",
-					r.Name, results[i].EvidenceClass, err)
-				failed = true
-				continue
-			}
-			raw, err := prove.MarshalCertificate(cert)
-			if err != nil {
-				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s marshal failed: %v\n", r.Name, err)
-				failed = true
-				continue
-			}
-			verifiedCert, verifiedRes, err := prove.VerifyCertificateJSON(model, raw, verifyOpts)
-			if err != nil || verifiedRes.Status != prove.Decided || !verifiedRes.Certified {
-				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s verification failed: %v\n", r.Name, err)
-				failed = true
-				continue
-			}
-			results[i].EvidenceClass = verifiedCert.Class
-			results[i].Certified = true
-
-		case prove.Proved:
-			// External Lean proofs do not satisfy native --require certificate.
-			results[i].Certified = false
-			results[i].EvidenceClass = prove.EvidenceLean
-			fmt.Fprintf(stderr, "oak prove: --require certificate: %s rests on external Lean evidence, not a native certificate\n", r.Name)
-			failed = true
-
 		case prove.Refuted:
 			// Certify concrete counterexamples where replayable; refuted rows
 			// still exit 1 under oak prove's verdict contract.
@@ -106,5 +82,5 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 			results[i].Certified = false
 		}
 	}
-	return failed
+	return len(gaps) > 0
 }

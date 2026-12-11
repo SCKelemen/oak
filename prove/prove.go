@@ -226,6 +226,9 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	}
 	results = append(results, protocolLiveness(model, env, cases)...)
 	PopulateEvidenceClasses(results)
+	for i := range results {
+		results[i] = requireSettledEvidence(results[i])
+	}
 	attachLocations(results, model, functions)
 	return results, nil
 }
@@ -896,6 +899,7 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 		}
 		settled.copyLocationFrom(r)
 		settled.EvidenceClass = ClassifyEvidence(settled)
+		settled = requireSettledEvidence(settled)
 		results[i] = settled
 	}
 	PopulateEvidenceClasses(results)
