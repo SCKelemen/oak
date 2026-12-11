@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/typechecker"
@@ -115,11 +116,12 @@ func TestInlineOnlyRequestsSourceValidationForProposedSplices(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checks := 0
+			before := stats.Snapshot()
 			factory := func() *typechecker.TypeChecker { return typechecker.New(object.NewEnvironment()) }
-			checkTypes := func(tc *typechecker.TypeChecker, root *ast.Program) { checks++; tc.CheckProgram(root) }
+			checkTypes := func(tc *typechecker.TypeChecker, root *ast.Program) { tc.CheckProgram(root) }
 			_, checked, err := comp.inlineCheckedCalls(tree, factory, checkTypes, nil)
-			if err != nil || checks != test.checks || (checked.unchanged != nil) != test.unchanged {
+			checks, _ := stats.Snapshot().Since(before).Value("type-checks")
+			if err != nil || checks != uint64(test.checks) || (checked.unchanged != nil) != test.unchanged {
 				t.Fatalf("source checks = %d, reusable model = %t, error = %v", checks, checked.unchanged != nil, err)
 			}
 		})
