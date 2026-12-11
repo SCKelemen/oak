@@ -483,6 +483,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 			diagnostics = append(diagnostics, line)
 			result.Fallbacks[item.name] = item.fallbackReason
+			delete(result.BoundsElisionsAccounted, item.name)
 			continue
 		}
 		job := &jobs[item.jobIndex]
@@ -507,6 +508,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			if _, outside := job.err.(nativegen.Unsupported); outside {
 				diagnostics = append(diagnostics, leftToC(fn.Name.Value, job.err.Error()))
 				result.Fallbacks[fn.Name.Value] = job.err.Error()
+				delete(result.BoundsElisionsAccounted, fn.Name.Value)
 				continue
 			}
 			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, job.err)))
@@ -532,6 +534,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			because := "the verifier does not type its body: " + reason
 			diagnostics = append(diagnostics, leftToC(fn.Name.Value, because))
 			result.Fallbacks[fn.Name.Value] = because
+			delete(result.BoundsElisionsAccounted, fn.Name.Value)
 			continue
 		}
 		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
@@ -619,6 +622,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 					tellUnitApart(diagnostics[len(diagnostics)-1:], fn.Name.Value, printed)
 					result.Fallbacks[fn.Name.Value] = fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)
 					delete(result.Verdicts, fn.Name.Value)
+					delete(result.BoundsElisionsAccounted, fn.Name.Value)
 					demoted = true
 					break
 				}

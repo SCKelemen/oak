@@ -1630,6 +1630,9 @@ func (m *SemanticModel) boundsElisionsUnaccounted() map[string]string {
 	}
 	const reason = "native lowering does not account for bounds-check elision"
 	require := func(name string) {
+		if _, fallback := m.NativeFallbacks[name]; fallback {
+			return
+		}
 		if !m.NativeBoundsElisionsAccounted[name] {
 			refused[name] = reason
 		}

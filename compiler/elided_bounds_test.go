@@ -165,6 +165,24 @@ func TestVerifiedProfileBoundsElisionCoverage(t *testing.T) {
 			t.Fatalf("UseOptIR-style unaccounted function: err = %v", err)
 		}
 	})
+
+	t.Run("demoted unaccounted function adds no coverage refusal", func(t *testing.T) {
+		demoted := &SemanticModel{
+			NativeVerdicts:                map[string]asm.Verdict{},
+			NativeFallbacks:               map[string]string{"f": "left to the C backend"},
+			NativeBoundsElisionsAccounted: map[string]bool{"f": false},
+		}
+		if refused := demoted.boundsElisionsUnaccounted(); len(refused) != 0 {
+			t.Fatalf("fallback function is still unaccounted: %v", refused)
+		}
+		err := comp.verifiedProfile(&LoweredProgram{Model: demoted})
+		if err == nil || !strings.Contains(err.Error(), "left to the C backend") {
+			t.Fatalf("demoted function should still be named by the fallback gate: %v", err)
+		}
+		if strings.Contains(err.Error(), "does not account for bounds-check elision") {
+			t.Fatalf("demoted function still causes a coverage refusal: %v", err)
+		}
+	})
 }
 
 func TestVerifiedProfileElidedBounds(t *testing.T) {
