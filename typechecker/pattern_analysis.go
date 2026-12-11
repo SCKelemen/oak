@@ -450,3 +450,14 @@ func (tc *TypeChecker) emitMatchAnalysisDiagnostics(expr *ast.MatchExpression, a
 	tc.noteEndedNarrowing(d, expr)
 	d.AddHelp("add an arm covering the missing case, or add a wildcard/binding arm when a catch-all is intentional")
 }
+
+// failClosedUnreliableMatch is the checker's assertion for a coverage
+// analysis that gave up while pattern checking found nothing wrong. Taking
+// the silent return would accept a match whose exhaustiveness is unknown
+// (docs/notes/v1-review-2026-11/adt-patterns-records.md finding F3).
+func (tc *TypeChecker) failClosedUnreliableMatch(analysis MatchAnalysis, reported int) {
+	if analysis.Reliable || tc.hasErrorsSince(reported) {
+		return
+	}
+	tc.AddDiagnostic(diagnostic.NewInternal(diagnostic.Code("OAK-I0000"), "match coverage analysis is unreliable and pattern checking reported no error"))
+}

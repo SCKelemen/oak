@@ -5267,6 +5267,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	// program, which every lane writes: it is checked as any other arm's,
 	// and its errors are errors (ruled_out_arms.go).
 	armTypes := []Type{}
+	patternsReported := len(tc.Diagnostics())
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
 	var waiting []armScope
@@ -5361,6 +5362,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		tc.env = outer
 	}
+	tc.failClosedUnreliableMatch(analysis, patternsReported)
 	tc.restoreDead(armsAfter)
 	if expected == nil && !statementPosition {
 		// The match is a value of the type its other arms give it: an
