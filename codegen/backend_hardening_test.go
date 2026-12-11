@@ -51,10 +51,13 @@ func TestZeroInitializerForScalarTypes(t *testing.T) {
 			t.Errorf("zeroInitializerFor(%q) = %q, want %q", scalar, got, " = 0")
 		}
 	}
-	for _, aggregate := range []string{"oak_view_u8", "oak_scalable_u32", "struct Foo"} {
+	for _, aggregate := range []string{"oak_view_u8", "struct Foo"} {
 		if got := zeroInitializerFor(aggregate); got != " = {0}" {
 			t.Errorf("zeroInitializerFor(%q) = %q, want %q", aggregate, got, " = {0}")
 		}
+	}
+	if got := zeroInitializerFor("oak_scalable_u32"); got != " = OAK_SCALABLE_ZERO_U32" {
+		t.Errorf("zeroInitializerFor(%q) = %q, want %q", "oak_scalable_u32", got, " = OAK_SCALABLE_ZERO_U32")
 	}
 }
 
