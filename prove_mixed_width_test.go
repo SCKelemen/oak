@@ -50,14 +50,15 @@ func TestProveMixedWidthClaims(t *testing.T) {
 }
 
 // A constructor, arithmetic, or a local can lower to a constant even when
-// the parser's literal-count range check does not apply. Folding the count
-// cannot erase the trap obligation of a reached shift.
+// the parser's literal-count range check does not apply. A constant count
+// is refused now (OAK-T1503), so these counts are derived at run time;
+// folding one cannot erase the trap obligation of a reached shift.
 func TestProveFoldedShiftCount(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shifts.oak")
-	const source = `left: theorem (x: u32) { (x << u32(32)) == (x << u32(32)) }
-right: theorem (x: u64) { (x >> (u64(63) + u64(1))) == (x >> (u64(63) + u64(1))) }
-guarded: theorem (x: u32) { x == x || (x << u32(32)) == x }
-partial: theorem (x: u32) { x != u32(77) || (x << u32(32)) == (x << u32(32)) }
+	const source = `left: theorem (x: u32) { (x << (x - x + u32(32))) == (x << (x - x + u32(32))) }
+right: theorem (x: u64) { (x >> (x - x + (u64(63) + u64(1)))) == (x >> (x - x + (u64(63) + u64(1)))) }
+guarded: theorem (x: u32) { x == x || (x << (x - x + u32(32))) == x }
+partial: theorem (x: u32) { x != u32(77) || (x << (x - x + u32(32))) == (x << (x - x + u32(32))) }
 main: (): i32 = 0
 `
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
