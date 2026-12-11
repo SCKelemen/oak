@@ -223,10 +223,14 @@ func (x *pathExecutor) stepRV64Float(instr Instruction, state *symbolicState) (s
 			target = 64
 		}
 		op := "fcvtzs"
+		nanMax := (uint64(1) << uint(target-1)) - 1
 		if base[6] == 'u' {
 			op = "fcvtzu"
+			nanMax = mask(target)
 		}
-		value := floatTerm(op, target, truncate(a, source))
+		src := truncate(a, source)
+		ordered, _ := floatCompare("==", src, src, source)
+		value := iteTerm(ordered, floatTerm(op, target, src), constTerm(nanMax, target))
 		if target == 32 {
 			value = extendTerm(value, 32, 64, true)
 		} else {

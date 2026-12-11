@@ -1510,6 +1510,37 @@ select_bits: (l: Layout, mem: [*]u32, p: []u32, key: u32, idx: Index, w: u32): B
   out
 }
 
+// select_depends_on_leaf reports whether any uninterpreted operation slot
+// (KIND_SELECT or KIND_FLOAT) has an operand diagram that depends on a bit
+// of leaf. Eliminating leaf by BDD cofactors while leaving that slot's fresh
+// variables outside the quantifier would unsoundly constrain the operation
+// to a single value across all assignments of leaf.
+select_depends_on_leaf: (l: Layout, mem: [*]u32, p: []u32, leaf: u32): Bool {
+  used: u32 = mem[l.state_at + STATE_SELECTS]
+  qw: u32 = leaf_width(p, leaf)
+  found: Bool = false
+  s: u32 = 0
+  while s < used && !found && !exceeded(l, mem) {
+    e: u32 = l.selects_at + s * SELECT_SLOT_WORDS
+    n: u32 = mem[e + u32(1)]
+    i: u32 = 0
+    while i < n && !found && !exceeded(l, mem) {
+      edge: u32 = mem[e + u32(2) + i]
+      bit: u32 = 0
+      while bit < qw && !found && !exceeded(l, mem) {
+        lv: u32 = leaf_variable(p, leaf, bit)
+        lo: u32 = bdd_restrict(l, mem, edge, lv, u32(0))
+        hi: u32 = bdd_restrict(l, mem, edge, lv, u32(1))
+        found = lo != hi
+        bit = bit + u32(1)
+      }
+      i = i + u32(1)
+    }
+    s = s + u32(1)
+  }
+  found
+}
+
 // blast_term computes term t's bits from its operands' (already blasted,
 // the table is in dependency order); false when the term is unsupported.
 blast_term: (l: Layout, mem: [*]u32, p: []u32, t: u32): Bool {
@@ -1582,8 +1613,9 @@ blast_term_kind: (l: Layout, mem: [*]u32, p: []u32, t: u32, kind: u32): Bool {
     // The body's bit with the leaf's variables eliminated, bit 0 first:
     // forall the conjunction, exists the disjunction of the two
     // cofactors (asm/blast.go quantify). The clause engine has no
-    // cofactor and declines.
-    mem[l.state_at + STATE_MODE] == u32(1) ? { ok = false } | {
+    // cofactor and declines; an uninterpreted operation depending on the
+    // bound leaf also declines rather than conflating distinct calls.
+    mem[l.state_at + STATE_MODE] == u32(1) || select_depends_on_leaf(l, mem, p, term_vlo(p, t)) ? { ok = false } | {
       f: u32 = mem[l.bits_at + term_a(p, t) * u32(64)]
       leaf: u32 = term_vlo(p, t)
       qw: u32 = leaf_width(p, leaf)

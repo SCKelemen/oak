@@ -56,7 +56,7 @@ func stepISA(instr Instruction, state *symbolicState) (handled bool, reason stri
 		if !okL || !okR {
 			return true, "unbound register read", false
 		}
-		state.flags = &flagsFact{left: l, right: r, width: w, kind: "add"}
+		state.flags = &flagsFact{left: l, right: r, width: w, kind: "add", indexReg: -1}
 		return true, "", true
 	case "ccmn":
 		if state.flags == nil || state.flags.unknown {
@@ -74,7 +74,7 @@ func stepISA(instr Instruction, state *symbolicState) (handled bool, reason stri
 			return true, "unbound register read", false
 		}
 		prior := flagsCondition(code, state.flags)
-		state.flags = &flagsFact{left: l, right: r, width: w, kind: "add", cond: prior, elseNZCV: instr.Operands[2].(Immediate).Value}
+		state.flags = &flagsFact{left: l, right: r, width: w, kind: "add", cond: prior, elseNZCV: instr.Operands[2].(Immediate).Value, indexReg: -1}
 		return true, "", true
 	case "ands", "bic", "bics", "orn", "eon", "negs":
 		w := width()
@@ -83,7 +83,7 @@ func stepISA(instr Instruction, state *symbolicState) (handled bool, reason stri
 			if !okB {
 				return true, "unbound register read", false
 			}
-			state.flags = &flagsFact{left: constTerm(0, w), right: b, width: w}
+			state.flags = &flagsFact{left: constTerm(0, w), right: b, width: w, indexReg: -1}
 			state.write(dest(), binaryTerm("sub", constTerm(0, w), b))
 			return true, "", true
 		}
@@ -96,12 +96,12 @@ func stepISA(instr Instruction, state *symbolicState) (handled bool, reason stri
 		switch name {
 		case "ands":
 			value = binaryTerm("and", a, b)
-			state.flags = &flagsFact{left: a, right: b, width: w, kind: "and"}
+			state.flags = &flagsFact{left: a, right: b, width: w, kind: "and", indexReg: -1}
 		case "bic", "bics":
 			notB := binaryTerm("xor", b, constTerm(mask(w), w))
 			value = binaryTerm("and", a, notB)
 			if name == "bics" {
-				state.flags = &flagsFact{left: a, right: notB, width: w, kind: "and"}
+				state.flags = &flagsFact{left: a, right: notB, width: w, kind: "and", indexReg: -1}
 			}
 		case "orn":
 			value = binaryTerm("or", a, binaryTerm("xor", b, constTerm(mask(w), w)))
