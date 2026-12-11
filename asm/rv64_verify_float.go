@@ -274,9 +274,10 @@ func (x *pathExecutor) stepRV64Float(instr Instruction, state *symbolicState) (s
 	return refuse("outside the modeled subset")
 }
 
-// frameAccessRV64Float is flw/fld/fsw/fsd through the sp frame: a slot at
-// the access width, read back at the same width (no extension: the pattern
-// is the value).
+// frameAccessRV64Float is flw/fld/fsw/fsd through the sp frame. A store
+// splits the slots it overlaps and a load assembles the bytes it covers
+// from the slots holding them (storeSlot, loadSlot), so an f32 slot can be
+// read back at f64 width and the reverse, as on the integer frame.
 func (x *pathExecutor) frameAccessRV64Float(reg Register, mem Memory, width int, store bool, state *symbolicState) (string, bool) {
 	addr := -state.disp + mem.Offset
 	if state.frame == nil {
@@ -287,16 +288,13 @@ func (x *pathExecutor) frameAccessRV64Float(reg Register, mem Memory, width int,
 		if !ok {
 			return "unbound floating-point register read", false
 		}
-		state.frame[addr] = frameSlot{value: truncate(value, 8*width), width: width}
+		state.storeSlot(addr, truncate(value, 8*width), int64(width))
 		return "", true
 	}
-	slot, stored := state.frame[addr]
-	if !stored {
+	loaded, ok := x.loadFrame(state, addr, int64(width))
+	if !ok {
 		return "a load from a frame slot never stored on this path", false
 	}
-	if slot.width != width {
-		return "a load whose width differs from the slot's store", false
-	}
-	state.write(reg, truncate(slot.value, 8*width))
+	state.write(reg, truncate(loaded, 8*width))
 	return "", true
 }
