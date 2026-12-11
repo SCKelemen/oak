@@ -36,9 +36,10 @@ func elidedBoundsModel(t *testing.T) *SemanticModel {
 func elidedOnlyModel(model *SemanticModel) *SemanticModel {
 	claims := append([]asm.ElidedBoundsClaim(nil), model.NativeElidedBounds["sum"]...)
 	return &SemanticModel{
-		TypeChecker:        model.TypeChecker,
-		NativeElidedBounds: map[string][]asm.ElidedBoundsClaim{"sum": claims},
-		NativeElidedGuards: map[string]int{"sum": model.NativeElidedGuards["sum"]},
+		TypeChecker:                   model.TypeChecker,
+		NativeElidedBounds:            map[string][]asm.ElidedBoundsClaim{"sum": claims},
+		NativeElidedGuards:            map[string]int{"sum": model.NativeElidedGuards["sum"]},
+		NativeBoundsElisionsAccounted: map[string]bool{"sum": true},
 	}
 }
 
@@ -50,6 +51,18 @@ func TestElidedBoundsClaimEmitted(t *testing.T) {
 	}
 	if got := model.NativeElidedGuards["sum"]; got != len(claims) {
 		t.Fatalf("elision count %d does not match %d obligation(s)", got, len(claims))
+	}
+	if !model.NativeBoundsElisionsAccounted["sum"] {
+		t.Fatal("ordinary native lowering did not account for bounds elision")
+	}
+	accounted := false
+	for _, fn := range model.AsmFunctions {
+		if fn.Signature != nil && fn.Signature.Name.Value == "sum" && fn.BoundsElisionsAccounted {
+			accounted = true
+		}
+	}
+	if !accounted {
+		t.Fatal("asm.Function does not carry bounds-elision coverage")
 	}
 	for _, claim := range claims {
 		if claim.Function != "sum" {
@@ -104,9 +117,54 @@ func TestElidedBoundsManifestStable(t *testing.T) {
 }
 
 func TestVerifiedElidedBoundsBuild(t *testing.T) {
-	if _, err := New().WithSource("elided_bounds.oak", elidedBoundsProgram).WithVerifiedProfile().EmitC().Get(); err != nil {
+	comp := New().WithSource("elided_bounds.oak", elidedBoundsProgram).WithVerifiedProfile()
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	claims := model.NativeElidedBounds["sum"]
+	if len(claims) == 0 {
+		t.Fatal("verified build test is vacuous: the real lowering emitted no obligation")
+	}
+	if got := model.NativeElidedGuards["sum"]; got != len(claims) {
+		t.Fatalf("elision count %d does not match %d obligation(s)", got, len(claims))
+	}
+	if !model.NativeBoundsElisionsAccounted["sum"] {
+		t.Fatal("real native lowering did not account for bounds elision")
+	}
+	if _, err := comp.EmitC().Get(); err != nil {
 		t.Fatalf("verified build with proved elision: %v", err)
 	}
+}
+
+func TestVerifiedProfileBoundsElisionCoverage(t *testing.T) {
+	comp := New().WithVerifiedProfile()
+	model := func(accounted map[string]bool) *SemanticModel {
+		return &SemanticModel{
+			NativeVerdicts:                map[string]asm.Verdict{"f": {Kind: asm.VerdictProven}},
+			NativeBoundsElisionsAccounted: accounted,
+		}
+	}
+
+	t.Run("unaccounted zero-elision function rejected", func(t *testing.T) {
+		err := comp.verifiedProfile(&LoweredProgram{Model: model(nil)})
+		if err == nil || !strings.Contains(err.Error(), "does not account for bounds-check elision") {
+			t.Fatalf("unaccounted zero-elision function: err = %v", err)
+		}
+	})
+
+	t.Run("accounted zero-elision function accepted", func(t *testing.T) {
+		if err := comp.verifiedProfile(&LoweredProgram{Model: model(map[string]bool{"f": true})}); err != nil {
+			t.Fatalf("accounted zero-elision function rejected: %v", err)
+		}
+	})
+
+	t.Run("UseOptIR-style unaccounted function rejected", func(t *testing.T) {
+		err := comp.verifiedProfile(&LoweredProgram{Model: model(map[string]bool{"f": false})})
+		if err == nil || !strings.Contains(err.Error(), "does not account for bounds-check elision") {
+			t.Fatalf("UseOptIR-style unaccounted function: err = %v", err)
+		}
+	})
 }
 
 func TestVerifiedProfileElidedBounds(t *testing.T) {
@@ -146,6 +204,24 @@ func TestVerifiedProfileElidedBounds(t *testing.T) {
 		}
 	})
 
+	t.Run("tampered token rejected", func(t *testing.T) {
+		focused := elidedOnlyModel(model)
+		focused.NativeElidedBounds["sum"][0].Token = "not-the-access"
+		err := comp.verifiedProfile(&LoweredProgram{Model: focused})
+		if err == nil || !strings.Contains(err.Error(), "does not match") {
+			t.Fatalf("tampered token: err = %v", err)
+		}
+	})
+
+	t.Run("tampered source rejected", func(t *testing.T) {
+		focused := elidedOnlyModel(model)
+		focused.NativeElidedBounds["sum"][0].Source = "line 99:1"
+		err := comp.verifiedProfile(&LoweredProgram{Model: focused})
+		if err == nil || !strings.Contains(err.Error(), "does not match") {
+			t.Fatalf("tampered source: err = %v", err)
+		}
+	})
+
 	t.Run("unknown proof rejected", func(t *testing.T) {
 		focused := elidedOnlyModel(model)
 		focused.NativeElidedBounds["sum"][0].ProofID = "not-a-proof"
@@ -157,9 +233,10 @@ func TestVerifiedProfileElidedBounds(t *testing.T) {
 
 	t.Run("no claims accepted", func(t *testing.T) {
 		empty := &SemanticModel{
-			TypeChecker:        model.TypeChecker,
-			NativeElidedBounds: map[string][]asm.ElidedBoundsClaim{},
-			NativeElidedGuards: map[string]int{},
+			TypeChecker:                   model.TypeChecker,
+			NativeElidedBounds:            map[string][]asm.ElidedBoundsClaim{},
+			NativeElidedGuards:            map[string]int{},
+			NativeBoundsElisionsAccounted: map[string]bool{},
 		}
 		if err := comp.verifiedProfile(&LoweredProgram{Model: empty}); err != nil {
 			t.Fatalf("empty elision set rejected: %v", err)

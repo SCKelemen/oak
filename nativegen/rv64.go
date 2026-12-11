@@ -643,6 +643,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	editFacts(out).elidedBounds = g.elidedBounds
 	out.ElidedGuards = g.elided
 	out.ElidedBounds = g.elidedBounds
+	out.BoundsElisionsAccounted = true
 	if g.reduced > 0 {
 		editFacts(out).reducedOps = g.reduced
 	}

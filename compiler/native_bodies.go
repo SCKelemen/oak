@@ -38,7 +38,7 @@ import (
 // reason reported as information.
 func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName, validator string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
-	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}, ElidedBounds: map[string][]asm.ElidedBoundsClaim{}, ElidedGuards: map[string]int{}}
+	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}, ElidedBounds: map[string][]asm.ElidedBoundsClaim{}, ElidedGuards: map[string]int{}, BoundsElisionsAccounted: map[string]bool{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
 	if err != nil {
 		result.Diagnostics = []*diagnostic.Diagnostic{diagnostic.NewDiagnostic(lsp.Range{}, "native", err.Error())}
@@ -589,6 +589,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+verdict.Message))
 		result.Verdicts[fn.Name.Value] = verdict
+		result.BoundsElisionsAccounted[fn.Name.Value] = asmFn.BoundsElisionsAccounted
 		fn.NativeBacked = true
 		fn.AsmArch = asmFn.Arch // the C emitter guards the Oak body by the lane's negation
 		if realization != nil {
@@ -885,6 +886,10 @@ type nativeLowering struct {
 	// (docs/spec/94-assembler.md §9 "Check elision").
 	ElidedBounds map[string][]asm.ElidedBoundsClaim
 	ElidedGuards map[string]int
+	// BoundsElisionsAccounted records, for every selected native lowering,
+	// whether it accounted for the bounds checks it may have elided. The
+	// verified profile requires true for every native body.
+	BoundsElisionsAccounted map[string]bool
 	// Unreachable names the bodies an executable build left unlowered
 	// because its entry point does not reach them (Options.EntryReachable).
 	Unreachable map[string]bool

@@ -2,8 +2,20 @@ package asm
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+// The coverage bit is part of the function's stable lowering metadata.
+func TestFunctionBoundsElisionCoverageJSON(t *testing.T) {
+	got, err := json.Marshal(Function{BoundsElisionsAccounted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"bounds_elisions_accounted":true`) {
+		t.Fatalf("function JSON lacks bounds-elision coverage: %s", got)
+	}
+}
 
 // The obligation's JSON shape is the stable contract between native lowering
 // and the verified profile: the fields a checker needs to resolve the

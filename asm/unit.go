@@ -65,6 +65,11 @@ type Function struct {
 	// §9 "Check elision").
 	ElidedGuards int                 `json:"elided_guards,omitempty"`
 	ElidedBounds []ElidedBoundsClaim `json:"elided_bounds,omitempty"`
+	// BoundsElisionsAccounted says this lowering accounted for every
+	// compiler-elided bounds check, whether or not it elided any. It is
+	// false for lowering paths with no elision instrumentation, such as
+	// the OptIR selector, so the verified profile can fail closed.
+	BoundsElisionsAccounted bool `json:"bounds_elisions_accounted"`
 	// Arch is the unit's architecture lane (docs/spec/94-assembler.md §9):
 	// ArchArm64 (the default) or ArchRV64, from the unit path's
 	// `.rv64.oakasm` segment or an `arch rv64` directive. Every phase —

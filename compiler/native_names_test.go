@@ -156,23 +156,24 @@ func TestVerifiedProfileNamesABodyAmongTheBuild(t *testing.T) {
 		"main":   {Kind: asm.VerdictProven},
 	}
 	const reason = "\n  trusted: every path traps (1): "
+	accounted := map[string]bool{inSecond: true, "main": true}
 	cases := []struct {
 		name    string
 		lowered *LoweredProgram
 		want    string
 	}{
 		{name: "the other is a body main does not reach",
-			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeUnreachable: map[string]bool{inFirst: true}}},
+			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeUnreachable: map[string]bool{inFirst: true}, NativeBoundsElisionsAccounted: accounted}},
 			want:    reason + "held_u32 (" + inSecond + ")"},
 		{name: "the other is a function the lane has in no table",
-			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping},
+			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeBoundsElisionsAccounted: accounted},
 				Root: &ast.Program{Statements: []ast.Statement{&ast.FunctionStatement{Name: &ast.Identifier{Value: inFirst}}}}},
 			want: reason + "held_u32 (" + inSecond + ")"},
 		{name: "the other was left to the C backend",
-			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeFallbacks: map[string]string{inFirst: "a float parameter"}}},
+			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeFallbacks: map[string]string{inFirst: "a float parameter"}, NativeBoundsElisionsAccounted: accounted}},
 			want:    "\n  left to the C backend: a float parameter (1): held_u32 (" + inFirst + ")" + reason + "held_u32 (" + inSecond + ")"},
 		{name: "no other function has the spelling",
-			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping}},
+			lowered: &LoweredProgram{Model: &SemanticModel{NativeVerdicts: trapping, NativeBoundsElisionsAccounted: accounted}},
 			want:    reason + "held_u32"},
 	}
 	for _, c := range cases {

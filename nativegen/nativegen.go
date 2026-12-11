@@ -2304,6 +2304,9 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
+				// The OptIR selector has no elision instrumentation: its
+				// template's coverage does not describe the selected body.
+				out.BoundsElisionsAccounted = false
 				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
@@ -2411,6 +2414,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
+				out.BoundsElisionsAccounted = false
 				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
@@ -2691,12 +2695,14 @@ func (g *generator) noteElided(tok *token.Token) {
 		claim.Source = elidedBoundsSource(*tok)
 		if g.tc != nil {
 			if proof, ok := g.tc.IndexProof(*tok); ok && proof.ID != "" {
+				claim.Token = proof.Token
 				claim.FactKind = proof.Proposition
 				claim.ProofID = proof.ID
 				claim.Proposition = proof.Proposition
 				claim.Container = proof.Container
 				claim.Extent = proof.Extent
 				claim.Scope = proof.Scope
+				claim.Source = proof.Scope
 				claim.Provenance = proof.Provenance
 				claim.Witness = proof.Witness
 				claim.Missing = false
@@ -3420,6 +3426,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	facts.elidedBounds = g.elidedBounds
 	out.ElidedGuards = g.elided
 	out.ElidedBounds = g.elidedBounds
+	out.BoundsElisionsAccounted = true
 	if g.reduced > 0 {
 		facts.reducedOps = g.reduced
 	}
