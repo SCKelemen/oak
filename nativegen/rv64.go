@@ -639,9 +639,10 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 			}
 		}
 	}
-	if g.elided > 0 {
-		editFacts(out).elidedGuards = g.elided
-	}
+	editFacts(out).elidedGuards = g.elided
+	editFacts(out).elidedBounds = g.elidedBounds
+	out.ElidedGuards = g.elided
+	out.ElidedBounds = g.elidedBounds
 	if g.reduced > 0 {
 		editFacts(out).reducedOps = g.reduced
 	}
@@ -2724,7 +2725,7 @@ func (g *rvGenerator) guardedAddress(sp span, index ast.Expression, tok *token.T
 				} else {
 					g.emit("add", R, rvReg(sp.baseReg), rvReg(z))
 				}
-				g.elided++
+				g.noteElided(tok)
 				return r, nil
 			}
 		}

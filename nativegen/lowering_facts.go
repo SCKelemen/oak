@@ -14,6 +14,7 @@ type loweringFacts struct {
 	cleanedCopies                         int
 	elidedEmptyFrames                     int
 	elidedGlobalLoadMasks                 int
+	elidedBounds                          []asm.ElidedBoundsClaim
 	elidedGuards                          int
 	evictedLeafCalleeSaves                int
 	forwardedGlobalLoads                  int

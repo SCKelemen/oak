@@ -38,7 +38,7 @@ import (
 // reason reported as information.
 func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName, validator string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
-	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
+	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}, ElidedBounds: map[string][]asm.ElidedBoundsClaim{}, ElidedGuards: map[string]int{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
 	if err != nil {
 		result.Diagnostics = []*diagnostic.Diagnostic{diagnostic.NewDiagnostic(lsp.Range{}, "native", err.Error())}
@@ -632,6 +632,21 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		lowered = kept
 	}
+	// The elision obligations follow the same selected bodies as the
+	// verdicts: a demoted body is the C backend's, and an elided guard
+	// without an obligation is a verified-profile refusal.
+	for _, asmFn := range lowered {
+		name := asmFn.Name
+		if asmFn.Signature != nil {
+			name = asmFn.Signature.Name.Value
+		}
+		if elided := nativegen.ElidedGuards(asmFn); elided > 0 {
+			result.ElidedGuards[name] = elided
+			result.ElidedBounds[name] = nativegen.ElidedBounds(asmFn)
+		} else if claims := nativegen.ElidedBounds(asmFn); len(claims) > 0 {
+			result.ElidedBounds[name] = claims
+		}
+	}
 	if len(result.Verdicts) > 0 {
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+verdictTotals(result.Verdicts)))
 	}
@@ -864,6 +879,12 @@ type nativeLowering struct {
 	Data      []asm.DataSymbol
 	Verdicts  map[string]asm.Verdict
 	Fallbacks map[string]string
+	// ElidedBounds holds, by Oak function name, one proof obligation per
+	// elided element bounds check; ElidedGuards is the independent count
+	// of elisions the verified profile reconciles against
+	// (docs/spec/94-assembler.md §9 "Check elision").
+	ElidedBounds map[string][]asm.ElidedBoundsClaim
+	ElidedGuards map[string]int
 	// Unreachable names the bodies an executable build left unlowered
 	// because its entry point does not reach them (Options.EntryReachable).
 	Unreachable map[string]bool

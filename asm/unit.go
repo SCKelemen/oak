@@ -29,6 +29,28 @@ type Unit struct {
 	Functions []*Function
 }
 
+// ElidedBoundsClaim is the proof obligation for one native element-bounds
+// check elided under the typechecker's in-range proof
+// (docs/spec/94-assembler.md §9 "Check elision"). It is deliberately
+// independent of the typechecker: a verified build resolves ProofID against
+// the checker's IndexProof records and compares the proposition, container,
+// extent, scope, provenance, and witness. Missing marks an elision for which
+// no independent IndexProof existed; verified profiles reject it.
+type ElidedBoundsClaim struct {
+	Function    string `json:"function"`
+	Token       string `json:"token"`
+	Source      string `json:"source"`
+	FactKind    string `json:"fact_kind"`
+	ProofID     string `json:"proof_id"`
+	Proposition string `json:"proposition"`
+	Container   string `json:"container"`
+	Extent      int64  `json:"extent"`
+	Scope       string `json:"scope"`
+	Provenance  string `json:"provenance"`
+	Witness     string `json:"witness"`
+	Missing     bool   `json:"missing"`
+}
+
 // Function is one asm function: its declared signature (parsed with the
 // Oak parser, so identity with the Oak declaration is a structural
 // comparison) and its instruction block.
@@ -36,6 +58,13 @@ type Function struct {
 	Name      string
 	Signature *ast.FunctionStatement
 	Line      int
+	// ElidedGuards is the number of element bounds checks elided from this
+	// function, and ElidedBounds carries one obligation per elision. They
+	// are lowering metadata, not source syntax: the verified profile uses
+	// the count to reject a missing obligation (docs/spec/94-assembler.md
+	// §9 "Check elision").
+	ElidedGuards int                 `json:"elided_guards,omitempty"`
+	ElidedBounds []ElidedBoundsClaim `json:"elided_bounds,omitempty"`
 	// Arch is the unit's architecture lane (docs/spec/94-assembler.md §9):
 	// ArchArm64 (the default) or ArchRV64, from the unit path's
 	// `.rv64.oakasm` segment or an `arch rv64` directive. Every phase —

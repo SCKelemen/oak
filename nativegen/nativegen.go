@@ -1698,8 +1698,10 @@ type generator struct {
 	// (nativegen/rotate.go); bottomTested counts them.
 	bottomTest   bool
 	bottomTested int
-	// elided counts the guards left out under elide (reported).
-	elided int
+	// elided counts the guards left out under elide (reported); elidedBounds
+	// carries one proof obligation per elision for the verified profile.
+	elided       int
+	elidedBounds []asm.ElidedBoundsClaim
 	// fuseMultiplies lowers `a + b * c` and its kin as madd/msub/mneg
 	// (nativegen/multiply_add.go); fusedMultiplies counts the sites.
 	fuseMultiplies  bool
@@ -2656,6 +2658,54 @@ func PromotedSlots(fn *asm.Function) int { return factsOf(fn).promotedSlots }
 // Lane.ElideProven (for the compiler's diagnostics).
 func ElidedGuards(fn *asm.Function) int { return factsOf(fn).elidedGuards }
 
+// ElidedBounds returns one proof obligation per elided element bounds check
+// (docs/spec/94-assembler.md §9 "Check elision"), in lowering order.
+func ElidedBounds(fn *asm.Function) []asm.ElidedBoundsClaim {
+	claims := factsOf(fn).elidedBounds
+	out := make([]asm.ElidedBoundsClaim, len(claims))
+	copy(out, claims)
+	return out
+}
+
+// elidedBoundsSource is the token's source scope, in the same spelling the
+// typechecker records for a proof (typechecker/extents.go fmtScope).
+func elidedBoundsSource(tok token.Token) string {
+	if tok.SemanticContext != "" {
+		return fmt.Sprintf("%s:%d:%d", tok.SemanticContext, tok.Line, tok.Column)
+	}
+	return fmt.Sprintf("line %d:%d", tok.Line, tok.Column)
+}
+
+// noteElided records an elided element bounds check and its proof
+// obligation. The obligation is complete only when the typechecker holds an
+// independent IndexProof for the access token; a proof ID without a record
+// is never invented from other lowering facts.
+func (g *generator) noteElided(tok *token.Token) {
+	g.elided++
+	claim := asm.ElidedBoundsClaim{FactKind: "index-in-extent", Missing: true}
+	if g.fn != nil {
+		claim.Function = g.fn.Name.Value
+	}
+	if tok != nil {
+		claim.Token = tok.Literal
+		claim.Source = elidedBoundsSource(*tok)
+		if g.tc != nil {
+			if proof, ok := g.tc.IndexProof(*tok); ok && proof.ID != "" {
+				claim.FactKind = proof.Proposition
+				claim.ProofID = proof.ID
+				claim.Proposition = proof.Proposition
+				claim.Container = proof.Container
+				claim.Extent = proof.Extent
+				claim.Scope = proof.Scope
+				claim.Provenance = proof.Provenance
+				claim.Witness = proof.Witness
+				claim.Missing = false
+			}
+		}
+	}
+	g.elidedBounds = append(g.elidedBounds, claim)
+}
+
 // Reduced reports how many constant multiplications, divisions, and
 // remainders a lowering strength-reduced under Lane.Strength.
 func Reduced(fn *asm.Function) int { return factsOf(fn).reducedOps }
@@ -3366,9 +3416,10 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 			}
 		}
 	}
-	if g.elided > 0 {
-		facts.elidedGuards = g.elided
-	}
+	facts.elidedGuards = g.elided
+	facts.elidedBounds = g.elidedBounds
+	out.ElidedGuards = g.elided
+	out.ElidedBounds = g.elidedBounds
 	if g.reduced > 0 {
 		facts.reducedOps = g.reduced
 	}
@@ -10204,7 +10255,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			if err != nil {
 				return 0, err
 			}
-			g.elided++
+			g.noteElided(tok)
 			return r, nil
 		}
 		idxType, err := g.typeOf(index, nil)
@@ -10213,7 +10264,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 				if v, inReg := g.regs[ident.Value]; inReg && v >= 0 {
 					// The variable's register is the index; the load's
 					// destination is a fresh scratch (the caller allocates).
-					g.elided++
+					g.noteElided(tok)
 					return -v - 2, nil // encoded: a fixed register, not a scratch
 				}
 			}
@@ -10221,7 +10272,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			if err != nil {
 				return 0, err
 			}
-			g.elided++
+			g.noteElided(tok)
 			return r, nil
 		}
 	}
@@ -10446,7 +10497,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 			g.emit("add", xr(base), sp(), imm(g.slotMem(arr.offset).Offset))
 		}
 		if elide {
-			g.elided++
+			g.noteElided(tok)
 		} else {
 			if err := g.constantGuard(home, arr.length); err != nil {
 				return asm.Memory{}, 0, 0, err
@@ -10466,7 +10517,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 	// checker admits the access from the facts on the path (the mask's
 	// bound, Oak.Assembler.masked_index_bound) or the compiler keeps this
 	// line's guards.
-	return g.arrayAddressAt(arr, r, !elide)
+	return g.arrayAddressAt(arr, r, !elide, tok)
 }
 
 // indexHome is the register a 32-bit unsigned (or i32) index already lives
@@ -10498,12 +10549,12 @@ func (g *generator) indexHome(index ast.Expression) (int, bool) {
 // its expression calls — the call's clobber must precede the place's
 // facts, docs/spec/94-assembler.md §9).
 func (g *generator) arrayAddressReg(arr *arrayLocal, r int) (address asm.Memory, indexReg, baseReg int, err error) {
-	return g.arrayAddressAt(arr, r, true)
+	return g.arrayAddressAt(arr, r, true, nil)
 }
 
 // arrayAddressAt forms the element address from the index in r, with the
 // constant guard unless the access was elided (arrayAddress).
-func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address asm.Memory, indexReg, baseReg int, err error) {
+func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool, tok *token.Token) (address asm.Memory, indexReg, baseReg int, err error) {
 	size := int64(arr.elem.bits / 8)
 	base, releaseBase := arr.reg, -1
 	if !arr.inReg || arr.offset != 0 {
@@ -10527,7 +10578,7 @@ func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address 
 			return asm.Memory{}, 0, 0, err
 		}
 	} else {
-		g.elided++
+		g.noteElided(tok)
 	}
 	idx := wr(r)
 	return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, r, releaseBase, nil
@@ -11081,7 +11132,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			// A captured unsigned word is the same source index. Keep the
 			// machine checker's veto at this line, just as for a direct load.
 			elide := !idxType.signed && !idxType.wide() && g.arrayIndexProven(&s.Target.Token)
-			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide)
+			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide, &s.Target.Token)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
 		}
@@ -11130,7 +11181,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		// Capturing a field's value in a scratch register preserves its
 		// source bound. The machine checker must still admit the access.
 		if !idxType.signed && !idxType.wide() && g.spanIndexProven(&s.Target.Token) {
-			g.elided++
+			g.noteElided(&s.Target.Token)
 		} else {
 			g.guardSpanIndex(sp, r)
 		}
