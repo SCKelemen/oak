@@ -828,8 +828,14 @@ type TypeChecker struct {
 	// (AdoptSpecializationNames). An arm of a match in one may be the
 	// arm of another instance (ruled_out_arms.go).
 	instanceBodies int
-	extentFacts    []extentFact
-	provenIndices  map[tokenKey]bool
+	// excludedArm counts the bodies of arms of variants the instance
+	// being checked excludes, while they are read for the errors every
+	// instance reports (ruled_out_arms.go). The result equation of a
+	// constructor belongs to the instance that has the variant, so a
+	// constructor is not refused here for not inhabiting this instance.
+	excludedArm   int
+	extentFacts   []extentFact
+	provenIndices map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
 	// declaredFunctions are the bindings that declared functions make: the
@@ -5293,7 +5299,20 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			if analysis.Arms[armIndex].Impossible {
 				if tc.armOfAnotherInstance(scrutineeType, arm.Pattern) {
 					// The arm is written for the instance that has the
-					// variant, and is checked there.
+					// variant, where its type is checked. Every lane writes
+					// it in this instance too, so its body is read for the
+					// errors every instance reports: a name or constructor
+					// nothing declares must not pass vet. Its type is not
+					// held to this instance's.
+					ruledOut := armScope{arm: arm, env: armEnv, narrowed: scrutineeType, anotherInstance: true}
+					if expected == nil && !statementPosition {
+						waiting = append(waiting, ruledOut)
+					} else {
+						tc.excludedArm++
+						tc.checkArmBody(expr, ruledOut, armsBefore, statementPosition, expected)
+						tc.excludedArm--
+						armsAfter = unionDead(armsAfter, tc.deadSnapshot())
+					}
 					tc.env = oldEnv
 					continue
 				}
@@ -5332,7 +5351,13 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	for _, ruledOut := range waiting {
 		outer := tc.env
 		tc.env = ruledOut.env
+		if ruledOut.anotherInstance {
+			tc.excludedArm++
+		}
 		tc.checkArmBody(expr, ruledOut, armsBefore, false, valueTypeOfArms(returnType))
+		if ruledOut.anotherInstance {
+			tc.excludedArm--
+		}
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		tc.env = outer
 	}
@@ -5583,11 +5608,18 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		var reachable bool
 		bindings, resultSubstitution, reachable = tc.variantIndexBindings(adtDef, variant, args)
 		if !reachable {
-			d := tc.addTypeDiagnostic(expr, CodeGADTResultMismatch, "constructor result does not inhabit the expected indexed ADT")
-			d.AddNote(fmt.Sprintf("%s.%s is declared to produce %s, but this context expects %s",
-				adtTypeName, variant.Name, variantResultString(adtDef, variant), expected))
-			d.AddHelp("choose a constructor whose declared result indices match the expected type")
-			return nil
+			if tc.excludedArm == 0 {
+				d := tc.addTypeDiagnostic(expr, CodeGADTResultMismatch, "constructor result does not inhabit the expected indexed ADT")
+				d.AddNote(fmt.Sprintf("%s.%s is declared to produce %s, but this context expects %s",
+					adtTypeName, variant.Name, variantResultString(adtDef, variant), expected))
+				d.AddHelp("choose a constructor whose declared result indices match the expected type")
+				return nil
+			}
+			// The arm is the arm of the instance that has the variant:
+			// whether the constructor inhabits this instance is decided
+			// there. Here it is read for its names and payload, and it is
+			// recorded against this instance, whose lane writes the arm.
+			bindings, resultSubstitution = map[string]Type{}, nil
 		}
 		refinedExpected = resultSubstitution.Apply(expected)
 	} else if expr.TypeName == nil && len(adtDef.TypeParams) == 0 {
@@ -5650,7 +5682,11 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 	// constructor of the declaration, which it never emits, or found an
 	// instance by the variant's name.
 	if instance, isInstance := result.(*GenericType); isInstance && instance.Name == adtTypeName && len(instance.TypeArgs) != 0 && !typeListsEqual(instance.TypeArgs, recorded) {
-		tc.recordVariantResolution(expr, adtTypeName, instance.TypeArgs)
+		// In the arm of another instance the position's instance is the
+		// one the lane writes; the declared result belongs to the other.
+		if tc.excludedArm == 0 || len(recorded) == 0 {
+			tc.recordVariantResolution(expr, adtTypeName, instance.TypeArgs)
+		}
 	}
 	return result
 }

@@ -23,6 +23,12 @@ type armScope struct {
 	arm      *ast.MatchArm
 	env      *TypeEnvironment
 	narrowed Type
+	// anotherInstance marks the arm of a variant the instance of a generic
+	// function excludes. Its body belongs to the instance that has the
+	// variant, so it is read here for the errors every instance reports —
+	// names, calls and constructors — but its type is not held to this
+	// instance's result (docs/spec/35-pattern-analysis.md section 7.1).
+	anotherInstance bool
 }
 
 // checkArmBody checks the body of one arm in the arm's scope, which the
@@ -76,6 +82,12 @@ func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope,
 	tc.restoreBinderFacts(shadowed)
 	if armType == nil {
 		// Unreachable or error - use never type
+		return &NeverType{}
+	}
+	if checked.anotherInstance {
+		// The body is typed by the result of the instance that has the
+		// variant, not by this instance's. It was read above so that a name
+		// or constructor nothing declares is an error here too.
 		return &NeverType{}
 	}
 	if expected != nil && !tc.isAssignable(armType, expected) {

@@ -217,13 +217,13 @@ func TestAnArmTheWarningMisnamesRunsAsChecked(t *testing.T) {
 	}
 }
 
-// TestAnArmOfAnotherInstanceIsLeftToIt holds the one arm the checker
-// still leaves unread: in an instance of a generic function, the arm for
-// a variant that the instance's indices exclude. The template writes it
-// for the instance that has the variant, where its body is typed by the
-// variant's result; at this instance's types the body of `.Flag(b) => b`
-// would be a Bool for a u32. The evaluator below is accepted and gives
-// its value, as it did.
+// TestAnArmOfAnotherInstanceIsLeftToIt holds an arm for a variant the
+// instance's indices exclude. The template writes it for the instance
+// that has the variant, where its body is typed by the variant's result;
+// in the instance that excludes it the body is read for the errors every
+// instance reports, but is not held to that instance's result: at this
+// instance's types the body of `.Flag(b) => b` would be a Bool for a
+// u32. The evaluator below is accepted and gives its value.
 func TestAnArmOfAnotherInstanceIsLeftToIt(t *testing.T) {
 	const source = `Expr[T]: type =
   | Int: u32   => Expr[u32]
@@ -245,6 +245,48 @@ main: (): i32 {
 	}
 	if _, code, abnormal := buildAndRunFrom(t, "evaluator", comp); abnormal || code != 42 {
 		t.Fatalf("the evaluator exits %d (abnormally: %t), want 42", code, abnormal)
+	}
+}
+
+// TestAnArmOfAnotherInstanceIsChecked holds that an arm for a variant
+// the instance's indices exclude is read in that instance too, for the
+// errors every instance reports: a name nothing declares, a constructor
+// no sum type declares, and a payload of the wrong type. The arm's type
+// belongs to the instance that has the variant, so a body that is a
+// value of that instance's type is not refused here.
+func TestAnArmOfAnotherInstanceIsChecked(t *testing.T) {
+	const declarations = `Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+`
+	for _, row := range []struct{ name, body, refused string }{
+		{name: "an undeclared call", body: ".Flag(b) => nothing_declares_this(b)", refused: "OAK-T1001"},
+		{name: "an undeclared constructor", body: ".Flag(b) => .Bogus(b)", refused: "cannot infer ADT type"},
+		{name: "a payload of the wrong type", body: ".Flag(b) => .Int(b)", refused: "OAK-T1101"},
+		{name: "a body of the instance that has the variant", body: ".Flag(b) => b"},
+		{name: "a body of this instance", body: ".Flag(b) => u32(7)"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			source := declarations + "eval[T]: (e: Expr[T]): T = e ? .Int(k) => k | " + row.body + " | .Id(x) => x\n" +
+				"main: (): i32 {\n  e: Expr[u32] = .Int(40)\n  i32(u8_trunc_u32(eval[u32](e)))\n}\n"
+			comp := New().WithSource("excluded.oak", source)
+			said := refusedWith(t, comp)
+			if row.refused == "" {
+				if said != nil {
+					t.Fatalf("refused: %s\n%s", strings.Join(said, "; "), source)
+				}
+				return
+			}
+			if said == nil {
+				t.Fatalf("accepted; the body is refused with %s where the checker reads the arm\n%s", row.refused, source)
+			}
+			for _, line := range said {
+				if !strings.Contains(line, row.refused) {
+					t.Errorf("refused with %q, want %s", line, row.refused)
+				}
+			}
+		})
 	}
 }
 
