@@ -166,6 +166,16 @@ func (cg *CodeGenerator) dispatchModeGate(mode string) string {
 func (cg *CodeGenerator) dispatchModeTypedefs(mode string) string {
 	gate := cg.dispatchModeGate(mode)
 	sfx := modeSuffix(mode)
+	// The zero of the mode's scalable vectors stands beside each of their
+	// typedefs, in a unit that declares one without a value: the carrier's
+	// own where the types are the feature's, the baseline's where they
+	// alias it (scalableZeroDefinitions).
+	zeros := func(carrier string) string {
+		if !cg.scalableZero {
+			return ""
+		}
+		return scalableZeroDefinitions(carrier, sfx)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "/* the %s lowering beside the baseline, for the realizations dispatched to it */\n#if %s\n", mode, gate)
 	switch mode {
@@ -173,20 +183,28 @@ func (cg *CodeGenerator) dispatchModeTypedefs(mode string) string {
 		b.WriteString("#if defined(__has_include)\n#if __has_include(<arm_sve.h>)\n#include <arm_sve.h>\n#define OAK_DISPATCH_MODE_SVE 1\n#endif\n#endif\n")
 		b.WriteString("#ifdef OAK_DISPATCH_MODE_SVE\n")
 		fmt.Fprintf(&b, "typedef svuint8_t oak_scalable_u8%s;\ntypedef svuint32_t oak_scalable_u32%s;\n", sfx, sfx)
+		b.WriteString(zeros("sve"))
 		fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U8%s(remaining) ((uint64_t)(remaining) < svcntb() ? (uint32_t)(remaining) : (uint32_t)svcntb())\n", sfx)
 		fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U32%s(remaining) ((uint64_t)(remaining) < svcntw() ? (uint32_t)(remaining) : (uint32_t)svcntw())\n", sfx)
 		b.WriteString("#ifndef OAK_SVE_PG_U8\n#define OAK_SVE_PG_U8(a) svwhilelt_b8((uint32_t)0, (uint32_t)(a))\n#define OAK_SVE_PG_U32(a) svwhilelt_b32((uint32_t)0, (uint32_t)(a))\n#endif\n")
 		b.WriteString("#else\n/* no <arm_sve.h>: the sve slots are inert */\n#undef OAK_DISPATCH_SVE\n#define OAK_DISPATCH_SVE 0\n#undef OAK_DISPATCH_SVE2\n#define OAK_DISPATCH_SVE2 0\n")
-		fmt.Fprintf(&b, "typedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n", sfx, sfx, sfx, sfx)
+		fmt.Fprintf(&b, "typedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n", sfx, sfx)
+		b.WriteString(zeros(""))
+		fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n", sfx, sfx)
 	case "rvv":
 		b.WriteString("#if defined(__has_include)\n#if __has_include(<riscv_vector.h>)\n#include <riscv_vector.h>\n#define OAK_DISPATCH_MODE_RVV 1\n#endif\n#endif\n")
 		b.WriteString("#ifdef OAK_DISPATCH_MODE_RVV\n")
 		fmt.Fprintf(&b, "typedef vuint8m1_t oak_scalable_u8%s;\ntypedef vuint32m1_t oak_scalable_u32%s;\n", sfx, sfx)
+		b.WriteString(zeros("rvv"))
 		fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U8%s(remaining) ((u32)__riscv_vsetvl_e8m1((size_t)(remaining)))\n#define OAK_SCALABLE_CAP_U32%s(remaining) ((u32)__riscv_vsetvl_e32m1((size_t)(remaining)))\n", sfx, sfx)
 		b.WriteString("#else\n/* no <riscv_vector.h>: the rvv slots are inert */\n#undef OAK_DISPATCH_RVV\n#define OAK_DISPATCH_RVV 0\n")
-		fmt.Fprintf(&b, "typedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n", sfx, sfx, sfx, sfx)
+		fmt.Fprintf(&b, "typedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n", sfx, sfx)
+		b.WriteString(zeros(""))
+		fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n", sfx, sfx)
 	}
-	fmt.Fprintf(&b, "#else\ntypedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n\n", sfx, sfx, sfx, sfx)
+	fmt.Fprintf(&b, "#else\ntypedef oak_scalable_u8 oak_scalable_u8%s;\ntypedef oak_scalable_u32 oak_scalable_u32%s;\n", sfx, sfx)
+	b.WriteString(zeros(""))
+	fmt.Fprintf(&b, "#define OAK_SCALABLE_CAP_U8%s OAK_SCALABLE_CAP_U8\n#define OAK_SCALABLE_CAP_U32%s OAK_SCALABLE_CAP_U32\n#endif\n\n", sfx, sfx)
 	return b.String()
 }
 
