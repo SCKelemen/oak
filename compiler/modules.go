@@ -2284,6 +2284,29 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			}
 			return builtinBracketed[id] || !l.refinements[owner.Path][id.Value]
 		}
+		// The predicate of a refinement reads the value the refinement
+		// holds by `value`, which the checker binds for the predicate: it
+		// names no declaration, and the walk below leaves it as it is
+		// written. Given the name of the package's own member `value`, or
+		// stepped aside for a member `value` of the root, the predicate
+		// read a name that nothing declares: a root with a declaration
+		// under `value` refused every refinement of every package it
+		// imported (undefined variable: value). A file is read for it
+		// only where the package or the root would rename the spelling.
+		var unscoped map[*ast.Identifier]bool
+		if _, renamed := pkg.Renames[typechecker.RefinementSubject]; renamed || (outside != nil && outside.names[typechecker.RefinementSubject]) {
+			unscoped = map[*ast.Identifier]bool{}
+			syntaxStructs(reflect.ValueOf(file.Root), func(node reflect.Value) {
+				if node.Type() != adtTypeType || !node.CanAddr() {
+					return
+				}
+				for _, name := range unscopedNames(node.Addr().Interface().(*ast.ADTType)) {
+					if name.form == refinementSubject {
+						unscoped[name.id] = true
+					}
+				}
+			})
+		}
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
@@ -2352,7 +2375,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier || meansTheBuiltin(id) {
+				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] || meansTheBuiltin(id) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {
