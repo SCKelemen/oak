@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 )
@@ -128,6 +129,128 @@ main: (): i32 {
 				t.Fatalf("warm oak run stdout = %q, want %q", out, tc.wantOut)
 			}
 		})
+	}
+}
+
+// TestFrontendCacheOneFileEditRechecksFlatLibrary records the PERF-5 gap.
+// The front-end cache is keyed by the whole input set (buildcache/frontend.go),
+// so editing one file of a package misses even though the flat standard
+// library is unchanged. The second build therefore parses the library's file
+// and tokens and type-checks the program, library included, again. A control
+// build without import(std) separates the library's contribution from the two
+// root files.
+//
+// This is the behavior to remove, not a property to preserve: when per-library
+// artifacts are reused, the library's share of an edited rebuild should be
+// zero and this test should require it.
+func TestFrontendCacheOneFileEditRechecksFlatLibrary(t *testing.T) {
+	requireCC(t)
+	t.Setenv("OAKCACHE", t.TempDir())
+
+	const (
+		manifest = "module example.com/perf5\n"
+		mainOak  = `package main
+
+import(std)
+
+main: (): i32 {
+  helper()
+}
+`
+		controlMainOak = `package main
+
+main: (): i32 {
+  helper()
+}
+`
+	)
+	helperOak := func(value string) string {
+		return "package main\n\nhelper: (): i32 = " + value + "\n"
+	}
+
+	type measuredBuild struct {
+		code     int
+		out      string
+		hits     int64
+		compiles int64
+		counts   stats.Counts
+	}
+	measure := func(dir, bin string) measuredBuild {
+		t.Helper()
+		before := stats.Snapshot()
+		hits0 := frontendCacheHits.Load()
+		compiles0 := frontendCompiles.Load()
+		code, out := oak(t, "build", "-o", bin, dir)
+		return measuredBuild{
+			code:     code,
+			out:      out,
+			hits:     frontendCacheHits.Load() - hits0,
+			compiles: frontendCompiles.Load() - compiles0,
+			counts:   stats.Snapshot().Since(before),
+		}
+	}
+	count := func(counts stats.Counts, name string) uint64 {
+		t.Helper()
+		value, _ := counts.Value(name)
+		return value
+	}
+
+	root := writeTree(t, map[string]string{
+		"oak.mod":    manifest,
+		"main.oak":   mainOak,
+		"helper.oak": helperOak("7"),
+	})
+	bin := filepath.Join(t.TempDir(), "app")
+
+	cold := measure(root, bin)
+	if cold.code != 0 || cold.hits != 0 || cold.compiles != 1 {
+		t.Fatalf("cold build: code=%d hits=%d compiles=%d\n%s", cold.code, cold.hits, cold.compiles, cold.out)
+	}
+
+	// One file of the root package changes; the standard library does not.
+	if err := os.WriteFile(filepath.Join(root, "helper.oak"), []byte(helperOak("8")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := measure(root, bin)
+	if second.code != 0 || second.hits != 0 || second.compiles != 1 || strings.Contains(second.out, "(cached)") {
+		t.Fatalf("edited build must miss the whole-build cache: code=%d hits=%d compiles=%d\n%s",
+			second.code, second.hits, second.compiles, second.out)
+	}
+	if err := exec.Command(bin).Run(); exitCode(t, err) != 8 {
+		t.Fatalf("edited program exited %v, want 8", err)
+	}
+
+	// The same two root files with no library import. The difference is what
+	// the flat library costs this build.
+	control := writeTree(t, map[string]string{
+		"oak.mod":    manifest,
+		"main.oak":   controlMainOak,
+		"helper.oak": helperOak("8"),
+	})
+	controlBuild := measure(control, filepath.Join(t.TempDir(), "control"))
+	if controlBuild.code != 0 || controlBuild.hits != 0 || controlBuild.compiles != 1 {
+		t.Fatalf("control build: code=%d hits=%d compiles=%d\n%s",
+			controlBuild.code, controlBuild.hits, controlBuild.compiles, controlBuild.out)
+	}
+
+	secondFiles := count(second.counts, "files")
+	secondTokens := count(second.counts, "tokens")
+	secondChecks := count(second.counts, "type-checks")
+	controlFiles := count(controlBuild.counts, "files")
+	controlTokens := count(controlBuild.counts, "tokens")
+	controlChecks := count(controlBuild.counts, "type-checks")
+	if secondFiles < controlFiles || secondTokens < controlTokens || secondChecks < controlChecks {
+		t.Fatalf("control exceeded the library build: second=(files=%d tokens=%d type-checks=%d) control=(files=%d tokens=%d type-checks=%d)",
+			secondFiles, secondTokens, secondChecks, controlFiles, controlTokens, controlChecks)
+	}
+	libraryFiles := secondFiles - controlFiles
+	libraryTokens := secondTokens - controlTokens
+	libraryChecks := secondChecks - controlChecks
+
+	t.Logf("one-file edit re-read the unchanged flat library: files=%d tokens=%d extra whole-program type-check passes=%d; totals files=%d tokens=%d type-checks=%d",
+		libraryFiles, libraryTokens, libraryChecks, secondFiles, secondTokens, secondChecks)
+	if libraryFiles == 0 || libraryTokens == 0 || libraryChecks == 0 {
+		t.Fatalf("PERF-5 gap is no longer measured: the edited build reused library work (files=%d tokens=%d type-check passes=%d); require reuse here", libraryFiles, libraryTokens, libraryChecks)
 	}
 }
 
