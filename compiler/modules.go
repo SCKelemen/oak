@@ -2789,6 +2789,9 @@ func stampSemanticContext(value reflect.Value, context string) {
 			return
 		}
 		for _, i := range tokenFields(value.Type()) {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)

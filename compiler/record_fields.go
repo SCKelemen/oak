@@ -23,8 +23,15 @@ import (
 // And a walk that puts another value in a place visited the map's place and
 // the order's place apart, and made a replacement for each. This file is
 // what the copier and those walks share: a copy's two views are given one
-// copy of a field's value, and a replacement is made once, in the map's
-// place, and stands in both.
+// copy of a field's value, and a replacement is made once and stands in
+// both.
+//
+// A walk is at a field's value once, too, where it was at it once for each
+// view and at a value nested n deep 2^n times. A walk that reads a map in
+// the order of its keys stays at the value in the map, in the order it was
+// first there before; one that reads a map in Go's own order goes through
+// the written order, which is the same from run to run
+// (ast/record_places.go).
 //
 // compiler/record_fields_test.go holds the copier, the walks, and the
 // programs the split was found by to the rule.
@@ -102,10 +109,12 @@ func cloneRecordFields(literal *ast.RecordLiteral, copies map[any]reflect.Value)
 
 // replacedInTheMap makes the ordered place of a field hold the node the
 // map holds, where the map has the field and holds another node than the
-// order: the walk that calls it has been through the map and put another
-// value there. It reports whether it did, and the walk then leaves the
-// ordered place alone: the value that stands there now has been walked,
-// and the one that stood there is no longer the field's.
+// order. The walk that calls it has been through the map: it put another
+// value there, or the literal came to it with two nodes for the field, as
+// a copy made outside this package may leave one. Either way the node the
+// map holds is the field's, since the checker reads it. It reports whether
+// it did. So a literal leaves each of these walks with one node for every
+// field its map has.
 func replacedInTheMap(literal *ast.RecordLiteral, field *ast.RecordField) bool {
 	mapped, held := literal.Fields[field.Name]
 	if !held || mapped == field.Value {
@@ -113,6 +122,31 @@ func replacedInTheMap(literal *ast.RecordLiteral, field *ast.RecordField) bool {
 	}
 	field.Value = mapped
 	return true
+}
+
+// heldInTheMap is replacedInTheMap for a walk that has been through the
+// map in the order of its keys: it reports whether the map has the field.
+// The walk has then been at the field's value, and does not go to it again
+// through the written order.
+func heldInTheMap(literal *ast.RecordLiteral, field *ast.RecordField) bool {
+	replacedInTheMap(literal, field)
+	_, held := literal.Fields[field.Name]
+	return held
+}
+
+// orderHoldsTheMap is for a walk that reads a map in Go's own order, which
+// is another from run to run: the walk through the written order is the
+// one that is the same each time, so that is where such a walk is at a
+// field's value. Each ordered place first takes the node the map holds for
+// its field; the result is whether the map then holds nothing the order
+// does not (ast.MapRepeatsOrder). Where it does, the walk leaves the map
+// out, goes through the order and gives the map what it put there
+// (orderedInTheMap); where not, it goes through both as it did.
+func orderHoldsTheMap(literal *ast.RecordLiteral, v reflect.Value) bool {
+	for j := range literal.FieldOrder {
+		replacedInTheMap(literal, &literal.FieldOrder[j])
+	}
+	return ast.MapRepeatsOrder(v, recordFieldsIndex)
 }
 
 // orderedInTheMap makes the map hold the node the order holds, for each
@@ -127,13 +161,13 @@ func orderedInTheMap(literal *ast.RecordLiteral) {
 }
 
 // transformRecordLiteral is transformSyntax over the fields of a record
-// literal: the map first, as the fields of any node are walked, and then
-// the fields in their written order. Where the walk of the map put another
-// value in a field's place, the ordered place takes that value and is not
-// handed to visit: the callback ran a second time on the node that had
-// been replaced, and the second replacement was what the ordered view
-// held. A field that is not replaced is walked through both views, as it
-// was.
+// literal: the map first, as the fields of any node are walked, in the
+// order of its keys, and then the fields in their written order without
+// the values the map holds. The walk has been at such a value, or has put
+// another in its place: the ordered place takes the node the map holds and
+// is not handed to visit. A callback is therefore handed a field's value
+// once, in the order it was first handed it before, and a value nested n
+// deep once and not 2^n times.
 func transformRecordLiteral(literal *ast.RecordLiteral, v reflect.Value, visit func(ast.Expression) (ast.Expression, error)) error {
 	for _, i := range syntaxFields(recordLiteralType) {
 		if i != recordOrderIndex {
@@ -145,26 +179,22 @@ func transformRecordLiteral(literal *ast.RecordLiteral, v reflect.Value, visit f
 		for j := range literal.FieldOrder {
 			field := &literal.FieldOrder[j]
 			entry := reflect.ValueOf(field).Elem()
-			replaced := replacedInTheMap(literal, field)
+			held := heldInTheMap(literal, field)
 			for _, k := range syntaxFields(recordFieldType) {
-				if replaced && k == recordValueIndex {
+				if held && k == recordValueIndex {
 					continue
 				}
 				if err := transformSyntax(entry.Field(k), visit); err != nil {
 					return err
 				}
 			}
-			// A value that only the second walk replaced gives way to the
-			// node the map holds, which is the one that was walked first.
-			replacedInTheMap(literal, field)
 		}
 	}
 	return nil
 }
 
 // walkRecordLiteral is syntaxVisitor.walk over the fields of a record
-// literal, in the same way: a place the walk of the map changed is taken
-// over by the ordered view and not offered to expr again.
+// literal, in the same way.
 func (sv *syntaxVisitor) walkRecordLiteral(literal *ast.RecordLiteral, v reflect.Value, label bool) {
 	for _, vf := range visitorFields(recordLiteralType) {
 		if vf.index != recordOrderIndex {
@@ -174,40 +204,49 @@ func (sv *syntaxVisitor) walkRecordLiteral(literal *ast.RecordLiteral, v reflect
 		for j := range literal.FieldOrder {
 			field := &literal.FieldOrder[j]
 			entry := reflect.ValueOf(field).Elem()
-			replaced := replacedInTheMap(literal, field)
+			held := heldInTheMap(literal, field)
 			for _, ef := range visitorFields(recordFieldType) {
-				if replaced && ef.index == recordValueIndex {
+				if held && ef.index == recordValueIndex {
 					continue
 				}
 				sv.walk(entry.Field(ef.index), label || ef.alwaysLabel)
 			}
-			replacedInTheMap(literal, field)
 		}
 	}
 }
 
 // rewriteRecordLiteral is rewriteValue over the fields of a record
-// literal, in the same way.
+// literal. rewriteValue reads a map in Go's own order, so it is at a
+// field's value through the written order (orderHoldsTheMap), and the map
+// takes what it put there. A literal whose map holds something the order
+// does not is walked through the map and then through the order, a place
+// the walk of the map changed being taken over and not offered to f again.
 func rewriteRecordLiteral(literal *ast.RecordLiteral, v reflect.Value, f func(ast.Expression) ast.Expression) {
+	once := orderHoldsTheMap(literal, v)
 	for i := 0; i < v.NumField(); i++ {
 		if !v.Field(i).CanSet() {
 			continue
 		}
-		if i != recordOrderIndex {
+		switch {
+		case once && i == recordFieldsIndex:
+		case once && i == recordOrderIndex:
 			rewriteValue(v.Field(i), f)
-			continue
-		}
-		for j := range literal.FieldOrder {
-			field := &literal.FieldOrder[j]
-			entry := reflect.ValueOf(field).Elem()
-			replaced := replacedInTheMap(literal, field)
-			for k := 0; k < entry.NumField(); k++ {
-				if !entry.Field(k).CanSet() || (replaced && k == recordValueIndex) {
-					continue
+			orderedInTheMap(literal)
+		case i != recordOrderIndex:
+			rewriteValue(v.Field(i), f)
+		default:
+			for j := range literal.FieldOrder {
+				field := &literal.FieldOrder[j]
+				entry := reflect.ValueOf(field).Elem()
+				replaced := replacedInTheMap(literal, field)
+				for k := 0; k < entry.NumField(); k++ {
+					if !entry.Field(k).CanSet() || (replaced && k == recordValueIndex) {
+						continue
+					}
+					rewriteValue(entry.Field(k), f)
 				}
-				rewriteValue(entry.Field(k), f)
+				replacedInTheMap(literal, field)
 			}
-			replacedInTheMap(literal, field)
 		}
 	}
 }

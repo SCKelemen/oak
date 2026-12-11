@@ -235,6 +235,9 @@ func typeSlots(v reflect.Value, visit func(reflect.Value)) {
 			return
 		}
 		for _, i := range syntaxFields(t) {
+			if ast.MapRepeatsOrder(v, i) {
+				continue
+			}
 			typeSlots(v.Field(i), visit)
 		}
 	case reflect.Slice:
@@ -301,6 +304,9 @@ func syntaxStructs(v reflect.Value, visit func(reflect.Value)) {
 		}
 		visit(v)
 		for _, i := range syntaxFields(t) {
+			if ast.MapRepeatsOrder(v, i) {
+				continue
+			}
 			syntaxStructs(v.Field(i), visit)
 		}
 	case reflect.Slice:
@@ -506,6 +512,9 @@ func typeParameterNames(program *ast.Program) map[string]bool {
 				}
 			}
 			for _, i := range syntaxFields(t) {
+				if ast.MapRepeatsOrder(v, i) {
+					continue
+				}
 				walk(v.Field(i))
 			}
 		case reflect.Slice:

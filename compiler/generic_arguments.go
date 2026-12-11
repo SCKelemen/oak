@@ -1030,6 +1030,12 @@ func placeTokens(value reflect.Value, at token.Token) {
 			return
 		}
 		for _, i := range tokenFields(value.Type()) {
+			if places, ordered := ast.OrderedPlaces(value, i); ordered {
+				for place := range places {
+					placeTokens(place, at)
+				}
+				continue
+			}
 			placeTokens(value.Field(i), at)
 		}
 	case reflect.Slice:

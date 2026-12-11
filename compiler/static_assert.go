@@ -223,7 +223,7 @@ func (d *staticAsserts) walk(v reflect.Value) {
 			return
 		}
 		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
+			if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 				d.walk(v.Field(i))
 			}
 		}
