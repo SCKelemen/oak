@@ -47,7 +47,7 @@ func TestWordLevelLargeShiftHypothesis(t *testing.T) {
 
 func TestWordLevelCheckedLargeShiftStillTraps(t *testing.T) {
 	const source = `
-law: theorem (x: u64) { (((x << u64(18446744073709551615)) >> u64(18446744073709551615)) != u64(0)) || x == u64(0) }
+law: theorem (x: u64) { (((x << (x - x + u64(18446744073709551615))) >> (x - x + u64(18446744073709551615))) != u64(0)) || x == u64(0) }
 main: (): i32 = 0
 `
 	requireRefutedNotWordLevel(t, source, true, "law")
