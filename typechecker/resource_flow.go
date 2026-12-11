@@ -246,7 +246,7 @@ func (tc *TypeChecker) CheckResourceFlow(program *ast.Program, model ResourceMod
 			transferred:        make(map[string]bool),
 			pathTypes:          make(map[string]string),
 		}
-		for _, ident := range tailIdentifiers(fn.Body) {
+		for _, ident := range mustTransferIdentifiers(fn.Body) {
 			analysis.transferred[ident.Value] = true
 		}
 		analysis.pushScope()
@@ -865,6 +865,67 @@ func tailIdentifiers(expr ast.Expression) []*ast.Identifier {
 		for _, arm := range e.Arms {
 			if arm != nil {
 				out = append(out, tailIdentifiers(arm.Body)...)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// mustTransferIdentifiers returns identifiers guaranteed to be returned along
+// EVERY arm of a tail match expression (intersection across arms), preventing
+// conditional returns such as `cond ? .Some(h) | .None` from suppressing
+// unclosed-resource diagnostics on the non-returning arm.
+func mustTransferIdentifiers(expr ast.Expression) []*ast.Identifier {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		return []*ast.Identifier{e}
+	case *ast.VariantExpression:
+		return mustTransferIdentifiers(e.Payload)
+	case *ast.BlockExpression:
+		if e.Block == nil || len(e.Block.Statements) == 0 {
+			return nil
+		}
+		if last, ok := e.Block.Statements[len(e.Block.Statements)-1].(*ast.ExpressionStatement); ok {
+			return mustTransferIdentifiers(last.Expression)
+		}
+	case *ast.MatchExpression:
+		if len(e.Arms) == 0 {
+			return nil
+		}
+		var common map[string]*ast.Identifier
+		var order []string
+		for _, arm := range e.Arms {
+			if arm == nil {
+				return nil
+			}
+			armIdents := mustTransferIdentifiers(arm.Body)
+			armSet := make(map[string]*ast.Identifier, len(armIdents))
+			for _, id := range armIdents {
+				if id != nil {
+					armSet[id.Value] = id
+				}
+			}
+			if common == nil {
+				common = armSet
+				for _, id := range armIdents {
+					if id != nil {
+						order = append(order, id.Value)
+					}
+				}
+			} else {
+				for name := range common {
+					if _, ok := armSet[name]; !ok {
+						delete(common, name)
+					}
+				}
+			}
+		}
+		out := make([]*ast.Identifier, 0, len(common))
+		for _, name := range order {
+			if id, ok := common[name]; ok {
+				out = append(out, id)
+				delete(common, name)
 			}
 		}
 		return out
@@ -1509,8 +1570,9 @@ type typedResourceAnalysis struct {
 	// diverged is set by a `break`: the state after it does not fall
 	// through to the join of its branch but to the enclosing loop's exit,
 	// collected in loopExits (one slice per open loop).
-	diverged  bool
-	loopExits [][]*resourceflow.Flow
+	diverged       bool
+	loopExits      [][]*resourceflow.Flow
+	loopScopeDepth []int
 	// entryModes records, per resource parameter of the function under
 	// analysis, the authority its own contract grants on entry.
 	entryModes map[string]entryAuthority
@@ -2400,7 +2462,7 @@ func (a *typedResourceAnalysis) checkUnknownCallable(expr *ast.InvocationExpress
 		return true
 	}
 	for _, argument := range expr.Arguments {
-		if !a.isResourceValue(argument) {
+		if !a.isResourceValue(argument) && len(a.aggregatePaths(argument)) == 0 {
 			continue
 		}
 		d := a.tc.addResourceDiagnosticWithCode(argument, CodeResourceUnknownCallable,
@@ -2475,6 +2537,14 @@ func (a *typedResourceAnalysis) statement(stmt ast.Statement) {
 	case *ast.ExpressionStatement:
 		a.expression(s.Expression)
 	case *ast.BreakStatement:
+		// Check terminal obligations for any scopes opened inside the current
+		// loop before control leaves the loop via break.
+		if n := len(a.loopScopeDepth); n > 0 {
+			loopDepth := a.loopScopeDepth[n-1]
+			for idx := len(a.scopes) - 1; idx >= loopDepth; idx-- {
+				a.checkScopeExit(idx)
+			}
+		}
 		// Control leaves the loop here: this path's state joins the loop's
 		// exit, not the fall-through of the enclosing branch.
 		if n := len(a.loopExits); n > 0 {
@@ -2483,6 +2553,12 @@ func (a *typedResourceAnalysis) statement(stmt ast.Statement) {
 		a.diverged = true
 	case *ast.BlockStatement:
 		a.block(s)
+	case *ast.UnsafeBlock:
+		a.block(s.Body)
+	case *ast.FunctionStatement:
+		if s.Body != nil {
+			a.expression(s.Body)
+		}
 	case *ast.IfStatement:
 		a.ifStatement(s)
 	case *ast.WhileStatement:
@@ -2670,10 +2746,80 @@ func (a *typedResourceAnalysis) ifStatement(stmt *ast.IfStatement) {
 	}
 	alternative := a.flow.Clone()
 	alternativeDiverged := a.diverged
-	a.flow = joinReachable([]*resourceflow.Flow{consequence, alternative}, []bool{consequenceDiverged, alternativeDiverged}, incoming)
+	a.flow = a.joinReachableFlow([]*resourceflow.Flow{consequence, alternative}, []bool{consequenceDiverged, alternativeDiverged}, incoming)
 	a.diverged = outerDiverged || (consequenceDiverged && alternativeDiverged)
 	// Every dependency established on either path survives the join.
 	a.mergeDependents(consequenceDeps, consequenceScopes, consequenceDecls)
+}
+
+// joinReachableFlow joins reachable branch states and preserves conservative
+// consumed/obligation state for any name whose provenance diverged across
+// branches (so resourceflow.Join dropping the alias cannot silence a later
+// use-after-consume or unclosed-resource diagnostic).
+func (a *typedResourceAnalysis) joinReachableFlow(branches []*resourceflow.Flow, diverged []bool, incoming *resourceflow.Flow) *resourceflow.Flow {
+	reachable := make([]*resourceflow.Flow, 0, len(branches))
+	for i, branch := range branches {
+		if !diverged[i] {
+			reachable = append(reachable, branch)
+		}
+	}
+	if len(reachable) == 0 {
+		return incoming.Clone()
+	}
+	return a.joinFlowsPreservingDropped(reachable)
+}
+
+func (a *typedResourceAnalysis) joinFlowsPreservingDropped(reachable []*resourceflow.Flow) *resourceflow.Flow {
+	out := resourceflow.Join(reachable...)
+	if len(reachable) <= 1 {
+		return out
+	}
+	candidates := make(map[string]bool)
+	for _, flow := range reachable {
+		for _, name := range flow.Names() {
+			if !out.Registered(name) {
+				candidates[name] = true
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return out
+	}
+	names := make([]string, 0, len(candidates))
+	for name := range candidates {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		// Only names still in lexical scope outside the joined branches matter.
+		if a.scopeOf(rootOf(name)) < 0 {
+			continue
+		}
+		var joined resourceflow.Authority
+		hasAuth := false
+		var consumptions []resourceflow.Consumption
+		for _, flow := range reachable {
+			auth, ok := flow.AuthorityOf(name)
+			if !ok {
+				continue
+			}
+			if !hasAuth {
+				joined = auth
+				hasAuth = true
+			} else {
+				joined = resourceflow.JoinAuthority(joined, auth)
+			}
+			consumptions = append(consumptions, flow.Consumptions(name)...)
+		}
+		if !hasAuth {
+			continue
+		}
+		a.unknownResources[name] = true
+		if joined != resourceflow.AuthorityLive || a.owned[name] != "" {
+			out.RegisterAuthority(name, joined, consumptions)
+		}
+	}
+	return out
 }
 
 // joinReachable joins the branch states that fall through; a branch that
@@ -2734,6 +2880,7 @@ func (a *typedResourceAnalysis) whileStatement(stmt *ast.WhileStatement) {
 	invariant := a.flow.Clone()
 	outerDiverged := a.diverged
 	a.loopExits = append(a.loopExits, nil)
+	a.loopScopeDepth = append(a.loopScopeDepth, len(a.scopes))
 	var exits []*resourceflow.Flow
 
 	for {
@@ -2749,7 +2896,7 @@ func (a *typedResourceAnalysis) whileStatement(stmt *ast.WhileStatement) {
 		fallsThrough := !a.diverged
 		next := invariant
 		if fallsThrough {
-			next = resourceflow.Join(invariant, a.flow)
+			next = a.joinFlowsPreservingDropped([]*resourceflow.Flow{invariant, a.flow})
 		}
 		// A dependency from any reachable iteration remains an obligation.
 		a.mergeDependents(deps, scopes, decls)
@@ -2768,7 +2915,8 @@ func (a *typedResourceAnalysis) whileStatement(stmt *ast.WhileStatement) {
 	}
 	exits = append(exits, a.loopExits[len(a.loopExits)-1]...)
 	a.loopExits = a.loopExits[:len(a.loopExits)-1]
-	a.flow = resourceflow.Join(exits...)
+	a.loopScopeDepth = a.loopScopeDepth[:len(a.loopScopeDepth)-1]
+	a.flow = a.joinFlowsPreservingDropped(exits)
 	a.diverged = outerDiverged
 }
 
@@ -3029,7 +3177,7 @@ func (a *typedResourceAnalysis) match(expr *ast.MatchExpression) {
 		a.diverged = outerDiverged
 		return
 	}
-	a.flow = joinReachable(branches, divergences, incoming)
+	a.flow = a.joinReachableFlow(branches, divergences, incoming)
 	allDiverged := true
 	for _, d := range divergences {
 		allDiverged = allDiverged && d

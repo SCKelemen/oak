@@ -1241,6 +1241,11 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 			} else {
 				bc.createViewBorrowWithRegion(base, targetVar, nil, call)
 			}
+		} else if kind == BorrowSpan {
+			tmp := "<inline span>"
+			bc.createSpanBorrowWithRegion(base, tmp, nil, call)
+			bc.dropBorrow(tmp)
+			bc.recomputeOwnerStatesFromActiveBorrows()
 		}
 		return true
 	}
@@ -1435,6 +1440,24 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		ordinaryCall = false
 	}
 	var namedSpans []string
+	ffiMutOperands := make(map[string]bool)
+	ffiReadOperands := make(map[string]bool)
+	noteFFIOperand := func(node ast.Node, name string, mutable bool) {
+		if mutable {
+			if ffiMutOperands[name] || ffiReadOperands[name] {
+				bc.reportBorrow(node, CodeReborrowOverlap, fmt.Sprintf("writable operand %q is passed to more than one parameter of the same foreign call", name))
+			}
+			ffiMutOperands[name] = true
+			if info, tracked := bc.activeBorrows[name]; tracked && info.kind == BorrowSpan {
+				namedSpans = append(namedSpans, name)
+			}
+		} else {
+			if ffiMutOperands[name] {
+				bc.reportBorrow(node, CodeReborrowOverlap, fmt.Sprintf("operand %q is passed both as writable and readable to the same foreign call", name))
+			}
+			ffiReadOperands[name] = true
+		}
+	}
 	for i, arg := range call.Arguments {
 		if inner, ok := arg.(*ast.InvocationExpression); ok && isStringViewConversion(inner) {
 			name := argumentLoan(call, i)
@@ -1449,6 +1472,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		// has no type and the typechecker admits it in no other position.
 		if operand, mutable, isSpan := boundarySpanOperand(arg, env); isSpan {
 			bc.checkIdentifierUse(operand, operand.Value, env, mutable)
+			noteFFIOperand(operand, operand.Value, mutable)
 			continue
 		}
 		// A C string from Oak bytes (docs/spec/92-ffi.md section 2.5.3) is a
@@ -1457,6 +1481,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		if operand, isLiteral, isCString := cStringOperand(arg, env); isCString {
 			if !isLiteral {
 				bc.checkIdentifierUse(operand, operand.Value, env, false)
+				noteFFIOperand(operand, operand.Value, false)
 			}
 			continue
 		}
@@ -1465,11 +1490,14 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		// foreign call; an out-parameter (section 2.5.7) writes its local.
 		if bytes, slots, isArgv := argvOperands(arg, env); isArgv {
 			bc.checkIdentifierUse(bytes, bytes.Value, env, false)
+			noteFFIOperand(bytes, bytes.Value, false)
 			bc.checkIdentifierUse(slots, slots.Value, env, true)
+			noteFFIOperand(slots, slots.Value, true)
 			continue
 		}
 		if operand, isOut := outOperand(arg, env); isOut {
 			bc.checkIdentifierUse(operand, operand.Value, env, true)
+			noteFFIOperand(operand, operand.Value, true)
 			continue
 		}
 		// A borrow-carrying record may be passed to a parameter that
@@ -1803,6 +1831,14 @@ func (bc *BorrowChecker) checkSpanCall(call *ast.InvocationExpression, env *type
 	if targetVar != "" {
 		region := borrowOperandRegion(call.Arguments[0], env)
 		bc.createSpanBorrowWithRegion(ownerName, targetVar, region, call)
+	} else {
+		// An anonymous inline span (e.g. `span(&owner)[i] = v`) must still
+		// obey write exclusivity against any active borrows on ownerName.
+		tmp := "<inline span>"
+		region := borrowOperandRegion(call.Arguments[0], env)
+		bc.createSpanBorrowWithRegion(ownerName, tmp, region, call)
+		bc.dropBorrow(tmp)
+		bc.recomputeOwnerStatesFromActiveBorrows()
 	}
 }
 

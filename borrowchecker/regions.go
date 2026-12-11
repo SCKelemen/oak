@@ -866,7 +866,7 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 	case *ast.RecordLiteral:
 		for _, field := range e.FieldOrder {
 			fieldType := env.CheckedExpressionType(field.Value)
-			if fieldType == nil || !env.ContainsBorrowStorage(fieldType) {
+			if fieldType != nil && !env.ContainsBorrowStorage(fieldType) {
 				continue
 			}
 			sub, ok := bc.provenanceOwners(field.Value, env)

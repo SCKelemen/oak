@@ -205,3 +205,36 @@ func TestFunctionAlignmentAssignabilityKeepsVarianceAndExactShape(t *testing.T) 
 		t.Fatal("alignment compatibility must not erase variadic function identity")
 	}
 }
+
+func TestLatticeAtomIdentityHandlesTypedNilPointers(t *testing.T) {
+	var nilPrim *PrimitiveType
+	var nilBool *BoolType
+	var nilRec *RecordType
+	var nilADT *ADTType
+	var nilVar *TypeVar
+
+	if !latticeAtomIdentical(nil, nil) {
+		t.Fatal("nil and nil must be identical")
+	}
+	if !latticeAtomIdentical(nilPrim, (*PrimitiveType)(nil)) {
+		t.Fatal("same-type typed nil pointers must be identical")
+	}
+	if !latticeAtomIdentical(nilBool, (*BoolType)(nil)) {
+		t.Fatal("same-type typed nil *BoolType pointers must be identical")
+	}
+	if !latticeAtomIdentical(nilVar, (*TypeVar)(nil)) {
+		t.Fatal("same-type typed nil *TypeVar pointers must be identical")
+	}
+	if latticeAtomIdentical(nilPrim, &PrimitiveType{Name: "u8"}) {
+		t.Fatal("typed nil and non-nil *PrimitiveType must not be identical")
+	}
+	if latticeAtomIdentical(nilBool, &BoolType{}) {
+		t.Fatal("typed nil and non-nil *BoolType must not be identical")
+	}
+	if latticeAtomIdentical(nilRec, nilADT) {
+		t.Fatal("typed nil pointers of different concrete types must not be identical")
+	}
+	if latticeAtomIdentical(nilPrim, nil) || latticeAtomIdentical(nil, nilPrim) {
+		t.Fatal("typed nil pointer and untyped nil must not be identical")
+	}
+}
