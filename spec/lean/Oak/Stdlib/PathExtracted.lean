@@ -701,14 +701,19 @@ def path_match_chunk.loop1 (pattern : Array UInt8) (end_ : UInt32) (name : Array
       let unit : UInt8 := (pattern.getD p.toNat (0 : UInt8))
       let (p, s, failed, bad) ← (if (unit == (91 : UInt8)) then (do
           let r : UInt32 := (0 : UInt32)
-          let (s, r) ← (if (!failed) then (do
+          let (s, failed, r) ← (if (!failed) then (do
               let r1 ← path_scalar_at name s fuel
               let scalar : PathScalar := r1
               let r := scalar.value
               let s := scalar.next
-              pure (s, r))
+              let failed ← (if (r == (47 : UInt32)) then (do
+                  let failed := true
+                  pure failed)
+                else (do
+                  pure failed))
+              pure (s, failed, r))
             else (do
-              pure (s, r)))
+              pure (s, failed, r)))
           let p := (p + (1 : UInt32))
           let negated : Bool := false
           let (p, negated) ← (if ((decide (p < end_)) && ((pattern.getD p.toNat (0 : UInt8)) == (94 : UInt8))) then (do
