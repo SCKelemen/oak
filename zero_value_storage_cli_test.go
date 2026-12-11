@@ -13,11 +13,13 @@ import (
 // session runs, holds the zero value of its type
 // (docs/spec/125-verification.md section 4.4). The corpus holds each case
 // of it to `oak vet`, the build and `oak prove` at its defaults
-// (regressions/cases/post-review/d99-*.oak). This holds both deciders to
-// the same headers, and a session to the same values. Found after the
-// review: where the interpreter had no zero value for a type it bound the
-// storage to the unit value and went on, and `oak prove` refuted, in both
-// modes, theorems the built program satisfies.
+// (regressions/cases/post-review/d99-*.oak, and d113-*.oak for the type of
+// a sealed import). This holds both deciders to the same headers, and a
+// session to the same values. Found after the review: where the
+// interpreter had no zero value for a type it bound the storage to the
+// unit value and went on, and `oak prove` refuted, in both modes, theorems
+// the built program satisfies; and for the type of a sealed import it left
+// them open.
 
 var (
 	zeroStorageFrontend = regexp.MustCompile(`(?m)^// frontend: (accept|reject)(?: (OAK-[A-Z][0-9]+))?$`)
@@ -25,12 +27,19 @@ var (
 )
 
 func TestStorageWithoutAValueCasesOnBothProvers(t *testing.T) {
-	cases, err := filepath.Glob(filepath.Join("regressions", "cases", "post-review", "d99-*.oak"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) < 11 {
-		t.Fatalf("%d cases of D99 in the corpus: some were lost", len(cases))
+	var cases []string
+	for _, of := range []struct {
+		label string
+		least int
+	}{{"d99", 11}, {"d113", 1}} {
+		found, err := filepath.Glob(filepath.Join("regressions", "cases", "post-review", of.label+"-*.oak"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(found) < of.least {
+			t.Fatalf("%d cases of %s in the corpus: some were lost", len(found), strings.ToUpper(of.label))
+		}
+		cases = append(cases, found...)
 	}
 	theorems := 0
 	for _, path := range cases {
@@ -68,7 +77,7 @@ func TestStorageWithoutAValueCasesOnBothProvers(t *testing.T) {
 			})
 		}
 	}
-	if theorems < 40 {
+	if theorems < 46 {
 		t.Errorf("the cases state %d theorems: some were lost", theorems)
 	}
 }
