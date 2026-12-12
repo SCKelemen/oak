@@ -7,6 +7,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/nativegen"
+	"github.com/SCKelemen/oak/target"
 )
 
 const elidedBoundsProgram = `
@@ -23,9 +24,17 @@ sum: (v: []u64): u64 {
 main: (): i32 = 0
 `
 
+// elidedBoundsCompilation targets a native assembler lane explicitly: the
+// obligations are a property of native lowering, and a host without a lane
+// (amd64) would lower nothing and make the tests vacuous.
+func elidedBoundsCompilation() Compilation {
+	return New().WithSource("elided_bounds.oak", elidedBoundsProgram).
+		WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchArm64})
+}
+
 func elidedBoundsModel(t *testing.T) *SemanticModel {
 	t.Helper()
-	model, err := New().WithSource("elided_bounds.oak", elidedBoundsProgram).WithNativeBodies().Check().Get()
+	model, err := elidedBoundsCompilation().WithNativeBodies().Check().Get()
 	if err != nil {
 		t.Fatalf("lowering failed: %v", err)
 	}
@@ -118,7 +127,7 @@ func TestElidedBoundsManifestStable(t *testing.T) {
 }
 
 func TestVerifiedElidedBoundsBuild(t *testing.T) {
-	comp := New().WithSource("elided_bounds.oak", elidedBoundsProgram).WithVerifiedProfile()
+	comp := elidedBoundsCompilation().WithVerifiedProfile()
 	model, err := comp.Check().Get()
 	if err != nil {
 		t.Fatalf("lowering failed: %v", err)
