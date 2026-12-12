@@ -350,7 +350,10 @@ func TestCommandEndedWhereItMakesScratchLeavesNothing(t *testing.T) {
 				// again doubled.
 				for _, limit := range proveLimits {
 					command, watched, held := place.heldAt(t, point, limit)
-					if status := command.status(); status != proveTimeoutStatus {
+					// heldAt returns as soon as the command is held, while
+					// its own timer ends it at start+limit: allow the limit
+					// and then the grace status gives a signal.
+					if status := command.statusWithin(limit + 30*time.Second); status != proveTimeoutStatus {
 						t.Fatalf("with --timeout %s the command did not run into the limit (want exit status %d): %s", limit, proveTimeoutStatus, command.outcome())
 					}
 					place.nothingOfScratch(t, command, watched)

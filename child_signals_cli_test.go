@@ -351,11 +351,18 @@ func (p *oakProcess) signal(sig syscall.Signal) time.Time {
 // when a signal killed it.
 func (p *oakProcess) status() int {
 	p.t.Helper()
+	return p.statusWithin(30 * time.Second)
+}
+
+// statusWithin is status for a command ended by its own timer rather than
+// by a signal: limit covers the end it was given and the grace after it.
+func (p *oakProcess) statusWithin(limit time.Duration) int {
+	p.t.Helper()
 	select {
 	case <-p.exited:
 		return p.cmd.ProcessState.ExitCode()
-	case <-time.After(30 * time.Second):
-		p.t.Fatal("the command is still running 30 s after it was told to end")
+	case <-time.After(limit):
+		p.t.Fatalf("the command is still running %s after it was told to end", limit)
 		return 0
 	}
 }
