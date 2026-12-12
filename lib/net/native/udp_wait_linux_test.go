@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -95,6 +96,38 @@ func TestUDPConnectedReadHandoff(t *testing.T) {
 				t.Fatal("expected the queued reply")
 			}
 		})
+	}
+}
+
+func TestUDPConnectedReadExpiredHandoff(t *testing.T) {
+	server, addr := loopbackUDPSocket(t)
+	client := dialLoopbackUDP(t, addr)
+	to := client.LocalAddr().(*net.UDPAddr).AddrPort()
+	if _, err := server.WriteToUDPAddrPort([]byte{'x'}, to); err != nil {
+		t.Fatal(err)
+	}
+	wait := &client.readWait
+	// Queue the datagram before simulating an expired handoff so a fallback
+	// that ignores the deadline would consume it.
+	if err := wait.raw.Control(func(fd uintptr) {
+		fds := [1]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		if n, err := unix.Poll(fds[:], 1000); err != nil || n != 1 {
+			t.Fatalf("queue did not become readable: %d %v", n, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wait.attempt = func(uintptr) bool {
+		wait.n, wait.err = -1, unix.EAGAIN
+		return true
+	}
+	dst := [1]byte{'!'}
+	if _, err := client.readPayload(dst[:], time.Now().Add(-time.Second)); err != os.ErrDeadlineExceeded || dst[0] != '!' {
+		t.Fatalf("expired handoff: %q %v", dst, err)
+	}
+	wait.attempt = wait.readOrPoll
+	if n, err := client.receive(dst[:], nil, 1000); err != nil || n != 1 || dst[0] != 'x' {
+		t.Fatalf("queued datagram after expired handoff: %d %q %v", n, err, dst)
 	}
 }
 
