@@ -1,0 +1,62 @@
+// A scalable vector declared without a value has every lane zero, in an
+// ordinary function and in the realization a function is dispatched to.
+// Found after the review: the C backend wrote `= {0}` for it whatever its
+// C type. In a realization for `sve` the type is SVE's sizeless vector on
+// every AArch64 target whose C compiler has <arm_sve.h>, on a processor
+// without SVE as on one with it, because the realization is compiled for
+// the feature and run only where the processor has it; no braces
+// initialize a sizeless vector, and every build of the program stopped in
+// the C compiler ("initializing 'oak_scalable_u8__sve' (aka '__SVUint8_t')
+// with an expression of incompatible type 'int'"), where the same
+// realization with the vector written out built. The declaration names
+// the zero of its mode now (docs/spec/90-backend.md section 6).
+//
+// The program gives 42 from the baseline on a processor without the
+// feature and from the realization on one with it. A slot of another
+// architecture is not compiled.
+//
+// Both provers decide both theorems: the interpreter has the zero of a
+// scalable vector (request D99), and a dispatched function means its body.
+// finding: library-language-requests-2026-11 D101
+// roadmap: A13
+// probe: fixes/probes/batch10/c-backend-zeroes-a-global-of-any-type/dispatch/realization-with-a-scalable-local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided plain_is_zero
+// prove: decided dispatched_is_zero
+plain: (): u32 {
+  a := simd.active_u8(u32(4))
+  b := simd.active_u32(u32(4))
+  bytes: simd.ScalableU8
+  words: simd.ScalableU32
+  u32(0) + (simd.any_active_u8(bytes, a) ? u32(1) | u32(0)) + simd.reduce_add_active_u32(words, b)
+}
+
+dispatched: (): u32 dispatch { sve: dispatched_sve, rvv: dispatched_rvv } = {
+  u32(0)
+}
+
+dispatched_sve: (): u32 = {
+  a := simd.active_u8(u32(4))
+  b := simd.active_u32(u32(4))
+  bytes: simd.ScalableU8
+  words: simd.ScalableU32
+  u32(0) + (simd.any_active_u8(bytes, a) ? u32(1) | u32(0)) + simd.reduce_add_active_u32(words, b)
+}
+
+dispatched_rvv: (): u32 = {
+  a := simd.active_u8(u32(4))
+  b := simd.active_u32(u32(4))
+  bytes: simd.ScalableU8
+  words: simd.ScalableU32
+  u32(0) + (simd.any_active_u8(bytes, a) ? u32(1) | u32(0)) + simd.reduce_add_active_u32(words, b)
+}
+
+probe: (): u32 = plain() + dispatched()
+
+plain_is_zero: theorem () { plain() == u32(0) }
+
+dispatched_is_zero: theorem () { dispatched() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(probe())) + 42

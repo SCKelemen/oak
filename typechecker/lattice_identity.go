@@ -10,68 +10,196 @@ import "reflect"
 // relation.  Using it as Lean's DecidableEq premise can therefore destroy
 // transitivity of IsSubtype.
 //
-// Every Type implementation in this package is handled below.  A future
-// implementation fails closed to object identity until its semantic identity
-// is added explicitly; two separately allocated unknown values can never be
-// collapsed into one lattice atom by accident.
+// Every Type implementation in this package is handled below without
+// reflection.  A future implementation fails closed to object identity via
+// reflect until its semantic identity is added explicitly; two separately
+// allocated unknown values can never be collapsed into one lattice atom by
+// accident.
 func latticeAtomIdentical(left, right Type) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}
-	leftValue := reflect.ValueOf(left)
-	rightValue := reflect.ValueOf(right)
-	if leftValue.Type() != rightValue.Type() {
-		return false
-	}
-	if leftValue.Kind() == reflect.Ptr && (leftValue.IsNil() || rightValue.IsNil()) {
-		return leftValue.IsNil() && rightValue.IsNil()
-	}
 
 	switch left := left.(type) {
 	case *PrimitiveType:
-		right := right.(*PrimitiveType)
+		right, ok := right.(*PrimitiveType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return normalizePrimitiveName(left.Name) == normalizePrimitiveName(right.Name) &&
 			left.Refinement == right.Refinement
 	case *StringType:
-		return left.encoding() == right.(*StringType).encoding()
-	case *BoolType, *UnitType, *NeverType, *AnyType:
-		return true
+		right, ok := right.(*StringType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.encoding() == right.encoding()
+	case *BoolType:
+		right, ok := right.(*BoolType)
+		return ok && (left == right || (left != nil && right != nil))
+	case *UnitType:
+		right, ok := right.(*UnitType)
+		return ok && (left == right || (left != nil && right != nil))
+	case *NeverType:
+		right, ok := right.(*NeverType)
+		return ok && (left == right || (left != nil && right != nil))
+	case *AnyType:
+		right, ok := right.(*AnyType)
+		return ok && (left == right || (left != nil && right != nil))
 	case *ADTType:
-		return left.Name == right.(*ADTType).Name
+		right, ok := right.(*ADTType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.Name == right.Name
 	case *NarrowedADTVariantType:
-		right := right.(*NarrowedADTVariantType)
+		right, ok := right.(*NarrowedADTVariantType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.ADTName == right.ADTName && left.VariantName == right.VariantName &&
 			latticeTypeListsIdentical(left.TypeArgs, right.TypeArgs, false)
 	case *RecordType:
-		return latticeRecordsIdentical(left, right.(*RecordType))
+		right, ok := right.(*RecordType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return latticeRecordsIdentical(left, right)
 	case *InterfaceType:
 		// Interfaces are nominal. Methods are declaration metadata once the
 		// interface name has resolved.
-		return left.Name == right.(*InterfaceType).Name
+		right, ok := right.(*InterfaceType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.Name == right.Name
 	case *UnionType:
-		return latticeTypeListsIdentical(left.Types, right.(*UnionType).Types, true)
+		right, ok := right.(*UnionType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return latticeTypeListsIdentical(left.Types, right.Types, true)
 	case *IntersectionType:
-		return latticeTypeListsIdentical(left.Types, right.(*IntersectionType).Types, true)
+		right, ok := right.(*IntersectionType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return latticeTypeListsIdentical(left.Types, right.Types, true)
 	case *FieldAccessorType:
-		return left.Field == right.(*FieldAccessorType).Field
+		right, ok := right.(*FieldAccessorType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.Field == right.Field
 	case *FunctionType:
-		right := right.(*FunctionType)
+		right, ok := right.(*FunctionType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.Variadic == right.Variadic &&
 			latticeTypeListsIdentical(left.Parameters, right.Parameters, false) &&
 			latticeAtomIdentical(left.ReturnType, right.ReturnType)
 	case *ArrayType:
-		right := right.(*ArrayType)
+		right, ok := right.(*ArrayType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.Length == right.Length && left.IsSlice == right.IsSlice &&
 			left.IsSpan == right.IsSpan && left.Align == right.Align &&
 			latticeAtomIdentical(left.ElementType, right.ElementType)
 	case *GenericType:
-		right := right.(*GenericType)
+		right, ok := right.(*GenericType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.Name == right.Name &&
 			latticeTypeListsIdentical(left.TypeArgs, right.TypeArgs, false)
 	case *TypeVar:
-		return left == right.(*TypeVar)
+		right, ok := right.(*TypeVar)
+		return ok && left == right
 	case *constraintSetType:
-		right := right.(*constraintSetType)
+		right, ok := right.(*constraintSetType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		if len(left.Requirements) != len(right.Requirements) {
 			return false
 		}
@@ -82,24 +210,100 @@ func latticeAtomIdentical(left, right Type) bool {
 		}
 		return true
 	case *CType:
-		return left.Name == right.(*CType).Name
+		right, ok := right.(*CType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.Name == right.Name
 	case *SimdType:
-		return left.Name == right.(*SimdType).Name
+		right, ok := right.(*SimdType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return left.Name == right.Name
 	case *MmioRegisterType:
-		right := right.(*MmioRegisterType)
+		right, ok := right.(*MmioRegisterType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.Width == right.Width && left.Access == right.Access
 	case *BufferType:
-		right := right.(*BufferType)
+		right, ok := right.(*BufferType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.custody() == right.custody() &&
 			latticeAtomIdentical(left.Element, right.Element)
 	case *AtomicType:
-		return latticeAtomIdentical(left.Element, right.(*AtomicType).Element)
+		right, ok := right.(*AtomicType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
+		return latticeAtomIdentical(left.Element, right.Element)
 	case *CFnType:
-		right := right.(*CFnType)
+		right, ok := right.(*CFnType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return latticeTypeListsIdentical(left.Parameters, right.Parameters, false) &&
 			latticeAtomIdentical(left.ReturnType, right.ReturnType)
 	case *ConstIntType:
+		right, ok := right.(*ConstIntType)
+		if !ok {
+			return false
+		}
+		if left == right {
+			return true
+		}
+		if left == nil || right == nil {
+			return false
+		}
 		return left.Equals(right)
+	}
+
+	leftValue := reflect.ValueOf(left)
+	rightValue := reflect.ValueOf(right)
+	if leftValue.Type() != rightValue.Type() {
+		return false
+	}
+	if leftValue.Kind() == reflect.Ptr && (leftValue.IsNil() || rightValue.IsNil()) {
+		return leftValue.IsNil() && rightValue.IsNil()
 	}
 	return leftValue.Kind() == reflect.Ptr && leftValue.Pointer() == rightValue.Pointer()
 }

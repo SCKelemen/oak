@@ -73,8 +73,11 @@ func TestRV64VerifyFloat(t *testing.T) {
 	if v := rv64Verify(t, "to_f32: (n: u32) -> f32", "f32(n)", "  bind a0 = n\n  fcvt.s.w fa0, a0\n  ret"); v.Kind != VerdictMismatch {
 		t.Fatalf("f32(n) against fcvt.s.w must be a mismatch, got %s: %s", v.Kind, v.Message)
 	}
-	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0, rtz\n  ret"); v.Kind != VerdictProven {
-		t.Fatalf("u64(x) against fcvt.lu.d rtz must be proven, got %s: %s", v.Kind, v.Message)
+	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0, rtz\n  ret"); v.Kind != VerdictMismatch {
+		t.Fatalf("unguarded fcvt.lu.d returns UINT_MAX on NaN and must disagree with u64(x), got %s: %s", v.Kind, v.Message)
+	}
+	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  clobber t0\n  fcvt.lu.d a0, fa0, rtz\n  feq.d t0, fa0, fa0\n  mul a0, a0, t0\n  ret"); v.Kind != VerdictProven {
+		t.Fatalf("NaN-guarded fcvt.lu.d rtz must be proven against u64(x), got %s: %s", v.Kind, v.Message)
 	}
 	if v := rv64Verify(t, "trunc_u: (x: f64) -> u64", "u64(x)", "  bind fa0 = x\n  fcvt.lu.d a0, fa0\n  ret"); v.Kind != VerdictTrusted {
 		t.Fatalf("a float-to-integer conversion without rtz must stay trusted, got %s: %s", v.Kind, v.Message)
@@ -98,5 +101,15 @@ func TestRV64VerifyFloat(t *testing.T) {
 	// A float through the frame: stored and reloaded.
 	if v := rv64Verify(t, "same: (x: f64) -> f64", "x", "  bind fa0 = x\n  frame 16\n  addi sp, sp, -16\n  fsd fa0, 8(sp)\n  fld fa0, 8(sp)\n  addi sp, sp, 16\n  ret"); v.Kind != VerdictProven {
 		t.Fatalf("a float round-tripped through the frame must be proven, got %s: %s", v.Kind, v.Message)
+	}
+	// Frame accesses at a width other than the slot's: a store splits the
+	// slots it overlaps and a load assembles the bytes it covers, so an
+	// f32 slot reads back at f64 width and an f64 slot at f32 width.
+	if v := rv64Verify(t, "same32: (x: f32) -> f32", "x", "  bind fa0 = x\n  clobber ft0\n  frame 16\n  addi sp, sp, -16\n  fsw fa0, 8(sp)\n  fld ft0, 8(sp)\n  fsd ft0, 0(sp)\n  flw fa0, 0(sp)\n  addi sp, sp, 16\n  ret"); v.Kind != VerdictProven {
+		t.Fatalf("an f32 slot read at f64 width and back must be proven, got %s: %s", v.Kind, v.Message)
+	}
+	// Two f32 slots tile an f64 load, and the high half reads back at f32.
+	if v := rv64Verify(t, "high: (x, y: f32) -> f32", "y", "  bind fa0 = x\n  bind fa1 = y\n  clobber ft0\n  frame 16\n  addi sp, sp, -16\n  fsw fa0, 8(sp)\n  fsw fa1, 12(sp)\n  fld ft0, 8(sp)\n  fsd ft0, 0(sp)\n  flw fa0, 4(sp)\n  addi sp, sp, 16\n  ret"); v.Kind != VerdictProven {
+		t.Fatalf("the high f32 of a tiled f64 frame load must be proven, got %s: %s", v.Kind, v.Message)
 	}
 }

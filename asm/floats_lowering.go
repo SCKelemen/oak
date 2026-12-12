@@ -552,10 +552,11 @@ func floatToInteger(x *term, bits int, signed, clamp bool) *term {
 	if signed {
 		op = "fcvtzs"
 	}
+	ordered, _ := floatCompare("==", x, x, x.width)
 	if bits >= 32 {
-		return floatTerm(op, bits, x)
+		return iteTerm(ordered, floatTerm(op, bits, x), constTerm(0, bits))
 	}
-	wide := floatTerm(op, 32, x)
+	wide := iteTerm(ordered, floatTerm(op, 32, x), constTerm(0, 32))
 	if clamp {
 		if signed {
 			most := constTerm(mask(bits-1), 32)

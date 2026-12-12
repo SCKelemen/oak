@@ -278,7 +278,7 @@ pub mpsc_check: (cursor: [*]MpscCursor, seqs: [*]SeqCell, capacity: u32): () {
   assert(len(seqs) == capacity)
   assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
-  assert(capacity <= u32(2147483648))
+  assert(capacity <= u32(1073741824))
 }
 
 // mpsc_init readies every slot for its first round (seq = slot) and zeroes
@@ -377,7 +377,7 @@ pub mpmc_check: (cursor: [*]MpmcCursor, seqs: [*]SeqCell, capacity: u32): () {
   assert(len(seqs) == capacity)
   assert(capacity >= u32(2))
   assert((capacity & (capacity - u32(1))) == u32(0))
-  assert(capacity <= u32(2147483648))
+  assert(capacity <= u32(1073741824))
 }
 
 // mpmc_init readies every slot for its first round and zeroes both

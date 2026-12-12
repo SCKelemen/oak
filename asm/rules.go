@@ -77,7 +77,10 @@ var Rules = [ruleCount]Rule{
 // TestRulesFireOnTheVerifyingGoroutine holds them to that — so the calling
 // goroutine identifies the run. Go has no goroutine-local storage; the
 // identity is the number the runtime prints at the head of a stack trace.
-var ruleRuns sync.Map // goroutine number (uint64) -> *ruleRun
+var (
+	ruleRuns       sync.Map     // goroutine number (uint64) -> *ruleRun
+	activeRuleRuns atomic.Int32 // number of goroutines currently inside recordRules
+)
 
 // ruleRun is one verification's record, written only by its goroutine.
 type ruleRun struct {
@@ -114,12 +117,16 @@ func recordRules(verify func()) []string {
 	id := goroutineNumber()
 	run := &ruleRun{}
 	outer, nested := ruleRuns.Swap(id, run)
+	if !nested {
+		activeRuleRuns.Add(1)
+	}
 	defer func() {
 		if nested {
 			outer.(*ruleRun).bits |= run.bits
 			ruleRuns.Store(id, outer)
 		} else {
 			ruleRuns.Delete(id)
+			activeRuleRuns.Add(-1)
 		}
 	}()
 	verify()
@@ -135,6 +142,9 @@ func recordRules(verify func()) []string {
 // currentRuleRun is the calling goroutine's verification in progress, or
 // nil outside one.
 func currentRuleRun() *ruleRun {
+	if activeRuleRuns.Load() == 0 {
+		return nil
+	}
 	if run, running := ruleRuns.Load(goroutineNumber()); running {
 		return run.(*ruleRun)
 	}

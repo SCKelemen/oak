@@ -11,8 +11,8 @@ import (
 )
 
 // Reviewed source identities, not values regenerated from the test input.
-const expectedObjectIdentity = "fb1dd5d070f584a62b64cd303c7de2ec6ac451072dcfd715bfb027d05d51bd6b"
-const expectedImageIdentity = "b9a3cec56c240735e281bdb2c801a2f419b346377e1a4a9e28b63027235fd865"
+const expectedObjectIdentity = "4d53391a3c5c600f7bb898b8a015419a6477648304fea52c0268a35d40d8d73c"
+const expectedImageIdentity = "99259f6763d6b588fe7cd8c5cf4026021afa8d9cccb65577751e33d51dcfceb1"
 
 // Independently attest the returned source bytes and the runtime build order.
 // Every Oak import must already have been built from this same closed source

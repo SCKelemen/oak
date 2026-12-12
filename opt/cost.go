@@ -32,6 +32,9 @@ type Metrics struct {
 	LoopBranches     int
 	LoopLoads        int
 	LoopStores       int
+	LoopCalls        int
+	LoopMultiplies   int
+	LoopDivides      int
 	LoopGuards       int
 	LoopStalls       int
 
@@ -53,6 +56,9 @@ type LoopMetrics struct {
 	Branches     int
 	Loads        int
 	Stores       int
+	Calls        int
+	Multiplies   int
+	Divides      int
 	Guards       int
 	Stalls       int
 	Stride       int
@@ -87,6 +93,15 @@ func (m Metrics) String() string {
 	}
 	for _, loop := range m.LoopBodies {
 		shape := fmt.Sprintf("loop[%d instructions, %d branches, %d loads, %d stores, %d guards", loop.Instructions, loop.Branches, loop.Loads, loop.Stores, loop.Guards)
+		if loop.Calls > 0 {
+			shape += fmt.Sprintf(", %d calls", loop.Calls)
+		}
+		if loop.Multiplies > 0 {
+			shape += fmt.Sprintf(", %d multiplies", loop.Multiplies)
+		}
+		if loop.Divides > 0 {
+			shape += fmt.Sprintf(", %d divides", loop.Divides)
+		}
 		if loop.Stalls > 0 {
 			shape += fmt.Sprintf(", %d stalls", loop.Stalls)
 		}
@@ -129,6 +144,9 @@ func Delta(before, after Metrics) string {
 		{"loop instructions", before.LoopInstructions, after.LoopInstructions},
 		{"loop branches", before.LoopBranches, after.LoopBranches},
 		{"loop loads", before.LoopLoads, after.LoopLoads},
+		{"loop calls", before.LoopCalls, after.LoopCalls},
+		{"loop multiplies", before.LoopMultiplies, after.LoopMultiplies},
+		{"loop divides", before.LoopDivides, after.LoopDivides},
 		{"loop guards", before.LoopGuards, after.LoopGuards},
 		{"loop stalls", before.LoopStalls, after.LoopStalls},
 	}
@@ -228,19 +246,25 @@ func (t TargetCosts) Estimate(m Metrics) float64 {
 	if weight < 1 {
 		weight = 1
 	}
-	classed := m.Branches + m.Loads + m.Stores + m.Calls + m.Multiplies + m.Divides
-	total := t.weigh(m.Instructions-classed, m.Branches, m.Loads, m.Stores, m.Guards) +
-		float64(m.Multiplies)*t.Multiply +
-		float64(m.Divides)*t.Divide +
-		float64(m.Calls)*t.Call +
-		float64(m.Stalls)*t.Stall
+	total := t.weighBody(m.Instructions, m.Branches, m.Loads, m.Stores, m.Calls, m.Multiplies, m.Divides, m.Guards, m.Stalls)
 	if len(m.LoopBodies) == 0 {
-		loop := t.weigh(m.LoopInstructions-m.LoopBranches-m.LoopLoads-m.LoopStores, m.LoopBranches, m.LoopLoads, m.LoopStores, m.LoopGuards) + float64(m.LoopStalls)*t.Stall
+		loop := t.weighBody(m.LoopInstructions, m.LoopBranches, m.LoopLoads, m.LoopStores, m.LoopCalls, m.LoopMultiplies, m.LoopDivides, m.LoopGuards, m.LoopStalls)
 		return total - loop + loop*weight
 	}
 	// The straight-line share is what no loop holds; the loop share is
-	// each body at its own trip weight.
-	inLoops := t.weigh(m.LoopInstructions-m.LoopBranches-m.LoopLoads-m.LoopStores, m.LoopBranches, m.LoopLoads, m.LoopStores, m.LoopGuards) + float64(m.LoopStalls)*t.Stall
+	// each body at its own trip weight. If a caller populated per-loop
+	// Calls/Multiplies/Divides without filling the aggregate Loop* fields,
+	// derive the aggregate from LoopBodies so they are not double-counted
+	// as straight-line instructions.
+	loopCalls, loopMultiplies, loopDivides := m.LoopCalls, m.LoopMultiplies, m.LoopDivides
+	if loopCalls == 0 && loopMultiplies == 0 && loopDivides == 0 {
+		for _, loop := range m.LoopBodies {
+			loopCalls += loop.Calls
+			loopMultiplies += loop.Multiplies
+			loopDivides += loop.Divides
+		}
+	}
+	inLoops := t.weighBody(m.LoopInstructions, m.LoopBranches, m.LoopLoads, m.LoopStores, loopCalls, loopMultiplies, loopDivides, m.LoopGuards, m.LoopStalls)
 	cost := total - inLoops
 	// Each loop's own trips; a nested loop's body runs them for every
 	// trip of its outer loops, so its factor is the product along the
@@ -268,9 +292,19 @@ func (t TargetCosts) Estimate(m Metrics) float64 {
 		if loop.Outer > 0 && loop.Outer-1 < k {
 			factors[k] *= factors[loop.Outer-1]
 		}
-		cost += (t.weigh(loop.Instructions-loop.Branches-loop.Loads-loop.Stores, loop.Branches, loop.Loads, loop.Stores, loop.Guards) + float64(loop.Stalls)*t.Stall) * factors[k]
+		cost += t.weighBody(loop.Instructions, loop.Branches, loop.Loads, loop.Stores, loop.Calls, loop.Multiplies, loop.Divides, loop.Guards, loop.Stalls) * factors[k]
 	}
 	return cost
+}
+
+// weighBody prices every instruction class plus stalls for a body or loop.
+func (t TargetCosts) weighBody(instructions, branches, loads, stores, calls, multiplies, divides, guards, stalls int) float64 {
+	classed := branches + loads + stores + calls + multiplies + divides
+	return t.weigh(instructions-classed, branches, loads, stores, guards) +
+		float64(calls)*t.Call +
+		float64(multiplies)*t.Multiply +
+		float64(divides)*t.Divide +
+		float64(stalls)*t.Stall
 }
 
 // weigh prices the plain instruction classes; a guard is a branch already

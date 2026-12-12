@@ -1698,8 +1698,10 @@ type generator struct {
 	// (nativegen/rotate.go); bottomTested counts them.
 	bottomTest   bool
 	bottomTested int
-	// elided counts the guards left out under elide (reported).
-	elided int
+	// elided counts the guards left out under elide (reported); elidedBounds
+	// carries one proof obligation per elision for the verified profile.
+	elided       int
+	elidedBounds []asm.ElidedBoundsClaim
 	// fuseMultiplies lowers `a + b * c` and its kin as madd/msub/mneg
 	// (nativegen/multiply_add.go); fusedMultiplies counts the sites.
 	fuseMultiplies  bool
@@ -1779,6 +1781,10 @@ type Lane struct {
 	OptIRFingerprint string
 	OptIRChanges     int
 	UseOptIR         bool
+	// RequireBoundsElisionAccounting makes an OptIR-selected body that
+	// cannot account for its bounds-check elisions fall back to the
+	// ordinary instrumented native lowering, which records them.
+	RequireBoundsElisionAccounting bool
 	// OptIRMemory, its independently verified SSA evidence, observability,
 	// and region bindings form one exact memory-aware emission plan. A nil
 	// OptIRMemory selects the ordinary pure OptIR path.
@@ -2302,7 +2308,14 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
-				editFacts(out).optIRLowered = lane.OptIRChanges
+				// The OptIR selector has no elision instrumentation: its
+				// template's coverage does not describe the selected body.
+				out.BoundsElisionsAccounted = false
+				if lane.RequireBoundsElisionAccounting && !out.BoundsElisionsAccounted {
+					out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall, lane.Utf8Validator)
+				} else {
+					editFacts(out).optIRLowered = lane.OptIRChanges
+				}
 			}
 		} else {
 			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall, lane.Utf8Validator)
@@ -2409,7 +2422,14 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
-				editFacts(out).optIRLowered = lane.OptIRChanges
+				// The OptIR selector has no elision instrumentation: its
+				// template's coverage does not describe the selected body.
+				out.BoundsElisionsAccounted = false
+				if lane.RequireBoundsElisionAccounting && !out.BoundsElisionsAccounted {
+					out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength, lane.Utf8Validator)
+				} else {
+					editFacts(out).optIRLowered = lane.OptIRChanges
+				}
 			}
 		} else {
 			out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength, lane.Utf8Validator)
@@ -2655,6 +2675,56 @@ func PromotedSlots(fn *asm.Function) int { return factsOf(fn).promotedSlots }
 // ElidedGuards reports how many element guards a lowering left out under
 // Lane.ElideProven (for the compiler's diagnostics).
 func ElidedGuards(fn *asm.Function) int { return factsOf(fn).elidedGuards }
+
+// ElidedBounds returns one proof obligation per elided element bounds check
+// (docs/spec/94-assembler.md §9 "Check elision"), in lowering order.
+func ElidedBounds(fn *asm.Function) []asm.ElidedBoundsClaim {
+	claims := factsOf(fn).elidedBounds
+	out := make([]asm.ElidedBoundsClaim, len(claims))
+	copy(out, claims)
+	return out
+}
+
+// elidedBoundsSource is the token's source scope, in the same spelling the
+// typechecker records for a proof (typechecker/extents.go fmtScope).
+func elidedBoundsSource(tok token.Token) string {
+	if tok.SemanticContext != "" {
+		return fmt.Sprintf("%s:%d:%d", tok.SemanticContext, tok.Line, tok.Column)
+	}
+	return fmt.Sprintf("line %d:%d", tok.Line, tok.Column)
+}
+
+// noteElided records an elided element bounds check and its proof
+// obligation. The obligation is complete only when the typechecker holds an
+// independent IndexProof for the access token; a proof ID without a record
+// is never invented from other lowering facts.
+func (g *generator) noteElided(tok *token.Token) {
+	g.elided++
+	claim := asm.ElidedBoundsClaim{FactKind: "index-in-extent", Missing: true}
+	if g.fn != nil {
+		claim.Function = g.fn.Name.Value
+	}
+	if tok != nil {
+		claim.Token = tok.Literal
+		claim.Source = elidedBoundsSource(*tok)
+		if g.tc != nil {
+			if proof, ok := g.tc.IndexProof(*tok); ok && proof.ID != "" {
+				claim.Token = proof.Token
+				claim.FactKind = proof.Proposition
+				claim.ProofID = proof.ID
+				claim.Proposition = proof.Proposition
+				claim.Container = proof.Container
+				claim.Extent = proof.Extent
+				claim.Scope = proof.Scope
+				claim.Source = proof.Scope
+				claim.Provenance = proof.Provenance
+				claim.Witness = proof.Witness
+				claim.Missing = false
+			}
+		}
+	}
+	g.elidedBounds = append(g.elidedBounds, claim)
+}
 
 // Reduced reports how many constant multiplications, divisions, and
 // remainders a lowering strength-reduced under Lane.Strength.
@@ -3064,6 +3134,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if frame > arm64MaxFrame {
 		return nil, 0, 0, unsupported("a frame of %d bytes", frame)
 	}
+	if err := g.checkStackParamOffsets(fn, frame); err != nil {
+		return nil, 0, 0, err
+	}
 	out := &asm.Function{Name: NativeSymbol(fn), Signature: fn, Line: fn.Token.Line, Arch: asm.ArchArm64, Fallback: true, Records: records, ADTs: adts, System: g.system, Tables: tableSizes(g.tables)}
 	facts := editFacts(out)
 	recordFrameObjects(out, g.frameObjects, g.slotMem(0).Offset)
@@ -3076,21 +3149,30 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		prologue = append(prologue, g.ins("sub", sp(), sp(), imm(frame)))
 	}
 	if g.hasCalls {
-		prologue = append(prologue, g.ins("stp", xr(29), xr(30), mem(g.outgoing)))
+		if pairable(mem(g.outgoing)) {
+			prologue = append(prologue, g.ins("stp", xr(29), xr(30), mem(g.outgoing)))
+		} else {
+			prologue = append(prologue, g.ins("str", xr(29), mem(g.outgoing)), g.ins("str", xr(30), mem(g.outgoing+8)))
+		}
 	}
-	// Save the callee-saved registers the variables occupy, in pairs.
+	// Save the callee-saved registers the variables occupy, in pairs while
+	// the offset fits stp's signed 7-bit scaled field (-512..504).
 	for i := 0; i < g.usedCallee; i += 2 {
 		offset := g.saveBase() + int64(8*i)
-		if i+1 < g.usedCallee {
+		if i+1 < g.usedCallee && pairable(mem(offset)) {
 			prologue = append(prologue, g.ins("stp", xr(calleeLow+i), xr(calleeLow+i+1), mem(offset)))
+		} else if i+1 < g.usedCallee {
+			prologue = append(prologue, g.ins("str", xr(calleeLow+i), mem(offset)), g.ins("str", xr(calleeLow+i+1), mem(offset+8)))
 		} else {
 			prologue = append(prologue, g.ins("str", xr(calleeLow+i), mem(offset)))
 		}
 	}
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
-		if i+1 < g.usedCalleeV {
+		if i+1 < g.usedCalleeV && pairable(mem(offset)) {
 			prologue = append(prologue, g.ins("stp", dr(vecCalleeLow+i), dr(vecCalleeLow+i+1), mem(offset)))
+		} else if i+1 < g.usedCalleeV {
+			prologue = append(prologue, g.ins("str", dr(vecCalleeLow+i), mem(offset)), g.ins("str", dr(vecCalleeLow+i+1), mem(offset+8)))
 		} else {
 			prologue = append(prologue, g.ins("str", dr(vecCalleeLow+i), mem(offset)))
 		}
@@ -3354,9 +3436,11 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 			}
 		}
 	}
-	if g.elided > 0 {
-		facts.elidedGuards = g.elided
-	}
+	facts.elidedGuards = g.elided
+	facts.elidedBounds = g.elidedBounds
+	out.ElidedGuards = g.elided
+	out.ElidedBounds = g.elidedBounds
+	out.BoundsElisionsAccounted = true
 	if g.reduced > 0 {
 		facts.reducedOps = g.reduced
 	}
@@ -6613,26 +6697,92 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 	return g.items, nil
 }
 
+func (g *generator) checkStackParamOffsets(fn *ast.FunctionStatement, frame int64) error {
+	for _, p := range fn.Parameters {
+		place, onStack := g.stackParams[p.Name.Value]
+		if !onStack {
+			continue
+		}
+		at := frame + place.Offset
+		if rp, isRecord := g.recordParams[p.Name.Value]; isRecord {
+			maxAt := at
+			if !rp.inPlace && !rp.indirect && rp.regs > 1 {
+				maxAt += int64(8 * (rp.regs - 1))
+			}
+			if maxAt > 32760 {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, maxAt)
+			}
+			continue
+		}
+		if _, isSpan := g.spans[p.Name.Value]; isSpan {
+			if at > 32760 || at+8 > 16380 {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, at+8)
+			}
+			continue
+		}
+		if s, ok := scalarOf(p.Type); ok && (s.isVec || s.isFloat) {
+			maxOff := int64(65520)
+			if !s.isVec {
+				if s.wide() {
+					maxOff = 32760
+				} else {
+					maxOff = 16380
+				}
+			}
+			if at > maxOff {
+				return unsupported("stack parameter %s at frame offset %d exceeds ldr immediate", p.Name.Value, at)
+			}
+			continue
+		}
+		s, _ := scalarOf(p.Type)
+		maxOff := int64(16380)
+		switch {
+		case s.isBool || s.bits == 32:
+		case s.bits == 8:
+			maxOff = 4095
+		case s.bits == 16:
+			maxOff = 8190
+		default:
+			maxOff = 32760
+		}
+		if at > maxOff {
+			return unsupported("stack parameter %s at frame offset %d exceeds load immediate", p.Name.Value, at)
+		}
+	}
+	return nil
+}
+
 func (g *generator) releaseFrame() {
 	frame := g.frameSize()
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
-		if i+1 < g.usedCalleeV {
+		if i+1 < g.usedCalleeV && pairable(mem(offset)) {
 			g.emit("ldp", dr(vecCalleeLow+i), dr(vecCalleeLow+i+1), mem(offset))
+		} else if i+1 < g.usedCalleeV {
+			g.emit("ldr", dr(vecCalleeLow+i), mem(offset))
+			g.emit("ldr", dr(vecCalleeLow+i+1), mem(offset+8))
 		} else {
 			g.emit("ldr", dr(vecCalleeLow+i), mem(offset))
 		}
 	}
 	for i := 0; i < g.usedCallee; i += 2 {
 		offset := g.saveBase() + int64(8*i)
-		if i+1 < g.usedCallee {
+		if i+1 < g.usedCallee && pairable(mem(offset)) {
 			g.emit("ldp", xr(calleeLow+i), xr(calleeLow+i+1), mem(offset))
+		} else if i+1 < g.usedCallee {
+			g.emit("ldr", xr(calleeLow+i), mem(offset))
+			g.emit("ldr", xr(calleeLow+i+1), mem(offset+8))
 		} else {
 			g.emit("ldr", xr(calleeLow+i), mem(offset))
 		}
 	}
 	if g.hasCalls {
-		g.emit("ldp", xr(29), xr(30), mem(g.outgoing))
+		if pairable(mem(g.outgoing)) {
+			g.emit("ldp", xr(29), xr(30), mem(g.outgoing))
+		} else {
+			g.emit("ldr", xr(29), mem(g.outgoing))
+			g.emit("ldr", xr(30), mem(g.outgoing+8))
+		}
 	}
 	if frame > 0 {
 		g.emit("add", sp(), sp(), imm(frame))
@@ -10126,7 +10276,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			if err != nil {
 				return 0, err
 			}
-			g.elided++
+			g.noteElided(tok)
 			return r, nil
 		}
 		idxType, err := g.typeOf(index, nil)
@@ -10135,7 +10285,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 				if v, inReg := g.regs[ident.Value]; inReg && v >= 0 {
 					// The variable's register is the index; the load's
 					// destination is a fresh scratch (the caller allocates).
-					g.elided++
+					g.noteElided(tok)
 					return -v - 2, nil // encoded: a fixed register, not a scratch
 				}
 			}
@@ -10143,7 +10293,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			if err != nil {
 				return 0, err
 			}
-			g.elided++
+			g.noteElided(tok)
 			return r, nil
 		}
 	}
@@ -10368,7 +10518,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 			g.emit("add", xr(base), sp(), imm(g.slotMem(arr.offset).Offset))
 		}
 		if elide {
-			g.elided++
+			g.noteElided(tok)
 		} else {
 			if err := g.constantGuard(home, arr.length); err != nil {
 				return asm.Memory{}, 0, 0, err
@@ -10388,7 +10538,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 	// checker admits the access from the facts on the path (the mask's
 	// bound, Oak.Assembler.masked_index_bound) or the compiler keeps this
 	// line's guards.
-	return g.arrayAddressAt(arr, r, !elide)
+	return g.arrayAddressAt(arr, r, !elide, tok)
 }
 
 // indexHome is the register a 32-bit unsigned (or i32) index already lives
@@ -10420,12 +10570,12 @@ func (g *generator) indexHome(index ast.Expression) (int, bool) {
 // its expression calls — the call's clobber must precede the place's
 // facts, docs/spec/94-assembler.md §9).
 func (g *generator) arrayAddressReg(arr *arrayLocal, r int) (address asm.Memory, indexReg, baseReg int, err error) {
-	return g.arrayAddressAt(arr, r, true)
+	return g.arrayAddressAt(arr, r, true, nil)
 }
 
 // arrayAddressAt forms the element address from the index in r, with the
 // constant guard unless the access was elided (arrayAddress).
-func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address asm.Memory, indexReg, baseReg int, err error) {
+func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool, tok *token.Token) (address asm.Memory, indexReg, baseReg int, err error) {
 	size := int64(arr.elem.bits / 8)
 	base, releaseBase := arr.reg, -1
 	if !arr.inReg || arr.offset != 0 {
@@ -10449,7 +10599,7 @@ func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address 
 			return asm.Memory{}, 0, 0, err
 		}
 	} else {
-		g.elided++
+		g.noteElided(tok)
 	}
 	idx := wr(r)
 	return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, r, releaseBase, nil
@@ -11003,7 +11153,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			// A captured unsigned word is the same source index. Keep the
 			// machine checker's veto at this line, just as for a direct load.
 			elide := !idxType.signed && !idxType.wide() && g.arrayIndexProven(&s.Target.Token)
-			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide)
+			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide, &s.Target.Token)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
 		}
@@ -11052,7 +11202,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		// Capturing a field's value in a scratch register preserves its
 		// source bound. The machine checker must still admit the access.
 		if !idxType.signed && !idxType.wide() && g.spanIndexProven(&s.Target.Token) {
-			g.elided++
+			g.noteElided(&s.Target.Token)
 		} else {
 			g.guardSpanIndex(sp, r)
 		}

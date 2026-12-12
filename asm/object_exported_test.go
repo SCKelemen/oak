@@ -3,6 +3,7 @@ package asm
 import (
 	"bytes"
 	"debug/elf"
+	"debug/macho"
 	"testing"
 )
 
@@ -88,6 +89,80 @@ func TestObjectExportedSymbolsAreTheGlobalOnes(t *testing.T) {
 				}
 				if got := symbols[index-1].Name; got != want[offset] {
 					t.Errorf("the relocation at %d names %s, want %s", offset, got, want[offset])
+				}
+			}
+		})
+	}
+}
+
+func TestMachOObjectExportedSymbolsAreExternal(t *testing.T) {
+	bl := []byte{0x00, 0x00, 0x00, 0x94} // bl <target>, the target a relocation
+	ret := []byte{0xc0, 0x03, 0x5f, 0xd6}
+	functions := []EncodedFunction{
+		{Symbol: "oak_once", Bytes: append(append([]byte{}, bl...), bl...), Relocs: []Relocation{
+			{Offset: 0, Kind: "call26", Symbol: "oak_helper"},
+			{Offset: 4, Kind: "call26", Symbol: "memcpy"},
+		}},
+		{Symbol: "oak_helper", Bytes: append(append([]byte{}, bl...), ret...), Relocs: []Relocation{
+			{Offset: 0, Kind: "call26", Symbol: "oak_once"},
+		}},
+	}
+	data := []DataSymbol{{Name: "oak_data_table", Bytes: []byte{1, 2, 3, 4}}}
+	const (
+		nSectLocal  = 0x0e // N_SECT
+		nSectExtern = 0x0f // N_SECT | N_EXT
+		nUndfExtern = 0x01 // N_UNDF | N_EXT
+	)
+	for _, tc := range []struct {
+		name     string
+		exported map[string]bool
+		wantType map[string]uint8
+	}{
+		{"every symbol external without the option", nil, map[string]uint8{"_oak_once": nSectExtern, "_oak_helper": nSectExtern, "_oak_data_table": nSectExtern, "_memcpy": nUndfExtern}},
+		{"only the exports external with it", map[string]bool{"oak_once": true}, map[string]uint8{"_oak_once": nSectExtern, "_oak_helper": nSectLocal, "_oak_data_table": nSectLocal, "_memcpy": nUndfExtern}},
+		{"nothing exported", map[string]bool{}, map[string]uint8{"_oak_once": nSectLocal, "_oak_helper": nSectLocal, "_oak_data_table": nSectLocal, "_memcpy": nUndfExtern}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			object, err := WriteObjectWith(MachO, functions, ObjectOptions{Data: data, Exported: tc.exported})
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := macho.NewFile(bytes.NewReader(object))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file.Symtab == nil {
+				t.Fatal("missing Mach-O symtab")
+			}
+			seenExt := false
+			got := map[string]uint8{}
+			for _, s := range file.Symtab.Syms {
+				if s.Type&0x01 != 0 {
+					seenExt = true
+				} else if seenExt {
+					t.Errorf("local symbol %q follows an external symbol", s.Name)
+				}
+				got[s.Name] = s.Type
+			}
+			for name, want := range tc.wantType {
+				if got[name] != want {
+					t.Errorf("%s n_type = %#02x, want %#02x", name, got[name], want)
+				}
+			}
+			text := file.Section("__text")
+			if text == nil {
+				t.Fatal("missing __text section")
+			}
+			wantRelocs := map[uint32]string{0: "_oak_helper", 4: "_memcpy", 8: "_oak_once"}
+			if len(text.Relocs) != len(wantRelocs) {
+				t.Fatalf("got %d relocations, want %d", len(text.Relocs), len(wantRelocs))
+			}
+			for _, r := range text.Relocs {
+				if !r.Extern || int(r.Value) >= len(file.Symtab.Syms) {
+					t.Fatalf("invalid relocation %+v", r)
+				}
+				if sym := file.Symtab.Syms[r.Value].Name; sym != wantRelocs[r.Addr] {
+					t.Errorf("relocation at %d names %s, want %s", r.Addr, sym, wantRelocs[r.Addr])
 				}
 			}
 		})

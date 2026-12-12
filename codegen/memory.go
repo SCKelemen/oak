@@ -285,7 +285,7 @@ func (cg *CodeGenerator) emitAtomicGlobals(program *ast.Program) {
 			cg.write("OAK_ATOMIC_INITIALIZER_MUST_BE_ZERO_INIT;\n")
 			continue
 		}
-		cg.write(fmt.Sprintf("static %s %s = 0;\n", cType, cg.cVariable(decl.Name.Value)))
+		cg.write(fmt.Sprintf("static %s %s%s;\n", cType, cg.cVariable(decl.Name.Value), cg.zeroInitializer(decl.Type)))
 	}
 	if emitted {
 		cg.write("\n")

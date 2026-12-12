@@ -161,7 +161,7 @@ func compileRV64BitwiseImage(t *testing.T, operator string) rv64BitwiseImage {
 		t.Fatal("expected one uncompressed LP64D load segment")
 	}
 	p := executable.Progs[0].ProgHeader
-	if p.Type != elf.PT_LOAD || p.Flags != elf.PF_R|elf.PF_X || p.Align != 4096 || p.Filesz == 0 || p.Memsz != p.Filesz || p.Vaddr != executable.Entry {
+	if p.Type != elf.PT_LOAD || p.Flags != elf.PF_R|elf.PF_X || p.Align != 65536 || p.Off%p.Align != p.Vaddr%p.Align || p.Filesz == 0 || p.Memsz != p.Filesz || p.Vaddr != executable.Entry {
 		t.Fatalf("unexpected production PT_LOAD: %+v", p)
 	}
 	if p.Off > uint64(len(image)) || p.Filesz > uint64(len(image))-p.Off || p.Vaddr > ^uint64(0)-p.Memsz {
@@ -275,11 +275,11 @@ func TestRV64ImageBitwiseCompilerMatchesLean(t *testing.T) {
 		// writer at another valid ELF base. Admission rejects only the low-RAM
 		// execution profile, not a malformed ELF or wrong body offset.
 		highImage, err := asm.WriteExecutable([]asm.EncodedFunction{{Symbol: "oak_mix", Bytes: a.code, Align: 4, Arch: asm.ArchRV64}},
-			asm.ExecutableOptions{OS: asm.OSLinux, Arch: asm.ArchRV64, Entry: "oak_mix", RV64FloatABI: "double", Base: 0x02000000})
+			asm.ExecutableOptions{OS: asm.OSLinux, Arch: asm.ArchRV64, Entry: "oak_mix", RV64FloatABI: "double", Base: 0x02001000})
 		if err != nil {
 			t.Fatal(err)
 		}
-		changedImage("production image outside low RAM", highImage, 0x02000000+(a.address-a.segment.Vaddr))
+		changedImage("production image outside low RAM", highImage, 0x02001000+(a.address-a.segment.Vaddr))
 		for _, field := range []struct {
 			name   string
 			offset int
@@ -313,22 +313,22 @@ func TestRV64ImageBitwiseCompilerMatchesLean(t *testing.T) {
 		mutate("file size exceeds complete image", func(b []byte) { binary.LittleEndian.PutUint64(b[96:104], ^uint64(0)) })
 		mutate("zero-fill tail", func(b []byte) { binary.LittleEndian.PutUint64(b[104:112], a.segment.Memsz+4) })
 		mutate("wrapping u64 segment", func(b []byte) {
-			base := ^uint64(0) - 4095
+			base := ^uint64(0) - 61439
 			binary.LittleEndian.PutUint64(b[24:32], base)
 			binary.LittleEndian.PutUint64(b[80:88], base)
-			binary.LittleEndian.PutUint64(b[96:104], 4096)
-			binary.LittleEndian.PutUint64(b[104:112], 4096)
+			binary.LittleEndian.PutUint64(b[96:104], 61440)
+			binary.LittleEndian.PutUint64(b[104:112], 61440)
 		})
 		// Isolate the strict u64 extent guard in the underlying ELF checker.
-		// Padding retains every original byte and makes the entire 4096-byte
+		// Padding retains every original byte and makes the entire 61440-byte
 		// segment file-backed; all other header/layout conditions hold.
-		padded := append(append([]byte(nil), a.image...), make([]byte, 8192-len(a.image))...)
-		topPage := ^uint64(0) - 4095
+		padded := append(append([]byte(nil), a.image...), make([]byte, 65536-len(a.image))...)
+		topPage := ^uint64(0) - 61439
 		for _, offset := range []int{24, 80, 88} {
 			binary.LittleEndian.PutUint64(padded[offset:offset+8], topPage)
 		}
 		for _, offset := range []int{96, 104} {
-			binary.LittleEndian.PutUint64(padded[offset:offset+8], 4096)
+			binary.LittleEndian.PutUint64(padded[offset:offset+8], 61440)
 		}
 		wrapping := fmt.Sprintf("(%s ++ List.replicate %d 0)", name, len(padded)-len(a.image))
 		for i, b := range padded[:len(a.image)] {
@@ -339,7 +339,7 @@ func TestRV64ImageBitwiseCompilerMatchesLean(t *testing.T) {
 		claims = append(claims,
 			"def image_wrapping : Oak.MinimalELF.Bytes := "+wrapping,
 			"example : Oak.MinimalELF.Header .rv64 image_wrapping := by decide +kernel",
-			"example : let p := Oak.MinimalELF.segment image_wrapping; p.flags = 5 ∧ p.alignment = 4096 ∧ 120 ≤ p.fileOffset ∧ p.fileOffset % 4096 = p.vaddr % 4096 ∧ p.vaddr % 4096 = 0 ∧ 0 < p.fileSize ∧ p.memorySize = p.fileSize ∧ p.fileOffset + p.fileSize ≤ image_wrapping.length ∧ p.entry = p.vaddr ∧ p.vaddr + p.memorySize = 2^64 := by decide +kernel",
+			"example : let p := Oak.MinimalELF.segment image_wrapping; p.flags = 5 ∧ p.alignment = 65536 ∧ 120 ≤ p.fileOffset ∧ p.fileOffset % 65536 = p.vaddr % 65536 ∧ p.vaddr % 4096 = 0 ∧ 0 < p.fileSize ∧ p.memorySize = p.fileSize ∧ p.fileOffset + p.fileSize ≤ image_wrapping.length ∧ p.entry = p.vaddr ∧ p.vaddr + p.memorySize = 2^64 := by decide +kernel",
 			"example : Oak.MinimalELF.admitted .rv64 image_wrapping = false := by decide +kernel")
 		mutate("changed function instruction", func(b []byte) { b[a.fileBody+16] ^= 0x10 })
 		for _, size := range []uint64{119, a.fileBody + uint64(len(a.code)) - 1, a.segment.Off + a.segment.Filesz - 1} {

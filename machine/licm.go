@@ -74,10 +74,12 @@ func (f *Function) hoistOne(l *Loop, webs []*Web) bool {
 	// What the loop does to memory: a store through sp or a call means a
 	// frame load inside it may see a different value each trip.
 	frameChanges := false
+	loopHasCall := false
 	for _, b := range l.Blocks {
 		for _, ins := range b.Instrs {
 			if ins.Call {
 				frameChanges = true
+				loopHasCall = true
 			}
 			for _, op := range ins.Asm.Operands {
 				if m, ok := op.(asm.Memory); ok && m.Base.Class == asm.ClassSP && len(ins.Defs) == 0 {
@@ -101,7 +103,7 @@ func (f *Function) hoistOne(l *Loop, webs []*Web) bool {
 	}
 	for _, b := range l.Blocks {
 		for k, ins := range b.Instrs {
-			if !f.hoistable(ins, l, inLoop, siteWeb, byReg, frameChanges, newFrom) {
+			if !f.hoistable(ins, l, inLoop, siteWeb, byReg, frameChanges, loopHasCall, newFrom) {
 				continue
 			}
 			// Move it.
@@ -117,7 +119,7 @@ func (f *Function) hoistOne(l *Loop, webs []*Web) bool {
 
 // hoistable decides whether one instruction of the loop may move to the
 // preheader.
-func (f *Function) hoistable(ins *Instr, l *Loop, inLoop map[*Block]bool, siteWeb map[site]*Web, byReg map[Reg][]*Web, frameChanges bool, newFrom int) bool {
+func (f *Function) hoistable(ins *Instr, l *Loop, inLoop map[*Block]bool, siteWeb map[site]*Web, byReg map[Reg][]*Web, frameChanges, loopHasCall bool, newFrom int) bool {
 	a := ins.Asm
 	if ins.Call || ins.Ret || ins.Trap || ins.Branch || !f.t.pure(a) || f.t.readsFlags(a) {
 		return false
@@ -160,6 +162,22 @@ func (f *Function) hoistable(ins *Instr, l *Loop, inLoop map[*Block]bool, siteWe
 		if len(b.Instrs) > 0 {
 			if end := defPos(b.Instrs[len(b.Instrs)-1]); end > to {
 				to = end
+			}
+		}
+	}
+	// Under AAPCS64, bl/blr clobbers bits 64–127 of v8–v15 while preserving
+	// d8–d15, so v8–v15 stay out of callDefs. Never hoist a 128-bit v8–v15
+	// web across a call in the loop or its stretched range.
+	if w.Wide && f.t.callClobbersWide(w.Reg) {
+		if loopHasCall {
+			return false
+		}
+		for _, call := range f.Instrs {
+			if call.Call {
+				pos := defPos(call)
+				if newFrom <= pos && pos <= to {
+					return false
+				}
 			}
 		}
 	}

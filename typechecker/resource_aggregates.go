@@ -44,6 +44,10 @@ func (tc *TypeChecker) resourcePathsAndTypes(root string, typ Type, resourceType
 			}
 			return
 		}
+		if arr, isArr := t.(*ArrayType); isArr && arr != nil && arr.ElementType != nil {
+			visit(prefix+"[]", arr.ElementType, depth+1)
+			return
+		}
 		name, _, args, isADT := adtInstantiation(t)
 		if !isADT || tc.adtTypes == nil {
 			return

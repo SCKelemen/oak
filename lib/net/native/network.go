@@ -88,7 +88,24 @@ func newHTTPClient(protocol, version uint32, roots string) (*httpClient, error) 
 		protocols.SetHTTP1(protocol != 2)
 		protocols.SetHTTP2(protocol != 1)
 		protocols.SetUnencryptedHTTP2(protocol == 2)
-		tr := &http.Transport{Protocols: protocols, TLSClientConfig: conf, IdleConnTimeout: 90 * time.Second}
+		var tr *http.Transport
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = dt.Clone()
+		} else {
+			tr = &http.Transport{
+				Proxy: http.ProxyFromEnvironment,
+				DialContext: (&net.Dialer{
+					Timeout:   30 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				MaxIdleConns:          100,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+			}
+		}
+		tr.Protocols = protocols
+		tr.TLSClientConfig = conf
 		c.client.Transport = tr
 		c.close = tr.CloseIdleConnections
 	case 3:
@@ -155,8 +172,13 @@ func (c *httpClient) send(req *http.Request, follow bool) (*http.Response, error
 			if len(via) >= 11 {
 				return status.Error(codes.OutOfRange, "redirect limit exceeded")
 			}
-			if c.requireTLS && next.URL.Scheme != "https" {
+			if next.URL.Scheme != "http" && next.URL.Scheme != "https" {
 				return invalid
+			}
+			if next.URL.Scheme != "https" {
+				if c.requireTLS || (len(via) > 0 && (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https")) {
+					return invalid
+				}
 			}
 			return nil
 		}

@@ -492,7 +492,7 @@ func (bl *blaster) consistency() int {
 		}
 		for i := n - 1; i >= 0; i-- {
 			eq = bl.apply(opAnd, eq, bl.not(bl.apply(opXor, a[i], b[i])))
-			if bl.bdd.exceeded {
+			if bl.exceeded() {
 				return eq
 			}
 		}
@@ -544,7 +544,7 @@ func (bl *blaster) consistency() int {
 				}
 			}
 			implies(equalBits(a.idx, b.idx), equalBits(aVal, bl.varsBits(b.vars, len(b.vars))))
-			if bl.bdd.exceeded {
+			if bl.exceeded() {
 				return cons
 			}
 		}
@@ -568,7 +568,7 @@ func (bl *blaster) consistency() int {
 				continue
 			}
 			implies(equalBits(a.idx, constantBits(uint64(k), 32)), equalBits(aVal, elem))
-			if bl.bdd.exceeded {
+			if bl.exceeded() {
 				return cons
 			}
 		}
@@ -702,7 +702,7 @@ func (bl *blaster) conjoinConsistency(target int) int {
 		}
 		for i := n - 1; i >= 0; i-- {
 			eq = bl.apply(opAnd, eq, bl.not(bl.apply(opXor, a[i], b[i])))
-			if bl.bdd.exceeded {
+			if bl.exceeded() {
 				return eq
 			}
 		}
@@ -833,7 +833,11 @@ func (bl *blaster) blastUncached(t *term) []int {
 			// A parameter the decision was not told of would blast to a
 			// constant zero and could turn a difference into a proof; the
 			// diagram fails closed instead, as if over budget.
-			bl.bdd.exceeded = true
+			if bl.bdd != nil {
+				bl.bdd.exceeded = true
+			} else if bl.cnf != nil {
+				bl.cnf.exceeded = true
+			}
 			return nil
 		}
 		for i := 0; i < t.width; i++ {
@@ -1403,6 +1407,70 @@ func (bl *blaster) counterexampleOf(node int) map[string]uint64 {
 	return env
 }
 
+// termMentionsAny reports whether t references any parameter in names.
+func termMentionsAny(t *term, names map[string]bool) bool {
+	if t == nil || len(names) == 0 {
+		return false
+	}
+	seen := map[*term]bool{}
+	var walk func(*term) bool
+	walk = func(n *term) bool {
+		if n == nil || seen[n] {
+			return false
+		}
+		seen[n] = true
+		if n.kind == termParam && names[n.name] {
+			return true
+		}
+		if walk(n.left) || walk(n.right) || walk(n.cond) {
+			return true
+		}
+		for _, arg := range n.args {
+			if walk(arg) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(t)
+}
+
+// termHasUninterpretedUsing reports whether t contains any uninterpreted
+// operation (division/float, span select, or n-ary application) whose
+// operands depend on any parameter in names. Eliminating a bound quantifier
+// variable from a BDD while leaving an uninterpreted variable block outside
+// the quantifier would unsoundly constrain the operation to a single constant
+// across all values of the bound variable.
+func termHasUninterpretedUsing(t *term, names map[string]bool) bool {
+	if t == nil || len(names) == 0 {
+		return false
+	}
+	seen := map[*term]bool{}
+	var walk func(*term) bool
+	walk = func(n *term) bool {
+		if n == nil || seen[n] {
+			return false
+		}
+		seen[n] = true
+		switch n.kind {
+		case termFloat, termSelect, termApply:
+			if termMentionsAny(n, names) {
+				return true
+			}
+		}
+		if walk(n.left) || walk(n.right) || walk(n.cond) {
+			return true
+		}
+		for _, arg := range n.args {
+			if walk(arg) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(t)
+}
+
 // quantify eliminates a quantifier's bound parameter from its body's
 // diagram (docs/spec/10-syntax.md section 3e): `forall` is the
 // conjunction and `exists` the disjunction of the two cofactors at each
@@ -1418,6 +1486,9 @@ func (bl *blaster) quantify(t *term) (int, bool) {
 	}
 	width := int(t.value)
 	if bl.cnf != nil {
+		return 0, false
+	}
+	if termHasUninterpretedUsing(t.left, map[string]bool{t.name: true}) {
 		return 0, false
 	}
 	body := bl.blast(t.left)

@@ -23,7 +23,7 @@ namespace Oak.NativeBitwiseImage
 open Oak.MinimalELF (Bytes Machine slice readLE)
 open Oak.NativeBitwiseObject (Section Symbol readSection readSymbol symbolName oakPrefix fromUInt8)
 
-def base : Nat := 65536
+def base : Nat := 69632
 def textOffset : Nat := 4096
 def stubSize : Machine → Nat | .arm64 => 12 | .rv64 => 16
 def bodySize : Machine → Nat | .arm64 => 8 | .rv64 => 36
@@ -58,7 +58,7 @@ def nullSymbol : Symbol := ⟨0,0,0,0,0,0⟩
 def startSymbol (m : Machine) : Symbol := ⟨1,18,0,1,base,stubSize m⟩
 def functionSymbol (m : Machine) : Symbol := ⟨8,18,0,1,bodyAddress m,bodySize m⟩
 def program (m : Machine) : Oak.MinimalELF.Segment :=
-  ⟨base,textOffset,base,loadSize m,loadSize m,5,4096⟩
+  ⟨base,textOffset,base,loadSize m,loadSize m,5,65536⟩
 
 /-- All ELF header bytes, including the ET_EXEC-only program-header profile. -/
 def Header (m : Machine) (name image : Bytes) : Prop :=

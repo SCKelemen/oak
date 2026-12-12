@@ -103,6 +103,21 @@ func TestTailCallEdgesInsideComponents(t *testing.T) {
 	}
 }
 
+func TestTailCallSCCZeroDoesNotMatchLeaf(t *testing.T) {
+	// A single caller in SCC 0 tail-calling a leaf function (which has no tail
+	// sites and is therefore absent from the SCC map) must not match group 0 == 0.
+	functions := []*function{
+		{cfg: optir.CFG{Name: "caller"}, structured: &optir.Function{Body: tailCallRegion("leaf", 1)}},
+		{cfg: optir.CFG{Name: "leaf"}, structured: &optir.Function{Body: optir.Region{}}},
+	}
+	if planTailCalls(functions) {
+		t.Fatalf("acyclic tail call to leaf falsely enabled tail-call profile: %v", functions[0].tailCalls)
+	}
+	if len(functions[0].tailCalls) != 0 {
+		t.Fatalf("caller marked %v, want none", functions[0].tailCalls)
+	}
+}
+
 func BenchmarkEmitStructuredTailRing(b *testing.B) {
 	const count = 128
 	inputs := make([]FunctionInput, count)

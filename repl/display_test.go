@@ -132,10 +132,10 @@ func TestSessionArithmeticAtTheEndsOfTheRange(t *testing.T) {
 	}
 	// What traps in the built program is an error in the session.
 	for expression, message := range map[string]string{
-		"top / (top - top)":  "division by zero",
-		"top % (top - top)":  "modulo by zero",
-		"top << (top >> 57)": "shift count out of range: 127",
-		"top << u64(64)":     "shift count out of range: 64",
+		"top / (top - top)":            "division by zero",
+		"top % (top - top)":            "modulo by zero",
+		"top << (top >> 57)":           "shift count out of range: 127",
+		"top << (top - top + u64(64))": "shift count out of range: 64",
 	} {
 		if _, err := session.Submit(expression); err == nil || err.Error() != "ERROR: "+message {
 			t.Errorf("%s: %v, want %s", expression, err, message)

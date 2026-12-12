@@ -164,13 +164,13 @@ theorem strict_check_{op} :
   · exact {arm}.admitted
   · exact {rv}.admitted
 
-theorem segment_{op} : segment {rv}.image = ⟨65536, 4096, 65536, 64, 64, 5, 4096⟩ := by
+theorem segment_{op} : segment {rv}.image = ⟨69632, 4096, 69632, 64, 64, 5, 65536⟩ := by
   obtain ⟨_, _, _, _, _, hs, _⟩ := Oak.StrictImageEntryContract.source_entry_binding strict_check_{op}
   exact hs
 """)
         for name in [f"source_identity_{op}", f"parsed_{op}", f"strict_check_{op}", f"segment_{op}"]:
             names.append("StrictImageEntryTests." + name)
-        for label, sp in [("touching_below", 65536), ("touching_above", 65696)]:
+        for label, sp in [("touching_below", 69632), ("touching_above", 69792)]:
             name = f"{label}_{op}"
             chunks.append(f"""
 theorem {name} :
@@ -179,8 +179,8 @@ theorem {name} :
     (by rw [OakSailImageLoad.ImageLayout, segment_{op}]; decide +kernel)
 """)
             names.append("StrictImageEntryTests." + name)
-    for label, sp in [("underflow", 80), ("misaligned", 65535), ("overlap", 65552),
-                      ("segment_end_overlap", 65600), ("clint_overflow", 33554448)]:
+    for label, sp in [("underflow", 80), ("misaligned", 69631), ("overlap", 69648),
+                      ("segment_end_overlap", 69696), ("clint_overflow", 33554448)]:
         name = "reject_" + label
         chunks.append(f"""
 theorem {name} : OakSailEntrySource.acceptsEntry riscv64_mix_and.source
@@ -203,7 +203,7 @@ def changedSuffix : Bytes := riscv64_mix_and.image.set 4104
 
 theorem prefix_consumer_accepts_changed_suffix :
     OakSailEntrySource.acceptsEntry riscv64_mix_and.source (declaration .and)
-      changedSuffix 65536 = true := by decide +kernel
+      changedSuffix 69632 = true := by decide +kernel
 
 theorem strict_refuses_changed_suffix :
     Oak.BitwiseSourceImageParity.check riscv64_mix_and.source (wasm .and)

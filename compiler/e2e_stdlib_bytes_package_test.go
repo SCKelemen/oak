@@ -71,8 +71,18 @@ main: (): i32 {
   wide: [49]u8
   wide[0] = u8(255)
   wide[16] = u8(255)
+  wide[48] = u8(127)
   assert(option_or[u32](bytes.find_last(view(&wide), u8(255)), u32(99)) == u32(16))
-  assert(option_or[u32](bytes.find_last(view(&wide), u8(127)), u32(99)) == u32(99))
+  assert(option_or[u32](bytes.find_last(view(&wide), u8(127)), u32(99)) == u32(48))
+  // The first match wins across SIMD blocks and the scalar tail, and the
+  // returned index stays relative to a view with a non-zero origin.
+  assert(option_or[u32](bytes.find(view(&wide), u8(255)), u32(99)) == u32(0))
+  assert(option_or[u32](bytes.find(view(&wide), u8(127)), u32(99)) == u32(48))
+  assert(option_or[u32](bytes.find(view(&wide)[u32(1):u32(49)], u8(255)), u32(99)) == u32(15))
+  assert(option_or[u32](bytes.find(view(&wide)[u32(16):u32(49)], u8(255)), u32(99)) == u32(0))
+  assert(option_or[u32](bytes.find(view(&wide)[u32(17):u32(49)], u8(127)), u32(99)) == u32(31))
+  assert(option_or[u32](bytes.find(view(&wide)[u32(17):u32(49)], u8(255)), u32(99)) == u32(99))
+  assert(option_or[u32](bytes.find(view(&wide)[u32(16):u32(16)], u8(0)), u32(99)) == u32(99))
 
   assert(bytes.range_fits(u32(3), u32(3), u32(0)))
   assert(!bytes.range_fits(u32(3), u32(4), u32(0)))

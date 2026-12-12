@@ -383,7 +383,7 @@ func TestABoolCrossesInTheHostsSize(t *testing.T) {
 		case "a view's element":
 			wants = []string{"device const " + msl + "* $x [[buffer(0)]]"}
 			if converted {
-				wants = append(wants, "($x[oak_check($gid, $#x, oak_fault)] != ("+msl+")0)")
+				wants = append(wants, "(oak_load($x, $gid, $#x, oak_fault) != ("+msl+")0)")
 			}
 		case "a span's element, stored":
 			wants = []string{"device " + msl + "* $z [[buffer(0)]]"}
@@ -393,7 +393,7 @@ func TestABoolCrossesInTheHostsSize(t *testing.T) {
 		case "a span's element, read":
 			wants = []string{"device " + msl + "* $z [[buffer(0)]]"}
 			if converted {
-				wants = append(wants, "($z[oak_check($gid, $#z, oak_fault)] != ("+msl+")0)")
+				wants = append(wants, "(oak_load($z, $gid, $#z, oak_fault) != ("+msl+")0)")
 			}
 		case "a record's field":
 			wants = []string{"constant " + msl + "& $[r.v] [[buffer(1)]]"}

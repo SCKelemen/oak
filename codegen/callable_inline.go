@@ -55,7 +55,7 @@ func functionValueUses(program *ast.Program) map[string]bool {
 				return
 			}
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}

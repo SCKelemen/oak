@@ -713,6 +713,10 @@ replace example.com/dep => ../dep
   relative to the module root. Repeatable; duplicates fail.
 - `framework <Name>` — a macOS framework this module links (section 4.6).
   Repeatable; duplicates fail.
+- `allow-link <module-path>` — explicitly authorizes a dependency module
+  (direct or transitive) to contribute native `link` and `framework` inputs
+  to this build (section 4.6). Only the root manifest's `allow-link`
+  directives take effect. Repeatable; duplicates fail.
 
 Unknown directives, duplicates, malformed lines, replaces without a matching
 require, and manifests over 1 MiB fail closed (`OAK-M0112`).
@@ -829,10 +833,14 @@ framework Metal
 C compiler after the emitted C (and the asm companion object), as argument
 vector entries — never through a shell — in **link order**: the root module's
 lines in declaration order, objects before frameworks, then each dependency
-module that contributes a loaded package, by module path. A module links
-what its own manifest declares; a dependency's `link` and `framework` lines
-take effect when the root reaches one of its packages, the way its `admit`
-lines scope to its own packages. The bytes of every linked object and the
+module that contributes a loaded package, by module path. A root module links
+what its own manifest declares; a dependency module's `link` and `framework`
+lines take effect only when the root reaches one of its packages **and** the
+root manifest explicitly authorizes that dependency module with
+`allow-link <module-path>` (otherwise the build fails closed with `OAK-M0112`).
+Only the root manifest's `allow-link` directives are honored, so a dependency
+cannot silently authorize native code injection from its own transitive
+dependencies. The bytes of every linked object and the
 name of every framework are part of the executable's build-cache identity and
 of `oak test`'s replay fingerprint, so a rebuilt archive is never served from
 the cache and a replay against a different archive is refused.

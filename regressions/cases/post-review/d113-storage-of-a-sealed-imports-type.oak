@@ -1,0 +1,97 @@
+// A sealed import gives the importing package a fresh type for each type
+// member of its signature, `h.Key`. Storage of that type declared without a
+// value is the zeroed storage of the type the import seals, on every lane: a
+// compiled lane writes the fresh type as another name of the package's
+// record or sum. The interpreter makes a zero value from a type's
+// declaration, and the fresh type has none: both provers left these six
+// theorems open, with the sentence of storage declared above its type, where
+// the built program gives 42 and the same program through an import without
+// a signature is decided. The interpreter now asks the checker which type
+// the fresh type seals (docs/spec/125-verification.md section 4.4).
+// finding: library-language-requests-2026-11 D113
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided local
+// prove: decided looped
+// prove: decided passed
+// prove: decided returned
+// prove: decided element
+// prove: decided variant
+module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module tags {
+  pub Tag: type =
+    | Empty
+    | Full: u64
+  pub rank: (t: Tag): u64 = t ? | .Empty => u64(0) | .Full(v) => v + u64(1)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  g: { Tag: type, rank: (Tag) -> u64 } = import("main/tags")
+  read_it: (k: h.Key): u32 = u32(u8_trunc_u64(h.hash(k)))
+  make_it: (): h.Key {
+    x: h.Key
+    x
+  }
+  pub of_local: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+  pub of_loop: (): u32 {
+    total: u32 = 0
+    i: u32 = 0
+    while i < 3 {
+      x: h.Key
+      total = total + u32(u8_trunc_u64(h.hash(x)))
+      i = i + 1
+    }
+    total
+  }
+  pub of_parameter: (): u32 {
+    x: h.Key
+    read_it(x)
+  }
+  pub of_result: (): u32 {
+    y := make_it()
+    u32(u8_trunc_u64(h.hash(y)))
+  }
+  pub of_element: (): u32 {
+    ks: [3]h.Key
+    u32(u8_trunc_u64(h.hash(ks[1])))
+  }
+  pub of_variant: (): u32 {
+    t: g.Tag
+    u32(u8_trunc_u64(g.rank(t)))
+  }
+}
+
+of_local: (): u32 = user.of_local()
+
+of_loop: (): u32 = user.of_loop()
+
+of_parameter: (): u32 = user.of_parameter()
+
+of_result: (): u32 = user.of_result()
+
+of_element: (): u32 = user.of_element()
+
+of_variant: (): u32 = user.of_variant()
+
+local: theorem () { of_local() == u32(0) }
+
+looped: theorem () { of_loop() == u32(0) }
+
+passed: theorem () { of_parameter() == u32(0) }
+
+returned: theorem () { of_result() == u32(0) }
+
+element: theorem () { of_element() == u32(0) }
+
+variant: theorem () { of_variant() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(of_local() + of_loop() + of_parameter() + of_result() + of_element() + of_variant())) + 42

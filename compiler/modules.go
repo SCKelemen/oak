@@ -2284,6 +2284,29 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			}
 			return builtinBracketed[id] || !l.refinements[owner.Path][id.Value]
 		}
+		// The predicate of a refinement reads the value the refinement
+		// holds by `value`, which the checker binds for the predicate: it
+		// names no declaration, and the walk below leaves it as it is
+		// written. Given the name of the package's own member `value`, or
+		// stepped aside for a member `value` of the root, the predicate
+		// read a name that nothing declares: a root with a declaration
+		// under `value` refused every refinement of every package it
+		// imported (undefined variable: value). A file is read for it
+		// only where the package or the root would rename the spelling.
+		var unscoped map[*ast.Identifier]bool
+		if _, renamed := pkg.Renames[typechecker.RefinementSubject]; renamed || (outside != nil && outside.names[typechecker.RefinementSubject]) {
+			unscoped = map[*ast.Identifier]bool{}
+			syntaxStructs(reflect.ValueOf(file.Root), func(node reflect.Value) {
+				if node.Type() != adtTypeType || !node.CanAddr() {
+					return
+				}
+				for _, name := range unscopedNames(node.Addr().Interface().(*ast.ADTType)) {
+					if name.form == refinementSubject {
+						unscoped[name.id] = true
+					}
+				}
+			})
+		}
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
@@ -2352,7 +2375,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			ident: func(id *ast.Identifier, label bool) {
 				// A name the importer of an instance resolved is not the
 				// instance's to rename (ast.ResolvedIdentifier).
-				if label || id.Origin == ast.ResolvedIdentifier || meansTheBuiltin(id) {
+				if label || id.Origin == ast.ResolvedIdentifier || unscoped[id] || meansTheBuiltin(id) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {
@@ -2789,6 +2812,9 @@ func stampSemanticContext(value reflect.Value, context string) {
 			return
 		}
 		for _, i := range tokenFields(value.Type()) {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)
@@ -3561,14 +3587,21 @@ func dependencySpelling(canonical, path string) string {
 // collectLinks resolves every located module's `link` and `framework`
 // lines into link order (docs/spec/83-modules.md section 4.6): the root
 // module first, in declaration order, then each dependency module that
-// contributes a loaded package, by module path. A `link` path is resolved
+// contributes a loaded package, by module path. Dependency modules may
+// contribute `link` or `framework` inputs only when explicitly opted in by
+// the root module's `allow-link <module-path>` directive; an unapproved
+// dependency directive is rejected with OAK-M0112. A `link` path is resolved
 // against the declaring module's root, must exist as a regular file, and
 // must stay inside that root through symlinks; anything else is a manifest
 // error (OAK-M0112) naming the directive.
 func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	var roots []*moduleRoot
+	allowedLinks := map[string]bool{}
 	if l.root != nil {
 		roots = append(roots, l.root)
+		for _, mod := range l.root.Manifest.AllowLinks {
+			allowedLinks[mod] = true
+		}
 	}
 	var dependencyPaths []string
 	seen := map[string]bool{}
@@ -3587,6 +3620,16 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	}
 	var links []LinkInput
 	for _, root := range roots {
+		isDependency := l.root == nil || root != l.root
+		if isDependency && (len(root.Manifest.Links) > 0 || len(root.Manifest.Frameworks) > 0) && !allowedLinks[root.Manifest.Path] {
+			for _, rel := range root.Manifest.Links {
+				l.reportDirective(CodeManifest, root, []string{"link", rel}, "dependency module %s declares native link %s, which is refused unless the root oak.mod explicitly allows it with `allow-link %s`", root.Manifest.Path, rel, root.Manifest.Path)
+			}
+			for _, name := range root.Manifest.Frameworks {
+				l.reportDirective(CodeManifest, root, []string{"framework", name}, "dependency module %s declares native framework %s, which is refused unless the root oak.mod explicitly allows it with `allow-link %s`", root.Manifest.Path, name, root.Manifest.Path)
+			}
+			continue
+		}
 		for _, rel := range root.Manifest.Links {
 			resolved, ok := l.resolveLinkInput(root, rel)
 			if !ok {

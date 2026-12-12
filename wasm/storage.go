@@ -11,7 +11,10 @@ import (
 	"github.com/SCKelemen/oak/optir"
 )
 
-const maxStorage = 16 << 20
+const (
+	maxStorage      = 16 << 20
+	maxLinearObject = 1 << 20
+)
 
 type storageSlot struct {
 	at, size int
@@ -101,7 +104,7 @@ func linearSize(op optir.Operation) (int, error) {
 		return 0, fmt.Errorf("missing size on %s", op.Code)
 	}
 	n, err := strconv.Atoi(op.Attributes[0].Value)
-	if err != nil || n <= 0 || n > 1<<20 {
+	if err != nil || n <= 0 || n > maxLinearObject {
 		return 0, fmt.Errorf("invalid size on %s", op.Code)
 	}
 	return n, nil
@@ -330,26 +333,27 @@ func (f *function) storageOp(b *binary, op optir.Operation, functions map[string
 
 type vectorSignature struct {
 	code   byte
+	scalar bool
 	result optir.Type
 	args   []optir.Type
 }
 
 var byteVectorInstructions = map[string]vectorSignature{
-	"load_u8x16":     {0, "v128", []optir.Type{"u32", "u32", "u32"}},
-	"store_u8x16":    {11, "()", []optir.Type{"u32", "u32", "u32", "v128"}},
-	"tbl_u8x16":      {14, "v128", []optir.Type{"v128", "v128"}},
-	"splat_u8x16":    {15, "v128", []optir.Type{"u8"}},
-	"eq_u8x16":       {35, "v128", []optir.Type{"v128", "v128"}},
-	"and_u8x16":      {78, "v128", []optir.Type{"v128", "v128"}},
-	"or_u8x16":       {80, "v128", []optir.Type{"v128", "v128"}},
-	"xor_u8x16":      {81, "v128", []optir.Type{"v128", "v128"}},
-	"subs_u8x16":     {115, "v128", []optir.Type{"v128", "v128"}},
-	"prev_u8x16":     {13, "v128", []optir.Type{"v128", "v128", "u32"}},
-	"any_u8x16":      {83, "Bool", []optir.Type{"v128"}},
-	"movemask_u8x16": {100, "u32", []optir.Type{"v128"}},
-	"ctz_u32":        {0x68, "u32", []optir.Type{"u32"}},
-	"popcount_u32":   {0x69, "u32", []optir.Type{"u32"}},
-	"shr_u8x16":      {109, "v128", []optir.Type{"v128", "u32"}},
+	"load_u8x16":     {code: 0, result: "v128", args: []optir.Type{"u32", "u32", "u32"}},
+	"store_u8x16":    {code: 11, result: "()", args: []optir.Type{"u32", "u32", "u32", "v128"}},
+	"tbl_u8x16":      {code: 14, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"splat_u8x16":    {code: 15, result: "v128", args: []optir.Type{"u8"}},
+	"eq_u8x16":       {code: 35, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"and_u8x16":      {code: 78, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"or_u8x16":       {code: 80, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"xor_u8x16":      {code: 81, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"subs_u8x16":     {code: 115, result: "v128", args: []optir.Type{"v128", "v128"}},
+	"prev_u8x16":     {code: 13, result: "v128", args: []optir.Type{"v128", "v128", "u32"}},
+	"any_u8x16":      {code: 83, result: "Bool", args: []optir.Type{"v128"}},
+	"movemask_u8x16": {code: 100, result: "u32", args: []optir.Type{"v128"}},
+	"ctz_u32":        {code: 0x68, scalar: true, result: "u32", args: []optir.Type{"u32"}},
+	"popcount_u32":   {code: 0x69, scalar: true, result: "u32", args: []optir.Type{"u32"}},
+	"shr_u8x16":      {code: 109, result: "v128", args: []optir.Type{"v128", "u32"}},
 }
 
 // A direct SSA literal needs no runtime guard when it is in the intrinsic's
@@ -418,7 +422,7 @@ func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*f
 			return err
 		}
 	}
-	if name == "ctz_u32" || name == "popcount_u32" {
+	if sig.scalar {
 		b.op(sig.code) // Scalar bit counts use unprefixed opcodes.
 	} else {
 		b.op(0xfd, sig.code)
@@ -491,7 +495,11 @@ func (f *function) storageEntry(heapBase int) binary {
 		} else if strings.HasSuffix(p.Name, "#address") {
 			guards.local(0x20, uint32(i))
 			guards.i32(int32(heapBase))
-			guards.op(0x49)
+			guards.op(0x49) // i32.lt_u: cannot point into [0, heapBase)
+			trapIf(&guards)
+			guards.local(0x20, uint32(i))
+			guards.i32(int32(-maxLinearObject))
+			guards.op(0x4f) // i32.ge_u: guard against address + offset wrapping 2^32 into [0, heapBase)
 			trapIf(&guards)
 		}
 	}

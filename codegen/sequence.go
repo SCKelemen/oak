@@ -342,7 +342,10 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 	if totalReadCalls[name] || primitiveCasts[name] != "" || typechecker.FloatIntrinsicName(name) {
 		return totalRead
 	}
-	if _, _, _, conversion := typechecker.ConversionParts(name); conversion {
+	if _, op, source, conversion := typechecker.ConversionParts(name); conversion {
+		if op == "trunc" && typechecker.IsFloatName(source) {
+			return checkedRead
+		}
 		return totalRead
 	}
 	if _, op, _, arithmetic := typechecker.ArithmeticParts(name); arithmetic {

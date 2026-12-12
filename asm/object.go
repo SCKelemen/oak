@@ -422,11 +422,32 @@ func writeMachO(l *textLayout) ([]byte, error) {
 	}
 	var symbols []nlist
 	index := map[string]uint32{}
+	// A symbol no other object names is local (ObjectOptions.Exported): omit
+	// N_EXT, placing local defined symbols before external ones.
+	local := func(name string) bool { return l.exported != nil && !l.exported[name] }
 	for _, d := range l.defined {
+		if local(d.name) {
+			index[d.name] = uint32(len(symbols))
+			symbols = append(symbols, nlist{name: "_" + d.name, typ: 0x0e /* N_SECT */, sect: 1, value: uint64(d.offset)})
+		}
+	}
+	for _, d := range l.dataSyms {
+		if local(d.name) {
+			index[d.name] = uint32(len(symbols))
+			symbols = append(symbols, nlist{name: "_" + d.name, typ: 0x0e /* N_SECT */, sect: 2, value: uint64(dataAddr + d.offset)})
+		}
+	}
+	for _, d := range l.defined {
+		if local(d.name) {
+			continue
+		}
 		index[d.name] = uint32(len(symbols))
 		symbols = append(symbols, nlist{name: "_" + d.name, typ: 0x0f /* N_SECT|N_EXT */, sect: 1, value: uint64(d.offset)})
 	}
 	for _, d := range l.dataSyms {
+		if local(d.name) {
+			continue
+		}
 		index[d.name] = uint32(len(symbols))
 		symbols = append(symbols, nlist{name: "_" + d.name, typ: 0x0f /* N_SECT|N_EXT */, sect: 2, value: uint64(dataAddr + d.offset)})
 	}

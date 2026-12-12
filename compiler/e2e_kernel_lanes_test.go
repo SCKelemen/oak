@@ -106,8 +106,8 @@ func TestE2EKernelArenaBarrier(t *testing.T) {
 	for _, want := range []string{
 		"  threadgroup float $tile[4];",
 		"threadgroup_barrier(mem_flags::mem_threadgroup);",
-		"$tile[oak_check(oak_lid, 4u, oak_fault)] = $x[$i];",
-		"$out[$i] = ($tile[oak_check((3u - oak_lid), 4u, oak_fault)] + $v);",
+		"oak_store($tile, oak_lid, 4u, $x[$i], oak_fault);",
+		"$out[$i] = (oak_load($tile, (3u - oak_lid), 4u, oak_fault) + $v);",
 	} {
 		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)

@@ -418,11 +418,11 @@ func assertCheckedBitwiseImageBundle(t *testing.T, bundle *bitwisecheck.CheckedI
 	} {
 		actual := r.Targets[i]
 		if i > 0 {
-			fileOffset, bodySize, address := 4108, 8, 65548
+			fileOffset, bodySize, address := 4108, 8, 69644
 			if i == 2 {
-				fileOffset, bodySize, address = 4112, 36, 65552
+				fileOffset, bodySize, address = 4112, 36, 69648
 			}
-			if actual.SectionIndex != 1 || actual.FileOffset != fileOffset || actual.BodySize != bodySize || actual.ELFEntry != 65536 || actual.FunctionAddress != address {
+			if actual.SectionIndex != 1 || actual.FileOffset != fileOffset || actual.BodySize != bodySize || actual.ELFEntry != 69632 || actual.FunctionAddress != address {
 				t.Fatalf("incorrect ELF-entry/named-function distinction: %+v", actual)
 			}
 		}

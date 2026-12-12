@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/internal/childproc"
 )
@@ -55,6 +57,80 @@ func Runner() (string, error) {
 	return runnerPath, nil
 }
 
+func prepareRunnerDir(userCacheDir func() (string, error), sum [32]byte) (string, error) {
+	if base, err := userCacheDir(); err == nil && base != "" {
+		oakDir := filepath.Join(base, "oak")
+		if err := os.MkdirAll(oakDir, 0o700); err != nil {
+			return "", fmt.Errorf("cannot create %s: %w", oakDir, err)
+		}
+		if err := buildcache.CheckPrivateDir(oakDir); err != nil {
+			return "", fmt.Errorf("untrusted cache directory %s: %w", oakDir, err)
+		}
+		dir := filepath.Join(oakDir, "metal-runner-"+hex.EncodeToString(sum[:8]))
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("cannot create %s: %w", dir, err)
+		}
+		if err := buildcache.CheckPrivateDir(dir); err != nil {
+			return "", fmt.Errorf("untrusted Metal runner directory %s: %w", dir, err)
+		}
+		return dir, nil
+	}
+	dir, err := os.MkdirTemp("", "oak-metal-*")
+	if err != nil {
+		return "", fmt.Errorf("cannot create private Metal runner directory: %w", err)
+	}
+	if err := buildcache.CheckPrivateDir(dir); err != nil {
+		return "", fmt.Errorf("untrusted Metal runner directory %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+func ensureRunnerBinary(dir, cc string) (string, error) {
+	if err := buildcache.CheckPrivateDir(dir); err != nil {
+		return "", fmt.Errorf("untrusted Metal runner directory %s: %w", dir, err)
+	}
+	binary := filepath.Join(dir, "oak_metal_run")
+	if err := buildcache.CheckPrivateFile(binary); err == nil {
+		info, statErr := os.Lstat(binary)
+		if statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return binary, nil
+		}
+		return "", fmt.Errorf("untrusted Metal runner binary %s: not executable", binary)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("untrusted Metal runner binary %s: %w", binary, err)
+	}
+
+	// Scratch, recorded where it is made: a signal or a limit that ends
+	// the command here removes it (internal/childproc).
+	work, removeWork, err := childproc.MkdirScratch(dir, ".build-")
+	if err != nil {
+		return "", fmt.Errorf("cannot create runner build dir: %w", err)
+	}
+	defer removeWork()
+	source := filepath.Join(work, "runner.m")
+	if err := os.WriteFile(source, []byte(runnerSource), 0o600); err != nil {
+		return "", fmt.Errorf("cannot write the runner source: %w", err)
+	}
+	staged := filepath.Join(work, "oak_metal_run")
+	// The compiler and the runner below are children of the command that
+	// asks for them, started through internal/childproc: they end with it
+	// (docs/spec/115-tooling.md section 1, "Signals").
+	cmd := exec.Command(cc, "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation", "-O1", "-o", staged, source)
+	if out, err := childproc.CombinedOutput(cmd); err != nil {
+		return "", fmt.Errorf("the Metal runner does not build (%v):\n%s", err, strings.TrimSpace(string(out)))
+	}
+	if err := os.Chmod(staged, 0o700); err != nil {
+		return "", fmt.Errorf("cannot set Metal runner permissions: %w", err)
+	}
+	if err := os.Rename(staged, binary); err != nil {
+		return "", fmt.Errorf("cannot install Metal runner: %w", err)
+	}
+	if err := buildcache.CheckPrivateFile(binary); err != nil {
+		return "", fmt.Errorf("untrusted Metal runner binary %s: %w", binary, err)
+	}
+	return binary, nil
+}
+
 func build() {
 	if runtime.GOOS != "darwin" {
 		unavailable = "Metal kernels run on macOS only"
@@ -65,29 +141,16 @@ func build() {
 		unavailable = "no C compiler on the path"
 		return
 	}
-	base, err := os.UserCacheDir()
+	sum := sha256.Sum256([]byte(runnerSource))
+	dir, err := prepareRunnerDir(os.UserCacheDir, sum)
 	if err != nil {
-		base = os.TempDir()
+		unavailable = err.Error()
+		return
 	}
-	dir, binary := place(base)
-	if _, err := os.Stat(binary); err != nil {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			unavailable = fmt.Sprintf("cannot create %s: %v", dir, err)
-			return
-		}
-		source := filepath.Join(dir, "runner.m")
-		if err := os.WriteFile(source, []byte(runnerSource), 0o644); err != nil {
-			unavailable = fmt.Sprintf("cannot write the runner source: %v", err)
-			return
-		}
-		// The compiler and the runner below are children of the command
-		// that asks for them, started through internal/childproc: they
-		// end with it (docs/spec/115-tooling.md section 1, "Signals").
-		cmd := exec.Command(cc, "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation", "-O1", "-o", binary, source)
-		if out, err := childproc.CombinedOutput(cmd); err != nil {
-			unavailable = fmt.Sprintf("the Metal runner does not build (%v):\n%s", err, strings.TrimSpace(string(out)))
-			return
-		}
+	binary, err := ensureRunnerBinary(dir, cc)
+	if err != nil {
+		unavailable = err.Error()
+		return
 	}
 	out, err := childproc.CombinedOutput(exec.Command(binary, "--probe"))
 	if err != nil {

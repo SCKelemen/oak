@@ -34,7 +34,7 @@ def header (m : Machine) (name : Bytes) : Bytes :=
 def programBytes (m : Machine) : Bytes :=
   word32Bytes 1 ++ word32Bytes 5 ++ dwordBytes Oak.NativeBitwiseImage.textOffset ++
   dwordBytes Oak.NativeBitwiseImage.base ++ dwordBytes Oak.NativeBitwiseImage.base ++
-  dwordBytes (Oak.NativeBitwiseImage.loadSize m) ++ dwordBytes (Oak.NativeBitwiseImage.loadSize m) ++ dwordBytes 4096
+  dwordBytes (Oak.NativeBitwiseImage.loadSize m) ++ dwordBytes (Oak.NativeBitwiseImage.loadSize m) ++ dwordBytes 65536
 
 def symbolBytes (s : Oak.NativeBitwiseObject.Symbol) : Bytes :=
   word32Bytes s.name ++ word32Bytes (s.info + 256 * s.other + 65536 * s.shndx) ++

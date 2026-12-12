@@ -2,8 +2,11 @@ package gpu
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -193,5 +196,61 @@ func TestARunnerIsHeldToTheLanguageItSays(t *testing.T) {
 				t.Errorf("Device gives %q, %v; want the name the program says", name, err)
 			}
 		})
+	}
+}
+
+func TestRunnerDirPrivacyAndFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permissions test")
+	}
+	sum := sha256.Sum256([]byte("test-runner"))
+
+	// When UserCacheDir fails, fallback must create a unique private 0700 temp dir,
+	// never a deterministic shared /tmp/oak/metal-runner-... path.
+	dir1, err := prepareRunnerDir(func() (string, error) { return "", errors.New("no cache dir") }, sum)
+	if err != nil {
+		t.Fatalf("fallback prepareRunnerDir: %v", err)
+	}
+	defer os.RemoveAll(dir1)
+	dir2, err := prepareRunnerDir(func() (string, error) { return "", errors.New("no cache dir") }, sum)
+	if err != nil {
+		t.Fatalf("second fallback prepareRunnerDir: %v", err)
+	}
+	defer os.RemoveAll(dir2)
+	if dir1 == dir2 {
+		t.Fatalf("fallback runner dir must not be deterministic: %q", dir1)
+	}
+	if !strings.HasPrefix(filepath.Base(dir1), "oak-metal-") {
+		t.Fatalf("unexpected fallback dir name: %q", dir1)
+	}
+	if info, err := os.Lstat(dir1); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("fallback dir mode = %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+
+	// Untrusted (world-writable) directory must be rejected.
+	shared := t.TempDir()
+	oakDir := filepath.Join(shared, "oak")
+	if err := os.Mkdir(oakDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(oakDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(oakDir, 0o700) })
+	if _, err := prepareRunnerDir(func() (string, error) { return shared, nil }, sum); err == nil {
+		t.Fatal("prepareRunnerDir must refuse world-writable oak cache dir")
+	}
+
+	// Untrusted (symlinked or group-writable) runner binary must be refused.
+	privDir := t.TempDir()
+	bin := filepath.Join(privDir, "oak_metal_run")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bin, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureRunnerBinary(privDir, "/nonexistent/cc"); err == nil {
+		t.Fatal("ensureRunnerBinary must refuse world-writable runner binary")
 	}
 }

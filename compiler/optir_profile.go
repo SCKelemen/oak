@@ -430,7 +430,7 @@ func optIRWalk(v reflect.Value, visit func(any) bool) {
 			return
 		}
 		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
+			if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 				optIRWalk(v.Field(i), visit)
 			}
 		}

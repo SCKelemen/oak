@@ -414,6 +414,54 @@ func TestCostWeighsNesting(t *testing.T) {
 	}
 }
 
+func TestCostPricesInLoopMultipliesDividesAndCalls(t *testing.T) {
+	c := AArch64Costs // Arithmetic=1, Multiply=3, Divide=12, Call=8, LoopWeight=256
+
+	// 1. Single loop with exact trips: 1 straight-line arith + loop(1 arith, 1 mul, 1 div, 1 call) * 10 trips.
+	m := Metrics{
+		Instructions: 5, Multiplies: 1, Divides: 1, Calls: 1,
+		Loops: 1, LoopInstructions: 4, LoopMultiplies: 1, LoopDivides: 1, LoopCalls: 1,
+		LoopBodies: []LoopMetrics{{Instructions: 4, Multiplies: 1, Divides: 1, Calls: 1, ExactTrips: 10}},
+	}
+	want := c.Arithmetic + (c.Arithmetic+c.Multiply+c.Divide+c.Call)*10
+	if got := c.Estimate(m); got != want {
+		t.Fatalf("with LoopBodies: got %.1f, want %.1f", got, want)
+	}
+
+	// 2. Derived aggregate fallback when LoopBodies sets Multiplies/Divides/Calls without Loop* fields.
+	mDerived := Metrics{
+		Instructions: 5, Multiplies: 1, Divides: 1, Calls: 1,
+		Loops: 1, LoopInstructions: 4,
+		LoopBodies: []LoopMetrics{{Instructions: 4, Multiplies: 1, Divides: 1, Calls: 1, ExactTrips: 10}},
+	}
+	if got := c.Estimate(mDerived); got != want {
+		t.Fatalf("with derived Loop*: got %.1f, want %.1f", got, want)
+	}
+
+	// 3. Aggregate-only path (no LoopBodies): straight-line div (12) + in-loop mul/div/call * LoopWeight.
+	mAgg := Metrics{
+		Instructions: 5, Multiplies: 1, Divides: 2, Calls: 1,
+		Loops: 1, LoopInstructions: 4, LoopMultiplies: 1, LoopDivides: 1, LoopCalls: 1,
+	}
+	wantAgg := c.Divide + (c.Arithmetic+c.Multiply+c.Divide+c.Call)*c.LoopWeight
+	if got := c.Estimate(mAgg); got != wantAgg {
+		t.Fatalf("aggregate-only loops: got %.1f, want %.1f", got, wantAgg)
+	}
+
+	// 4. Replacing an in-loop divide with a multiply must save (Divide - Multiply) * trips.
+	withDiv := Metrics{
+		Instructions: 3, Divides: 1, Loops: 1, LoopInstructions: 3, LoopDivides: 1,
+		LoopBodies: []LoopMetrics{{Instructions: 3, Divides: 1, ExactTrips: 16}},
+	}
+	withMul := Metrics{
+		Instructions: 3, Multiplies: 1, Loops: 1, LoopInstructions: 3, LoopMultiplies: 1,
+		LoopBodies: []LoopMetrics{{Instructions: 3, Multiplies: 1, ExactTrips: 16}},
+	}
+	if got, wantDiff := c.Estimate(withDiv)-c.Estimate(withMul), (c.Divide-c.Multiply)*16; got != wantDiff {
+		t.Fatalf("div-to-mul savings = %.1f, want %.1f", got, wantDiff)
+	}
+}
+
 func TestPruneKeepsIdentity(t *testing.T) {
 	identity := Identity(config{})
 	identity.Cost = 100

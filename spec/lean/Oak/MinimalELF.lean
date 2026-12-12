@@ -4,7 +4,7 @@ import Std
 # Narrow ELF64 file-to-load admission
 
 A checked profile of the production executable writer: ELF64 little endian,
-ET_EXEC, one readable/executable PT_LOAD, 4 KiB alignment, no zero-fill tail,
+ET_EXEC, one readable/executable PT_LOAD, 64 KiB alignment, no zero-fill tail,
 entry at segment start, and bounded file/64-bit address extents. RV64 is the
 uncompressed LP64D profile (e_flags=4); AArch64 has e_flags=0. Section and
 symbol tables are not interpreted: PT_LOAD, not .text, defines loaded bytes.
@@ -56,8 +56,8 @@ instance (m : Machine) (b : Bytes) : Decidable (Header m b) := inferInstanceAs (
 
 /-- Strict profile uses one fully file-backed, page-congruent RX segment. -/
 def Layout (image : Bytes) (s : Segment) : Prop :=
-  s.flags = 5 ∧ s.alignment = 4096 ∧ 120 ≤ s.fileOffset ∧
-  s.fileOffset % 4096 = s.vaddr % 4096 ∧ s.vaddr % 4096 = 0 ∧
+  s.flags = 5 ∧ s.alignment = 65536 ∧ 120 ≤ s.fileOffset ∧
+  s.fileOffset % 65536 = s.vaddr % 65536 ∧ s.vaddr % 4096 = 0 ∧
   0 < s.fileSize ∧ s.memorySize = s.fileSize ∧
   s.fileOffset + s.fileSize ≤ image.length ∧ s.vaddr + s.memorySize < 2^64 ∧
   s.entry = s.vaddr

@@ -1,0 +1,26 @@
+// The twin of d109-bound-literal-passed-once-in-a-field: the call that
+// is handed the bound literal is the value of a local, and the local is
+// the field's value. It was built and returned 42 before the repair and
+// does after it.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A2, A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/step2-visited-twice/bound-literal-mentioned-in-a-field-twin-in-a-local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided adds_the_parameter
+Slot: type = struct { x: u32, y: u32 }
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32): u32 {
+  g := fn(v: u32): u32 = v + k
+  x: u32 = apply(g, u32(1))
+  s: Slot = Slot{ x: x, y: u32(0) }
+  s.x
+}
+
+adds_the_parameter: theorem () { f(u32(41)) == u32(42) }
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 7

@@ -39,11 +39,13 @@ type ExecutableOptions struct {
 	// Entry is the C symbol the stub calls: the program's main. On darwin
 	// it is the LC_MAIN entry dyld calls itself.
 	Entry string
-	// Base is the load address; 0 takes the target's default (0x10000 on
-	// Linux, RAM's start on the freestanding boards: 0x80000000 for the
-	// RISC-V virt machine, 0x40000000 for the AArch64 one). On darwin the
-	// address is fixed at 0x100000000, above the 4 GiB __PAGEZERO, and the
-	// kernel slides the position-independent image from there.
+	// Base is the load address; 0 takes the target's default (0x11000 on
+	// Linux, so file offset 0x1000 is congruent to the load address modulo
+	// 4 KiB, 16 KiB, and 64 KiB pages; RAM's start on the freestanding
+	// boards: 0x80000000 for the RISC-V virt machine, 0x40000000 for the
+	// AArch64 one). On darwin the address is fixed at 0x100000000, above
+	// the 4 GiB __PAGEZERO, and the kernel slides the position-independent
+	// image from there.
 	Base uint64
 	// StackTop is the freestanding stub's initial sp, a multiple of
 	// 65536; 0 takes Base + 1 MiB.
@@ -76,7 +78,7 @@ func (o ExecutableOptions) base() uint64 {
 	case o.OS == OSDarwin:
 		return machoTextAddress
 	case o.OS == OSLinux:
-		return 0x10000
+		return 0x11000
 	case o.Arch == ArchRV64:
 		return 0x80000000
 	default:
@@ -273,20 +275,28 @@ func WriteExecutable(functions []EncodedFunction, o ExecutableOptions) ([]byte, 
 	if len(layout.undefined) != 0 {
 		return nil, fmt.Errorf("executable: undefined symbols %v (every function the program reaches must be lowered natively)", layout.undefined)
 	}
-	// Layout: the ELF header (64) and one program header (56), the text on
-	// the next page — loaded at the base address itself, so the entry stub
-	// is the first word at the load address (the RISC-V virt board's reset
+	// Layout: the ELF header (64) and one program header (56), the text at
+	// a file offset congruent to the load address modulo the 64 KiB max
+	// page size — loaded at the base address itself, so the entry stub is
+	// the first word at the load address (the RISC-V virt board's reset
 	// vector jumps to the start of RAM, not to the ELF entry) and the
-	// segment's file offset is congruent to its address modulo the page —
-	// then the symbol tables and section headers for tools.
-	const page = 0x1000
-	textOff := int64(page)
-	if layout.align > page {
+	// segment's file offset is congruent to its address modulo 4 KiB,
+	// 16 KiB, and 64 KiB pages — then the symbol tables and section
+	// headers for tools.
+	const (
+		minPage = 0x1000
+		page    = 0x10000
+	)
+	if layout.align > minPage {
 		return nil, fmt.Errorf("executable: a function alignment of %d exceeds the page", layout.align)
 	}
 	base := o.base()
-	if base%page != 0 {
+	if base%minPage != 0 {
 		return nil, fmt.Errorf("executable: the load address %#x is not page aligned", base)
+	}
+	textOff := int64(base % page)
+	if textOff == 0 {
+		textOff = page
 	}
 	textAddr := base
 	symbolAddr := map[string]uint64{}
@@ -303,7 +313,7 @@ func WriteExecutable(functions []EncodedFunction, o ExecutableOptions) ([]byte, 
 	for dataOff%dataAlign != 0 {
 		dataOff++
 	}
-	if dataAlign > page {
+	if dataAlign > minPage {
 		return nil, fmt.Errorf("executable: data alignment %d exceeds the page", dataAlign)
 	}
 	loadSize := uint64(dataOff-textOff) + uint64(len(layout.data))

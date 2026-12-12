@@ -416,7 +416,7 @@ func programUsesFloats(program *ast.Program) bool {
 			}
 			for i := 0; i < value.NumField(); i++ {
 				field := value.Field(i)
-				if field.CanInterface() {
+				if field.CanInterface() && !ast.MapRepeatsOrder(value, i) {
 					visit(field)
 				}
 			}

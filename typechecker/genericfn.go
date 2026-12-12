@@ -65,6 +65,9 @@ func stampSemanticContext(value reflect.Value, context string) {
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)
@@ -1075,11 +1078,19 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	// what the template read there (local_instances.go).
 	scope, inBody := tc.instanceScope(template, mangled)
 	if inBody {
-		declaration := tc.localTemplateStatements[template]
-		if tc.localInstances == nil {
-			tc.localInstances = make(map[*ast.FunctionStatement][]*ast.FunctionStatement)
+		// An instance made while a package-level constrained generic's
+		// body is checked against its contract has no declaration to be
+		// placed after: the function is a template that leaves the
+		// program, and a specialization carries no declaration of a body
+		// (local_instances.go). It is still checked here, for the
+		// contract's diagnostics.
+		if tc.declarationOnlyBodies == 0 {
+			declaration := tc.localTemplateStatements[template]
+			if tc.localInstances == nil {
+				tc.localInstances = make(map[*ast.FunctionStatement][]*ast.FunctionStatement)
+			}
+			tc.localInstances[declaration] = append(tc.localInstances[declaration], specialized)
 		}
-		tc.localInstances[declaration] = append(tc.localInstances[declaration], specialized)
 		tc.copyLocalRegionSignature(template.Name.Value, specialized)
 	} else {
 		tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
@@ -1641,7 +1652,7 @@ func walkTemplateSyntax(value reflect.Value, visit func(node any)) {
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
-			if value.Type().Field(i).IsExported() {
+			if value.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(value, i) {
 				walkTemplateSyntax(value.Field(i), visit)
 			}
 		}

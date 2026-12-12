@@ -108,11 +108,11 @@ theorem program_fields (m : Machine) :
     readLE (fromUInt8 (programBytes m)) 0 4 = 1 ∧
     readLE (fromUInt8 (programBytes m)) 4 4 = 5 ∧
     readLE (fromUInt8 (programBytes m)) 8 8 = 4096 ∧
-    readLE (fromUInt8 (programBytes m)) 16 8 = 65536 ∧
-    readLE (fromUInt8 (programBytes m)) 24 8 = 65536 ∧
+    readLE (fromUInt8 (programBytes m)) 16 8 = 69632 ∧
+    readLE (fromUInt8 (programBytes m)) 24 8 = 69632 ∧
     readLE (fromUInt8 (programBytes m)) 32 8 = Oak.NativeBitwiseImage.loadSize m ∧
     readLE (fromUInt8 (programBytes m)) 40 8 = Oak.NativeBitwiseImage.loadSize m ∧
-    readLE (fromUInt8 (programBytes m)) 48 8 = 4096 := by
+    readLE (fromUInt8 (programBytes m)) 48 8 = 65536 := by
   cases m <;> simp [programBytes, readLE_slice, slice, decode, dwordBytes,
     word32Bytes, wordBytes, Oak.NativeBitwiseImage.base,
     Oak.NativeBitwiseImage.textOffset, Oak.NativeBitwiseImage.loadSize]

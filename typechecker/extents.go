@@ -96,7 +96,10 @@ type extentFact struct {
 // supplies this independently produced record as authority; an instruction's
 // string metadata is never proof by itself.
 type IndexProof struct {
-	ID           string
+	ID string
+	// Token is the access token's literal; it lets a backend's elision
+	// obligation be checked against the proof for the same access.
+	Token        string
 	Proposition  string
 	Container    string
 	Extent       int64
@@ -230,6 +233,7 @@ func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string
 		extent = arr.Length
 	}
 	proof := IndexProof{
+		Token:        tok.Literal,
 		Proposition:  proposition,
 		Container:    container,
 		Extent:       extent,

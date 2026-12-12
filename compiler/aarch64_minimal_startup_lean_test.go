@@ -24,11 +24,11 @@ func TestAArch64MinimalStartupMatchesLean(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Machine != elf.EM_AARCH64 || file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB || file.Type != elf.ET_EXEC || file.Entry != 0x10000 {
+	if file.Machine != elf.EM_AARCH64 || file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB || file.Type != elf.ET_EXEC || file.Entry != 0x11000 {
 		t.Fatalf("unexpected ELF header: %+v", file.FileHeader)
 	}
 	text := file.Section(".text")
-	if text == nil || text.Addr != 0x10000 {
+	if text == nil || text.Addr != 0x11000 {
 		t.Fatal("missing/misplaced text")
 	}
 	code, err := text.Data()
@@ -43,7 +43,7 @@ func TestAArch64MinimalStartupMatchesLean(t *testing.T) {
 		t.Fatal("expected one segment")
 	}
 	p := file.Progs[0]
-	if p.Type != elf.PT_LOAD || p.Flags != elf.PF_R|elf.PF_X || p.Off != 4096 || p.Vaddr != 0x10000 || p.Filesz != 32 || p.Memsz != 32 || p.Align != 4096 {
+	if p.Type != elf.PT_LOAD || p.Flags != elf.PF_R|elf.PF_X || p.Off != 4096 || p.Vaddr != 0x11000 || p.Filesz != 32 || p.Memsz != 32 || p.Align != 65536 {
 		t.Fatalf("unexpected segment: %+v", p.ProgHeader)
 	}
 	if _, err := exec.LookPath("lake"); err != nil {
@@ -62,7 +62,7 @@ func TestAArch64MinimalStartupMatchesLean(t *testing.T) {
 	for _, b := range image {
 		imageLiterals = append(imageLiterals, fmt.Sprint(b))
 	}
-	source += fmt.Sprintf("set_option maxRecDepth 100000\nset_option maxHeartbeats 2000000\ndef emittedImage : Oak.MinimalELF.Bytes := [%s]\nexample : acceptsImage emittedImage = true := by decide +kernel\nexample (regs : Oak.AArch64BitwiseFunction.Registers) (sp : BitVec 64) (flags : BitVec 4) : (Oak.MinimalELF.loadBytes emittedImage 65536 fileText.length).bind (executeLoaded regs sp flags) = some (93#64,42#64) := (admitted_startup_request emittedImage (by decide +kernel) regs sp flags).2\n", strings.Join(imageLiterals, ","))
+	source += fmt.Sprintf("set_option maxRecDepth 100000\nset_option maxHeartbeats 2000000\ndef emittedImage : Oak.MinimalELF.Bytes := [%s]\nexample : acceptsImage emittedImage = true := by decide +kernel\nexample (regs : Oak.AArch64BitwiseFunction.Registers) (sp : BitVec 64) (flags : BitVec 4) : (Oak.MinimalELF.loadBytes emittedImage 69632 fileText.length).bind (executeLoaded regs sp flags) = some (93#64,42#64) := (admitted_startup_request emittedImage (by decide +kernel) regs sp flags).2\n", strings.Join(imageLiterals, ","))
 	path := filepath.Join(t.TempDir(), "Startup.lean")
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)

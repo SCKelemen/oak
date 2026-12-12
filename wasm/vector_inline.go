@@ -85,7 +85,11 @@ func (f *function) vectorExpression() []vectorInstruction {
 					delete(values, id)
 				}
 			}
-			values[r.ID] = append(expr, vectorInstruction{0xfd, uint32(sig.code)})
+			if sig.scalar {
+				values[r.ID] = append(expr, vectorInstruction{sig.code, 0})
+			} else {
+				values[r.ID] = append(expr, vectorInstruction{0xfd, uint32(sig.code)})
+			}
 		default:
 			return nil
 		}
@@ -120,6 +124,8 @@ func (f *function) emitVectorCall(b *binary, op optir.Operation, callee *functio
 			b.i32(int32(ins.immediate))
 		case 0xfd:
 			b.op(0xfd, byte(ins.immediate))
+		default:
+			b.op(ins.op)
 		}
 	}
 	*f.inlineBudget -= len(expr)

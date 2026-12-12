@@ -1,6 +1,7 @@
-// A shift by a constant above the operand's width traps for every x.
+// A shift by a runtime-derived count above the operand's width traps for
+// every x.
 // theorem: t
 // go: refuted
 // detail: traps
-t: theorem (x: u32) { (x << u32(33)) == u32(0) }
+t: theorem (x: u32) { (x << (x - x + u32(33))) == u32(0) }
 main: (): i32 = 0

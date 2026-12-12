@@ -8,17 +8,18 @@ import (
 )
 
 // TestProveConstantShiftCountTraps checks the bit-level obligation for a
-// shift whose count is a constant expression at or past the width: Oak
-// traps there (docs/spec/10-syntax.md section 3b), and every compiled lane
-// does. The count `16 + 16` escapes the checker's literal check
-// (OAK-T1503), and neither the Go lowering nor its Oak twin recorded the
-// trap under the theorem decider, so `unchanged` was decided for every
-// input. Likewise `i32_trunc_f64` traps on NaN and outside the target's
-// range on every lane, and the bit level modeled only fcvtzs's value, so
-// `total` was decided (review: redteam-arith-types finding 7).
+// shift whose count reaches the width at run time: Oak traps there
+// (docs/spec/10-syntax.md section 3b), and every compiled lane does. A
+// constant count is refused by the checker (OAK-T1503), so the count is
+// derived at run time (`v - v + u32(32)`, which is 32 for every v); neither
+// the Go lowering nor its Oak twin recorded the trap under the theorem
+// decider, so `unchanged` was decided for every input. Likewise
+// `i32_trunc_f64` traps on NaN and outside the target's range on every
+// lane, and the bit level modeled only fcvtzs's value, so `total` was
+// decided (review: redteam-arith-types finding 7).
 func TestProveConstantTraps(t *testing.T) {
 	dir := t.TempDir()
-	src := "shr: (v: u32): u32 = v >> (16 + 16)\n" +
+	src := "shr: (v: u32): u32 = v >> (v - v + u32(32))\n" +
 		"unchanged: theorem (v: u32) { shr(v) == v }\n" +
 		"shr_ok: (v: u32): u32 = v >> (8 + 8)\n" +
 		"halves: theorem (v: u32) { shr_ok(v) <= v }\n" +

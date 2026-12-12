@@ -876,6 +876,13 @@ type TypeChecker struct {
 	// checked in, by its name.
 	localInstances      map[*ast.FunctionStatement][]*ast.FunctionStatement
 	boundInstanceScopes map[string]*TypeEnvironment
+	// declarationOnlyBodies counts the declaration-time checks of
+	// package-level constrained generic functions. Such a function is a
+	// template that leaves the program for its specializations, and a
+	// specialization carries no declaration of a body (genericfn.go), so a
+	// local instance made by that check has no declaration to be placed
+	// after (local_instances.go).
+	declarationOnlyBodies int
 	// templateNames holds every name a template of the unit was declared
 	// with, in the package or in a body.
 	templateNames map[string]bool
@@ -2828,17 +2835,20 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		}
 		if expr.Operator == "<<" || expr.Operator == ">>" {
 			width := tc.getBitWidth(leftPrim.Name)
+			// A shift's result wraps to the operand width like any other
+			// fixed-width operation: recorded so the interpreter's width
+			// oracle covers it (the backend reads ShiftWidth for its
+			// checked helper; found by the generated-program differential
+			// witness: `u8(100) << u8(2)` is 144, not 400). Record it
+			// before a constant count is refused: the constant folder
+			// evaluates the initializer to learn the trap it would take
+			// (codegen/global_folds.go).
+			tc.recordArithmetic(expr, leftType)
 			if count, constant := tc.constantShiftCount(expr.Right); constant && count >= uint64(width) {
 				tc.addCodedError(expr, CodeShiftCountRange, "shift count %d out of range for %s (width %d)", count, leftPrim.Name, width)
 				return nil
 			}
 			tc.recordShiftWidth(expr, width)
-			// A shift's result wraps to the operand width like any other
-			// fixed-width operation: recorded so the interpreter's width
-			// oracle covers it (the backend reads ShiftWidth for its
-			// checked helper; found by the generated-program differential
-			// witness: `u8(100) << u8(2)` is 144, not 400).
-			tc.recordArithmetic(expr, leftType)
 		}
 		return leftType
 	case "<", ">", "<=", ">=":
@@ -6711,12 +6721,22 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
+	// declarationOnly marks a package-level constrained generic whose body
+	// is checked at its declaration but whose declaration leaves the
+	// program for its specializations (local_instances.go).
+	declarationOnly := false
 	// A CONSTRAINED generic function keeps the contract path below — its
 	// body is checked once against the constraint (a field outside the
 	// contract is a declaration-time error) and every call checks its
 	// argument (OAK-T0104) — and is additionally a template: each satisfied
 	// call specializes it for emission (typechecker/genericfn.go).
 	if len(stmt.TypeParams) > 0 && stmt.Receiver == nil {
+		// The body below is checked against the contract, but a
+		// package-level constrained generic is a template that leaves
+		// the program for its specializations, which carry no local
+		// declaration (genericfn.go): a local instance this check makes
+		// is not placed in the tree (local_instances.go).
+		declarationOnly = !tc.insideBody()
 		tc.registerFunctionTemplate(stmt)
 	}
 
@@ -6869,6 +6889,13 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	tc.loopDepth = 0
 	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
 	outerCallable := tc.enterCallable(declaredResult)
+	if declarationOnly {
+		// The local instances this body makes have no declaration to be
+		// placed after (local_instances.go). They are still checked here,
+		// for the contract's diagnostics.
+		tc.declarationOnlyBodies++
+		defer func() { tc.declarationOnlyBodies-- }()
+	}
 	bodyType := tc.checkExpression(stmt.Body, returnType)
 	tc.callable = outerCallable
 	tc.selfSignature = outerSelf

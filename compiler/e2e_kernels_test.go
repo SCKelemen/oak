@@ -78,9 +78,9 @@ func TestKernelsEmitMetal(t *testing.T) {
 		"static inline float $H[clamp_relu](float $x, device atomic_uint* oak_fault) {\n  return (($x < 0.0f) ? 0.0f : $x);\n}",
 		// The guard `gid < len(y)` discharges the store; x's length is
 		// unknown, so the load stays checked.
-		"$y[$gid] = $H[clamp_relu]($x[oak_check($gid, $#x, oak_fault)], oak_fault);",
+		"$y[$gid] = $H[clamp_relu](oak_load($x, $gid, $#x, oak_fault), oak_fault);",
 		"constant float& $a [[buffer(0)]]",
-		"$y[$i] = (($a * $x[oak_check($i, $#x, oak_fault)]) + $y[$i]);",
+		"$y[$i] = (($a * oak_load($x, $i, $#x, oak_fault)) + $y[$i]);",
 		"while ($k < $tile) {",
 		"$k = ($k + 1u);",
 	} {
@@ -118,9 +118,9 @@ main: (): i32 = 0
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"uchar $v = (uchar)((uchar)$a[oak_check($gid, $#a, oak_fault)] + (uchar)((uchar)200));",
-		"int $q = oak_div_int($b[oak_check($gid, $#b, oak_fault)], 3, oak_fault);",
-		"ulong $s = oak_shl_ulong($c[oak_check($gid, $#c, oak_fault)], 3uL, oak_fault);",
+		"uchar $v = (uchar)((uchar)oak_load($a, $gid, $#a, oak_fault) + (uchar)((uchar)200));",
+		"int $q = oak_div_int(oak_load($b, $gid, $#b, oak_fault), 3, oak_fault);",
+		"ulong $s = oak_shl_ulong(oak_load($c, $gid, $#c, oak_fault), 3uL, oak_fault);",
 		"int $neg = (int)(0u - (uint)$q);",
 		"(int)((uint)oak_rem_int($q, 7, oak_fault) + (uint)$neg)",
 		"(($v > ((uchar)100)) ? ((ulong)1uL) : ((ulong)0uL))",
@@ -237,8 +237,8 @@ main: (): i32 = 0
 			t.Fatalf("missing %q in:\n%s", want, result.Source)
 		}
 	}
-	if strings.Contains(result.Source, "oak_check(") && strings.Count(result.Source, "oak_check(") > 1 {
-		// The prelude defines oak_check once; no call site should remain.
+	if strings.Count(result.Source, "oak_load(") > 6 || strings.Count(result.Source, "oak_store(") > 3 {
+		// The prelude defines oak_load six times and oak_store three times; no call site should remain.
 		t.Fatalf("a check survived a proof:\n%s", result.Source)
 	}
 }
@@ -353,7 +353,7 @@ func TestE2EKernelsReduceTree(t *testing.T) {
 		"static inline float $H[reduce__tree_f32]__f__add(device const float* $xs, uint $#xs, float $zero, device atomic_uint* oak_fault) {",
 		"float $stack[64] = { $zero, $zero,",
 		"uchar $levels[64] = {",
-		"$stack[oak_check(($count - 2u), 64u, oak_fault)] = $H[add]($stack[oak_check(($count - 2u), 64u, oak_fault)], $stack[oak_check(($count - 1u), 64u, oak_fault)], oak_fault);",
+		"oak_store($stack, ($count - 2u), 64u, $H[add](oak_load($stack, ($count - 2u), 64u, oak_fault), oak_load($stack, ($count - 1u), 64u, oak_fault), oak_fault), oak_fault);",
 		"if ($count == 0u) {\n    return $zero;\n  } else {",
 		"uint $#part = $tile;\n    device const float* $part = $x + oak_subslice($start, $#part, $#x, oak_fault);",
 		"$partials[$gid] = $H[reduce__tree_f32]__f__add($part, $#part, $zero, oak_fault);",
@@ -367,7 +367,7 @@ func TestE2EKernelsReduceTree(t *testing.T) {
 		t.Fatalf("helpers must be emitted callee-first:\n%s", src)
 	}
 	// The window's loads are proven by the helper's own loop bound.
-	if !strings.Contains(src, metalText("$stack[oak_check($count, 64u, oak_fault)] = $xs[$i];")) {
+	if !strings.Contains(src, metalText("oak_store($stack, $count, 64u, $xs[$i], oak_fault);")) {
 		t.Fatalf("the loop-bounded load must be raw:\n%s", src)
 	}
 }
@@ -454,7 +454,7 @@ func TestE2EKernelsRecordParameters(t *testing.T) {
 		"  $T[tensor__Tensor2] $x = { $[x.data], $#[x.data], $[x.rows], $[x.cols], $[x.row_stride], $[x.col_stride], $[x.offset] };",
 		"static inline float $H[tensor__tensor_uat]($T[tensor__Tensor2] $t, uint $i, uint $j, device atomic_uint* oak_fault) {",
 		"if (!(($i < $rows) && ($j < $cols))) { oak_raise(oak_fault, 5u); return (uint)0; }",
-		"return $t.$data[oak_check($H[tensor__tensor_uindex]($t.$rows, $t.$cols, $t.$row_stride, $t.$col_stride, $t.$offset, $i, $j, oak_fault), $t.$#data, oak_fault)];",
+		"return oak_load($t.$data, $H[tensor__tensor_uindex]($t.$rows, $t.$cols, $t.$row_stride, $t.$col_stride, $t.$offset, $i, $j, oak_fault), $t.$#data, oak_fault);",
 		"$out.$data[$gid] = (($v < 0.0f) ? 0.0f : $v);",
 	} {
 		if want = metalText(want); !strings.Contains(src, want) {

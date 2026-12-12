@@ -74,3 +74,60 @@ func TestWasmSmallCopyBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmStorageEntryGuardsAddressWraparound(t *testing.T) {
+	// Exported functions taking a #address parameter must trap both below
+	// heapBase and at/above 2^32 - maxLinearObject so address + offset cannot
+	// wrap modulo 2^32 into compiler-owned storage [0, heapBase).
+	entry := optir.Block{
+		ID:         1,
+		Parameters: []optir.Value{{ID: 1, Name: "rec#address", Type: "u32"}},
+		Operations: []optir.Operation{
+			{
+				Code:       optir.OpLinearSlot,
+				Results:    []optir.Value{{ID: 2, Type: "u32"}},
+				Attributes: []optir.Attribute{{Name: optir.AttributeValue, Value: "16"}},
+				Effects:    optir.LinearStorageEffects(optir.OpLinearSlot, ""),
+			},
+			{
+				Code:       optir.OpLinearLoad,
+				Results:    []optir.Value{{ID: 3, Type: "u32"}},
+				Operands:   []optir.ValueID{1},
+				Attributes: []optir.Attribute{{Name: optir.AttributeValue, Value: "4"}},
+				Effects:    optir.LinearStorageEffects(optir.OpLinearLoad, ""),
+			},
+		},
+		Terminator: optir.Terminator{Kind: optir.TerminatorReturn, Values: []optir.ValueID{3}},
+	}
+	f := &function{index: 0, entry: entry}
+	wrapper := f.storageEntry(64)
+	var want binary
+	want.op(0) // 0 locals
+	// Lower bound: address < 64
+	want.local(0x20, 0)
+	want.i32(64)
+	want.op(0x49)
+	trapIf(&want)
+	// Upper bound: address >= 0xfff00000 (2^32 - maxLinearObject)
+	want.local(0x20, 0)
+	want.i32(int32(-maxLinearObject))
+	want.op(0x4f)
+	trapIf(&want)
+	// Forward to implementation
+	want.local(0x20, 0)
+	want.op(0x10)
+	want.u(0)
+	want.op(0x0b)
+	if !bytes.Equal(wrapper, want) {
+		t.Fatalf("storageEntry wrapper = %x, want %x", wrapper, want)
+	}
+	// Also validate a full emitted storage module containing this wrapper.
+	cfg := optir.CFG{Name: "read_rec", Entry: 1, Blocks: []optir.Block{entry}, Results: []optir.Type{"u32"}}
+	mod, err := Emit([]optir.CFG{cfg})
+	if err != nil {
+		t.Fatalf("Emit storage module with #address wrapper: %v", err)
+	}
+	if _, err := mod.ValidateBytes(); err != nil {
+		t.Fatalf("ValidateBytes rejected #address wrapper: %v", err)
+	}
+}

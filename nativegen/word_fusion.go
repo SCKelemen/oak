@@ -22,6 +22,7 @@ import (
 type wordAssembly struct {
 	span  string
 	index ast.Expression
+	tok   *token.Token
 	bytes int64
 	// proven: the typechecker proved every byte access in range, so under
 	// Lane.ElideProven the load needs no guard of its own — the source's
@@ -86,7 +87,7 @@ func (g *generator) recognizeWordAssembly(e *ast.InfixExpression, typ scalar) (w
 			proven = false
 		}
 	}
-	return wordAssembly{span: first.span, index: first.base, bytes: width, proven: proven}, true
+	return wordAssembly{span: first.span, index: first.base, tok: first.tok, bytes: width, proven: proven}, true
 }
 
 // wordTermOf reads one term: `conv(v[base])`, `conv(v[base + k])`, or
@@ -157,7 +158,7 @@ func (g *generator) fusedWordLoad(w wordAssembly, typ scalar) (int, error) {
 		default:
 			g.emit("ldrh", wr(out), address)
 		}
-		g.elided++
+		g.noteElided(w.tok)
 		g.fusedWords++
 		return out, nil
 	}
@@ -167,7 +168,7 @@ func (g *generator) fusedWordLoad(w wordAssembly, typ scalar) (int, error) {
 	}
 	if w.proven {
 		// Every byte proven in range: the source's guard is the fact.
-		g.elided++
+		g.noteElided(w.tok)
 	} else {
 		limit, err := g.alloc(scalars["u32"])
 		if err != nil {

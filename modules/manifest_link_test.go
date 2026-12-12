@@ -42,3 +42,25 @@ func TestManifestLinkAndFramework(t *testing.T) {
 		t.Fatalf("the rejection names the directive and operand: %v", err)
 	}
 }
+
+func TestManifestAllowLink(t *testing.T) {
+	manifest, err := ParseManifest("module example.com/app\nallow-link example.com/dep\nallow-link example.com/transitive // explicit opt-in\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.AllowLinks) != 2 || manifest.AllowLinks[0] != "example.com/dep" || manifest.AllowLinks[1] != "example.com/transitive" {
+		t.Fatalf("allow-links = %v", manifest.AllowLinks)
+	}
+	rejected := map[string]string{
+		"allow-link arity 0":      "module example.com/app\nallow-link\n",
+		"allow-link arity 2":      "module example.com/app\nallow-link example.com/a example.com/b\n",
+		"allow-link invalid path": "module example.com/app\nallow-link ../escape\n",
+		"allow-link stdlib path":  "module example.com/app\nallow-link io\n",
+		"allow-link duplicate":    "module example.com/app\nallow-link example.com/dep\nallow-link example.com/dep\n",
+	}
+	for name, text := range rejected {
+		if _, err := ParseManifest(text); err == nil {
+			t.Errorf("%s: expected rejection", name)
+		}
+	}
+}

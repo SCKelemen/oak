@@ -103,11 +103,11 @@ func selfhostBitwiseELFOracle(t *testing.T, text, name []byte, arch uint32) []by
 		Entry, Phoff, Shoff                                  uint64
 		Flags                                                uint32
 		Ehsize, Phentsize, Phnum, Shentsize, Shnum, Shstrndx uint16
-	}{[16]byte{127, 'E', 'L', 'F', 2, 1, 1}, 2, machine, 1, 65536, 64, sections, flags, 64, 56, 1, 64, 6, 5})
+	}{[16]byte{127, 'E', 'L', 'F', 2, 1, 1}, 2, machine, 1, 69632, 64, sections, flags, 64, 56, 1, 64, 6, 5})
 	put(64, struct {
 		Type, Flags                                uint32
 		Offset, Vaddr, Paddr, Filesz, Memsz, Align uint64
-	}{1, 5, 4096, 65536, 65536, load, load, 4096})
+	}{1, 5, 4096, 69632, 69632, load, load, 65536})
 	copy(image[4096:], text)
 	type symbol struct {
 		Name        uint32
@@ -115,7 +115,7 @@ func selfhostBitwiseELFOracle(t *testing.T, text, name []byte, arch uint32) []by
 		Shndx       uint16
 		Value, Size uint64
 	}
-	put(sym, []symbol{{}, {1, 18, 0, 1, 65536, stub}, {8, 18, 0, 1, 65536 + stub, body}})
+	put(sym, []symbol{{}, {1, 18, 0, 1, 69632, stub}, {8, 18, 0, 1, 69632 + stub, body}})
 	copy(image[str:], append(append([]byte("\x00_start\x00oak_"), name...), 0))
 	copy(image[shstr:], []byte("\x00.text\x00.rodata\x00.symtab\x00.strtab\x00.shstrtab\x00"))
 	type section struct {
@@ -125,8 +125,8 @@ func selfhostBitwiseELFOracle(t *testing.T, text, name []byte, arch uint32) []by
 		Align, Entsize               uint64
 	}
 	put(sections, []section{
-		{}, {1, 1, 6, 65536, 4096, stub + body, 0, 0, 4, 0},
-		{7, 1, 2, 65536 + load, sym, 0, 0, 0, 16, 0},
+		{}, {1, 1, 6, 69632, 4096, stub + body, 0, 0, 4, 0},
+		{7, 1, 2, 69632 + load, sym, 0, 0, 0, 16, 0},
 		{15, 2, 0, 0, sym, 72, 4, 1, 8, 24},
 		{23, 3, 0, 0, str, uint64(len(name)) + 13, 0, 0, 1, 0},
 		{31, 3, 0, 0, shstr, 41, 0, 0, 1, 0},

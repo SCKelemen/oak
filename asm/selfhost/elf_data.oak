@@ -9,14 +9,18 @@ native_elf_data_layout: (text_size: u32, data_size: u32, bss_size: u32,
   result: NativeELFDataLayout = NativeELFDataLayout { status: u32(1), data_file: u32(0), size: u32(0),
     data_address: u64(0), bss_address: u64(0), memory_size: u32(0) }
   memory: u64 = u64(data_size) + u64(bss_size)
-  base % u64(4096) == u64(0) && text_size > u32(0) && text_size % u32(4) == u32(0) &&
+  base % u64(65536) == u64(4096) && text_size > u32(0) && text_size % u32(4) == u32(0) &&
       memory > u64(0) && memory <= u64(4294967295) ? {
     p: NativePlacement = native_place(base, text_size, u32_trunc_u64(memory), u32(4096), u32(4294967295))
     file_end: u64 = u64(4096) + u64(p.start) + u64(data_size)
-    p.status == u32(0) && file_end <= u64(capacity) ? {
+    // Place RW data/BSS in a strictly higher 64 KiB virtual page than RX text
+    // while keeping p_offset ≡ p_vaddr (mod 65536) for 4K/16K/64K kernels.
+    p.status == u32(0) && file_end <= u64(capacity) &&
+        u64(p.start) + u64(65536) + memory <= u64(18446744073709551615) - base ? {
+      data_addr: u64 = base + u64(p.start) + u64(65536)
       result = NativeELFDataLayout { status: u32(0), data_file: u32(4096) + p.start,
-        size: u32_trunc_u64(file_end), data_address: base + u64(p.start),
-        bss_address: base + u64(p.start) + u64(data_size), memory_size: u32_trunc_u64(memory) }
+        size: u32_trunc_u64(file_end), data_address: data_addr,
+        bss_address: data_addr + u64(data_size), memory_size: u32_trunc_u64(memory) }
     }
   }
   result
@@ -41,7 +45,7 @@ native_elf_data_image: (dst: [*]u8, text: []u8, data: []u8, bss_size: u32,
     native_write_quad(dst, u32(144), p.data_address)
     native_write_quad(dst, u32(152), u64(len(data)))
     native_write_quad(dst, u32(160), u64(p.memory_size))
-    native_write_quad(dst, u32(168), u64(4096))
+    native_write_quad(dst, u32(168), u64(65536))
     i: u32 = u32(4096) + len(text)
     while i < p.data_file { dst[i] = u8(0)
       i = i + u32(1) }

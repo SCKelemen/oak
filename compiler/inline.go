@@ -1889,6 +1889,9 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 		walkSyntax(v.Elem(), visit)
 	case reflect.Struct:
 		for _, i := range syntaxFields(v.Type()) {
+			if ast.MapRepeatsOrder(v, i) {
+				continue
+			}
 			walkSyntax(v.Field(i), visit)
 		}
 	case reflect.Slice:
@@ -2203,12 +2206,23 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression, placed
 			}
 			walk(v.Elem())
 		case reflect.Struct:
+			// A record literal's values are walked through its written
+			// order, where the map holds nothing else, and the map takes
+			// what stands there then (compiler/record_fields.go).
+			literal, isLiteral := recordLiteralAt(v)
+			once := isLiteral && orderHoldsTheMap(literal, v)
 			for _, i := range syntaxFields(v.Type()) {
+				if once && i == recordFieldsIndex {
+					continue
+				}
 				field := v.Field(i)
 				if replace(field) {
 					continue
 				}
 				walk(field)
+				if once && i == recordOrderIndex {
+					orderedInTheMap(literal)
+				}
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {

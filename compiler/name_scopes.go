@@ -224,14 +224,16 @@ func (w *nameWalk) expression(expr ast.Expression, scope *nameScope) {
 			w.use(e.Extension, scope, false)
 		}
 		// A literal holds its values twice, by name for the checker and in
-		// written order (ast.RecordLiteral): one node in a tree as parsed,
-		// two in a copy of it. Both are read, so that a name is found
-		// whichever a stage reads.
+		// written order (ast.RecordLiteral), as one node. Where a literal
+		// holds two for a field both are read, so that a name is found
+		// whichever a stage reads; a value both views hold is read once.
 		for _, value := range e.FieldValues {
 			w.expression(value, scope)
 		}
-		for _, field := range e.FieldOrder {
-			w.expression(field.Value, scope)
+		for i, field := range e.FieldOrder {
+			if !e.HeldOnce(i) {
+				w.expression(field.Value, scope)
+			}
 		}
 	case *ast.InvocationExpression:
 		if callee, named := e.Function.(*ast.Identifier); named {

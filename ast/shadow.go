@@ -194,7 +194,7 @@ func renameUses(v reflect.Value, from, to string, label bool) {
 			return
 		}
 		for i := 0; i < typ.NumField(); i++ {
-			if field := typ.Field(i); field.IsExported() {
+			if field := typ.Field(i); field.IsExported() && !MapRepeatsOrder(v, i) {
 				renameUses(v.Field(i), from, to, label || labelField(v, field.Name))
 			}
 		}

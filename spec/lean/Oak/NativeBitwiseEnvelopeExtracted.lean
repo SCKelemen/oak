@@ -93,7 +93,7 @@ def native_bitwise_elf_image (dst : Array UInt8) (linked_text : Array UInt8) (ar
           let machine : UInt32 := (if (arch == (1 : UInt32)) then (11993090 : UInt32) else (15925250 : UInt32))
           let (r10, dst) ← native_bitwise_elf_word dst (16 : UInt32) machine fuel
           let (r11, dst) ← native_bitwise_elf_word dst (20 : UInt32) (1 : UInt32) fuel
-          let (r12, dst) ← native_bitwise_elf_word dst (24 : UInt32) (65536 : UInt32) fuel
+          let (r12, dst) ← native_bitwise_elf_word dst (24 : UInt32) (69632 : UInt32) fuel
           let (r13, dst) ← native_bitwise_elf_word dst (32 : UInt32) (64 : UInt32) fuel
           let (r14, dst) ← native_bitwise_elf_word dst (40 : UInt32) sections fuel
           let flags : UInt32 := (if (arch == (1 : UInt32)) then (0 : UInt32) else (4 : UInt32))
@@ -104,20 +104,20 @@ def native_bitwise_elf_image (dst : Array UInt8) (linked_text : Array UInt8) (ar
           let (r19, dst) ← native_bitwise_elf_word dst (64 : UInt32) (1 : UInt32) fuel
           let (r20, dst) ← native_bitwise_elf_word dst (68 : UInt32) (5 : UInt32) fuel
           let (r21, dst) ← native_bitwise_elf_word dst (72 : UInt32) (4096 : UInt32) fuel
-          let (r22, dst) ← native_bitwise_elf_word dst (80 : UInt32) (65536 : UInt32) fuel
-          let (r23, dst) ← native_bitwise_elf_word dst (88 : UInt32) (65536 : UInt32) fuel
+          let (r22, dst) ← native_bitwise_elf_word dst (80 : UInt32) (69632 : UInt32) fuel
+          let (r23, dst) ← native_bitwise_elf_word dst (88 : UInt32) (69632 : UInt32) fuel
           let (r24, dst) ← native_bitwise_elf_word dst (96 : UInt32) load fuel
           let (r25, dst) ← native_bitwise_elf_word dst (104 : UInt32) load fuel
-          let (r26, dst) ← native_bitwise_elf_word dst (112 : UInt32) (4096 : UInt32) fuel
+          let (r26, dst) ← native_bitwise_elf_word dst (112 : UInt32) (65536 : UInt32) fuel
           let i := (0 : UInt32)
           let (dst, i) ← native_bitwise_elf_image.loop3 dst linked_text i fuel
           let (r27, dst) ← native_bitwise_elf_word dst (sym + (24 : UInt32)) (1 : UInt32) fuel
           let (r28, dst) ← native_bitwise_elf_word dst (sym + (28 : UInt32)) (65554 : UInt32) fuel
-          let (r29, dst) ← native_bitwise_elf_word dst (sym + (32 : UInt32)) (65536 : UInt32) fuel
+          let (r29, dst) ← native_bitwise_elf_word dst (sym + (32 : UInt32)) (69632 : UInt32) fuel
           let (r30, dst) ← native_bitwise_elf_word dst (sym + (40 : UInt32)) stub fuel
           let (r31, dst) ← native_bitwise_elf_word dst (sym + (48 : UInt32)) (8 : UInt32) fuel
           let (r32, dst) ← native_bitwise_elf_word dst (sym + (52 : UInt32)) (65554 : UInt32) fuel
-          let (r33, dst) ← native_bitwise_elf_word dst (sym + (56 : UInt32)) ((65536 : UInt32) + stub) fuel
+          let (r33, dst) ← native_bitwise_elf_word dst (sym + (56 : UInt32)) ((69632 : UInt32) + stub) fuel
           let (r34, dst) ← native_bitwise_elf_word dst (sym + (64 : UInt32)) body fuel
           let (r35, dst) ← native_bitwise_elf_word dst str (1953718016 : UInt32) fuel
           let (r36, dst) ← native_bitwise_elf_word dst (str + (4 : UInt32)) (7631457 : UInt32) fuel
@@ -137,14 +137,14 @@ def native_bitwise_elf_image (dst : Array UInt8) (linked_text : Array UInt8) (ar
           let (r48, dst) ← native_bitwise_elf_word dst (sections + (64 : UInt32)) (1 : UInt32) fuel
           let (r49, dst) ← native_bitwise_elf_word dst (sections + (68 : UInt32)) (1 : UInt32) fuel
           let (r50, dst) ← native_bitwise_elf_word dst (sections + (72 : UInt32)) (6 : UInt32) fuel
-          let (r51, dst) ← native_bitwise_elf_word dst (sections + (80 : UInt32)) (65536 : UInt32) fuel
+          let (r51, dst) ← native_bitwise_elf_word dst (sections + (80 : UInt32)) (69632 : UInt32) fuel
           let (r52, dst) ← native_bitwise_elf_word dst (sections + (88 : UInt32)) (4096 : UInt32) fuel
           let (r53, dst) ← native_bitwise_elf_word dst (sections + (96 : UInt32)) (stub + body) fuel
           let (r54, dst) ← native_bitwise_elf_word dst (sections + (112 : UInt32)) (4 : UInt32) fuel
           let (r55, dst) ← native_bitwise_elf_word dst (sections + (128 : UInt32)) (7 : UInt32) fuel
           let (r56, dst) ← native_bitwise_elf_word dst (sections + (132 : UInt32)) (1 : UInt32) fuel
           let (r57, dst) ← native_bitwise_elf_word dst (sections + (136 : UInt32)) (2 : UInt32) fuel
-          let (r58, dst) ← native_bitwise_elf_word dst (sections + (144 : UInt32)) ((65536 : UInt32) + load) fuel
+          let (r58, dst) ← native_bitwise_elf_word dst (sections + (144 : UInt32)) ((69632 : UInt32) + load) fuel
           let (r59, dst) ← native_bitwise_elf_word dst (sections + (152 : UInt32)) sym fuel
           let (r60, dst) ← native_bitwise_elf_word dst (sections + (176 : UInt32)) (16 : UInt32) fuel
           let (r61, dst) ← native_bitwise_elf_word dst (sections + (192 : UInt32)) (15 : UInt32) fuel

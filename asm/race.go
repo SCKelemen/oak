@@ -2,10 +2,23 @@ package asm
 
 import (
 	"math"
+	"runtime"
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/internal/ice"
 )
+
+// bddRacerSem bounds process-wide concurrent BDD racer goroutines so that
+// multiple concurrent body-verification workers cannot multiply into dozens
+// of simultaneous 2M-node diagrams.
+var bddRacerSem = make(chan struct{}, maxConcurrentBDDRacers())
+
+func maxConcurrentBDDRacers() int {
+	if n := runtime.GOMAXPROCS(0) * 2; n > 8 {
+		return n
+	}
+	return 8
+}
 
 // raceSmallest runs decide under every variable order at once and returns
 // the answer of the smallest diagram that decided, the earlier order on a
@@ -51,6 +64,8 @@ func raceSmallest[T any](blasters []*blaster, limit int, decide func(order int, 
 				running <- struct{}{}
 				defer func() { <-running }()
 			}
+			bddRacerSem <- struct{}{}
+			defer func() { <-bddRacerSem }()
 			answer, decided := decide(order, bl)
 			size := len(bl.bdd.nodes)
 			if decided {

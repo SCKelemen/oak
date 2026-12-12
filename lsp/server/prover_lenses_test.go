@@ -435,3 +435,49 @@ func TestProverLSPNeverInvokesExternalBinaries(t *testing.T) {
 		t.Fatalf("LSP prover invoked external binary under shim PATH:\n%s", data)
 	}
 }
+
+func TestProverCacheBoundedAndFileGuards(t *testing.T) {
+	ps := &proverState{cache: map[proofCacheKey]prove.Result{}}
+	for i := 0; i < maxProofCacheEntries+100; i++ {
+		key := proofCacheKey{digest: fmt.Sprintf("d%d", i), name: "thm"}
+		ps.store(key, prove.Result{Name: "thm", Status: prove.Decided})
+	}
+	if len(ps.cache) > maxProofCacheEntries {
+		t.Fatalf("prover cache grew past cap: got %d, max %d", len(ps.cache), maxProofCacheEntries)
+	}
+	if _, ok := ps.lookup(proofCacheKey{digest: "d0", name: "thm"}); ok {
+		t.Fatal("oldest cache entry should have been evicted")
+	}
+	if _, ok := ps.lookup(proofCacheKey{digest: fmt.Sprintf("d%d", maxProofCacheEntries+99), name: "thm"}); !ok {
+		t.Fatal("newest cache entry should remain cached")
+	}
+
+	// Oversized file must be rejected by codeLenses (safeReadSourceFile),
+	// onDidSave, and runProveCommand (validatePackageDir).
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.oak")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxSourceBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	s := newServer(strings.NewReader(""), io.Discard, io.Discard)
+	if lenses := s.codeLenses(big); len(lenses) != 0 {
+		t.Fatalf("codeLenses on oversized file returned %d lenses, want 0", len(lenses))
+	}
+	if _, rpcErr := s.runProveCommand(big, ""); rpcErr == nil {
+		t.Fatal("runProveCommand must reject package containing oversized file")
+	}
+	s.onDidSave(big)
+	s.mu.Lock()
+	a := s.models[dir]
+	s.mu.Unlock()
+	if a == nil || a.err == nil {
+		t.Fatalf("onDidSave must record validation error for oversized package, got %+v", a)
+	}
+}

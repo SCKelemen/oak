@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/modules"
@@ -1579,5 +1580,442 @@ func (tc *TypeChecker) checkExportSymbols(program *ast.Program) {
 			continue
 		}
 		claimed[symbol] = owner{fn: fn, symbol: symbol}
+	}
+	tc.checkScalableActiveShapes(program)
+}
+
+// scalableActiveShape classifies a scalable simd library member into its
+// active-extent suffix (e.g. "active_u8", "active_u32") and whether it
+// produces an active extent (`active_u8(remaining)`) or consumes one as its
+// trailing operand (`load_active_u8(..., active)`).
+func scalableActiveShape(member string) (suffix string, isProducer, isConsumer bool) {
+	for _, shape := range ScalableShapes {
+		if member == shape.Suffix {
+			return shape.Suffix, true, false
+		}
+	}
+	if idx := strings.Index(member, "_active_"); idx > 0 {
+		cand := member[idx+1:]
+		for _, shape := range ScalableShapes {
+			if cand == shape.Suffix {
+				return cand, false, true
+			}
+		}
+	}
+	return "", false, false
+}
+
+// checkScalableActiveShapes verifies that every scalable SIMD operation
+// receives an active extent created for its own lane shape (e.g. an extent
+// from simd.active_u8 cannot be passed to simd.load_active_u32). Active
+// extents are block-local (OAK-S0401), so tracking the possible producer
+// shapes per lexical binding within each function body is sound and complete.
+func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
+	if program == nil {
+		return
+	}
+	reported := make(map[*ast.InvocationExpression]bool)
+
+	type scopeMap map[string]map[string]bool
+	type scopeFrame struct {
+		level    int
+		bindings scopeMap
+	}
+	// A state keeps only the lexical scopes that hold a tracked binding.
+	// Empty scopes are represented by depth alone: a clone costs what the
+	// bindings cost, not what the nesting of the source costs.
+	type state struct {
+		depth  int
+		scopes []scopeFrame
+	}
+	cloneSet := func(src map[string]bool) map[string]bool {
+		if len(src) == 0 {
+			return nil
+		}
+		dst := make(map[string]bool, len(src))
+		for k := range src {
+			dst[k] = true
+		}
+		return dst
+	}
+	unionInto := func(dst, src map[string]bool) (map[string]bool, bool) {
+		changed := false
+		for k := range src {
+			if dst == nil {
+				dst = make(map[string]bool, len(src))
+			}
+			if !dst[k] {
+				dst[k] = true
+				changed = true
+			}
+		}
+		return dst, changed
+	}
+	cloneState := func(st state) state {
+		out := state{depth: st.depth}
+		if len(st.scopes) == 0 {
+			return out
+		}
+		out.scopes = make([]scopeFrame, len(st.scopes))
+		for i, frame := range st.scopes {
+			cp := scopeFrame{level: frame.level, bindings: make(scopeMap, len(frame.bindings))}
+			for name, set := range frame.bindings {
+				cp.bindings[name] = cloneSet(set)
+			}
+			out.scopes[i] = cp
+		}
+		return out
+	}
+	enterScope := func(st *state) {
+		st.depth++
+	}
+	leaveScope := func(st *state) {
+		if n := len(st.scopes); n > 0 && st.scopes[n-1].level == st.depth {
+			st.scopes = st.scopes[:n-1]
+		}
+		st.depth--
+	}
+	frameAt := func(st *state, level int) *scopeFrame {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if st.scopes[i].level == level {
+				return &st.scopes[i]
+			}
+			if st.scopes[i].level < level {
+				break
+			}
+		}
+		return nil
+	}
+	joinInto := func(dst *state, src state) bool {
+		changed := false
+		srcIndex := 0
+		for i := range dst.scopes {
+			level := dst.scopes[i].level
+			for srcIndex < len(src.scopes) && src.scopes[srcIndex].level < level {
+				srcIndex++
+			}
+			if srcIndex >= len(src.scopes) || src.scopes[srcIndex].level != level {
+				continue
+			}
+			for name, srcSet := range src.scopes[srcIndex].bindings {
+				if _, exists := dst.scopes[i].bindings[name]; !exists {
+					continue
+				}
+				merged, c := unionInto(dst.scopes[i].bindings[name], srcSet)
+				if c {
+					dst.scopes[i].bindings[name] = merged
+					changed = true
+				}
+			}
+		}
+		return changed
+	}
+	isSimdShadowed := func(st *state) bool {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if _, ok := st.scopes[i].bindings["simd"]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	hasBinding := func(st *state, name string) bool {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if _, ok := st.scopes[i].bindings[name]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	lookup := func(st *state, name string) map[string]bool {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if set, ok := st.scopes[i].bindings[name]; ok {
+				return cloneSet(set)
+			}
+		}
+		return nil
+	}
+	declare := func(st *state, name string, shapes map[string]bool, force bool) {
+		if st.depth == 0 || name == "" {
+			return
+		}
+		if !force && len(shapes) == 0 && name != "simd" && !hasBinding(st, name) {
+			return
+		}
+		frame := frameAt(st, st.depth)
+		if frame == nil {
+			st.scopes = append(st.scopes, scopeFrame{level: st.depth, bindings: make(scopeMap)})
+			frame = &st.scopes[len(st.scopes)-1]
+		}
+		frame.bindings[name] = cloneSet(shapes)
+	}
+	assign := func(st *state, name string, shapes map[string]bool) {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if _, ok := st.scopes[i].bindings[name]; ok {
+				st.scopes[i].bindings[name] = cloneSet(shapes)
+				return
+			}
+		}
+	}
+	isSimdActiveType := func(expr ast.Expression) bool {
+		lib, member, ok := libraryAccess(expr)
+		return ok && lib == "simd" && member == "Active"
+	}
+	var bindPattern func(st *state, pat ast.Pattern)
+	bindPattern = func(st *state, pat ast.Pattern) {
+		switch p := pat.(type) {
+		case *ast.BindingPattern:
+			if p.Name != nil {
+				declare(st, p.Name.Value, nil, false)
+			}
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				bindPattern(st, p.Payload)
+			}
+		}
+	}
+
+	var walkExpr func(expr ast.Expression, st *state, report bool) map[string]bool
+	var walkStmt func(stmt ast.Statement, st *state, report bool)
+	var walkBlock func(block *ast.BlockStatement, st *state, newScope bool, report bool) map[string]bool
+
+	walkBlock = func(block *ast.BlockStatement, st *state, newScope bool, report bool) map[string]bool {
+		if block == nil {
+			return nil
+		}
+		if newScope {
+			enterScope(st)
+			defer func() { leaveScope(st) }()
+		}
+		var lastShapes map[string]bool
+		for i, s := range block.Statements {
+			isLast := i == len(block.Statements)-1
+			if es, ok := s.(*ast.ExpressionStatement); ok && isLast && !es.Discard {
+				lastShapes = walkExpr(es.Expression, st, report)
+				continue
+			}
+			walkStmt(s, st, report)
+		}
+		return lastShapes
+	}
+
+	walkStmt = func(stmt ast.Statement, st *state, report bool) {
+		if stmt == nil {
+			return
+		}
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			var shapes map[string]bool
+			if s.Value != nil {
+				shapes = walkExpr(s.Value, st, report)
+			}
+			if s.Name != nil {
+				declare(st, s.Name.Value, shapes, isSimdActiveType(s.Type))
+			}
+		case *ast.AssignmentStatement:
+			shapes := walkExpr(s.Value, st, report)
+			if s.Name != nil {
+				assign(st, s.Name.Value, shapes)
+			}
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				walkExpr(s.Target, st, report)
+			}
+			walkExpr(s.Value, st, report)
+		case *ast.ExpressionStatement:
+			walkExpr(s.Expression, st, report)
+		case *ast.ReturnStatement:
+			walkExpr(s.Value, st, report)
+		case *ast.DeferStatement:
+			walkStmt(s.Body, st, report)
+		case *ast.UnsafeBlock:
+			walkBlock(s.Body, st, true, report)
+		case *ast.BlockStatement:
+			walkBlock(s, st, true, report)
+		case *ast.IfStatement:
+			walkExpr(s.Condition, st, report)
+			thenState := cloneState(*st)
+			walkBlock(s.Consequence, &thenState, true, report)
+			elseState := cloneState(*st)
+			if s.Alternative != nil {
+				walkStmt(s.Alternative, &elseState, report)
+			}
+			// Replace outer bindings with the join of both branches.
+			for i := range st.scopes {
+				level := st.scopes[i].level
+				thenFrame := frameAt(&thenState, level)
+				elseFrame := frameAt(&elseState, level)
+				for name := range st.scopes[i].bindings {
+					var thenSet, elseSet map[string]bool
+					if thenFrame != nil {
+						thenSet = thenFrame.bindings[name]
+					}
+					if elseFrame != nil {
+						elseSet = elseFrame.bindings[name]
+					}
+					merged := cloneSet(thenSet)
+					merged, _ = unionInto(merged, elseSet)
+					st.scopes[i].bindings[name] = merged
+				}
+			}
+		case *ast.WhileStatement:
+			// Compute the fixed-point shape state at the loop header so
+			// loop-carried reassignments are caught even when the write
+			// appears after the read in the loop body.
+			for iter := 0; iter < 8; iter++ {
+				iterState := cloneState(*st)
+				walkExpr(s.Condition, &iterState, false)
+				walkBlock(s.Body, &iterState, true, false)
+				if !joinInto(st, iterState) {
+					break
+				}
+			}
+			if report {
+				checkState := cloneState(*st)
+				walkExpr(s.Condition, &checkState, true)
+				walkBlock(s.Body, &checkState, true, true)
+			}
+		case *ast.FunctionStatement:
+			fnState := cloneState(*st)
+			enterScope(&fnState)
+			for _, p := range s.Parameters {
+				if p != nil && p.Name != nil {
+					declare(&fnState, p.Name.Value, nil, false)
+				}
+			}
+			walkExpr(s.Body, &fnState, report)
+		}
+	}
+
+	walkExpr = func(expr ast.Expression, st *state, report bool) map[string]bool {
+		if expr == nil {
+			return nil
+		}
+		switch e := expr.(type) {
+		case *ast.Identifier:
+			return lookup(st, e.Value)
+		case *ast.BlockExpression:
+			return walkBlock(e.Block, st, !e.ReturnContinuation, report)
+		case *ast.FunctionLiteral:
+			fnState := cloneState(*st)
+			enterScope(&fnState)
+			for _, arg := range e.Arguments {
+				if arg != nil {
+					declare(&fnState, arg.Value, nil, false)
+				}
+			}
+			for _, p := range e.Parameters {
+				if p != nil && p.Name != nil {
+					declare(&fnState, p.Name.Value, nil, false)
+				}
+			}
+			walkBlock(e.Body, &fnState, false, report)
+			return nil
+		case *ast.InvocationExpression:
+			lib, member, isLib := libraryAccess(e.Function)
+			isSimd := isLib && lib == "simd" && !isSimdShadowed(st)
+			if !isSimd {
+				walkExpr(e.Function, st, report)
+				for _, arg := range e.Arguments {
+					walkExpr(arg, st, report)
+				}
+				return nil
+			}
+			var lastArgShapes map[string]bool
+			for i, arg := range e.Arguments {
+				s := walkExpr(arg, st, report)
+				if i == len(e.Arguments)-1 {
+					lastArgShapes = s
+				}
+			}
+			expected, isProducer, isConsumer := scalableActiveShape(member)
+			if isProducer {
+				return map[string]bool{expected: true}
+			}
+			if isConsumer && len(e.Arguments) > 0 {
+				got := lastArgShapes
+				if report && !reported[e] && len(got) > 0 {
+					shapes := make([]string, 0, len(got))
+					for s := range got {
+						shapes = append(shapes, s)
+					}
+					sort.Strings(shapes)
+					for _, actual := range shapes {
+						if actual != expected {
+							reported[e] = true
+							tc.addCodedError(e.Arguments[len(e.Arguments)-1], CodeTypeMismatch,
+								"simd.%s expects an active extent from simd.%s, got one from simd.%s",
+								member, expected, actual)
+							break
+						}
+					}
+				}
+			}
+			return nil
+		case *ast.MatchExpression:
+			walkExpr(e.Scrutinee, st, report)
+			if len(e.Arms) == 0 {
+				return nil
+			}
+			var resultShapes map[string]bool
+			var joined state
+			for idx, arm := range e.Arms {
+				armState := cloneState(*st)
+				enterScope(&armState)
+				if arm != nil {
+					bindPattern(&armState, arm.Pattern)
+					armShapes := walkExpr(arm.Body, &armState, report)
+					resultShapes, _ = unionInto(resultShapes, armShapes)
+				}
+				leaveScope(&armState)
+				if idx == 0 {
+					joined = armState
+				} else {
+					joinInto(&joined, armState)
+				}
+			}
+			*st = joined
+			return resultShapes
+		case *ast.InfixExpression:
+			walkExpr(e.Left, st, report)
+			walkExpr(e.Right, st, report)
+		case *ast.PrefixExpression:
+			walkExpr(e.Right, st, report)
+		case *ast.IndexExpression:
+			walkExpr(e.Left, st, report)
+			if !e.Dot {
+				walkExpr(e.Index, st, report)
+			}
+		case *ast.SliceExpression:
+			walkExpr(e.Seq, st, report)
+			walkExpr(e.Low, st, report)
+			walkExpr(e.High, st, report)
+		case *ast.ArrayLiteral:
+			for _, el := range e.Elements {
+				walkExpr(el, st, report)
+			}
+		case *ast.RecordLiteral:
+			for _, f := range e.FieldOrder {
+				walkExpr(f.Value, st, report)
+			}
+		case *ast.VariantExpression:
+			walkExpr(e.Payload, st, report)
+		case *ast.TryExpression:
+			walkExpr(e.Operand, st, report)
+		case *ast.QuantifierExpression:
+			qState := cloneState(*st)
+			enterScope(&qState)
+			for _, b := range e.Binders {
+				if b != nil && b.Name != nil {
+					declare(&qState, b.Name.Value, nil, false)
+				}
+			}
+			walkExpr(e.Body, &qState, report)
+		}
+		return nil
+	}
+
+	root := state{depth: 1}
+	for _, stmt := range program.Statements {
+		walkStmt(stmt, &root, true)
 	}
 }

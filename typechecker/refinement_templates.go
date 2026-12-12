@@ -229,6 +229,9 @@ func (tc *TypeChecker) rewriteRefinementApplications(value reflect.Value, set *r
 			return
 		}
 		for i := 0; i < value.NumField(); i++ {
+			if ast.MapRepeatsOrder(value, i) {
+				continue
+			}
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				tc.rewriteRefinementApplications(field, set)

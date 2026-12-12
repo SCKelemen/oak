@@ -38,7 +38,7 @@ import (
 // reason reported as information.
 func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName, validator string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
-	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
+	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}, ElidedBounds: map[string][]asm.ElidedBoundsClaim{}, ElidedGuards: map[string]int{}, BoundsElisionsAccounted: map[string]bool{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
 	if err != nil {
 		result.Diagnostics = []*diagnostic.Diagnostic{diagnostic.NewDiagnostic(lsp.Range{}, "native", err.Error())}
@@ -148,6 +148,10 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
 		Tables:          tables,
 		PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		// The verified profile refuses a native body whose bounds-check
+		// elisions are unaccounted; keep such OptIR candidates on the
+		// ordinary instrumented native lowering instead.
+		RequireBoundsElisionAccounting: comp.options.VerifiedProfile,
 		// The function is_valid_utf8 reaches is named by the build
 		// (compiler/runtime_helpers.go), as it is for the C and Wasm lanes.
 		Utf8Validator: validator,
@@ -483,6 +487,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 			diagnostics = append(diagnostics, line)
 			result.Fallbacks[item.name] = item.fallbackReason
+			delete(result.BoundsElisionsAccounted, item.name)
 			continue
 		}
 		job := &jobs[item.jobIndex]
@@ -507,6 +512,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			if _, outside := job.err.(nativegen.Unsupported); outside {
 				diagnostics = append(diagnostics, leftToC(fn.Name.Value, job.err.Error()))
 				result.Fallbacks[fn.Name.Value] = job.err.Error()
+				delete(result.BoundsElisionsAccounted, fn.Name.Value)
 				continue
 			}
 			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, job.err)))
@@ -532,6 +538,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			because := "the verifier does not type its body: " + reason
 			diagnostics = append(diagnostics, leftToC(fn.Name.Value, because))
 			result.Fallbacks[fn.Name.Value] = because
+			delete(result.BoundsElisionsAccounted, fn.Name.Value)
 			continue
 		}
 		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
@@ -589,6 +596,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+verdict.Message))
 		result.Verdicts[fn.Name.Value] = verdict
+		result.BoundsElisionsAccounted[fn.Name.Value] = asmFn.BoundsElisionsAccounted
 		fn.NativeBacked = true
 		fn.AsmArch = asmFn.Arch // the C emitter guards the Oak body by the lane's negation
 		if realization != nil {
@@ -618,6 +626,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 					tellUnitApart(diagnostics[len(diagnostics)-1:], fn.Name.Value, printed)
 					result.Fallbacks[fn.Name.Value] = fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)
 					delete(result.Verdicts, fn.Name.Value)
+					delete(result.BoundsElisionsAccounted, fn.Name.Value)
 					demoted = true
 					break
 				}
@@ -631,6 +640,21 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			kept = append(kept, asmFn)
 		}
 		lowered = kept
+	}
+	// The elision obligations follow the same selected bodies as the
+	// verdicts: a demoted body is the C backend's, and an elided guard
+	// without an obligation is a verified-profile refusal.
+	for _, asmFn := range lowered {
+		name := asmFn.Name
+		if asmFn.Signature != nil {
+			name = asmFn.Signature.Name.Value
+		}
+		if elided := nativegen.ElidedGuards(asmFn); elided > 0 {
+			result.ElidedGuards[name] = elided
+			result.ElidedBounds[name] = nativegen.ElidedBounds(asmFn)
+		} else if claims := nativegen.ElidedBounds(asmFn); len(claims) > 0 {
+			result.ElidedBounds[name] = claims
+		}
 	}
 	if len(result.Verdicts) > 0 {
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+verdictTotals(result.Verdicts)))
@@ -864,6 +888,16 @@ type nativeLowering struct {
 	Data      []asm.DataSymbol
 	Verdicts  map[string]asm.Verdict
 	Fallbacks map[string]string
+	// ElidedBounds holds, by Oak function name, one proof obligation per
+	// elided element bounds check; ElidedGuards is the independent count
+	// of elisions the verified profile reconciles against
+	// (docs/spec/94-assembler.md §9 "Check elision").
+	ElidedBounds map[string][]asm.ElidedBoundsClaim
+	ElidedGuards map[string]int
+	// BoundsElisionsAccounted records, for every selected native lowering,
+	// whether it accounted for the bounds checks it may have elided. The
+	// verified profile requires true for every native body.
+	BoundsElisionsAccounted map[string]bool
 	// Unreachable names the bodies an executable build left unlowered
 	// because its entry point does not reach them (Options.EntryReachable).
 	Unreachable map[string]bool
@@ -1037,7 +1071,7 @@ func mutatedTables(program *ast.Program) map[string]bool {
 			walk(v.Elem(), false)
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i), false)
 				}
 			}
@@ -1311,7 +1345,7 @@ func namesInFunctions(program *ast.Program) map[string]bool {
 			walk(v.Elem())
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
+				if v.Type().Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}

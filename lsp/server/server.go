@@ -595,6 +595,11 @@ func (s *Server) didChange(path, rawURI string, version *int, changes []contentC
 		fmt.Fprintf(s.log, "oak lsp: ignoring invalid incremental range edit for %s\n", path)
 		return
 	}
+	if len(updated) > MaxSourceBytes {
+		s.mu.Unlock()
+		fmt.Fprintf(s.log, "oak lsp: ignoring document change for %s: size %d bytes exceeds %d-byte limit\n", path, len(updated), MaxSourceBytes)
+		return
+	}
 	s.docs[path] = updated
 	if rawURI != "" {
 		s.docURIs[path] = rawURI
@@ -672,6 +677,9 @@ func (s *Server) didClose(path, rawURI string) {
 func applyContentChanges(text string, changes []contentChange) (string, bool) {
 	for _, ch := range changes {
 		if ch.Range == nil {
+			if len(ch.Text) > MaxSourceBytes {
+				return "", false
+			}
 			text = ch.Text
 			continue
 		}
@@ -695,6 +703,9 @@ func applyRangeEdit(text string, rng wireRange, replacement string) (string, boo
 	start := utf16PosToByteOffset(text, rng.Start)
 	end := utf16PosToByteOffset(text, rng.End)
 	if start > end || start < 0 || end > len(text) {
+		return "", false
+	}
+	if len(text)-(end-start)+len(replacement) > MaxSourceBytes {
 		return "", false
 	}
 	return text[:start] + replacement + text[end:], true

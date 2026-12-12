@@ -248,7 +248,7 @@ func aliasRewriteSkipNames(program *ast.Program) map[string]bool {
 				}
 			}
 			for i := 0; i < v.NumField(); i++ {
-				if t.Field(i).IsExported() {
+				if t.Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}
@@ -613,7 +613,7 @@ func boundNames(program *ast.Program) map[string]bool {
 				}
 			}
 			for i := 0; i < v.NumField(); i++ {
-				if t.Field(i).IsExported() {
+				if t.Field(i).IsExported() && !ast.MapRepeatsOrder(v, i) {
 					walk(v.Field(i))
 				}
 			}

@@ -323,15 +323,17 @@ pub sem_try_acquire: (s: [*]Semaphore, n: u32): Bool {
 // (Oak.Stdlib.SyncWord.Sem.no_overflow). A fetch-add would be one
 // operation, but it publishes the carried word before the check can trap.
 // Lock-free; uncontended it is one load and one compare-exchange.
-// release: publishes the releaser's work to the acquirer whose
-// compare-exchange continues this release sequence.
+// acq_rel: release publishes the releaser's work to the acquirer whose
+// compare-exchange continues this release sequence; acquire synchronizes
+// with a waiter's release registration so the waiter's installed key is
+// visible to the wake.
 pub sem_release: (s: [*]Semaphore, n: u32): Bool {
   assert(n > u32(0))
   cur: u64 = atomic_load_relaxed(s[0].state)
   given: Bool = false
   while !given {
     assert((cur & SEM_PERMITS) + u64(n) <= SEM_PERMITS)
-    prior: u64 = atomic_compare_exchange_release_relaxed(s[0].state, cur, cur + u64(n))
+    prior: u64 = atomic_compare_exchange_acq_rel_relaxed(s[0].state, cur, cur + u64(n))
     prior == cur ? { given = true } | { cur = prior }
   }
   (cur >> u64(32)) != u64(0)
@@ -386,9 +388,9 @@ pub sem_acquire_step: (s: [*]Semaphore, w: [*]Waiter): Step {
         code = u32(3)
       } | {
         assert((cur >> u64(32)) != u64(4294967295))
-        // relaxed: registration publishes nothing; the releaser reads it
-        // from the word its own compare-exchange replaces.
-        atomic_compare_exchange_relaxed_relaxed(s[0].state, cur, cur + SEM_WAITER) == cur ? {
+        // release: publishes the installed key to sem_release's acquire so
+        // the wake that observes this waiter count never reads key == 0.
+        atomic_compare_exchange_release_relaxed(s[0].state, cur, cur + SEM_WAITER) == cur ? {
           w[0].registered = true
           w[0].pc = u32(2)
           code = u32(3)
@@ -482,12 +484,12 @@ pub rw_read_enter: (m: [*]RwMutex): Bool {
 // a writer waits. Traps when no reader is counted; the word that trap
 // leaves has every count bit set and the flags it had, so it admits no
 // writer and every later reader traps on the limit
-// (Oak.Stdlib.SyncWord.rw_uncount_unheld). release: a reader may
-// have written through interior atomics or its own private state the
-// next writer reads; it also keeps the writer's acquire ordered after
-// every reader's section.
+// (Oak.Stdlib.SyncWord.rw_uncount_unheld). acq_rel: release publishes
+// a reader's work and keeps the writer's acquire ordered after every
+// reader's section; acquire synchronizes with the waiting writer's
+// release registration so its installed key is visible to the wake.
 pub rw_read_unlock: (m: [*]RwMutex): Bool {
-  prior: u32 = atomic_fetch_add_release(m[0].state, u32(0) - RW_READER)
+  prior: u32 = atomic_fetch_add_acq_rel(m[0].state, u32(0) - RW_READER)
   assert(prior >= RW_READER)
   (prior >> u32(3)) == u32(1) && (prior & RW_WRITER_WAITING) != u32(0)
 }
@@ -513,7 +515,7 @@ pub rw_write_unlock: (m: [*]RwMutex): u32 {
   released: Bool = false
   while !released {
     assert((cur & RW_WRITER) != u32(0))
-    prior: u32 = atomic_compare_exchange_release_relaxed(m[0].state, cur, cur & (u32(4294967295) - RW_FLAGS))
+    prior: u32 = atomic_compare_exchange_acq_rel_relaxed(m[0].state, cur, cur & (u32(4294967295) - RW_FLAGS))
     prior == cur ? { released = true } | { cur = prior }
   }
   cur & (RW_WRITER_WAITING | RW_READER_WAITING)
@@ -584,9 +586,9 @@ pub rw_read_lock_step: (m: [*]RwMutex, w: [*]Waiter): Step {
         w[0].pc = u32(4)
         code = u32(3)
       } | {
-        // relaxed: the flag is read back from this same word by the
-        // writer's unlock compare-exchange; it publishes nothing else.
-        atomic_compare_exchange_relaxed_relaxed(m[0].state, cur, cur | RW_READER_WAITING) == cur ? {
+        // release: publishes the installed key to rw_write_unlock's acquire
+        // so the wake that observes this flag never reads key == 0.
+        atomic_compare_exchange_release_relaxed(m[0].state, cur, cur | RW_READER_WAITING) == cur ? {
           w[0].pc = u32(4)
           code = u32(3)
         }
@@ -635,8 +637,9 @@ pub rw_write_lock_step: (m: [*]RwMutex, w: [*]Waiter): Step {
         w[0].pc = u32(3)
         code = u32(3)
       } | {
-        // relaxed: the flag is read back from this word by the unlocks.
-        atomic_compare_exchange_relaxed_relaxed(m[0].state, cur, cur | RW_WRITER_WAITING) == cur ? {
+        // release: publishes the installed key to the unlocks' acquire so
+        // the wake that observes this flag never reads key == 0.
+        atomic_compare_exchange_release_relaxed(m[0].state, cur, cur | RW_WRITER_WAITING) == cur ? {
           w[0].pc = u32(3)
           code = u32(3)
         }
@@ -793,7 +796,7 @@ pub wg_done: (g: [*]WaitGroup): Bool {
     assert(cur >= WG_ONE)
     last: Bool = (cur >> u32(1)) == u32(1)
     next: u32 = last ? u32(0) | cur - WG_ONE
-    prior: u32 = atomic_compare_exchange_release_relaxed(g[0].state, cur, next)
+    prior: u32 = atomic_compare_exchange_acq_rel_relaxed(g[0].state, cur, next)
     prior == cur ? {
       lowered = true
       wake = last && (cur & WG_WAITED) != u32(0)
@@ -839,8 +842,9 @@ pub wg_wait_step: (g: [*]WaitGroup, w: [*]Waiter): Step {
         w[0].pc = u32(2)
         code = u32(3)
       } | {
-        // relaxed: the mark is read back from this word by wg_done.
-        atomic_compare_exchange_relaxed_relaxed(g[0].state, cur, cur | WG_WAITED) == cur ? {
+        // release: publishes the installed key to wg_done's acquire so the
+        // wake that observes this mark never reads key == 0.
+        atomic_compare_exchange_release_relaxed(g[0].state, cur, cur | WG_WAITED) == cur ? {
           w[0].pc = u32(2)
           code = u32(3)
         }

@@ -17,7 +17,7 @@ native_write_quad: (dst: [*]u8, offset: u32, value: u64): () {
 // src and dst are disjoint borrows, enforced by Oak's call-site checker.
 native_elf_image: (dst: [*]u8, src: []u8, arch: u32, base: u64, entry: u32): u32 {
   written: u32 = 0
-  (arch == u32(1) || arch == u32(2)) && base % u64(4096) == u64(0) &&
+  (arch == u32(1) || arch == u32(2)) && base % u64(65536) == u64(4096) &&
       len(src) > u32(0) && len(src) % u32(4) == u32(0) &&
       entry < len(src) && entry % u32(4) == u32(0) &&
       len(dst) >= u32(4096) && len(src) <= len(dst) - u32(4096) &&
@@ -46,7 +46,7 @@ native_elf_image: (dst: [*]u8, src: []u8, arch: u32, base: u64, entry: u32): u32
     native_write_quad(dst, u32(88), base)
     native_write_quad(dst, u32(96), u64(len(src)))
     native_write_quad(dst, u32(104), u64(len(src)))
-    native_write_quad(dst, u32(112), u64(4096))
+    native_write_quad(dst, u32(112), u64(65536))
     i = u32(0)
     while i < len(src) { dst[u32(4096) + i] = src[i]
       i = i + u32(1) }

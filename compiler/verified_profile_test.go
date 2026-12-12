@@ -36,7 +36,11 @@ func TestVerifiedProfileClosesOverCallees(t *testing.T) {
 		}
 	}
 	comp := New().WithVerifiedProfile()
-	err := comp.verifiedProfile(&LoweredProgram{Model: &SemanticModel{NativeVerdicts: verdicts, NativeFallbacks: map[string]string{"in_c": "a float parameter"}}})
+	accounted := map[string]bool{}
+	for name := range verdicts {
+		accounted[name] = true
+	}
+	err := comp.verifiedProfile(&LoweredProgram{Model: &SemanticModel{NativeVerdicts: verdicts, NativeFallbacks: map[string]string{"in_c": "a float parameter"}, NativeBoundsElisionsAccounted: accounted}})
 	if err == nil {
 		t.Fatal("the profile must refuse")
 	}

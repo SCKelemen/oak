@@ -72,3 +72,54 @@ func TestWasmVectorInlinePlan(t *testing.T) {
 		})
 	}
 }
+
+func TestWasmVectorInlineScalarBitOpsNoSIMDPrefix(t *testing.T) {
+	// Scalar bit-count intrinsics (ctz_u32 = 0x68, popcount_u32 = 0x69) must
+	// never be emitted with the 0xfd SIMD prefix when inlined.
+	for _, tc := range []struct {
+		name   string
+		opcode byte
+	}{
+		{"ctz_u32", 0x68},
+		{"popcount_u32", 0x69},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sig, ok := byteVectorInstructions[tc.name]
+			if !ok || !sig.scalar || sig.code != tc.opcode {
+				t.Fatalf("byteVectorInstructions[%q] = %+v, want scalar opcode %#x", tc.name, sig, tc.opcode)
+			}
+			// Exercise vectorExpression planning when a scalar bit op appears in a
+			// leaf template, and verify emitVectorCall emits the unprefixed opcode.
+			op := optir.Operation{
+				Code:       optir.OpLinearSIMD,
+				Results:    []optir.Value{{ID: 2, Type: "u32"}},
+				Operands:   []optir.ValueID{1},
+				Attributes: []optir.Attribute{{Name: optir.AttributeValue, Value: tc.name}},
+			}
+			entry := optir.Block{
+				ID:         1,
+				Parameters: []optir.Value{{ID: 1, Type: "u32"}},
+				Operations: []optir.Operation{op},
+				Terminator: optir.Terminator{Kind: optir.TerminatorReturn, Values: []optir.ValueID{2}},
+			}
+			callee := shapeTestFunction(optir.CFG{Entry: 1, Blocks: []optir.Block{entry}, Results: []optir.Type{"v128"}})
+			callee.structured = &optir.Function{}
+			callee.types = map[optir.ValueID]optir.Type{1: "u32", 2: "u32"}
+			callee.vectorLeaf = callee.vectorExpression()
+			wantPlan := []vectorInstruction{{0x20, 0}, {tc.opcode, 0}}
+			if !slices.Equal(callee.vectorLeaf, wantPlan) {
+				t.Fatalf("vectorExpression() = %v, want %v (no 0xfd prefix)", callee.vectorLeaf, wantPlan)
+			}
+			budget := len(wantPlan)
+			caller := function{locals: map[optir.ValueID]uint32{10: 3}, inlineBudget: &budget}
+			var body binary
+			if !caller.emitVectorCall(&body, optir.Operation{Operands: []optir.ValueID{10}}, callee) {
+				t.Fatal("expected inline emission")
+			}
+			wantBytes := []byte{0x20, 3, tc.opcode}
+			if !bytes.Equal(body, wantBytes) {
+				t.Fatalf("emitted bytes %x, want %x", body, wantBytes)
+			}
+		})
+	}
+}

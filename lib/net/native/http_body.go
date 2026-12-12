@@ -32,11 +32,15 @@ func oak_http_open_response(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsaf
 	if !ok {
 		return result(0, expired)
 	}
-	if fields != 3 {
+	method, ok1 := checkedTextAt(m, mn)
+	urlStr, ok2 := checkedTextAt(u, un)
+	media, ok3 := checkedTextAt(ct, cn)
+	reqBody, ok4 := checkedBytesAt(body, n)
+	if fields != 3 || meta == nil || !ok1 || !ok2 || !ok3 || !ok4 {
 		return result(0, invalid)
 	}
 	ctx, cancel := deadline(uint32(ms))
-	resp, err := c.open(ctx, textAt(m, mn), textAt(u, un), textAt(ct, cn), bytesAt(body, n), follow != 0)
+	resp, err := c.open(ctx, method, urlStr, media, reqBody, follow != 0)
 	if err != nil {
 		cancel()
 		return result(0, err)
@@ -45,6 +49,11 @@ func oak_http_open_response(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsaf
 }
 
 func registerResponse(resp *http.Response, cancel context.CancelFunc, meta unsafe.Pointer) C.int64_t {
+	if meta == nil {
+		cancel()
+		_ = resp.Body.Close()
+		return result(0, invalid)
+	}
 	info := responseMetadata(resp)
 	*(*[3]uint32)(meta) = [3]uint32{info.status, info.protocol, info.tls}
 	return C.int64_t(responseBodies.add(&clientResponse{response: resp, cancel: cancel}))
@@ -56,10 +65,11 @@ func oak_http_read_response(id C.int64_t, dst unsafe.Pointer, cap C.size_t) C.in
 	if !ok {
 		return result(0, expired)
 	}
-	if cap == 0 {
+	buf, ok := checkedBytesAt(dst, cap)
+	if !ok || cap == 0 {
 		return result(0, invalid)
 	}
-	n, err := r.read(bytesAt(dst, cap))
+	n, err := r.read(buf)
 	return result(int64(n), err)
 }
 
@@ -77,7 +87,12 @@ func oak_http_read_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, 
 	if !ok {
 		return result(0, expired)
 	}
-	size, err := copyHTTPHeader(r.response.Header, textAt(k, kn), uint32(index), bytesAt(dst, n))
+	key, ok1 := checkedTextAt(k, kn)
+	buf, ok2 := checkedBytesAt(dst, n)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
+	size, err := copyHTTPHeader(r.response.Header, key, uint32(index), buf)
 	return result(int64(size), err)
 }
 
@@ -87,7 +102,11 @@ func oak_http_response_head(id C.int64_t, dst unsafe.Pointer, cap C.size_t) C.in
 	if !ok {
 		return result(0, expired)
 	}
-	n, err := r.copyHead(bytesAt(dst, cap))
+	buf, ok := checkedBytesAt(dst, cap)
+	if !ok {
+		return result(0, invalid)
+	}
+	n, err := r.copyHead(buf)
 	return result(int64(n), err)
 }
 

@@ -3344,4 +3344,352 @@ probe: (): u32 = pick(.Nothing)
 		Vet:   "OAK-B0109",
 		Front: "OAK-B0109",
 	},
+	{
+		Name:  "sealed-element",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  pub probe: (): u32 {
+    ks: [3]h.Key
+    u32(u8_trunc_u64(h.hash(ks[1])))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  pub probe: (): u32 {
+    ks: [3]h.Key
+    u32(u8_trunc_u64(h.hash(ks[1])))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-field-of-the-importing-record",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  Pair: type = struct { k: h.Key, n: u8 }
+  pub probe: (): u32 {
+    p: Pair
+    u32(p.n)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  Pair: type = struct { k: h.Key, n: u8 }
+  pub probe: (): u32 {
+    p: Pair
+    u32(p.n)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+		Vet:      "OAK-R0305",
+		Waits:    "the layout places no record of the importing package that holds a sealed import's type in a field, and whether such a record may be declared is a question for the owner (docs/spec/83-modules.md section 6.3)",
+	},
+	{
+		Name:  "sealed-global",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  x: h.Key
+  pub probe: (): u32 = u32(u8_trunc_u64(h.hash(x)))
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  x: h.Key
+  pub probe: (): u32 = u32(u8_trunc_u64(h.hash(x)))
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-local",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  pub probe: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  pub probe: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-local-of-a-loop",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  pub probe: (): u32 {
+    total: u32 = 0
+    i: u32 = 0
+    while i < 3 {
+      x: h.Key
+      total = total + u32(u8_trunc_u64(h.hash(x)))
+      i = i + 1
+    }
+    total
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  pub probe: (): u32 {
+    total: u32 = 0
+    i: u32 = 0
+    while i < 3 {
+      x: h.Key
+      total = total + u32(u8_trunc_u64(h.hash(x)))
+      i = i + 1
+    }
+    total
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-parameter",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  read_it: (k: h.Key): u32 = u32(u8_trunc_u64(h.hash(k)))
+  pub probe: (): u32 {
+    x: h.Key
+    read_it(x)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  read_it: (k: h.Key): u32 = u32(u8_trunc_u64(h.hash(k)))
+  pub probe: (): u32 {
+    x: h.Key
+    read_it(x)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-payload-of-the-importing-sum",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  Either: type =
+    | Left: h.Key
+    | Right
+  pub probe: (): u32 {
+    e: Either
+    e ? | .Left(k) => u32(0) | _ => u32(1)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  Either: type =
+    | Left: h.Key
+    | Right
+  pub probe: (): u32 {
+    e: Either
+    e ? | .Left(k) => u32(0) | _ => u32(1)
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+		Waits:    "D112: `oak vet` accepts a sum of the importing package whose variant carries a sealed import's type, and the C compiler stops every build of it",
+	},
+	{
+		Name:  "sealed-result",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  make_it: (): h.Key {
+    x: h.Key
+    x
+  }
+  pub probe: (): u32 {
+    y := make_it()
+    u32(u8_trunc_u64(h.hash(y)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type = struct { v: u64, n: u8 }
+  pub hash: (k: Key): u64 = k.v + u64(k.n)
+}
+
+module user {
+  h := import("main/fnv")
+  make_it: (): h.Key {
+    x: h.Key
+    x
+  }
+  pub probe: (): u32 {
+    y := make_it()
+    u32(u8_trunc_u64(h.hash(y)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
+	{
+		Name:  "sealed-sum",
+		Group: Sealed,
+		Bare: `module fnv {
+  pub Key: type =
+    | Empty
+    | Full: u64
+  pub hash: (k: Key): u64 = k ? | .Empty => u64(0) | .Full(v) => v + u64(1)
+}
+
+module user {
+  h: { Key: type, hash: (Key) -> u64 } = import("main/fnv")
+  pub probe: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		Twin: `module fnv {
+  pub Key: type =
+    | Empty
+    | Full: u64
+  pub hash: (k: Key): u64 = k ? | .Empty => u64(0) | .Full(v) => v + u64(1)
+}
+
+module user {
+  h := import("main/fnv")
+  pub probe: (): u32 {
+    x: h.Key
+    u32(u8_trunc_u64(h.hash(x)))
+  }
+}
+
+probe: (): u32 = user.probe()
+`,
+		TwinKind: Plain,
+	},
 }

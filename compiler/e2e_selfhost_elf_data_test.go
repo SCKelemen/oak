@@ -61,15 +61,15 @@ func TestE2ESelfHostedELFData(t *testing.T) {
 				s.WriteString("objects: [1]NativeObject = [NativeObject { source: u32(0), size: u32(48), alignment: u32(4) }]\n")
 				fmt.Fprintf(&s, "symbols: [3]NativeSymbol = [NativeSymbol { name: u32(0), length: u32(6), object: u32(0), offset: u32(0) }, NativeSymbol { name: u32(6), length: u32(3), object: u32(4294967294), offset: u32(4096) }, NativeSymbol { name: u32(9), length: u32(4), object: u32(%d), offset: u32(0) }]\n", dataOwner)
 				fmt.Fprintf(&s, "plan: [2]NativeObjectRelocation = [NativeObjectRelocation { object: u32(0), offset: u32(0), kind: u32(%d), name: u32(9), length: u32(4) }, NativeObjectRelocation { object: u32(0), offset: u32(12), kind: u32(%d), name: u32(6), length: u32(3) }]\n", kind, kind)
-				fmt.Fprintf(&s, "p: NativeELFDataLayout = native_elf_data_layout(u32(48), u32(%d), u32(4100), u64(65536), u32(%d))\nassert(p.status == u32(0) && p.data_address == u64(69632))\n", dataSize, 8192+dataSize)
+				fmt.Fprintf(&s, "p: NativeELFDataLayout = native_elf_data_layout(u32(48), u32(%d), u32(4100), u64(69632), u32(%d))\nassert(p.status == u32(0) && p.data_address == u64(139264))\n", dataSize, 8192+dataSize)
 				s.WriteString("true ? { dst: [*]u8 = span(&source)\n")
 				for i, w := range words {
 					fmt.Fprintf(&s, "native_write_word(dst, u32(%d), u32(%d))\n", i*4, w)
 				}
 				s.WriteString("}\nentry: u32 = 0\ntrue ? { dst: [*]u8 = span(&text)\nscratch: [*]u32 = span(&layout)\n")
-				fmt.Fprintf(&s, "r: NativeLinkResult = native_link_objects_data(dst, scratch, view(&source), view(&objects), view(&names), view(&symbols), view(&plan), u32(%d), u64(65536), u32(0), u32(6), p.data_address, u32(%d), u32(4100))\nassert(r.status == u32(0) && r.size == u32(48))\nentry = r.entry\n}\n", archID, dataSize)
+				fmt.Fprintf(&s, "r: NativeLinkResult = native_link_objects_data(dst, scratch, view(&source), view(&objects), view(&names), view(&symbols), view(&plan), u32(%d), u64(69632), u32(0), u32(6), p.data_address, u32(%d), u32(4100))\nassert(r.status == u32(0) && r.size == u32(48))\nentry = r.entry\n}\n", archID, dataSize)
 				s.WriteString("written: u32 = 0\ntrue ? { dst: [*]u8 = span(&image)\n")
-				fmt.Fprintf(&s, "written = native_elf_data_image(dst, view(&text), view(&data), u32(4100), u32(%d), u64(65536), entry)\n}\nassert(written == u32(%d))\n", archID, 8192+dataSize)
+				fmt.Fprintf(&s, "written = native_elf_data_image(dst, view(&text), view(&data), u32(4100), u32(%d), u64(69632), entry)\n}\nassert(written == u32(%d))\n", archID, 8192+dataSize)
 				s.WriteString("i: u32 = 0\nwhile i < written { putchar(c.Int(i32_bits_u32(u32(image[i]))))\ni = i + u32(1) }\n0\n}\n")
 				stdout, code, abnormal := buildAndRunOutput(t, "selfhost_elf_data", s.String())
 				if code != 0 || abnormal {
@@ -85,15 +85,18 @@ func TestE2ESelfHostedELFData(t *testing.T) {
 				if archID == 2 {
 					machine = elf.EM_RISCV
 				}
-				if len(image) != 8192+dataSize || len(file.Progs) != 2 || file.Entry != 65536 || file.Machine != machine {
+				if len(image) != 8192+dataSize || len(file.Progs) != 2 || file.Entry != 69632 || file.Machine != machine {
 					t.Fatalf("unexpected ELF: %+v", file.FileHeader)
 				}
 				rx, rw := file.Progs[0], file.Progs[1]
-				if rx.Type != elf.PT_LOAD || rx.Flags != elf.PF_R|elf.PF_X || rx.Off != 4096 || rx.Vaddr != 65536 || rx.Filesz != 48 || rx.Memsz != 48 || rx.Align != 4096 {
+				if rx.Type != elf.PT_LOAD || rx.Flags != elf.PF_R|elf.PF_X || rx.Off != 4096 || rx.Vaddr != 69632 || rx.Filesz != 48 || rx.Memsz != 48 || rx.Align != 65536 {
 					t.Fatalf("text segment: %+v", rx.ProgHeader)
 				}
-				if rw.Type != elf.PT_LOAD || rw.Flags != elf.PF_R|elf.PF_W || rw.Off != 8192 || rw.Vaddr != 69632 || rw.Filesz != uint64(dataSize) || rw.Memsz != uint64(dataSize+4100) || rw.Align != 4096 {
+				if rw.Type != elf.PT_LOAD || rw.Flags != elf.PF_R|elf.PF_W || rw.Off != 8192 || rw.Vaddr != 139264 || rw.Filesz != uint64(dataSize) || rw.Memsz != uint64(dataSize+4100) || rw.Align != 65536 {
 					t.Fatalf("data segment: %+v", rw.ProgHeader)
+				}
+				if (rx.Vaddr+rx.Memsz-1)/65536 >= rw.Vaddr/65536 {
+					t.Fatalf("RX [%#x,%#x) and RW [%#x,%#x) share a 64 KiB page", rx.Vaddr, rx.Vaddr+rx.Memsz, rw.Vaddr, rw.Vaddr+rw.Memsz)
 				}
 				if !bytes.Equal(image[4096+48:8192], make([]byte, 4096-48)) {
 					t.Fatal("nonzero file padding")
@@ -106,16 +109,16 @@ func TestE2ESelfHostedELFData(t *testing.T) {
 				for _, c := range []struct {
 					at      int
 					address uint64
-				}{{0, 69632}, {12, uint64(69632 + dataSize + 4096)}} {
+				}{{0, 139264}, {12, uint64(139264 + dataSize + 4096)}} {
 					a := binary.LittleEndian.Uint32(image[4096+c.at:])
 					b := binary.LittleEndian.Uint32(image[4100+c.at:])
 					var address int64
 					if archID == 1 {
 						imm := ((a >> 29) & 3) | (((a >> 5) & 0x7ffff) << 2)
 						delta := int64(int32(imm<<11) >> 11)
-						address = int64((65536+c.at)&^4095) + delta*4096 + int64((b>>10)&4095)
+						address = int64((69632+c.at)&^4095) + delta*4096 + int64((b>>10)&4095)
 					} else {
-						address = int64(65536+c.at) + int64(int32(a&0xfffff000)) + int64(int32(b)>>20)
+						address = int64(69632+c.at) + int64(int32(a&0xfffff000)) + int64(int32(b)>>20)
 					}
 					if uint64(address) != c.address {
 						t.Fatalf("relocation at %d reaches %#x, want %#x", c.at, address, c.address)
@@ -157,20 +160,20 @@ main: (): i32 {
 		base  uint64
 		entry uint32
 	}{
-		{"text", 4, 0, 65536, 0}, {"text", 4, 1, 65537, 0}, {"text", 4, 1, 65536, 4},
-		{"text", 4, 1, 65536, 2}, {"bad_text", 4, 1, 65536, 0},
-		{"text", ^uint32(0), 1, 65536, 0}, {"text", 4, 1, 0xfffffffffffff000, 0},
+		{"text", 4, 0, 69632, 0}, {"text", 4, 1, 69633, 0}, {"text", 4, 1, 65536, 0}, {"text", 4, 1, 69632, 4},
+		{"text", 4, 1, 69632, 2}, {"bad_text", 4, 1, 69632, 0},
+		{"text", ^uint32(0), 1, 69632, 0}, {"text", 4, 1, 0xffffffffffff1000, 0},
 	} {
 		fmt.Fprintf(&s, "true ? { dst: [*]u8 = span(&image)\nassert(native_elf_data_image(dst, view(&%s), view(&data), u32(%d), u32(%d), u64(%d), u32(%d)) == u32(0))\n}\nassert(unchanged(view(&image)))\n", c.text, c.bss, c.arch, c.base, c.entry)
 	}
 	s.WriteString(`true ? { dst: [*]u8 = span(&short)
-  assert(native_elf_data_image(dst, view(&text), view(&data), u32(4), u32(1), u64(65536), u32(0)) == u32(0))
+  assert(native_elf_data_image(dst, view(&text), view(&data), u32(4), u32(1), u64(69632), u32(0)) == u32(0))
 }
 assert(unchanged(view(&short)))
-assert(native_elf_data_layout(u32(4), u32(0), u32(0), u64(65536), u32(8200)).status != u32(0))
-assert(native_elf_data_layout(u32(4294967292), u32(4), u32(4), u64(0), u32(4294967295)).status != u32(0))
+assert(native_elf_data_layout(u32(4), u32(0), u32(0), u64(69632), u32(8200)).status != u32(0))
+assert(native_elf_data_layout(u32(4294967292), u32(4), u32(4), u64(4096), u32(4294967295)).status != u32(0))
 true ? { dst: [*]u8 = span(&image)
-  assert(native_elf_data_image(dst, view(&text), view(&data), u32(0), u32(1), u64(65536), u32(0)) == u32(8196))
+  assert(native_elf_data_image(dst, view(&text), view(&data), u32(0), u32(1), u64(69632), u32(0)) == u32(8196))
 }
 assert(image[u32(8196)] == u8(165) && image[u32(8199)] == u8(165))
 42

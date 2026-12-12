@@ -9,6 +9,7 @@ import "C"
 import (
 	"golang.org/x/net/http/httpguts"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -21,8 +22,34 @@ import (
 
 // Oak's c.span_of / c.span_mut_of pair guarantees the bounds for the
 // duration of the call. A gRPC send can outlive the call, so it takes a copy.
-func bytesAt(p unsafe.Pointer, n C.size_t) []byte { return unsafe.Slice((*byte)(p), int(n)) }
-func textAt(p unsafe.Pointer, n C.size_t) string  { return string(bytesAt(p, n)) }
+func checkedBytesAt(p unsafe.Pointer, n C.size_t) ([]byte, bool) {
+	if n == 0 {
+		return nil, true
+	}
+	if p == nil || uint64(n) > uint64(math.MaxInt) {
+		return nil, false
+	}
+	return unsafe.Slice((*byte)(p), int(n)), true
+}
+
+func checkedTextAt(p unsafe.Pointer, n C.size_t) (string, bool) {
+	b, ok := checkedBytesAt(p, n)
+	if !ok {
+		return "", false
+	}
+	return string(b), true
+}
+
+func bytesAt(p unsafe.Pointer, n C.size_t) []byte {
+	b, _ := checkedBytesAt(p, n)
+	return b
+}
+
+func textAt(p unsafe.Pointer, n C.size_t) string {
+	s, _ := checkedTextAt(p, n)
+	return s
+}
+
 func result(n int64, err error) C.int64_t {
 	if err != nil {
 		return C.int64_t(wireCode(err))
@@ -32,7 +59,13 @@ func result(n int64, err error) C.int64_t {
 
 //export oak_rpc_listen
 func oak_rpc_listen(a unsafe.Pointer, an C.size_t, c unsafe.Pointer, cn C.size_t, k unsafe.Pointer, kn C.size_t, h3 C.uint32_t) C.int64_t {
-	s, err := startServer(textAt(a, an), textAt(c, cn), textAt(k, kn), h3 != 0)
+	addr, ok1 := checkedTextAt(a, an)
+	cert, ok2 := checkedTextAt(c, cn)
+	key, ok3 := checkedTextAt(k, kn)
+	if !ok1 || !ok2 || !ok3 {
+		return result(0, invalid)
+	}
+	s, err := startServer(addr, cert, key, h3 != 0)
 	if err != nil {
 		return result(0, err)
 	}
@@ -59,16 +92,20 @@ func oak_rpc_accept(id C.int64_t) C.int64_t {
 
 //export oak_rpc_stop
 func oak_rpc_stop(id C.int64_t) {
-	if s, ok := servers.get(int64(id)); ok {
-		servers.remove(int64(id))
+	if s, ok := servers.take(int64(id)); ok {
 		s.close()
 	}
 }
 
 //export oak_rpc_match
 func oak_rpc_match(id C.int64_t, m unsafe.Pointer, mn C.size_t, p unsafe.Pointer, pn C.size_t) C.int64_t {
+	method, ok1 := checkedTextAt(m, mn)
+	path, ok2 := checkedTextAt(p, pn)
+	if !ok1 || !ok2 {
+		return 0
+	}
 	r, ok := requests.get(int64(id))
-	if ok && r.method == textAt(m, mn) && r.path == textAt(p, pn) {
+	if ok && r.method == method && r.path == path {
 		return 1
 	}
 	return 0
@@ -84,6 +121,10 @@ func oak_rpc_is_grpc(id C.int64_t) C.int64_t {
 
 //export oak_rpc_http_body
 func oak_rpc_http_body(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_t {
+	dst, ok := checkedBytesAt(out, n)
+	if !ok {
+		return result(0, invalid)
+	}
 	r, ok := requests.get(int64(id))
 	if !ok || r.http == nil {
 		return result(0, expired)
@@ -97,7 +138,7 @@ func oak_rpc_http_body(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_t {
 			return networkError(r.bodyErr)
 		}
 		var readErr error
-		count, readErr = readBoundedHTTPBody(r.http.Body, bytesAt(out, n))
+		count, readErr = readBoundedHTTPBody(r.http.Body, dst)
 		return readErr
 	}, false, nil)
 	return result(int64(count), err)
@@ -109,25 +150,36 @@ func oak_http_read_body_chunk(id C.int64_t, out unsafe.Pointer, n C.size_t) C.in
 	if !ok || r.http == nil {
 		return result(0, expired)
 	}
-	if n == 0 {
+	dst, ok := checkedBytesAt(out, n)
+	if !ok || n == 0 {
 		return result(0, invalid)
 	}
-	read := r.perform(operation{bodyChunk: bytesAt(out, n)})
+	read := r.perform(operation{bodyChunk: dst})
 	return result(int64(read.n), read.err)
 }
 
 //export oak_rpc_http_reply
 func oak_rpc_http_reply(id C.int64_t, code C.uint32_t, ct unsafe.Pointer, cn C.size_t, p unsafe.Pointer, n C.size_t) C.int64_t {
+	media, ok1 := checkedTextAt(ct, cn)
+	body, ok2 := checkedBytesAt(p, n)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
 	r, ok := requests.get(int64(id))
 	if !ok || r.http == nil {
 		return result(0, expired)
 	}
-	return result(0, r.respond(int(code), textAt(ct, cn), bytesAt(p, n)))
+	return result(0, r.respond(int(code), media, body))
 }
 
 //export oak_rpc_connect
 func oak_rpc_connect(p unsafe.Pointer, n C.size_t, secure C.uint32_t, roots unsafe.Pointer, rn C.size_t) C.int64_t {
-	conn, err := connect(textAt(p, n), secure != 0, textAt(roots, rn))
+	addr, ok1 := checkedTextAt(p, n)
+	rootPath, ok2 := checkedTextAt(roots, rn)
+	if !ok1 || !ok2 {
+		return result(0, invalid)
+	}
+	conn, err := connect(addr, secure != 0, rootPath)
 	if err != nil {
 		return result(0, err)
 	}
@@ -136,8 +188,7 @@ func oak_rpc_connect(p unsafe.Pointer, n C.size_t, secure C.uint32_t, roots unsa
 
 //export oak_rpc_disconnect
 func oak_rpc_disconnect(id C.int64_t) {
-	if conn, ok := channels.get(int64(id)); ok {
-		channels.remove(int64(id))
+	if conn, ok := channels.take(int64(id)); ok {
 		_ = conn.Close()
 	}
 }
@@ -148,8 +199,10 @@ func oak_rpc_unary(id C.int64_t, m unsafe.Pointer, mn C.size_t, p unsafe.Pointer
 	if !ok {
 		return result(0, expired)
 	}
-	path := textAt(m, mn)
-	if !validMethod(path) {
+	path, ok1 := checkedTextAt(m, mn)
+	in, ok2 := checkedBytesAt(p, n)
+	dst, ok3 := checkedBytesAt(out, cap)
+	if !ok1 || !ok2 || !ok3 || !validMethod(path) {
 		return result(0, invalid)
 	}
 	if n > messageLimit {
@@ -157,16 +210,16 @@ func oak_rpc_unary(id C.int64_t, m unsafe.Pointer, mn C.size_t, p unsafe.Pointer
 	}
 	ctx, cancel := deadline(uint32(ms))
 	defer cancel()
-	body := append([]byte(nil), bytesAt(p, n)...)
+	body := append([]byte(nil), in...)
 	var reply []byte
 	err := conn.Invoke(ctx, path, &body, &reply)
 	if err != nil {
 		return result(0, err)
 	}
-	if len(reply) > int(cap) {
+	if len(reply) > len(dst) {
 		return result(0, tooLarge)
 	}
-	return result(int64(copy(bytesAt(out, cap), reply)), nil)
+	return result(int64(copy(dst, reply)), nil)
 }
 
 //export oak_rpc_open_stream
@@ -175,8 +228,8 @@ func oak_rpc_open_stream(id C.int64_t, m unsafe.Pointer, mn C.size_t, ms C.uint3
 	if !ok {
 		return result(0, expired)
 	}
-	path := textAt(m, mn)
-	if !validMethod(path) {
+	path, ok := checkedTextAt(m, mn)
+	if !ok || !validMethod(path) {
 		return result(0, invalid)
 	}
 	ctx, cancel := deadline(uint32(ms))
@@ -199,15 +252,17 @@ func oak_rpc_half_close(id C.int64_t) C.int64_t {
 
 //export oak_rpc_release
 func oak_rpc_release(id C.int64_t) {
-	if stream, ok := streams.get(int64(id)); ok {
-		streams.remove(int64(id))
+	if stream, ok := streams.take(int64(id)); ok {
 		stream.cancel()
 	}
 }
 
 //export oak_rpc_recv
 func oak_rpc_recv(id C.int64_t, out unsafe.Pointer, n C.size_t, unary C.uint32_t) C.int64_t {
-	dst := bytesAt(out, n)
+	dst, ok := checkedBytesAt(out, n)
+	if !ok {
+		return result(0, invalid)
+	}
 	var count int
 	var err error
 	if r, ok := requests.get(int64(id)); ok && r.stream != nil {
@@ -229,7 +284,11 @@ func oak_rpc_send(id C.int64_t, p unsafe.Pointer, n C.size_t) C.int64_t {
 	if n > messageLimit {
 		return result(0, tooLarge)
 	}
-	data := append([]byte(nil), bytesAt(p, n)...)
+	in, ok := checkedBytesAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	data := append([]byte(nil), in...)
 	if r, ok := requests.get(int64(id)); ok && r.stream != nil {
 		return result(0, r.apply(func() error { return r.stream.SendMsg(&data) }, false, nil))
 	}
@@ -245,10 +304,11 @@ func oak_rpc_finish(id C.int64_t, code C.uint32_t, p unsafe.Pointer, n C.size_t)
 	if !ok || r.stream == nil {
 		return result(0, expired)
 	}
-	if code > 16 {
+	msg, ok := checkedTextAt(p, n)
+	if !ok || code > 16 {
 		return result(0, invalid)
 	}
-	return result(0, r.apply(func() error { return nil }, true, status.Error(codes.Code(code), textAt(p, n))))
+	return result(0, r.apply(func() error { return nil }, true, status.Error(codes.Code(code), msg)))
 }
 
 //export oak_http_client_header
@@ -257,8 +317,9 @@ func oak_http_client_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, v unsaf
 	if !ok {
 		return result(0, expired)
 	}
-	key, value := textAt(k, kn), textAt(v, vn)
-	if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
+	key, ok1 := checkedTextAt(k, kn)
+	value, ok2 := checkedTextAt(v, vn)
+	if !ok1 || !ok2 || !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
 		return result(0, invalid)
 	}
 	c.mu.Lock()
@@ -273,6 +334,10 @@ func oak_http_request_value(id C.int64_t, field C.uint32_t, k unsafe.Pointer, kn
 	if !ok || r.http == nil {
 		return result(0, expired)
 	}
+	dst, ok := checkedBytesAt(p, n)
+	if !ok {
+		return result(0, invalid)
+	}
 	var value string
 	switch field {
 	case 0:
@@ -280,23 +345,23 @@ func oak_http_request_value(id C.int64_t, field C.uint32_t, k unsafe.Pointer, kn
 	case 1:
 		value = r.http.URL.RequestURI()
 	case 2:
-		key := textAt(k, kn)
-		if !httpguts.ValidHeaderFieldName(key) {
+		key, ok := checkedTextAt(k, kn)
+		if !ok || !httpguts.ValidHeaderFieldName(key) {
 			return result(0, invalid)
 		}
 		if strings.EqualFold(key, "host") {
 			value = r.http.Host
 		} else {
-			size, err := copyHTTPHeader(r.http.Header, key, 0, bytesAt(p, n))
+			size, err := copyHTTPHeader(r.http.Header, key, 0, dst)
 			return result(int64(size), err)
 		}
 	default:
 		return result(0, invalid)
 	}
-	if len(value) > int(n) {
+	if len(value) > len(dst) {
 		return result(0, tooLarge)
 	}
-	return result(int64(copy(bytesAt(p, n), value)), nil)
+	return result(int64(copy(dst, value)), nil)
 }
 
 //export oak_http_response_header
@@ -314,8 +379,9 @@ func updateResponseHeader(id C.int64_t, k unsafe.Pointer, kn C.size_t, v unsafe.
 	if !ok || r.http == nil {
 		return result(0, expired)
 	}
-	key, value := textAt(k, kn), textAt(v, vn)
-	if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
+	key, ok1 := checkedTextAt(k, kn)
+	value, ok2 := checkedTextAt(v, vn)
+	if !ok1 || !ok2 || !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
 		return result(0, invalid)
 	}
 	return result(0, r.apply(func() error {
@@ -352,11 +418,14 @@ func oak_http_handler_returned(id C.int64_t, code C.uint32_t) {
 
 //export oak_rpc_client_reply
 func oak_rpc_client_reply(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_t {
-	s, ok := streams.get(int64(id))
+	dst, ok := checkedBytesAt(out, n)
+	if !ok {
+		return result(0, invalid)
+	}
+	s, ok := streams.take(int64(id))
 	if !ok {
 		return result(0, expired)
 	}
-	defer streams.remove(int64(id))
 	defer s.cancel()
 	if err := s.CloseSend(); err != nil {
 		return result(0, err)
@@ -375,8 +444,8 @@ func oak_rpc_client_reply(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_
 		}
 		return result(0, err)
 	}
-	if len(reply) > int(n) {
+	if len(reply) > len(dst) {
 		return result(0, tooLarge)
 	}
-	return result(int64(copy(bytesAt(out, n), reply)), nil)
+	return result(int64(copy(dst, reply)), nil)
 }

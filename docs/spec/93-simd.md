@@ -499,7 +499,11 @@ active lanes). Every operation takes the extent it applies to; lanes
 outside it are never read. The types are **block-local** (item 7,
 `OAK-S0401`): a local or an expression, never a record field, a global, a
 parameter, a result, or an array element — which is what lets a backend
-hold them in sizeless registers.
+hold them in sizeless registers. A local of a scalable vector declared
+without a value has every lane zero, as storage of any type has
+(`10-syntax.md` §2); the C backend writes that zero through a macro
+defined for each realization, because no braces initialize a sizeless
+vector (`90-backend.md` §6).
 
 Realizations: the portable one is a 16-byte vector and a `u32` extent
 (capacity 16 lanes for `u8`, 4 for `u32`); RISC-V Vector holds

@@ -36,8 +36,8 @@ no-fault scalar and bounded Wasm model premises. They do not prove execution fro
 ELF entry, startup, Linux loading/process exit, physical hardware/ISA faithfulness,
 external Wasm engine/Core refinement, or whole-language/compiler correctness.
 
-Both image receipts report ELF entry 65536 separately from named-function
-addresses 65548 (ARM) and 65552 (RV); file offsets are 4108/4112 and body extents
+Both image receipts report ELF entry 69632 separately from named-function
+addresses 69644 (ARM) and 69648 (RV); file offsets are 4108/4112 and body extents
 8/36. These are checked profile consequences, never caller-supplied premises.
 
 ## Installation, custody and identity
@@ -58,8 +58,8 @@ installation/checking is added to object requests. The source proposal regular
 expression is initialized lazily.
 
 Image proof package: `c9452b2c3772ccf9367be36735063855b0cef5d1`.
-Image closure SHA-256: `7af2080ac27845a4bf5004a30f090e35cd862907b5c64d81606406fa55683bbf`.
-Object closure SHA-256: `7acffc463ef6553c8db1543f48884a1c1e1c079e7afd92d16f99266fbca278ea`.
+Image closure SHA-256: `99259f6763d6b588fe7cd8c5cf4026021afa8d9cccb65577751e33d51dcfceb1`.
+Object closure SHA-256: `4d53391a3c5c600f7bb898b8a015419a6477648304fea52c0268a35d40d8d73c`.
 Both identities include the signed-comparison and AArch64 branch-field proofs
 revised in `297d02fd`, and five theorems added without any deletion on
 2026-11-29: `cmn_neg_eq_cmp_zero` (#984); `movX_self`,

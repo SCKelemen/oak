@@ -41,5 +41,9 @@ func SemanticFlags() []string {
 		// Floating-point expressions are evaluated as written, never
 		// contracted (docs/spec/90-backend.md §7a).
 		"-ffp-contract=off",
+		// Emitted C relies on byte/slice view aliases and type-punning
+		// across storage views; disable strict-aliasing assumptions so
+		// optimizing compilers never reorder or drop aliased accesses.
+		"-fno-strict-aliasing",
 	}
 }

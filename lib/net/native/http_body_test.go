@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 type terminalReader struct{ err error }
@@ -182,4 +184,60 @@ func TestHTTPHandlerChunkAllocations(t *testing.T) {
 		}()
 	}
 	group.Wait()
+}
+
+func TestHTTPClientDefaultsAndHTTPSDowngradeRefused(t *testing.T) {
+	c, err := newHTTPClient(0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	tr, ok := c.client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", c.client.Transport)
+	}
+	if tr.TLSHandshakeTimeout == 0 || tr.ExpectContinueTimeout == 0 || tr.MaxIdleConns == 0 || tr.Proxy == nil {
+		t.Fatalf("transport missing cloned defaults: tls=%v expect=%v idle=%d proxy=%v", tr.TLSHandshakeTimeout, tr.ExpectContinueTimeout, tr.MaxIdleConns, tr.Proxy != nil)
+	}
+	if c.requireTLS {
+		t.Fatal("negotiate client should not have requireTLS set")
+	}
+	c.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Scheme == "https" {
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{"http://downgraded.example/secret"}},
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+				Request:    req,
+			}, nil
+		}
+		t.Fatalf("unexpected plaintext request after https redirect: %s", req.URL)
+		return nil, errors.New("unexpected")
+	})
+	resp, err := c.open(t.Context(), "GET", "https://secure.example/start", "", nil, true)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("https -> http redirect downgrade must be refused even when requireTLS is false")
+	}
+}
+
+func TestFFISpanGuards(t *testing.T) {
+	if b, ok := checkedBytesAt(nil, 0); !ok || b != nil {
+		t.Fatalf("nil len 0 should succeed: %v %v", b, ok)
+	}
+	if _, ok := checkedBytesAt(nil, 1); ok {
+		t.Fatal("nil pointer with non-zero length must fail")
+	}
+	var x byte
+	if _, ok := checkedBytesAt(unsafe.Pointer(&x), math.MaxUint64); ok {
+		t.Fatal("length exceeding MaxInt must fail")
+	}
+	if _, ok := checkedBytesAt(unsafe.Pointer(&x), math.MaxInt+1); ok {
+		t.Fatal("MaxInt+1 length must fail")
+	}
+	if b, ok := checkedBytesAt(unsafe.Pointer(&x), 1); !ok || len(b) != 1 {
+		t.Fatalf("valid span failed: %d %v", len(b), ok)
+	}
 }

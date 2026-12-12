@@ -45,8 +45,12 @@ func planTailCalls(functions []*function) bool {
 	used := false
 	for _, f := range functions {
 		name := f.cfg.Name
+		callerGroup, ok := group[name]
+		if !ok {
+			continue
+		}
 		for _, s := range sites[name] {
-			if group[name] == group[s.callee] {
+			if calleeGroup, ok := group[s.callee]; ok && callerGroup == calleeGroup {
 				if f.tailCalls == nil {
 					f.tailCalls = make(map[optir.ValueID]bool)
 				}

@@ -545,6 +545,7 @@ func boundedLoopProblem(loop *ast.WhileStatement, ctx *loopContext, scope *fnLoo
 
 	var constBound uint64
 	hasConstBound := false
+	var boundType intTypeInfo
 	switch b := rawBound.(type) {
 	case *ast.Identifier:
 		if b.Value == counter.Value {
@@ -563,6 +564,7 @@ func boundedLoopProblem(loop *ast.WhileStatement, ctx *loopContext, scope *fnLoo
 			constBound = val / divisor
 			hasConstBound = true
 		}
+		boundType, _ = ctx.resolveCounterType(b, nil, nil, scope)
 	default:
 		val, _, ok := integerConstant(rawBound)
 		if !ok {
@@ -610,8 +612,15 @@ func boundedLoopProblem(loop *ast.WhileStatement, ctx *loopContext, scope *fnLoo
 	// Strict inequality with unit step: i < bound <= MAX(T) implies
 	// i <= MAX(T) - 1, so i + 1 cannot wrap for any fixed-width integer type.
 	if condition.Operator == "<" && step == 1 {
-		if counterType.known && !counterType.u128 && hasConstBound && constBound > counterType.max {
-			return fmt.Sprintf("the bound %d exceeds the maximum of %s", constBound, counterType.name)
+		if counterType.known && !counterType.u128 {
+			if hasConstBound && constBound > counterType.max {
+				return fmt.Sprintf("the bound %d exceeds the maximum of %s", constBound, counterType.name)
+			}
+			if !hasConstBound && boundType.known {
+				if boundType.u128 || (boundType.max/divisor) > counterType.max {
+					return fmt.Sprintf("the bound of type %s can exceed the maximum of counter type %s and wrap", boundType.name, counterType.name)
+				}
+			}
 		}
 		return ""
 	}
@@ -642,8 +651,15 @@ func boundedLoopProblem(loop *ast.WhileStatement, ctx *loopContext, scope *fnLoo
 		upper = constBound
 		hasUpper = true
 	} else if divisor >= 2 {
-		upper = maxVal / divisor
-		hasUpper = true
+		if boundType.known && boundType.u128 {
+			hasUpper = false
+		} else if boundType.known && boundType.max > maxVal {
+			upper = boundType.max / divisor
+			hasUpper = true
+		} else {
+			upper = maxVal / divisor
+			hasUpper = true
+		}
 	}
 
 	if condition.Operator == "<=" {

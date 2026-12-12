@@ -175,6 +175,30 @@ func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern, ch
 	case *ast.VariantPattern:
 		adtName, onlyVariant, ok := tc.adtNameForCoverage(node.typ)
 		if !ok {
+			// Literal-tag ADT variant matching a primitive scrutinee: treat as
+			// its underlying literal pattern so match exhaustiveness stays reliable.
+			if p.Payload == nil && node.typ != nil && (tc.isNumericType(node.typ) || node.typ.Equals(&StringType{})) {
+				for adtKey, adtDef := range tc.adtTypes {
+					if p.TypeName != nil && adtKey != p.TypeName.Value {
+						continue
+					}
+					for _, variant := range adtDef.Variants {
+						if variant.Name == p.Variant.Value && variant.Literal != nil {
+							litType := tc.getLiteralType(variant.Literal)
+							if litType != nil && litType.Equals(node.typ) {
+								if key, okKey := objectLiteralKey(variant.Literal); okKey {
+									if node.literals[key] {
+										return false, true, true
+									}
+									node.literals[key] = true
+									*changes = append(*changes, coverageChange{node: node, literal: key})
+									return true, true, true
+								}
+							}
+						}
+					}
+				}
+			}
 			return false, true, false
 		}
 		if p.TypeName != nil && p.TypeName.Value != adtName {
@@ -230,6 +254,22 @@ func patternLiteralKey(expr ast.Expression) (string, bool) {
 	case *ast.IntegerLiteral:
 		return fmt.Sprintf("int:%d", value.Value), true
 	case *ast.StringLiteral:
+		return "string:" + value.Value, true
+	default:
+		return "", false
+	}
+}
+
+func objectLiteralKey(obj object.Object) (string, bool) {
+	switch value := obj.(type) {
+	case *object.Boolean:
+		if value.Value {
+			return "bool:true", true
+		}
+		return "bool:false", true
+	case *object.Integer:
+		return fmt.Sprintf("int:%d", value.Value), true
+	case *object.String:
 		return "string:" + value.Value, true
 	default:
 		return "", false

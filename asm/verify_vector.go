@@ -1089,6 +1089,7 @@ func verifyVectorResult(fn *Function, sig *ast.FunctionStatement, oakBody ast.Ex
 	}
 	oakHalves := packLanes(lanes, laneWidth(shape))
 	var verdicts []Verdict
+	var lastExec *pathExecutor
 	for half := 0; half < 2; half++ {
 		asmTerm, exec, reason, ok := executeBodyHalf(fn, sig, nil, half)
 		if !ok {
@@ -1100,6 +1101,10 @@ func verifyVectorResult(fn *Function, sig *ast.FunctionStatement, oakBody ast.Ex
 		if len(exec.loops) > 0 {
 			return trusted("a vector result through a data-dependent loop")
 		}
+		for name, width := range exec.freshSyms {
+			lowering.fresh[name] = width
+		}
+		lastExec = exec
 		note := " (low half of the vector result)"
 		if half == 1 {
 			note = " (high half of the vector result)"
@@ -1122,11 +1127,22 @@ func verifyVectorResult(fn *Function, sig *ast.FunctionStatement, oakBody ast.Ex
 		verdicts = append(verdicts, verdict)
 	}
 	if verdicts[0].Kind == VerdictProven && verdicts[1].Kind == VerdictProven {
-		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (128-bit vector result, both halves)", fn.Name),
-				trapsAdmitted: verdicts[0].trapsAdmitted && verdicts[1].trapsAdmitted},
+		combined := verdictWithCallees(
+			Verdict{
+				Kind:          VerdictProven,
+				Message:       fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (128-bit vector result, both halves)", fn.Name),
+				trapsAdmitted: verdicts[0].trapsAdmitted && verdicts[1].trapsAdmitted,
+			},
 			verdicts[0].Callees, verdicts[1].Callees,
 		)
+		if lastExec != nil && (len(lastExec.cells) > 0 || len(lastExec.writes) > 0 || len(lowering.writtenCells()) > 0 || len(lowering.writes) > 0) {
+			out := verdictWithCallees(decideEffects(fn, lowering, lastExec, &combined), verdicts[0].Callees, verdicts[1].Callees)
+			if out.Kind == VerdictProven && combined.trapsAdmitted {
+				out.trapsAdmitted = true
+			}
+			return out
+		}
+		return combined
 	}
 	for _, verdict := range verdicts {
 		if verdict.Kind == VerdictWitnessed {

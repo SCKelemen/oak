@@ -1,0 +1,31 @@
+// A capturing literal bound to a local and passed exactly once as a call
+// argument is the literal at that call
+// (docs/spec/60-effects-allocation.md section 11), and the program is
+// built with no storage for an environment. Here the one call stands in
+// the value of a record literal's field. The pass that counts how often
+// the local is mentioned went through the literal's two views of the
+// field (docs/spec/90-backend.md section 17a) and counted the one mention
+// twice: the literal stayed bound and the program was refused
+// (OAK-T0401), where the same call bound to a local first, or written as
+// an element of an array, was built.
+// finding: library-language-requests-2026-11 D109
+// roadmap: A2, A22
+// probe: fixes/probes/batch10/a-record-literals-two-nodes/implementer/programs/step2-visited-twice/bound-literal-mentioned-in-a-field.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided adds_the_parameter
+Slot: type = struct { x: u32, y: u32 }
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32): u32 {
+  g := fn(v: u32): u32 = v + k
+  s: Slot = Slot{ x: apply(g, u32(1)), y: u32(0) }
+  s.x
+}
+
+adds_the_parameter: theorem () { f(u32(41)) == u32(42) }
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 7

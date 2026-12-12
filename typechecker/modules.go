@@ -105,6 +105,20 @@ func (tc *TypeChecker) SetAbstractTypes(abstract map[string]string) {
 	tc.abstractTypes = abstract
 }
 
+// SealedTypeUnderlying reports the type that the fresh abstract type of a
+// sealed import seals, by the names of the elaborated program: the
+// package's own record or sum (docs/spec/83-modules.md section 6.3). It
+// reports false for any other name.
+//
+// The fresh type has no declaration. A compiled lane writes it as another
+// name of the sealed type, and the interpreter, which makes the zero value
+// of storage from the type's declaration, asks here which declaration
+// that is (object.Environment.SealedTypeUnderlying).
+func (tc *TypeChecker) SealedTypeUnderlying(fresh string) (underlying string, sealed bool) {
+	underlying, sealed = tc.abstractTypes[fresh]
+	return underlying, sealed
+}
+
 // registerAbstractTypes gives each fresh abstract type a nominal identity
 // derived from its underlying declaration: records become a same-shaped
 // record under the fresh name (nominal identity is by name), ADTs a fresh

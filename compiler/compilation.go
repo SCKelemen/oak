@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/SCKelemen/oak/target"
@@ -418,6 +419,18 @@ type SemanticModel struct {
 	// verified profile reads both (verifiedProfile).
 	NativeVerdicts  map[string]asm.Verdict
 	NativeFallbacks map[string]string
+	// NativeElidedBounds holds, by Oak function name, one proof obligation
+	// per elided element bounds check; NativeElidedGuards is the independent
+	// count the verified profile reconciles them against. An empty set is
+	// valid; an elision without a complete, matching obligation is not
+	// (docs/spec/94-assembler.md §9 "Check elision").
+	NativeElidedBounds map[string][]asm.ElidedBoundsClaim
+	NativeElidedGuards map[string]int
+	// NativeBoundsElisionsAccounted records whether each native lowering
+	// accounted for every bounds check it could have elided. The verified
+	// profile requires it for every native function, including functions
+	// with no elisions at all.
+	NativeBoundsElisionsAccounted map[string]bool
 	// NativeUnreachable names the bodies an executable build did not lower
 	// because its entry point does not reach them (Options.EntryReachable):
 	// the C backend still emits them, the Oak linker's image holds none of
@@ -433,6 +446,72 @@ type SemanticModel struct {
 	// decides what is recorded also decides what is lowered
 	// (docs/spec/85-discipline.md section 2).
 	TailGroups [][]string
+}
+
+// ElidedBoundsManifestVersion identifies the JSON manifest shape.
+const ElidedBoundsManifestVersion = 1
+
+// ElidedBoundsManifest is the deterministic, JSON-exportable record of the
+// proof obligations behind elided native bounds checks. Claims are sorted by
+// function and source so repeated builds produce byte-identical output.
+type ElidedBoundsManifest struct {
+	Version int                     `json:"version"`
+	Claims  []asm.ElidedBoundsClaim `json:"claims"`
+}
+
+// NewElidedBoundsManifest sorts claims into the manifest's stable order.
+func NewElidedBoundsManifest(claims []asm.ElidedBoundsClaim) ElidedBoundsManifest {
+	sorted := append([]asm.ElidedBoundsClaim{}, claims...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		switch {
+		case a.Function != b.Function:
+			return a.Function < b.Function
+		case a.Source != b.Source:
+			return a.Source < b.Source
+		case a.Token != b.Token:
+			return a.Token < b.Token
+		case a.FactKind != b.FactKind:
+			return a.FactKind < b.FactKind
+		case a.ProofID != b.ProofID:
+			return a.ProofID < b.ProofID
+		case a.Proposition != b.Proposition:
+			return a.Proposition < b.Proposition
+		case a.Container != b.Container:
+			return a.Container < b.Container
+		case a.Extent != b.Extent:
+			return a.Extent < b.Extent
+		case a.Scope != b.Scope:
+			return a.Scope < b.Scope
+		case a.Provenance != b.Provenance:
+			return a.Provenance < b.Provenance
+		case a.Witness != b.Witness:
+			return a.Witness < b.Witness
+		default:
+			return !a.Missing && b.Missing
+		}
+	})
+	return ElidedBoundsManifest{Version: ElidedBoundsManifestVersion, Claims: sorted}
+}
+
+// JSON renders the manifest in its stable form.
+func (m ElidedBoundsManifest) JSON() ([]byte, error) { return json.Marshal(m) }
+
+// ElidedBoundsManifest collects every native lowering's obligations.
+func (m *SemanticModel) ElidedBoundsManifest() ElidedBoundsManifest {
+	if m == nil {
+		return NewElidedBoundsManifest(nil)
+	}
+	var claims []asm.ElidedBoundsClaim
+	for _, fnClaims := range m.NativeElidedBounds {
+		claims = append(claims, fnClaims...)
+	}
+	return NewElidedBoundsManifest(claims)
+}
+
+// ElidedBoundsManifestJSON renders the manifest as JSON.
+func (m *SemanticModel) ElidedBoundsManifestJSON() ([]byte, error) {
+	return m.ElidedBoundsManifest().JSON()
 }
 
 // LoweredProgram is the executable-oriented AST plus its semantic model.
@@ -1090,10 +1169,18 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if native.Verdicts == nil {
 			native.Verdicts = map[string]asm.Verdict{}
 		}
+		if native.BoundsElisionsAccounted == nil {
+			native.BoundsElisionsAccounted = map[string]bool{}
+		}
 		for name, verdict := range asmVerdicts {
 			native.Verdicts[name] = verdict
+			// A hand-written asm unit has no compiler-elided checks to
+			// account for; only native lowerings can be unaccounted.
+			if _, nativeLowering := native.BoundsElisionsAccounted[name]; !nativeLowering {
+				native.BoundsElisionsAccounted[name] = true
+			}
 		}
-		model = &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
+		model = &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeElidedBounds: native.ElidedBounds, NativeElidedGuards: native.ElidedGuards, NativeBoundsElisionsAccounted: native.BoundsElisionsAccounted, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
 		model.Diagnostics = append(model.Diagnostics, sourceCheck.diagnostics...)
 		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
@@ -1500,6 +1587,103 @@ func (comp Compilation) EmitNativeObject(format asm.ObjectFormat) Stage[[]byte] 
 	})
 }
 
+// elidedBoundsRefusals checks the obligations behind elided native bounds
+// checks. Each elision must carry exactly one complete claim, and the claim
+// must be the typechecker's own IndexProof record for the access. A claim
+// set with no elision count is also refused: the two are independent
+// records, and an obligation cannot authorize an unrecorded elision.
+func (m *SemanticModel) elidedBoundsRefusals() map[string]string {
+	refused := map[string]string{}
+	if m == nil {
+		return refused
+	}
+	var proofs map[string]typechecker.IndexProof
+	if m.TypeChecker != nil {
+		proofs = m.TypeChecker.IndexProofs()
+	}
+	for name, count := range m.NativeElidedGuards {
+		claims := m.NativeElidedBounds[name]
+		if len(claims) != count {
+			refused[name] = fmt.Sprintf("elided bounds checks lack proof obligations (%d elided, %d obligation(s))", count, len(claims))
+			continue
+		}
+		for _, claim := range claims {
+			if reason := elidedBoundsClaimRefusal(name, claim, proofs); reason != "" {
+				refused[name] = reason
+				break
+			}
+		}
+	}
+	for name, claims := range m.NativeElidedBounds {
+		if _, counted := m.NativeElidedGuards[name]; counted {
+			continue
+		}
+		if len(claims) > 0 {
+			refused[name] = "elided bounds obligations have no matching elision count"
+		}
+	}
+	return refused
+}
+
+// boundsElisionsUnaccounted names native functions whose lowering did not
+// account for the bounds checks it may have elided. It is required even
+// when the count and claim set are empty: a path with no elision
+// instrumentation (such as the OptIR selector) cannot prove a negative.
+func (m *SemanticModel) boundsElisionsUnaccounted() map[string]string {
+	refused := map[string]string{}
+	if m == nil {
+		return refused
+	}
+	const reason = "native lowering does not account for bounds-check elision"
+	require := func(name string) {
+		if _, fallback := m.NativeFallbacks[name]; fallback {
+			return
+		}
+		if !m.NativeBoundsElisionsAccounted[name] {
+			refused[name] = reason
+		}
+	}
+	for name := range m.NativeVerdicts {
+		require(name)
+	}
+	for name := range m.NativeBoundsElisionsAccounted {
+		require(name)
+	}
+	for name := range m.NativeElidedBounds {
+		require(name)
+	}
+	for name := range m.NativeElidedGuards {
+		require(name)
+	}
+	return refused
+}
+
+// elidedBoundsClaimRefusal is the reason one obligation is not acceptable,
+// or "" when it resolves to the typechecker's proof for the access.
+func elidedBoundsClaimRefusal(function string, claim asm.ElidedBoundsClaim, proofs map[string]typechecker.IndexProof) string {
+	if claim.Missing {
+		return "elided bounds check has no independent typechecker proof"
+	}
+	if claim.Function == "" || claim.Token == "" || claim.Source == "" || claim.FactKind == "" || claim.ProofID == "" ||
+		claim.Proposition == "" || claim.Scope == "" || claim.Provenance == "" || claim.Witness == "" {
+		return "elided bounds check has an incomplete proof obligation"
+	}
+	if claim.Function != function {
+		return "elided bounds check proof obligation names a different function"
+	}
+	proof, ok := proofs[claim.ProofID]
+	if !ok {
+		return "elided bounds check proof obligation is not in the typechecker's proofs"
+	}
+	if claim.Token != proof.Token || claim.FactKind != proof.Proposition || claim.Proposition != proof.Proposition ||
+		claim.Container != proof.Container || claim.Extent != proof.Extent ||
+		claim.Scope != proof.Scope || claim.Source != proof.Scope || claim.Provenance != proof.Provenance ||
+		claim.Witness != proof.Witness {
+		return "elided bounds check proof obligation does not match the typechecker's proof"
+	}
+	return ""
+}
+
 // verifiedProfile holds a lowered program to the verified native profile
 // when the compilation asks for it (Options.VerifiedProfile,
 // docs/spec/94-assembler.md §9, "The verified profile"): every body the
@@ -1528,6 +1712,15 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	for name := range lowered.Model.NativeFallbacks {
 		bodies = append(bodies, name)
 	}
+	for name := range lowered.Model.NativeElidedBounds {
+		bodies = append(bodies, name)
+	}
+	for name := range lowered.Model.NativeElidedGuards {
+		bodies = append(bodies, name)
+	}
+	for name := range lowered.Model.NativeBoundsElisionsAccounted {
+		bodies = append(bodies, name)
+	}
 	for name := range lowered.Model.NativeUnreachable {
 		bodies = append(bodies, name)
 	}
@@ -1553,6 +1746,18 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	for name, reason := range lowered.Model.NativeFallbacks {
 		key := "left to the C backend: " + reason
 		held[key] = append(held[key], printed(name))
+		total++
+	}
+	// An elided native bounds check is admitted only with its obligation:
+	// a complete claim whose proof is the typechecker's own record for the
+	// access. No elisions at all is valid only for a lowering that accounted
+	// for them; an uninstrumented path cannot prove that negative.
+	for name, reason := range lowered.Model.elidedBoundsRefusals() {
+		held[reason] = append(held[reason], printed(name))
+		total++
+	}
+	for name, reason := range lowered.Model.boundsElisionsUnaccounted() {
+		held[reason] = append(held[reason], printed(name))
 		total++
 	}
 	if total == 0 {

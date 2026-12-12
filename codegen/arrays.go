@@ -307,19 +307,19 @@ func (cg *CodeGenerator) arrayDimensions(info localContainer) []int64 {
 
 // zeroArrayInitializer is the zero initializer of an owned-array wrapper,
 // given the lengths of its dimensions (arrayDimensions): {0} zeroes the
-// first element and, by C's rule, the rest. Two arrays have no first
-// element for it to name, and their wrapper takes the empty braces, which
-// zero every member: a zero-length array, and an array with a dimension of
-// 2^32 or more elements, whose count the C compiler does not hold
+// first element of the first element and, by C's rule, the rest. Two
+// arrays have no such element for it to name, and their wrapper takes the
+// empty braces, which zero every member: an array with a dimension of no
+// elements, wherever the dimension stands, and an array with a dimension
+// of 2^32 or more elements, whose count the C compiler does not hold
 // (initializerElements). `big: [4294967296]u8` was clang's "initializer
-// for aggregate with no elements requires explicit braces"
-// (docs/spec/90-backend.md section 6d).
+// for aggregate with no elements requires explicit braces", and so was
+// `rows: [2][0]u8` while the empty braces were written for a first
+// dimension of zero alone (docs/spec/90-backend.md section 6d). Only
+// zeroInitializer asks it.
 func zeroArrayInitializer(lengths ...int64) string {
-	if len(lengths) != 0 && lengths[0] == 0 {
-		return " = { { } }"
-	}
 	for _, length := range lengths {
-		if length >= initializerElements {
+		if length == 0 || length >= initializerElements {
 			return " = { { } }"
 		}
 	}
