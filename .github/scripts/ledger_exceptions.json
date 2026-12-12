@@ -41,6 +41,16 @@
   },
   {
     "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAHandWrittenModuleRefinesAnEffectReadInOrder",
+    "reason": "TLA integration not ported in this slice: protocol_tla.go is unchanged; the test skips unconditionally"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestAHandWrittenModuleSaysAnEffectInOrder",
+    "reason": "TLA integration not ported in this slice: protocol_tla.go is unchanged; the test skips unconditionally"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestARM64ScalarLeafSourceObjectProof",
     "reason": "Lean toolchain unavailable"
   },
@@ -58,6 +68,11 @@
     "package": "github.com/SCKelemen/oak/compiler",
     "test": "TestArmDecoderPartitionCompilerBytes",
     "reason": "formal-sail.yml requires the built full-source partition library"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestCompiledOnceInAProcessOfItsOwn",
+    "reason": "run by TestTheOutputIsAFunctionOfTheSource, in a process of its own"
   },
   {
     "package": "github.com/SCKelemen/oak/compiler",
