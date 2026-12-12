@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/target"
 )
 
 // docs/spec/94-assembler.md §5 permits the native lane to emit a body it
@@ -26,7 +27,7 @@ main: (): i32 effects { Host.Write } {
 `
 
 func TestE2ENativeEffectfulCallerTrustedAndVerifiedProfileRefuses(t *testing.T) {
-	model, msgs, comp := nativeModelWithTarget(t, "effectful_native.oak", effectfulNativeVerificationSource, nil)
+	model, msgs, comp := nativeModelWithTarget(t, "effectful_native.oak", effectfulNativeVerificationSource, &target.Target{OS: target.OSLinux, Arch: target.ArchArm64})
 
 	verdict, lowered := model.NativeVerdicts["main"]
 	if !lowered {
