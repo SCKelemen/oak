@@ -901,7 +901,7 @@ func declarationName(stmt ast.Statement) string {
 // declarations the flat bootstrap library was spliced with, as the check
 // that accepted the program read it (compiler/stdlib.go). A specialization
 // of a library template is not one: its name token carries the instance
-// after the package and file (token.Token.Origin).
+// after the package and file (Token.SemanticContext).
 func (tree *SyntaxTree) unchangedFlatLibraryDeclaration(stmt ast.Statement) bool {
 	if tree == nil || len(tree.flatLibraryDeclarations) == 0 {
 		return false
@@ -910,8 +910,17 @@ func (tree *SyntaxTree) unchangedFlatLibraryDeclaration(stmt ast.Statement) bool
 	if name == "" || !tree.flatLibraryDeclarations[name] {
 		return false
 	}
-	if fn, ok := stmt.(*ast.FunctionStatement); ok {
-		return fn.Name != nil && !strings.Contains(fn.Name.Token.SemanticContext, "|")
+	switch s := stmt.(type) {
+	case *ast.ADTType:
+		return s.Name != nil && !strings.Contains(s.Name.Token.SemanticContext, "|")
+	case *ast.FunctionStatement:
+		return s.Name != nil && !strings.Contains(s.Name.Token.SemanticContext, "|")
+	case *ast.VariableDeclaration:
+		return s.Name != nil && !strings.Contains(s.Name.Token.SemanticContext, "|")
+	case *ast.InterfaceType:
+		return s.Name != nil && !strings.Contains(s.Name.Token.SemanticContext, "|")
+	case *ast.LiteralsDeclaration:
+		return s.Name != nil && !strings.Contains(s.Name.Token.SemanticContext, "|")
 	}
 	return true
 }

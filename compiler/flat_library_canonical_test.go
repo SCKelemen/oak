@@ -35,7 +35,7 @@ main: (): i32 {
 	if !ok {
 		t.Fatal("the compiler counted no type-checks")
 	}
-	if checks > 2 {
+	if checks != 2 {
 		t.Fatalf("import(std) took %d whole-program type-checks, want 2: the unchanged flat library was canonicalized and rechecked", checks)
 	}
 }
