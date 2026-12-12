@@ -44,10 +44,14 @@ func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.Protoco
 // declarations it is told of to the types the first check gave them
 // (rewrittenProgram.hold). unheld runs the passes without the rule of what
 // a rewrite may leave, as they ran before there was one: a test's.
-func optimizeAfterSpecialization(program *ast.Program, tc *typechecker.TypeChecker, unheld bool) (OptimizationReport, *rewrittenProgram) {
+//
+// skip names declarations that must stay exactly as the first check read
+// them: rewriting one would only make the caller re-typecheck the program it
+// already accepted (the unchanged flat library, PERF-5).
+func optimizeAfterSpecialization(program *ast.Program, tc *typechecker.TypeChecker, unheld bool, skip func(ast.Statement) bool) (OptimizationReport, *rewrittenProgram) {
 	rewritten := &rewrittenProgram{unheld: unheld}
-	decisions := booleanIdentities.run(program, tc, rewritten)
-	decisions = append(decisions, integerIdentities.run(program, tc, rewritten)...)
+	decisions := booleanIdentities.run(program, tc, rewritten, skip)
+	decisions = append(decisions, integerIdentities.run(program, tc, rewritten, skip)...)
 	return optimizationReport(decisions), rewritten
 }
 
@@ -81,7 +85,7 @@ type canonicalSummary struct {
 // rewritten. A template declared in a body is rewritten in its
 // specializations, as one of the package is: a rewrite of the declaration
 // was counted for the function around it.
-func (pass canonicalPass) run(program *ast.Program, tc *typechecker.TypeChecker, rewritten *rewrittenProgram) []OptimizationDecision {
+func (pass canonicalPass) run(program *ast.Program, tc *typechecker.TypeChecker, rewritten *rewrittenProgram, skip func(ast.Statement) bool) []OptimizationDecision {
 	if program == nil || tc == nil {
 		return nil
 	}
@@ -114,6 +118,9 @@ func (pass canonicalPass) run(program *ast.Program, tc *typechecker.TypeChecker,
 		entry.rules[rule]++
 	}}
 	for _, statement = range program.Statements {
+		if skip != nil && skip(statement) {
+			continue
+		}
 		function = "<package>"
 		if declared, ok := statement.(*ast.FunctionStatement); ok && declared.Name != nil {
 			function = declared.Name.Value
