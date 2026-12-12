@@ -1617,8 +1617,16 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 	reported := make(map[*ast.InvocationExpression]bool)
 
 	type scopeMap map[string]map[string]bool
+	type scopeFrame struct {
+		level    int
+		bindings scopeMap
+	}
+	// A state keeps only the lexical scopes that hold a tracked binding.
+	// Empty scopes are represented by depth alone: a clone costs what the
+	// bindings cost, not what the nesting of the source costs.
 	type state struct {
-		scopes []scopeMap
+		depth  int
+		scopes []scopeFrame
 	}
 	cloneSet := func(src map[string]bool) map[string]bool {
 		if len(src) == 0 {
@@ -1644,36 +1652,58 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 		return dst, changed
 	}
 	cloneState := func(st state) state {
-		out := make([]scopeMap, len(st.scopes))
-		for i, sc := range st.scopes {
-			if len(sc) == 0 {
-				continue
-			}
-			cp := make(scopeMap, len(sc))
-			for name, set := range sc {
-				cp[name] = cloneSet(set)
-			}
-			out[i] = cp
+		out := state{depth: st.depth}
+		if len(st.scopes) == 0 {
+			return out
 		}
-		return state{scopes: out}
+		out.scopes = make([]scopeFrame, len(st.scopes))
+		for i, frame := range st.scopes {
+			cp := scopeFrame{level: frame.level, bindings: make(scopeMap, len(frame.bindings))}
+			for name, set := range frame.bindings {
+				cp.bindings[name] = cloneSet(set)
+			}
+			out.scopes[i] = cp
+		}
+		return out
+	}
+	enterScope := func(st *state) {
+		st.depth++
+	}
+	leaveScope := func(st *state) {
+		if n := len(st.scopes); n > 0 && st.scopes[n-1].level == st.depth {
+			st.scopes = st.scopes[:n-1]
+		}
+		st.depth--
+	}
+	frameAt := func(st *state, level int) *scopeFrame {
+		for i := len(st.scopes) - 1; i >= 0; i-- {
+			if st.scopes[i].level == level {
+				return &st.scopes[i]
+			}
+			if st.scopes[i].level < level {
+				break
+			}
+		}
+		return nil
 	}
 	joinInto := func(dst *state, src state) bool {
 		changed := false
-		limit := len(dst.scopes)
-		if len(src.scopes) < limit {
-			limit = len(src.scopes)
-		}
-		for i := 0; i < limit; i++ {
-			if len(dst.scopes[i]) == 0 || len(src.scopes[i]) == 0 {
+		srcIndex := 0
+		for i := range dst.scopes {
+			level := dst.scopes[i].level
+			for srcIndex < len(src.scopes) && src.scopes[srcIndex].level < level {
+				srcIndex++
+			}
+			if srcIndex >= len(src.scopes) || src.scopes[srcIndex].level != level {
 				continue
 			}
-			for name, srcSet := range src.scopes[i] {
-				if _, exists := dst.scopes[i][name]; !exists {
+			for name, srcSet := range src.scopes[srcIndex].bindings {
+				if _, exists := dst.scopes[i].bindings[name]; !exists {
 					continue
 				}
-				merged, c := unionInto(dst.scopes[i][name], srcSet)
+				merged, c := unionInto(dst.scopes[i].bindings[name], srcSet)
 				if c {
-					dst.scopes[i][name] = merged
+					dst.scopes[i].bindings[name] = merged
 					changed = true
 				}
 			}
@@ -1682,10 +1712,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 	}
 	isSimdShadowed := func(st *state) bool {
 		for i := len(st.scopes) - 1; i >= 0; i-- {
-			if len(st.scopes[i]) == 0 {
-				continue
-			}
-			if _, ok := st.scopes[i]["simd"]; ok {
+			if _, ok := st.scopes[i].bindings["simd"]; ok {
 				return true
 			}
 		}
@@ -1693,10 +1720,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 	}
 	hasBinding := func(st *state, name string) bool {
 		for i := len(st.scopes) - 1; i >= 0; i-- {
-			if len(st.scopes[i]) == 0 {
-				continue
-			}
-			if _, ok := st.scopes[i][name]; ok {
+			if _, ok := st.scopes[i].bindings[name]; ok {
 				return true
 			}
 		}
@@ -1704,35 +1728,30 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 	}
 	lookup := func(st *state, name string) map[string]bool {
 		for i := len(st.scopes) - 1; i >= 0; i-- {
-			if len(st.scopes[i]) == 0 {
-				continue
-			}
-			if set, ok := st.scopes[i][name]; ok {
+			if set, ok := st.scopes[i].bindings[name]; ok {
 				return cloneSet(set)
 			}
 		}
 		return nil
 	}
 	declare := func(st *state, name string, shapes map[string]bool, force bool) {
-		if len(st.scopes) == 0 || name == "" {
+		if st.depth == 0 || name == "" {
 			return
 		}
 		if !force && len(shapes) == 0 && name != "simd" && !hasBinding(st, name) {
 			return
 		}
-		top := len(st.scopes) - 1
-		if st.scopes[top] == nil {
-			st.scopes[top] = make(scopeMap)
+		frame := frameAt(st, st.depth)
+		if frame == nil {
+			st.scopes = append(st.scopes, scopeFrame{level: st.depth, bindings: make(scopeMap)})
+			frame = &st.scopes[len(st.scopes)-1]
 		}
-		st.scopes[top][name] = cloneSet(shapes)
+		frame.bindings[name] = cloneSet(shapes)
 	}
 	assign := func(st *state, name string, shapes map[string]bool) {
 		for i := len(st.scopes) - 1; i >= 0; i-- {
-			if len(st.scopes[i]) == 0 {
-				continue
-			}
-			if _, ok := st.scopes[i][name]; ok {
-				st.scopes[i][name] = cloneSet(shapes)
+			if _, ok := st.scopes[i].bindings[name]; ok {
+				st.scopes[i].bindings[name] = cloneSet(shapes)
 				return
 			}
 		}
@@ -1764,8 +1783,8 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			return nil
 		}
 		if newScope {
-			st.scopes = append(st.scopes, nil)
-			defer func() { st.scopes = st.scopes[:len(st.scopes)-1] }()
+			enterScope(st)
+			defer func() { leaveScope(st) }()
 		}
 		var lastShapes map[string]bool
 		for i, s := range block.Statements {
@@ -1822,13 +1841,20 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			}
 			// Replace outer bindings with the join of both branches.
 			for i := range st.scopes {
-				if len(st.scopes[i]) == 0 {
-					continue
-				}
-				for name := range st.scopes[i] {
-					merged := cloneSet(thenState.scopes[i][name])
-					merged, _ = unionInto(merged, elseState.scopes[i][name])
-					st.scopes[i][name] = merged
+				level := st.scopes[i].level
+				thenFrame := frameAt(&thenState, level)
+				elseFrame := frameAt(&elseState, level)
+				for name := range st.scopes[i].bindings {
+					var thenSet, elseSet map[string]bool
+					if thenFrame != nil {
+						thenSet = thenFrame.bindings[name]
+					}
+					if elseFrame != nil {
+						elseSet = elseFrame.bindings[name]
+					}
+					merged := cloneSet(thenSet)
+					merged, _ = unionInto(merged, elseSet)
+					st.scopes[i].bindings[name] = merged
 				}
 			}
 		case *ast.WhileStatement:
@@ -1850,7 +1876,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			}
 		case *ast.FunctionStatement:
 			fnState := cloneState(*st)
-			fnState.scopes = append(fnState.scopes, nil)
+			enterScope(&fnState)
 			for _, p := range s.Parameters {
 				if p != nil && p.Name != nil {
 					declare(&fnState, p.Name.Value, nil, false)
@@ -1871,7 +1897,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			return walkBlock(e.Block, st, !e.ReturnContinuation, report)
 		case *ast.FunctionLiteral:
 			fnState := cloneState(*st)
-			fnState.scopes = append(fnState.scopes, nil)
+			enterScope(&fnState)
 			for _, arg := range e.Arguments {
 				if arg != nil {
 					declare(&fnState, arg.Value, nil, false)
@@ -1934,13 +1960,13 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			var joined state
 			for idx, arm := range e.Arms {
 				armState := cloneState(*st)
-				armState.scopes = append(armState.scopes, nil)
+				enterScope(&armState)
 				if arm != nil {
 					bindPattern(&armState, arm.Pattern)
 					armShapes := walkExpr(arm.Body, &armState, report)
 					resultShapes, _ = unionInto(resultShapes, armShapes)
 				}
-				armState.scopes = armState.scopes[:len(armState.scopes)-1]
+				leaveScope(&armState)
 				if idx == 0 {
 					joined = armState
 				} else {
@@ -1977,7 +2003,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 			walkExpr(e.Operand, st, report)
 		case *ast.QuantifierExpression:
 			qState := cloneState(*st)
-			qState.scopes = append(qState.scopes, nil)
+			enterScope(&qState)
 			for _, b := range e.Binders {
 				if b != nil && b.Name != nil {
 					declare(&qState, b.Name.Value, nil, false)
@@ -1988,7 +2014,7 @@ func (tc *TypeChecker) checkScalableActiveShapes(program *ast.Program) {
 		return nil
 	}
 
-	root := state{scopes: []scopeMap{nil}}
+	root := state{depth: 1}
 	for _, stmt := range program.Statements {
 		walkStmt(stmt, &root, true)
 	}
