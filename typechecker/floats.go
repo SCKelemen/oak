@@ -179,7 +179,11 @@ func (tc *TypeChecker) checkFloatComparison(expr *ast.InfixExpression, left, rig
 func (tc *TypeChecker) checkFloatConstructor(typeName string, arg ast.Expression, call *ast.InvocationExpression) Type {
 	target := &PrimitiveType{Name: typeName}
 	if storageFloatNames[typeName] {
-		tc.addError(arg, "%s has no constructor: it is a storage format (docs/spec/20-types.md section 11.3.1); write %s_round_f32(x)", typeName, typeName)
+		// The constructor form does not convert to a storage format: the
+		// value is rounded from an f32 instead. It is a constructor row of
+		// the floating-point conversions, OAK-T1105 (docs/spec/15-diagnostics.md
+		// section 2.1, "The code registry").
+		tc.addCodedError(arg, CodeConversion, "%s has no constructor: it is a storage format (docs/spec/20-types.md section 11.3.1); write %s_round_f32(x)", typeName, typeName)
 		return nil
 	}
 	switch lit := arg.(type) {

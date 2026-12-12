@@ -824,7 +824,7 @@ func TestACallInAnArmThatIsNeverTakenIsBound(t *testing.T) {
 		{name: "the name of a storage format beside a local that holds a function, in an arm that earlier arms cover",
 			source: "f: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => u32(7) | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
 			taken:  "f: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
-			code:   "OAK-T0000", says: "f16 has no constructor"},
+			code:   "OAK-T1105", says: "f16 has no constructor"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			comp := calleeCompilation(t.TempDir(), preamble+c.source)
