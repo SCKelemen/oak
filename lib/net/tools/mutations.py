@@ -169,8 +169,8 @@ def main():
             native_mutations.append(("udp_wait_linux.go", "TestUDPConnectedReadHandoff", [
                 ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
                  "if w.err == unix.EINTR {", "/deliver"),
-                ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
-                 "if w.err == unix.EAGAIN || w.err == unix.EINTR {\n\t\t_ = s.SetReadDeadline(time.Now().Add(time.Second))", "/expire"),
+                ("if !time.Now().Before(w.until) {\n\t\t\treturn 0, os.ErrDeadlineExceeded\n\t\t}",
+                 "if !time.Now().Before(w.until) {\n\t\t\tif err := s.SetReadDeadline(time.Now().Add(time.Second)); err != nil {\n\t\t\t\treturn 0, os.ErrDeadlineExceeded\n\t\t\t}\n\t\t}", "/expire"),
             ]))
         go_env = {**os.environ, "OAK": str(Path(args.oak).resolve())}
         for filename, test, changes in native_mutations:

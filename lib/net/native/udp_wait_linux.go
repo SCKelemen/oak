@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"syscall"
 	"time"
 
@@ -43,6 +44,13 @@ func (s *udpSocket) readPayload(buf []byte, until time.Time) (int, error) {
 		return 0, err
 	}
 	if w.err == unix.EAGAIN || w.err == unix.EINTR {
+		// The handoff may have consumed the rest of the caller's budget. Do
+		// not let the fallback consume a queued datagram after the absolute
+		// deadline: the runtime's deadline timer can lag behind the clock, in
+		// which case UDPConn.Read would succeed on the queued packet.
+		if !time.Now().Before(w.until) {
+			return 0, os.ErrDeadlineExceeded
+		}
 		return s.Read(buf)
 	}
 	return w.n, w.err
