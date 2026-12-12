@@ -1,0 +1,2 @@
+go test fuzz v1
+string("Shape: type = { v: u32 }\nf[T: Shape]: (p: T): u32 {\n  n: u32 = 7\n  g[U]: (q: U): u32 = n\n  g(u32(1))\n}\nmain: (): i32 = 0\n")
