@@ -5945,7 +5945,12 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 		// Function literal (closure) - emit as function pointer
 		cg.emitFunctionLiteral(e, tc)
 	default:
-		cg.output.WriteString(fmt.Sprintf("/* TODO: emit expression type %T */", e))
+		// Lowering leaves only the expression forms above, and the checker
+		// rejects every other AST expression before emission. An unknown
+		// form here is a compiler defect: fail as one rather than write a
+		// comment that silently drops the expression (internal/ice reports
+		// the panic as an internal error in code generation).
+		panic(fmt.Sprintf("no C emission for expression %T", e))
 	}
 }
 
