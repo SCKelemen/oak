@@ -8,9 +8,10 @@ the surface stability commitments defined in
 [docs/spec/STABILITY.md](docs/spec/STABILITY.md) and
 [docs/RELEASING.md](docs/RELEASING.md).
 
-## [Unreleased]
+## [1.0.0]
 
-Pre-`v0.1.0` development on the `specification` branch.
+Oak v1.0.0 establishes the 1.x compatibility baseline. See
+[docs/releases/v1.0.0.md](docs/releases/v1.0.0.md) for the full release notes.
 
 ### Added
 

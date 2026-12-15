@@ -12,12 +12,13 @@ recreating its tag.
 
 ## Versions
 
-Oak uses [semantic versioning](https://semver.org/spec/v2.0.0.html). Before 1.0:
+Oak uses [semantic versioning](https://semver.org/spec/v2.0.0.html). After 1.0:
 
-- A minor release (`v0.Y.0`) may change a frozen or stabilizing surface only
-  with the migration note [STABILITY](spec/STABILITY.md) requires, and its
-  release notes list every such change.
-- A patch release (`v0.Y.Z`) fixes defects and changes no surface.
+- A major release (`vX.0.0`) may break compatibility. A frozen surface is
+  unfrozen only with the migration note [STABILITY](spec/STABILITY.md)
+  requires, and its release notes list every breaking change.
+- A minor release (`vX.Y.0`) adds functionality in a backward-compatible way.
+- A patch release (`vX.Y.Z`) fixes defects and changes no surface.
 - The command line (commands, flags, exit codes) and the standard library's
   public API are surfaces, alongside the language.
 
@@ -107,8 +108,8 @@ each compiler against the source commit.
 git fetch origin
 # origin/specification must be the commit whose successful run is titled
 # "Release rehearsal <full-commit-sha>".
-git tag -a v0.1.0 -m "Oak v0.1.0" origin/specification
-git push origin v0.1.0
+git tag -a v1.0.0 -m "Oak v1.0.0" origin/specification
+git push origin v1.0.0
 ```
 
 For the tag, the workflow:
@@ -171,7 +172,7 @@ for every module in the compiler.
 
 ```sh
 # Download SHA256SUMS and the archive for your host to the same directory.
-archive=oak-v0.1.0-darwin-arm64.tar.gz
+archive=oak-v1.0.0-darwin-arm64.tar.gz
 awk -v file="$archive" '$2 == file { print; found++ } END { exit found != 1 }' SHA256SUMS > expected
 shasum -a 256 -c expected
 ```

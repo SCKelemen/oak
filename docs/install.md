@@ -27,7 +27,7 @@ then verify the digest before extracting (exact check from
 **macOS (`darwin/arm64`):**
 
 ```sh
-archive=oak-v0.1.0-darwin-arm64.tar.gz
+archive=oak-v1.0.0-darwin-arm64.tar.gz
 awk -v file="$archive" '$2 == file { print; found++ } END { exit found != 1 }' SHA256SUMS > expected
 shasum -a 256 -c expected
 tar -xzf "$archive"
@@ -36,7 +36,7 @@ tar -xzf "$archive"
 **Linux (`linux/arm64`):**
 
 ```sh
-archive=oak-v0.1.0-linux-arm64.tar.gz
+archive=oak-v1.0.0-linux-arm64.tar.gz
 awk -v file="$archive" '$2 == file { print; found++ } END { exit found != 1 }' SHA256SUMS > expected
 sha256sum -c expected
 tar -xzf "$archive"
