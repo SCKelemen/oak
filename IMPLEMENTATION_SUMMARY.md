@@ -11,7 +11,7 @@ We've implemented a significant portion of the Oak programming language compiler
 
 ### ✅ Completed Components
 
-#### 1. **Language Specification** (`SPEC.md`)
+#### 1. **Language Specification** ([docs/spec/README.md](docs/spec/README.md))
 - Complete specification with all major language features
 - ADT literal tags design
 - Ownership, slices, and spans

@@ -59,7 +59,30 @@ oak version
 oak env
 ```
 
-## 2. Building from source
+## 2. Upgrading
+
+Replace a prebuilt installation **as a whole extracted directory**, not by
+copying a new `oak` over the old one: `oak`, `oak-libs/`, and `solver.wasm`
+are built and verified together and must come from the same release.
+
+1. Download the new archive and `SHA256SUMS`, then verify the checksum as in
+   [section 1](#1-prebuilt-release-archives).
+2. Extract the new release beside the old one and point `PATH` (or your
+   symlink to `oak`) at it:
+
+   ```sh
+   mkdir -p "$HOME/.local/oak-new"
+   tar -xzf "$archive" -C "$HOME/.local/oak-new" --strip-components=1
+   export PATH="$HOME/.local/oak-new:$PATH"
+   ```
+
+3. Verify the upgrade, then remove the previous extracted directory:
+
+   ```sh
+   oak version
+   ```
+
+## 3. Building from source
 
 ### Prerequisites
 
@@ -92,7 +115,7 @@ To install Oak programs compiled with `oak install`, add `$OAKBIN` (default
 export PATH="$HOME/.oak/bin:$PATH"
 ```
 
-## 3. Optional toolchains
+## 4. Optional toolchains
 
 Oak works offline out of the box for local builds, tests, and native ARM64/RV64
 builds (`--link oak` and `--verified` require neither a C compiler nor a system
@@ -128,7 +151,7 @@ oak build --target wasip1/wasm32 -o hello.wasm hello.oak
 oak run --target wasip1/wasm32 hello.oak
 ```
 
-## 4. Shell completion and editor integration
+## 5. Shell completion and editor integration
 
 ### Shell completion
 
@@ -155,7 +178,7 @@ The `oak lsp` subcommand runs Oak's Language Server Protocol server over stdio
 proof actions), Neovim, Helix, Zed, and Emacs configuration, see
 [docs/editors.md](editors.md).
 
-## 5. First steps: run, test, and prove
+## 6. First steps: run, test, and prove
 
 ### Your first program
 
@@ -223,7 +246,7 @@ oak prove laws.oak
 `oak prove` exits `0` when every theorem is decided, or `1` if any theorem is
 refuted (with a concrete counterexample) or open.
 
-## 6. Next steps
+## 7. Next steps
 
 - [Tour of Oak](tour/README.md) — 12-chapter hands-on language guide (every
   example compiled and checked in CI)
@@ -233,7 +256,7 @@ refuted (with a concrete counterexample) or open.
   and exit-code reference
 - [Language specification](spec/README.md) and [Glossary](spec/GLOSSARY.md)
 
-## 7. Uninstalling
+## 8. Uninstalling
 
 1. Clear Oak's caches before removing the binary:
 
