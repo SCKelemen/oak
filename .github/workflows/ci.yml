@@ -210,9 +210,14 @@ jobs:
             exit 1
           }
         done
+        # ledger_required_subtests.json names the v1-critical subtests that
+        # must be observed passing on this lane: a top-level PASS can hide a
+        # skipped subtest, so those are checked from the subtest records
+        # test_ledger.py reduce keeps.
         python3 .github/scripts/test_ledger.py merge \
           --expected ledger/expected.tsv \
           --exceptions .github/scripts/ledger_exceptions.json \
+          --required-subtests .github/scripts/ledger_required_subtests.json \
           --results ledger/test-ledger-*.jsonl \
           --commit "${{ github.sha }}" \
           --lane ci-compiler-all \

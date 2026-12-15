@@ -71,7 +71,7 @@ class ReduceTests(unittest.TestCase):
              "test": "TestSkip", "status": "skip", "elapsed_seconds": 0},
         ])
 
-    def test_subtests_are_ignored(self):
+    def test_subtests_are_recorded(self):
         stdin = "\n".join([
             go_event("pass", "TestParent/child", elapsed=0.1),
             go_event("skip", "TestParent/other", elapsed=0.1),
@@ -81,7 +81,11 @@ class ReduceTests(unittest.TestCase):
             ["reduce", "--commit", SHA, "--lane", "ci-test"], stdin)
         self.assertEqual(status, 0, stderr)
         records = [json.loads(line) for line in stdout.splitlines()]
-        self.assertEqual([record["test"] for record in records], ["TestParent"])
+        self.assertEqual(
+            [(record["test"], record["status"]) for record in records],
+            [("TestParent/child", "pass"),
+             ("TestParent/other", "skip"),
+             ("TestParent", "pass")])
 
     def test_non_test_events_are_ignored(self):
         stdin = "\n".join([
@@ -117,7 +121,7 @@ class ReduceTests(unittest.TestCase):
 
 class MergeTests(unittest.TestCase):
     def run_merge(self, expected_text, result_texts, exceptions_text=None,
-                  commit=SHA, lane="lane-b"):
+                  required_subtests_text=None, commit=SHA, lane="lane-b"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             expected = root / "expected.tsv"
@@ -132,6 +136,10 @@ class MergeTests(unittest.TestCase):
                 exceptions = root / "exceptions.json"
                 exceptions.write_text(exceptions_text)
                 argv += ["--exceptions", str(exceptions)]
+            if required_subtests_text is not None:
+                required = root / "required-subtests.json"
+                required.write_text(required_subtests_text)
+                argv += ["--required-subtests", str(required)]
             return run_cli(argv)
 
     def test_pass_on_second_lane_satisfies_the_inventory(self):
@@ -156,6 +164,104 @@ class MergeTests(unittest.TestCase):
         status, stdout, stderr = self.run_merge(expected, [results])
         self.assertEqual(status, 1)
         self.assertIn(f"missing {PACKAGE}\tTestAlpha (statuses: skip)", stdout)
+
+    def test_required_subtest_pass_satisfies_the_inventory(self):
+        expected = f"{PACKAGE}\tTestParent\n"
+        results = "\n".join([
+            result("TestParent", status="pass"),
+            result("TestParent/child", status="pass"),
+        ]) + "\n"
+        required = json.dumps([{
+            "package": PACKAGE,
+            "test": "TestParent/child",
+            "reason": "v1-critical C lane",
+        }])
+        status, stdout, stderr = self.run_merge(
+            expected, [results], required_subtests_text=required)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("required subtests: 1 required, 1 passed, 0 missing",
+                      stdout)
+
+    def test_top_level_pass_does_not_hide_a_skipped_required_subtest(self):
+        expected = f"{PACKAGE}\tTestParent\n"
+        results = "\n".join([
+            result("TestParent", status="pass"),
+            result("TestParent/child", status="skip"),
+        ]) + "\n"
+        required = json.dumps([{
+            "package": PACKAGE,
+            "test": "TestParent/child",
+            "reason": "v1-critical C lane",
+        }])
+        status, stdout, stderr = self.run_merge(
+            expected, [results], required_subtests_text=required)
+        self.assertEqual(status, 1)
+        self.assertIn("1 passed, 0 excepted, 0 missing", stdout)
+        self.assertIn("required subtests: 1 required, 0 passed, 1 missing",
+                      stdout)
+        self.assertIn(f"missing required subtest {PACKAGE}\tTestParent/child",
+                      stdout)
+        self.assertIn("v1-critical C lane (statuses: skip)", stdout)
+
+    def test_required_subtest_without_a_result_fails(self):
+        expected = f"{PACKAGE}\tTestParent\n"
+        results = result("TestParent", status="pass") + "\n"
+        required = json.dumps([{
+            "package": PACKAGE,
+            "test": "TestParent/child",
+            "reason": "v1-critical C lane",
+        }])
+        status, stdout, stderr = self.run_merge(
+            expected, [results], required_subtests_text=required)
+        self.assertEqual(status, 1)
+        self.assertIn(f"missing required subtest {PACKAGE}\tTestParent/child",
+                      stdout)
+        self.assertIn("no result for this commit", stdout)
+
+    def test_required_subtest_pass_on_second_lane_satisfies(self):
+        expected = f"{PACKAGE}\tTestParent\n"
+        first = "\n".join([
+            result("TestParent", status="pass", lane="lane-a"),
+            result("TestParent/child", status="skip", lane="lane-a"),
+        ]) + "\n"
+        second = result("TestParent/child", status="pass", lane="lane-b") + "\n"
+        required = json.dumps([{
+            "package": PACKAGE,
+            "test": "TestParent/child",
+            "reason": "v1-critical C lane",
+        }])
+        status, stdout, stderr = self.run_merge(
+            expected, [first, second], required_subtests_text=required)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("required subtests: 1 required, 1 passed, 0 missing",
+                      stdout)
+
+    def test_required_subtest_inventory_validation(self):
+        expected = f"{PACKAGE}\tTestParent\n"
+        for required in (
+            [{"package": PACKAGE, "test": "TestParent/child"}],
+            [{"package": PACKAGE, "test": "TestParent/child",
+              "reason": "   "}],
+        ):
+            with self.subTest(required=required):
+                status, _, stderr = self.run_merge(
+                    expected, [""],
+                    required_subtests_text=json.dumps(required))
+                self.assertEqual(status, 1)
+                self.assertIn("non-empty reason", stderr)
+        status, _, stderr = self.run_merge(
+            expected, [""],
+            required_subtests_text=json.dumps([{
+                "package": PACKAGE,
+                "test": "TestParent",
+                "reason": "top-level tests use the expected inventory",
+            }]))
+        self.assertEqual(status, 1)
+        self.assertIn("must name a subtest", stderr)
+        status, _, stderr = self.run_merge(
+            expected, [""], required_subtests_text="[]")
+        self.assertEqual(status, 1)
+        self.assertIn("required subtest inventory is empty", stderr)
 
     def test_exception_with_reason_excuses_a_missing_pass(self):
         expected = f"{PACKAGE}\tTestAlpha\n"

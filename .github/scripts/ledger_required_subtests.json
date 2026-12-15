@@ -1,0 +1,37 @@
+[
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestDottedMethodCallRunsOnEveryLane/c",
+    "reason": "G1.5: the C lane must compile and run the dotted-method program on linux/amd64; its native sibling is arm64-only, so a skipped C lane would still leave a top-level PASS"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestDottedMethodCallRunsOnEveryLane/interpreter",
+    "reason": "G1.5: the interpreter lane must run the same program; together with the C entry this keeps the lane matrix honest on linux/amd64, where only native may skip"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestEqualityNeverReadsPadding/c_-O0",
+    "reason": "G1.5: record equality must ignore padding in the unoptimized C lane on linux/amd64; the native sibling is arm64-only, so a skip here would be hidden by the top-level PASS"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestEqualityNeverReadsPadding/c_-O1",
+    "reason": "G1.5: the optimized C lane must also prove padding is not read; optimization can change padding, so both C levels are pinned"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EStdlibStreamCopyShort/optimized",
+    "reason": "G1.5: the stdlib short-copy kernel must run in the optimized C lane on linux/amd64; missing_tail is a documented portable-kernel skip, so only explicit lane entries show the kernel ran"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestE2EStdlibStreamCopyShort/portable",
+    "reason": "G1.5: the portable-kernel lane must run on linux/amd64 even when the optimized lane passes; a missing C toolchain would otherwise skip both under a top-level PASS"
+  },
+  {
+    "package": "github.com/SCKelemen/oak/compiler",
+    "test": "TestDifferentialCorpus/golden/factorial",
+    "reason": "G1.5: the differential corpus must execute a real golden program on linux/amd64; the corpus has intentional native-only and non-terminating skips, so a top-level PASS alone does not prove compiled/interpreter agreement ran"
+  }
+]

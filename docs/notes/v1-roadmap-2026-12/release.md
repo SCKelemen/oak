@@ -349,7 +349,11 @@ with a reason):
    red list the fix effort keeps by hand. This is G3's list, and it is
    empty for a release. S.
 6. A subtest that skips where its gates hold becomes a failure, with an
-   allowlist for tests that choose a path by host. S.
+   allowlist for tests that choose a path by host. **Partly landed:** the
+   compiler ledger keeps subtest results and
+   `.github/scripts/ledger_required_subtests.json` names the v1-critical
+   subtests the x86 merge must observe passing; per-lane host-gated
+   enforcement remains. S.
 7. The first merged ledger will name tests that pass on no lane. Their
    number is unknown; the review found 64 tests that never ran. Emptying
    that list is the real cost. M.

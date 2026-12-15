@@ -10,18 +10,23 @@ non-empty reason.
 Usage:
   test_ledger.py reduce [--input FILE] --commit SHA --lane LANE
   test_ledger.py merge --expected FILE --results FILE [FILE ...]
-                       [--exceptions FILE] --commit SHA --lane LANE
+                       [--exceptions FILE] [--required-subtests FILE]
+                       --commit SHA --lane LANE
 
 reduce reads a `go test -json` stream on stdin (or --input) and writes JSONL
 records with fields {commit, lane, package, test, status, elapsed_seconds}.
-Only top-level test final events are kept; subtests and non-test events are
-ignored. A malformed JSON line exits nonzero.
+Top-level test and subtest final events are kept; non-test events are ignored.
+Keeping subtests means a lane ledger carries the evidence a top-level PASS
+would otherwise hide. A malformed JSON line exits nonzero.
 
 merge reads an expected inventory (package<TAB>test per line, or a JSON list of
 {package, test} objects) and one or more reduced JSONL files. It succeeds only
 when every expected (package, test) has at least one pass for --commit on any
-lane. Missing tests, malformed inputs, and exceptions without a reason fail
-closed.
+lane. An optional required-subtest inventory names the small set of
+v1-critical subtests that must also be observed passing on some lane; each
+entry carries a reason, and a required subtest with no PASS fails closed even
+when its parent test passed. Missing tests, malformed inputs, and exceptions
+without a reason fail closed.
 """
 import argparse
 import json
@@ -38,7 +43,8 @@ def _require_text(value, description):
 
 
 def reduce_lines(lines, commit, lane):
-    """Return the top-level test final records in a `go test -json` stream."""
+    """Return the test final records (top-level tests and subtests) in a
+    `go test -json` stream."""
     records = []
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
@@ -57,9 +63,6 @@ def reduce_lines(lines, commit, lane):
             # Package-level final event, not a test result.
             continue
         _require_text(test, f"line {lineno}: Test")
-        if "/" in test:
-            # Subtests are deliberately out of this minimal ledger's scope.
-            continue
         package = _require_text(event.get("Package"), f"line {lineno}: Package")
         elapsed = event.get("Elapsed", 0.0)
         if isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)):
@@ -131,6 +134,43 @@ def parse_exceptions(text, source):
     return exceptions
 
 
+def parse_required_subtests(text, source):
+    """Return {(package, subtest): reason} for a JSON required inventory."""
+    try:
+        entries = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{source}: malformed JSON: {error}") from error
+    if not isinstance(entries, list):
+        raise ValueError(
+            f"{source}: expected a JSON list of required subtests")
+    required = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"{source}: required subtest {index} is not an object")
+        package = _require_text(
+            entry.get("package"),
+            f"{source}: required subtest {index} package")
+        test = _require_text(
+            entry.get("test"), f"{source}: required subtest {index} test")
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(
+                f"{source}: required subtest {package} {test} requires a "
+                "non-empty reason")
+        if "/" not in test:
+            raise ValueError(
+                f"{source}: required subtest {package} {test} must name a "
+                "subtest (parent/child)")
+        if (package, test) in required:
+            raise ValueError(
+                f"{source}: required subtest {package} {test} is duplicated")
+        required[(package, test)] = reason
+    if not required:
+        raise ValueError(f"{source}: required subtest inventory is empty")
+    return required
+
+
 def parse_results(text, source):
     """Return validated result records from one reduced JSONL file."""
     records = []
@@ -157,24 +197,29 @@ def parse_results(text, source):
     return records
 
 
-def merge_results(expected, exceptions, records, commit):
-    """Return (passed, statuses, excused, missing) for one commit.
+def merge_results(expected, exceptions, records, commit, required_subtests=None):
+    """Return (passed, statuses, excused, missing, required_passed,
+    required_missing) for one commit.
 
-    passed is the set of expected tests with a pass on any lane. statuses maps
-    every expected test seen for the commit to its set of statuses. excused and
-    missing partition the expected tests that have no pass.
+    passed is the set of expected top-level tests with a pass on any lane.
+    statuses maps every expected test or required subtest seen for the commit
+    to its set of statuses. excused and missing partition the expected tests
+    that have no pass. required_passed and required_missing partition the
+    required-subtest inventory by whether any lane recorded a pass.
     """
+    required_subtests = required_subtests or {}
+    tracked = set(expected) | set(required_subtests)
     statuses = {}
     passed = set()
     for record in records:
         if record["commit"] != commit:
             continue
         key = (record["package"], record["test"])
-        if key not in expected:
+        if key not in tracked:
             # A lane ledger may cover more than this shard's inventory.
             continue
         statuses.setdefault(key, set()).add(record["status"])
-        if record["status"] == "pass":
+        if key in expected and record["status"] == "pass":
             passed.add(key)
     excused = set()
     missing = set()
@@ -183,7 +228,12 @@ def merge_results(expected, exceptions, records, commit):
             excused.add(key)
         else:
             missing.add(key)
-    return passed, statuses, excused, missing
+    required_passed = {
+        key for key in required_subtests
+        if "pass" in statuses.get(key, ())
+    }
+    required_missing = set(required_subtests) - required_passed
+    return passed, statuses, excused, missing, required_passed, required_missing
 
 
 def command_reduce(args):
@@ -209,6 +259,11 @@ def command_merge(args):
         if args.exceptions:
             with open(args.exceptions, encoding="utf-8") as stream:
                 exceptions = parse_exceptions(stream.read(), args.exceptions)
+        required_subtests = {}
+        if args.required_subtests:
+            with open(args.required_subtests, encoding="utf-8") as stream:
+                required_subtests = parse_required_subtests(
+                    stream.read(), args.required_subtests)
         records = []
         for group in args.results:
             for path in group:
@@ -218,8 +273,9 @@ def command_merge(args):
         print(f"merge: {error}", file=sys.stderr)
         return 1
 
-    passed, statuses, excused, missing = merge_results(
-        expected, exceptions, records, args.commit)
+    passed, statuses, excused, missing, required_passed, required_missing = \
+        merge_results(expected, exceptions, records, args.commit,
+                      required_subtests)
     print(f"ledger merge: commit {args.commit} lane {args.lane}")
     print(f"expected {len(expected)} top-level test(s): "
           f"{len(passed)} passed, {len(excused)} excepted, {len(missing)} missing")
@@ -230,7 +286,17 @@ def command_merge(args):
         detail = "no result for this commit" if not seen else (
             "statuses: " + ", ".join(sorted(seen)))
         print(f"  missing {package}\t{test} ({detail})")
-    if missing:
+    if required_subtests:
+        print(f"required subtests: {len(required_subtests)} required, "
+              f"{len(required_passed)} passed, "
+              f"{len(required_missing)} missing")
+        for package, test in sorted(required_missing):
+            seen = statuses.get((package, test))
+            detail = "no result for this commit" if not seen else (
+                "statuses: " + ", ".join(sorted(seen)))
+            print(f"  missing required subtest {package}\t{test}: "
+                  f"{required_subtests[(package, test)]} ({detail})")
+    if missing or required_missing:
         return 1
     return 0
 
@@ -243,9 +309,10 @@ def build_parser():
 
     reduce_parser = subparsers.add_parser(
         "reduce",
-        help="reduce a `go test -json` stream to top-level JSONL results",
-        description="Read a `go test -json` stream and emit JSONL top-level "
-                    "test final results. Subtests and non-test events are ignored.")
+        help="reduce a `go test -json` stream to JSONL results",
+        description="Read a `go test -json` stream and emit JSONL test final "
+                    "results for top-level tests and subtests. Non-test "
+                    "events are ignored.")
     reduce_parser.add_argument(
         "--input", default="-",
         help="`go test -json` file to read (default: stdin)")
@@ -259,10 +326,13 @@ def build_parser():
 
     merge_parser = subparsers.add_parser(
         "merge",
-        help="fail when an expected test has no pass for the commit",
+        help="fail when an expected test or required subtest has no pass "
+             "for the commit",
         description="Merge reduced JSONL lane results. Every expected "
                     "(package, test) needs at least one pass for --commit on "
-                    "any lane, unless an exception carries a non-empty reason.")
+                    "any lane, unless an exception carries a non-empty reason. "
+                    "With --required-subtests, every named subtest also needs "
+                    "a pass for --commit on any lane.")
     merge_parser.add_argument(
         "--expected", required=True,
         help="expected inventory: package<TAB>test per line, or a JSON list "
@@ -273,6 +343,10 @@ def build_parser():
     merge_parser.add_argument(
         "--exceptions",
         help="JSON list of {package, test, reason} exceptions")
+    merge_parser.add_argument(
+        "--required-subtests",
+        help="JSON list of {package, test, reason} subtests that must have "
+             "at least one pass for --commit on any lane")
     merge_parser.add_argument(
         "--commit", required=True,
         help="commit SHA whose results must satisfy the inventory")
