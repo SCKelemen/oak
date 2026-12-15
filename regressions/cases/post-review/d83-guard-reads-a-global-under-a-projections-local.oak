@@ -1,0 +1,32 @@
+// A guard of a protocol reads the names of the program, whatever the
+// projections it is spliced into call their own variables
+// (docs/spec/83-modules.md section 7, docs/spec/112-protocols.md section 2).
+// The global `oak_done` is the program's, the guard of `go` reads it, and
+// the step is taken: 42. Found on 2026-12-05: the projection `gate_next`
+// declared a local under that spelling, and the program was refused for a
+// second declaration it never wrote (`OAK-T1003`, "in the code the compiler
+// generated"). A binder of generated text has a spelling no program can
+// write since, and only the identifiers the compiler wrote follow a binder
+// to it. That second half is what this case holds: with every identifier
+// that resolved to the local respelled, the guard read the local, which is
+// false where the step is tried, and the program was accepted and gave 7.
+// finding: library-language-requests-2026-11 D83
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/guard-reads-a-global.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+oak_done: Bool = true
+
+Gate: protocol = {
+  initial Idle
+  go: Idle -> Busy when oak_done
+  back: Busy -> Idle
+}
+
+main: (): i32 {
+  s: GateState = gate_initial()
+  s = gate_next(s, .Go)
+  s ? | .Busy => 42 | .Idle => 7
+}

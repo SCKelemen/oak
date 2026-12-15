@@ -127,3 +127,61 @@ func TestRenameUses(t *testing.T) {
 		t.Errorf("another name was renamed to %q", other.Value)
 	}
 }
+
+// A binder that a pass of the compiler declares (docs/spec/83-modules.md
+// section 7) has a spelling no program can write, it tells which pass
+// made it, and it decodes to the name the pass has for it. A message
+// names a binder of generated text by that name; the host form's and a
+// session's have no name a reader knows, and are written as they are.
+func TestCompilerBinderSpelling(t *testing.T) {
+	passes := []BinderPass{BinderOfGeneratedText, BinderOfTheHostForm, BinderOfASession}
+	seen := map[string]BinderPass{}
+	for _, pass := range passes {
+		for _, name := range []string{"src", "oak_done", "priv_v", "value", "a"} {
+			internal := CompilerBinder(pass, name)
+			if internal[0] < '0' || internal[0] > '9' {
+				t.Errorf("%q begins like an identifier a program could write", internal)
+			}
+			for i := 0; i+1 < len(internal)-len(name); i++ {
+				if internal[i] == '_' && internal[i+1] == '_' {
+					t.Errorf("%q holds the sequence of a package member's internal name", internal)
+				}
+			}
+			if got, isBinder := CompilerBinderNamed(internal); !isBinder || got != name {
+				t.Errorf("CompilerBinderNamed(%q) = %q, %v, want %q", internal, got, isBinder, name)
+			}
+			if other, taken := seen[internal]; taken && other != pass {
+				t.Errorf("%q is the spelling of two passes", internal)
+			}
+			seen[internal] = pass
+			// It is none of the compiler's other names.
+			if _, shadowed := BuiltinShadowed(internal); shadowed {
+				t.Errorf("%q reads as a function declared under a builtin's name", internal)
+			}
+			if _, isInstance := InstanceNamed(internal); isInstance {
+				t.Errorf("%q reads as an instance of a generic function", internal)
+			}
+		}
+	}
+	for _, plain := range []string{"src", "0gen_", "0host_", "0repl_", "oak_0gen_src", "gen_src", "0fn_len", "0spec_same_u32", LocalTemplateName(0, "pick"), ""} {
+		if name, isBinder := CompilerBinderNamed(plain); isBinder {
+			t.Errorf("CompilerBinderNamed(%q) = %q, true", plain, name)
+		}
+	}
+	generated := func(name string) string { return CompilerBinder(BinderOfGeneratedText, name) }
+	for _, tc := range []struct{ text, want string }{
+		{generated("src"), "src"},
+		{"parameter '" + generated("src") + "' already declared in outer scope", "parameter 'src' already declared in outer scope"},
+		{"cannot assign to " + generated("oak_done") + ": " + generated("state") + " is borrowed", "cannot assign to oak_done: state is borrowed"},
+		{generated(BuiltinShadowName("len")), "len"},
+		// Only at the start of a word.
+		{"x" + generated("src") + " and a_" + generated("b"), "x" + generated("src") + " and a_" + generated("b")},
+		// The other two passes have no name of the program to give.
+		{CompilerBinder(BinderOfTheHostForm, "lane"), CompilerBinder(BinderOfTheHostForm, "lane")},
+		{CompilerBinder(BinderOfASession, "value"), CompilerBinder(BinderOfASession, "value")},
+	} {
+		if got := SourceSpelling(tc.text); got != tc.want {
+			t.Errorf("SourceSpelling(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
+}

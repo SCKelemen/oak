@@ -41,10 +41,12 @@ import (
 //     and nothing in it tells a composition from a sum type;
 //   - the host form of a kernel (docs/spec/56-kernels.md section 2a),
 //     which the interpreter writes where it evaluates the kernel: a local
-//     that lives across a barrier is `oak_priv_<name>[oak_lane]`, the
+//     that lives across a barrier was `oak_priv_<name>[oak_lane]`, the
 //     temporary of a shuffle `oak_sh<n>[oak_lane]`, and `lane(G)` in the
-//     brackets of an array of the kernel is the name `oak_lane`, each
-//     under a type of the program with the array's name;
+//     brackets of an array of the kernel was the name `oak_lane`, each
+//     under a type of the program with the array's name (the names the
+//     host form adds are spelled as no type can be since,
+//     ast.CompilerBinder; an array of the kernel's own still can be);
 //   - and, by a second reading of a spelling, a name in brackets spelled
 //     `raw`, which was the accessor `raw` of a sum value, a member that a
 //     tree no checker read may hold: `v[raw]` and `fs[raw](x)` stopped

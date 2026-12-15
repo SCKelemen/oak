@@ -52,14 +52,19 @@ func markWrittenBuiltins(statements ...ast.Statement) {
 }
 
 // parseGeneratedDeclaration parses the text of one declaration that a
-// generator wrote, and marks its builtin calls. It reports false for text
-// that does not parse to one statement.
-func parseGeneratedDeclaration(src string) (ast.Statement, bool) {
+// generator wrote, marks its builtin calls and gives its binders the
+// compiler's spelling (compiler/own_binders.go). Both are done on the text
+// as it was parsed, before anything of the program is spliced in. keep
+// names the binders that the program's text will read there: `data`, and
+// the element a quantifier binds. It reports false for text that does not
+// parse to one statement.
+func parseGeneratedDeclaration(src string, keep ...string) (ast.Statement, bool) {
 	p := parser.New(layout.New(scanner.New(src)))
 	program := p.ParseProgram()
 	if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
 		return nil, false
 	}
 	markWrittenBuiltins(program.Statements[0])
+	ownBindersOfText(program.Statements, keep...)
 	return program.Statements[0], true
 }

@@ -303,12 +303,20 @@ reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
 - **The host form.** The C backend and the interpreter run a kernel with
   lanes through one rewrite (`hostform.Rewrite`): the body's top-level
   statements split at each `barrier()` into **phases**; each phase runs
-  for lanes `0 .. G-1` in order as a canonical loop over `oak_lane`, with
+  for lanes `0 .. G-1` in order as a canonical loop over a counter of the
+  rewrite's own, with
   `lane(G)` the counter; a threadgroup array is one array per position
   declared before the phases; a local declared in one phase and read in a
   later one is **private to its lane** — it becomes a `[G]T` array indexed
   by the lane, so it needs a type annotation and cannot itself be a fixed
-  array. `Oak.Kernel.phases_perm` is the theorem that this order computes
+  array. The names the rewrite adds to the body (the counter, the per-lane
+  copies, the per-lane temporary of a shuffle) are binders the compiler
+  declares, under spellings no kernel can write (`83-modules.md` §7), so a
+  local of the kernel is the kernel's whatever it is called: under the
+  spellings they had, a kernel with a local `v` across a barrier and an
+  array `oak_priv_v` of its own stored `v` into that array and gave another
+  value on the host than on the device, and one that declared `oak_lane`
+  did not end. `Oak.Kernel.phases_perm` is the theorem that this order computes
   what the device computes: when each phase's lanes are pairwise
   independent — they store their own slots and read what the previous
   phase left — running a phase's lanes in any order gives one memory, and

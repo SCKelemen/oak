@@ -385,20 +385,30 @@ func TestEveryIndexOfACheckedProgramIsRead(t *testing.T) {
 // one without a reading, and the interpreter reads it by its syntax: the
 // host form of a kernel (docs/spec/56-kernels.md section 2a), which the
 // interpreter writes where it evaluates the kernel. A local that lives
-// across a barrier is an array `oak_priv_<name>` indexed by the lane
-// counter and the temporary of a shuffle is `oak_sh<n>`, each a name
-// before a bracket with a name in the brackets; and `lane(G)` in the
-// brackets of an array the kernel declares is rewritten to the counter's
-// name in a copy of the program's own expression, which keeps the
-// checker's reading. Under a type of the program named like the array
-// the interpreter read a variant of the type in all three.
+// across a barrier is an array of the rewrite's own indexed by the lane
+// counter and so is the temporary of a shuffle, each a name before a
+// bracket with a name in the brackets; and `lane(G)` in the brackets of an
+// array the kernel declares is rewritten to the counter's name in a copy
+// of the program's own expression, which keeps the checker's reading.
+// Under a type of the program named like the array the interpreter read a
+// variant of the type in all three.
+//
+// The first two arrays were spelled `oak_priv_<name>` and `oak_sh<n>`
+// then, which a type of the program can be, and the table's kernels of
+// those kinds declare one. The names the host form adds have a spelling
+// no declaration can carry since (ast.CompilerBinder, library request
+// D83), so a type can no longer be named like either: those two kernels
+// are programs with a type that meets nothing, and what is held of them
+// is that the host form's own index is still one without a reading. The
+// third array is the kernel's own, and a type of its name still stands
+// beside it.
 func TestTheHostFormOfAKernelWritesIndexesNoCheckerRead(t *testing.T) {
 	want := map[string]struct {
 		array   string
 		reading ast.IndexReading
 	}{
-		"private": {"oak_priv_v", ast.IndexUnread},
-		"shuffle": {"oak_sh1", ast.IndexUnread},
+		"private": {ast.CompilerBinder(ast.BinderOfTheHostForm, "priv_v"), ast.IndexUnread},
+		"shuffle": {ast.CompilerBinder(ast.BinderOfTheHostForm, "sh1"), ast.IndexUnread},
 		"lane":    {"tile", ast.IndexElement},
 	}
 	seen := 0

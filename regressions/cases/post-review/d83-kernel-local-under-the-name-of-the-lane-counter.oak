@@ -1,0 +1,39 @@
+// A local of a kernel is the kernel's, whatever the host form of the
+// kernel calls its lane counter (docs/spec/56-kernels.md section 2a).
+// `oak_lane` is a local of the program's own, zero, read in the first
+// phase, and the program answers 42. Found on 2026-12-05: the host form
+// runs each phase as a loop over a counter it declared under the spelling
+// `oak_lane`, after the checker had run. The program's local stood in the
+// loop's body, the loop's step was written by that spelling and stepped the
+// local, and the counter the condition reads stayed 0: `oak run` and the
+// built program did not end. With a threadgroup array under the name the C
+// declared it twice.
+// finding: library-language-requests-2026-11 D83
+// roadmap: A22, G10
+// probe: fixes/probes/batch10/generated-calls-by-spelling/cases/kernel-local-under-the-lane-counter.named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
+  tile: [4]f32 (threadgroup)
+  oak_lane: u32 = 0
+  i: u32 = gid * 4 + lane(4)
+  v: f32 = 0.0
+  i < len(x) ? {
+    tile[lane(4)] = x[i]
+    v = x[i] * 10.0 * (oak_lane == 0 ? 1.0 | 2.0)
+  }
+  barrier()
+  i < len(out) ? { out[i] = tile[3 - lane(4)] + v }
+}
+
+main: (): i32 = {
+  xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+  ys: [8]f32 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  g: u32 = 0
+  while g < 2 {
+    reverse_blocks(g, view(&xs), span(&ys))
+    g = g + 1
+  }
+  ys[0] == 14.0 && ys[1] == 23.0 && ys[3] == 41.0 && ys[4] == 58.0 && ys[7] == 85.0 ? 42 | 1
+}

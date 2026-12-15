@@ -564,7 +564,11 @@ func (s *twinSource) asConditional(plan *twinPlan, match *ast.MatchExpression, q
 // the block's value is the function's result (section 2d: "a bare nested
 // `{ … }` is a statement whose value is `()`, not a tail expression"), so
 // in a block of its own it is refused (`OAK-M0401`): the new block begins
-// after the last statement that holds a `try`.
+// after the last statement that holds a `try`. So it does after the last
+// statement that holds a `barrier()` or a shuffle of a kernel: each is a
+// statement at the top level of the kernel's body, where the phases of the
+// kernel are told apart (docs/spec/56-kernels.md section 2a), and in a
+// block of its own it is refused (`OAK-K0101`).
 func (s *twinSource) planTails() {
 	plan := &twinPlan{}
 	for _, block := range s.blocks {
@@ -586,8 +590,13 @@ func (s *twinSource) planTails() {
 			}
 		}
 		for i := begin; i < end; i++ {
-			for _, tok := range s.tokens[firsts[i] : lasts[i]+1] {
+			for at, tok := range s.tokens[firsts[i] : lasts[i]+1] {
 				if tok.TokenKind == token.TRY {
+					begin = i + 1
+					break
+				}
+				if tok.TokenKind == token.IDENT && (tok.Literal == "barrier" || tok.Literal == "simd_shuffle_xor") &&
+					firsts[i]+at+1 <= lasts[i] && s.tokens[firsts[i]+at+1].TokenKind == token.LPAREN {
 					begin = i + 1
 					break
 				}

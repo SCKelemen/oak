@@ -88,7 +88,9 @@ sequence of entries separated by newlines or commas:
   element, the third is a `Bool` predicate over it and `data` (width
   conversions and operators, no payload, no nested form), so a quorum over
   an indexed path is declared once rather than unrolled by hand. Its helper
-  binds `p: Peer = data.peers[i]` and folds the predicate; the module
+  binds `p: Peer = data.peers[i]` and folds the predicate (the index and
+  the accumulator are the helper's own, under the compiler's spelling, so
+  an element may be called `i`, `n`, `ok` or `found`, `83-modules.md` §7); the module
   writes `Cardinality({k \\in 0..N-1 : pred[p := peers[k]]})` and the
   bounded quantifiers over the same substitution. A binder that is `data`,
   `state`, `step` or a data field, a predicate that reads anything else,
@@ -234,11 +236,34 @@ moves with `name_next`; an illegal step is a bug in the caller and traps like
 any failed assertion.
 
 The projections' parameters are `state`, `step` and `data` (`handle` in
-§2b, `m` in §2c); their locals carry the `oak_` prefix (`oak_done`,
-`oak_result`, `oak_record`, `oak_from_i_k`, `oak_d`), which no payload may
-take (§1), so a guard that names its payload always reads the argument and
-never a generated binder. Every projected name of every protocol in the
-program is collected before any is appended (§1).
+§2b, `m` in §2c), and their locals are `oak_done`, `oak_result`,
+`oak_record` and `oak_from_i_k`. Those are the generator's names for them.
+In the program each but `data` is a binder under the compiler's spelling
+(`83-modules.md` §7), which no program can write: a declaration of the
+program under one of the names is a declaration like any other, and a
+guard or an effect, which is the program's text, reads what the program
+declares and never a variable of a projection. An effect that names
+`oak_record` names nothing (`OAK-T1001`). A name that a clause binds
+itself, in the arm of a match or as a local of an effect's block, is the
+clause's own, whatever the projections call theirs. `data` and the payload
+of a step are the names a guard and an effect are meant to read, and keep
+their spelling; `data` is the record where a clause reads it as a name,
+and a field `data` of a payload's record is that field (`cmd.data`). The
+theorems of guard exclusivity (§1) quantify over the record
+as `data` and over the payload under its name. The rule that a payload
+may not be spelled `state`, `step`, `data`, `handle`, `m` or with the
+`oak_` prefix (§1) stands as it was. Every projected name of every
+protocol in the program is collected before any is appended (§1).
+
+The projections call builtins of their own: `u32(n)` for a typed constant
+and an index, `assert` for the legality of a step in `name_next`, `len`
+in `name_run`, and `u8(0)` for the handle of a static projection without
+data (§2b). Each is the builtin's call whatever the program declares under
+the name (`83-modules.md` §3.4): a protocol beside
+`u32: type = u8 where value > 5` or beside a refinement under `assert` is
+the protocol it is without them. A guard, an effect and an initial value
+are the program's text, carried into the projections as written, and a
+call in them means what it means where the program wrote it.
 
 The projections call builtins of their own: `u32(n)` for a typed constant
 and an index, `assert` for the legality of a step in `name_next`, `len`

@@ -774,6 +774,16 @@ run: (out: [*]u32): Result[u32, u32] {
   .Ok(s)
 }
 `
+	const phased = `reverse: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
+  tile: [4]f32 (threadgroup)
+  i: u32 = gid * 4 + lane(4)
+  i < len(x) ? { tile[lane(4)] = x[i] }
+  barrier()
+  v: f32 = tile[3 - lane(4)] * 2.0
+  i < len(out) ? { out[i] = v }
+  i < len(out) ? { out[i] = out[i] + v }
+}
+`
 	const grouped = `sum: (a: u32, b: u32): u32 = a + b
 
 main: (): i32 {
@@ -866,6 +876,20 @@ run: (out: [*]u32): Result[u32, u32] {
   out[0] = s
   }
   .Ok(s)
+}
+`},
+		// A barrier stays at the top level of its kernel's body, and so does
+		// what stands before it: the phases are told apart there.
+		{TwinBlockTail, phased, `reverse: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
+  tile: [4]f32 (threadgroup)
+  i: u32 = gid * 4 + lane(4)
+  i < len(x) ? { tile[lane(4)] = x[i] }
+  barrier()
+  v: f32 = tile[3 - lane(4)] * 2.0
+  {
+  i < len(out) ? { out[i] = v }
+  }
+  i < len(out) ? { out[i] = out[i] + v }
 }
 `},
 		{TwinWhileLayout, loops, `count: (out: [*]u32): u32 {

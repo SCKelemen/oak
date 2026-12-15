@@ -486,6 +486,18 @@ const (
 	symbolEscape = "oak_0_"
 )
 
+// compilerBinder is what a variable the compiler declared is written
+// under: a parameter or a local of generated text, a name of the host
+// form of a kernel, a session's binding (ast.CompilerBinder). Its Oak
+// spelling begins with a digit, which is no C identifier, so it is
+// written after `oak_`: `oak_0gen_src`, `oak_0host_lane`. No Oak name,
+// escaped or not, has that spelling, and what follows the zero keeps it
+// apart from the emitter's own digit-led names: the symbol escape
+// (`oak_0_`), a lifted literal (`oak_0lit_`), the label of an addressed
+// global (`oak_0g_`), the pointer type of a function-typed element
+// (`oak_0fnptr_`), a function of a body (`oak_0local_`).
+const compilerBinder = "oak_"
+
 // reservedSymbol reports whether oak_<name> is a name the emitter may
 // define itself, or the escaped spelling of a value. Where a helper family
 // has a grammar, the name is held against the grammar and not against the
@@ -778,6 +790,9 @@ func libraryGlobals(program *ast.Program) map[string]bool {
 func (cg *CodeGenerator) cVariable(name string) string {
 	if cg.libraryGlobals[name] {
 		return valueEscape + name
+	}
+	if _, declared := ast.CompilerBinderNamed(name); declared {
+		return compilerBinder + cSpelling(name)
 	}
 	return cIdent(name)
 }
